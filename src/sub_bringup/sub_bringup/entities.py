@@ -171,7 +171,7 @@ def vision_entities(
                 namespace=LaunchConfiguration("robot_name"),
                 output="screen",
                 parameters=[
-                    package_config("sub_vision", "sub_vision.yaml"),
+                    package_config("sub_bringup", "sub_vision.yaml"),
                     {
                         "rgb_topic": image,
                         "camera_info_topic": f"{camera}/camera_info",

@@ -1,5 +1,3 @@
-"""Render the pool scenario the way sim_launch.py does, without starting Stonefish."""
-
 import math
 import tempfile
 import xml.etree.ElementTree as ET
@@ -12,7 +10,7 @@ from sub_sim.randomize_locs import randomize_scenario_locations
 
 PACKAGE = Path(__file__).parents[1]
 DATA = PACKAGE / "data"
-COURSES = ["A", "B1", "C1", "D"]
+COURSES = ["A", "C", "D"]
 # The vehicle description's frames the robot template uses (sub_bringup's, so all at the
 # robot's origin here).
 FRAMES = [

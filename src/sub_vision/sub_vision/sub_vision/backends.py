@@ -7,19 +7,13 @@ from dataclasses import dataclass
 
 import cv2
 import numpy as np
-import numpy.typing as npt
 import onnxruntime as ort
-
-MatLike = npt.NDArray[np.uint8]
 
 # The values the device preference takes. "auto" runs a model on the first of GPU_PROVIDERS that
 # can run it, else on the CPU; "gpu" fails to load it instead of using the CPU.
 DEVICES = ("auto", "cpu", "gpu")
 
-# ONNX Runtime's execution providers for a GPU on Linux, in its own order of preference. An
-# installed build has at most a few of them; the rest are skipped. Named rather than taken from
-# what the build lists: conda-forge's x86 CUDA build also lists TensorRT, first, uninstalled.
-GPU_PROVIDERS = ("CUDAExecutionProvider",)
+GPU_PROVIDERS = ("CUDAExecutionProvider", "MIGraphXExecutionProvider", "WebGpuExecutionProvider")
 CPU_PROVIDER = "CPUExecutionProvider"
 
 NMS_IOU_THRESHOLD = 0.45
@@ -38,7 +32,9 @@ class InferenceResult:
     masks: tuple[np.ndarray | None, ...]
 
 
-def letterbox(image_bgr: MatLike, input_size: int) -> tuple[np.ndarray, float, tuple[int, int]]:
+def letterbox(
+    image_bgr: cv2.typing.MatLike, input_size: int
+) -> tuple[np.ndarray, float, tuple[int, int]]:
     """The ``[1, 3, input_size, input_size]`` RGB float blob a detector takes: the image scaled
     to fit, centred on gray padding, divided by 255. Also the scale and the (left, top) padding,
     which map boxes back to image pixels."""
@@ -81,7 +77,7 @@ class Detector:
     def close(self) -> None:
         self._runner.close()
 
-    def infer(self, image_bgr: MatLike) -> InferenceResult:
+    def infer(self, image_bgr: cv2.typing.MatLike) -> InferenceResult:
         """Runs the full inference pipeline on a single image."""
         blob, gain, pad = letterbox(image_bgr, self.input_size)
         outputs = [output.astype(np.float32, copy=False) for output in self._runner.run(blob)]

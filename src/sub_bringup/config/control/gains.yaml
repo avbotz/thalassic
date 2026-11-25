@@ -22,13 +22,13 @@
 
     # Smooth reference [max velocity, max acceleration, max jerk] per group,
     trajectory:
-      horizontal: [0.5, 0.25, 0.5]
-      vertical: [0.3, 0.2, 0.4]
-      roll: [0.5, 1.0, 2.0]
-      pitch: [0.5, 1.0, 2.0]
-      yaw: [0.6, 0.8, 2.0]
-      translation_leash: 0.5  # m the reference may get ahead of the vehicle
-      rotation_leash: 0.5     # rad
+      horizontal: [0.3, 0.15, 0.3]
+      vertical: [0.25, 0.15, 0.3]
+      roll: [0.5, 0.5, 1.0]
+      pitch: [0.5, 0.5, 1.0]
+      yaw: [0.6, 0.5, 1.0]
+      translation_leash: 0.5
+      rotation_leash: 0.5
 
     gains:
       anti_windup: 5.0  # 1/s

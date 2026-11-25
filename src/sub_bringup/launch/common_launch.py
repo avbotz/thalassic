@@ -1,26 +1,14 @@
-"""
-Common launch arguments and nodes between the simulation and physical vehicle:
-transforms, EKF, sub_control, the mission, the diagnostics aggregator and the
-Foxglove bridge.
-
-An include shares the parent's launch configurations, so the parent's
-arguments (entities.common_launch_arguments) reach the nodes below, and the
-use_sim_time set here reaches every node the parent starts after including it.
-"""
-
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription, OpaqueFunction
+from launch.actions import OpaqueFunction
 from launch.conditions import IfCondition
 from launch.substitutions import (
     AndSubstitution,
     LaunchConfiguration,
     NotEqualsSubstitution,
     NotSubstitution,
-    PathJoinSubstitution,
 )
 from launch_ros.actions import Node, SetParameter
 from launch_ros.parameter_descriptions import ParameterValue
-from launch_ros.substitutions import FindPackageShare
 
 from sub_bringup.entities import common_launch_arguments, package_config
 from sub_bringup.vehicle import load_vehicle
@@ -71,9 +59,14 @@ def generate_launch_description():
     robot_name = LaunchConfiguration("robot_name")
     mission = LaunchConfiguration("mission")
 
-    # The vehicle's static transforms, from config/vehicles/<robot_name>.yaml.
-    description = IncludeLaunchDescription(
-        PathJoinSubstitution([FindPackageShare("sub_bringup"), "launch", "description_launch.py"])
+    static_transforms_node = Node(
+        package="sub_bringup",
+        executable="static_transforms",
+        namespace=robot_name,
+        # It publishes once, and static transforms hold at any time: on sim time
+        # it would only handle every /clock message.
+        parameters=[{"robot_name": robot_name, "use_sim_time": False}],
+        ros_arguments=["--disable-stdout-logs"],
     )
 
     ekf_node = Node(
@@ -155,7 +148,7 @@ def generate_launch_description():
             SetParameter(
                 "use_sim_time", ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool)
             ),
-            description,
+            static_transforms_node,
             ekf_node,
             OpaqueFunction(function=_sub_control),
             mission_node,

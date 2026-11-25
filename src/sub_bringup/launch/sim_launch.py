@@ -38,11 +38,7 @@ from sub_sim.generate_robot import (
     render_robot_scenario,
     thruster_specs,
 )
-from sub_sim.randomize_locs import (
-    appearance_rng,
-    randomize_scenario_locations,
-    vary_appearance,
-)
+from sub_sim.randomize_locs import randomize_scenario_locations, vary_limited
 
 
 def _render_scn(context, *_, **__):
@@ -80,14 +76,14 @@ def _render_scn(context, *_, **__):
 
     # With appearance, the front camera's exposure and colour balance stray from the
     # ones tuned to the pool footage, as a camera's do from day to day.
-    look_rng = appearance_rng(int(seed), "camera")
+    look_rng = random.Random(int(seed))
     camera_look = {
-        "exposure_compensation": vary_appearance(look_rng, appearance, -0.7, -1.5, 0.2),
+        "exposure_compensation": vary_limited(look_rng, appearance, -0.7, -1.5, 0.2),
         "white_balance": (
             (
-                vary_appearance(look_rng, appearance, 1.0, 0.8, 1.4),
+                vary_limited(look_rng, appearance, 1.0, 0.8, 1.4),
                 1.0,
-                vary_appearance(look_rng, appearance, 1.0, 0.75, 1.2),
+                vary_limited(look_rng, appearance, 1.0, 0.75, 1.2),
             )
             if appearance > 0.0
             else None
@@ -129,7 +125,8 @@ def _render_scn(context, *_, **__):
     # The rendered files are temporary, and Stonefish reads them only as it starts.
     def remove_scenario(*_):
         for path in (scenario, rendered_robot):
-            path.unlink(missing_ok=True)
+            if path is not None:
+                path.unlink(missing_ok=True)
 
     return [
         SetLaunchConfiguration("seed", seed),
@@ -309,7 +306,7 @@ def sim_entities() -> list:
         DeclareLaunchArgument(
             "course",
             default_value="D",
-            choices=["A", "B1", "C1", "D"],
+            choices=["A", "C", "D"],
             description="The dock the robot starts from on the RoboSub 2026 course map",
         ),
         DeclareLaunchArgument(
@@ -325,15 +322,11 @@ def sim_entities() -> list:
             default_value="false",
             description="Add the depth camera (sim/depth_camera), which nothing in the stack reads yet",
         ),
-        # The GPU renders this window and one sensor camera per frame, so a camera's
-        # rate is the window's frame rate over the number of cameras: the window's
-        # size trades against every camera's rate. Quality also changes the cameras' images.
         DeclareLaunchArgument("window_width", default_value="1280"),
         DeclareLaunchArgument("window_height", default_value="720"),
         DeclareLaunchArgument(
             "rendering_quality",
             default_value="medium",
-            # Stonefish renders anything else as medium.
             choices=["low", "medium", "high"],
             description="Stonefish rendering quality, for the window and the cameras",
         ),
@@ -348,11 +341,7 @@ def sim_entities() -> list:
         DeclareLaunchArgument(
             "offscreen",
             default_value="false",
-            description=(
-                "Render the cameras without a window, so without a display; with "
-                "LIBGL_ALWAYS_SOFTWARE=1 in the environment also without a GPU, slowly "
-                "(unlike headless, the cameras and so vision still run)"
-            ),
+            description=("Render the cameras without a window, so without a display"),
         ),
         DeclareLaunchArgument(
             "lock_step",

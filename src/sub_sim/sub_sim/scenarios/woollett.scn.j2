@@ -4,22 +4,17 @@
   <environment>
     <ned latitude="33.701722" longitude="-117.780354" />
 
-    <!-- The look of the water and the light is the one tuned to the July 2026 Woollett
-         footage. vary(base, low, high) gives that base, or with the appearance launch
-         argument a value drawn from the range: clearer or murkier water, a calmer or
-         choppier surface, a cleaner or duller floor, and the sun anywhere a pool day
-         puts it. -->
     <ocean>
-      <water density="1000.0" jerlov="{{ vary(0.20, 0.05, 0.45) }}" />
-      <waves height="0" ripples="{{ vary(0.05, 0.02, 0.10) }}" />
+      <water density="1000.0" jerlov="{{ vary(0.05, 0.45, 0.20) }}" />
+      <waves height="0" ripples="{{ vary(0.02, 0.10, 0.05) }}" />
       <particles enabled="false" />
       <!-- The pool's floor (bottom.obj): the light it reflects, and the surface reflects
            back down, is what lights everything that the sun does not -->
-      <bottom depth="2.15" albedo="{{ vary(0.85, 0.60, 0.95) }}" />
+      <bottom depth="2.15" albedo="{{ vary(0.60, 0.95. 0.85) }}" />
     </ocean>
 
     <atmosphere>
-      <sun azimuth="{{ vary(130, 0, 360) }}" elevation="{{ vary(72, 25, 85) }}" />
+      <sun azimuth="{{ vary(0, 360, 130) }}" elevation="{{ vary(25, 85, 72) }}" />
     </atmosphere>
   </environment>
 
@@ -33,71 +28,156 @@
     <material name="pvc" density="1450" restitution="0.2" />
   </materials>
 
-  <!-- The RoboSub 2026 course map of Woollett, which is drawn not to scale: positions
-       are measured off it with the pool's walls as its scale. x runs along the
-       pool's 50 m, y across it from the docks' wall (y=-11.35). The lane dividers
-       (x=0 and x=12.351, in woollett.scn) split it into three course areas. Map
-       tasks are our props: Avoid Debris is the slalom, Recon the bin, Deploy the
-       torpedo board and Restore the octagon.
-
-       Each area has a pinger at its Deploy board and one in its octagon, which
-       are not simulated. The docks' pingers: A 30 kHz (0 s), B1 40 kHz (1 s),
-       C1 25 kHz (0.5 s), D 35 kHz (1.4 s). -->
-
-  {#- The dock each course starts from (the `course` launch argument) and the
-      area it runs in. A and B1 share the area west of the first divider. #}
+  
   {%- set docks = {
-    "A":  {"x": -20.49, "area": "A/B1"},
-    "B1": {"x": -6.95,  "area": "A/B1"},
-    "C1": {"x": 5.09,   "area": "C1"},
+    "A":  {"x": -20.49, "area": "A/B"},
+    "C": {"x": 5.09,   "area": "C"},
     "D":  {"x": 17.18,  "area": "D"},
   } %}
 
-  {#- Each area's props: (x, y) or (x, y, yaw). A path's yaw is along its length,
-      the bin's across it, and the gate's and torpedo board's the way through
-      them. The slalom is its middle set's red pole: the map draws one set, but
-      the handbook's three are 4 m deep, so the second path is 1 m past the last
-      set, pointing at the bin, and C1's slalom is 0.9 m further on than drawn to
-      clear its first path. #}
+  {#- Where each area's props are. A path's yaw is along its length, the bin's
+      across it, and the gate's and torpedo board's the way through them. The
+      slalom is its middle set's red pole: the map draws one set, but the
+      handbook's three are 4 m deep, so the second path is 1 m past the last set,
+      pointing at the bin, and C1's slalom is 0.9 m further on than drawn to clear
+      its first path. #}
   {%- set areas = {
     "A/B1": {
-      "gate":    (-20.28, -7.14, 1.07),
-      "paths":   [(-19.13, -5.31, 0.75), (-13.23, 0.70, -0.09)],
-      "slalom":  (-14.21, -2.30),
-      "bin":     (-4.98, -0.08, 0.57),
-      "torpedo": (-15.14, 5.57, 1.57),
-      "octagon": (-4.91, 8.23),
+      "gate":    {"x": -20.28, "y": -7.14, "yaw": 1.07},
+      "paths":   [{"x": -19.13, "y": -5.31, "yaw": 0.75},
+                  {"x": -13.23, "y": 0.70,  "yaw": -0.09}],
+      "slalom":  {"x": -14.21, "y": -2.30},
+      "bin":     {"x": -4.98,  "y": -0.08, "yaw": 0.57},
+      "torpedo": {"x": -15.14, "y": 5.57,  "yaw": 1.57},
+      "octagon": {"x": -4.91,  "y": 8.23},
     },
     "C1": {
-      "gate":    (6.13, -7.55, 1.57),
-      "paths":   [(6.36, -5.88, 1.32), (8.24, 0.12, -2.85)],
-      "slalom":  (9.46, -2.88),
-      "bin":     (2.75, -1.54, -0.43),
-      "torpedo": (2.83, 3.57, 1.87),
-      "octagon": (10.16, 8.26),
+      "gate":    {"x": 6.13,  "y": -7.55, "yaw": 1.57},
+      "paths":   [{"x": 6.36, "y": -5.88, "yaw": 1.32},
+                  {"x": 8.24, "y": 0.12,  "yaw": -2.85}],
+      "slalom":  {"x": 9.46,  "y": -2.88},
+      "bin":     {"x": 2.75,  "y": -1.54, "yaw": -0.43},
+      "torpedo": {"x": 2.83,  "y": 3.57,  "yaw": 1.87},
+      "octagon": {"x": 10.16, "y": 8.26},
     },
     "D": {
-      "gate":    (17.18, -7.40, 1.57),
-      "paths":   [(18.16, -5.86, 0.93), (18.48, -0.03, 3.09)],
-      "slalom":  (19.59, -3.03),
-      "bin":     (15.52, 0.12, -1.08),
-      "torpedo": (17.44, 5.30, 1.33),
-      "octagon": (21.56, 8.28),
+      "gate":    {"x": 17.18, "y": -7.40, "yaw": 1.57},
+      "paths":   [{"x": 18.16, "y": -5.86, "yaw": 0.93},
+                  {"x": 18.48, "y": -0.03, "yaw": 3.09}],
+      "slalom":  {"x": 19.59, "y": -3.03},
+      "bin":     {"x": 15.52, "y": 0.12,  "yaw": -1.08},
+      "torpedo": {"x": 17.44, "y": 5.30,  "yaw": 1.33},
+      "octagon": {"x": 21.56, "y": 8.28},
     },
   } %}
 
   {#- The slalom's three sets of white, red, white, from the 2026 handbook: 2 m apart
       along the course, the second 1 m to the left (+x) of the first and the third
-      0.4 m. Each set's red pole from the middle set's, (x, y). #}
-  {%- set slalom_sets = [(-1.0, -2.0), (0.0, 0.0), (-0.6, 2.0)] %}
+      0.4 m. Each set's red pole from the middle set's. #}
+  {%- set slalom_sets = [
+    {"dx": -1.0, "dy": -2.0},
+    {"dx": 0.0,  "dy": 0.0},
+    {"dx": -0.6, "dy": 2.0},
+  ] %}
 
-  {#- What the grabber can pick up, and where each starts on the table. #}
+  {#- What the grabber can pick up, and where each starts on the table, from the
+      octagon's middle. #}
   {%- set graspable = {
-    "bottle_red":    (-0.3, 0.0),
-    "bottle_yellow": (0.1, 0.0),
-    "ladle_red":     (0.0, 0.1),
-    "ladle_yellow":  (0.1, -0.1),
+    "bottle_red":    {"dx": -0.3, "dy": 0.0},
+    "bottle_yellow": {"dx": 0.1,  "dy": 0.0},
+    "ladle_red":     {"dx": 0.0,  "dy": 0.1},
+    "ladle_yellow":  {"dx": 0.1,  "dy": -0.1},
   } %}
+
+  {#- Each kind of prop: its scenario (one of `files` at random), the depth of its
+      origin, how far fuzz() may move it from its place in x, y, z and yaw (an axis
+      not listed stays put), whether its print fades (`gray`), and arguments
+      drawn from their options. The path's, bin's, table's and torpedo board's
+      origins are at their base, so they stand 5 cm (the board 15 cm) off the
+      floor at 2.146 m; the gate's is at its top bar, the slalom's at its middle
+      and the octagon's at the surface. The graspable objects drop from above the
+      table and sink onto it.
+
+      The gate's Survey & Repair image is on either side at random: the mission
+      has to read which. The octagon's x and y are drawn at the start of its area
+      (`octagon` below), as the table and its objects are placed from them. #}
+  {%- set props = {
+    "gate": {
+      "files": ["tasks/gate_task/gate/gate.scn"],
+      "depth": 0.2,
+      "jitter": {"x": DX, "y": DY, "z": DZ, "yaw": DYAW},
+      "faded": true,
+      "args": {"visual": ["gate.obj", "gate_swapped.obj"]},
+    },
+    "path": {
+      "files": ["tasks/path/path.scn"],
+      "depth": 2.1,
+      "jitter": {"x": 0.05, "y": 0.05, "z": 0.10, "yaw": DYAW / 2},
+      "faded": true,
+    },
+    "slalom": {
+      "files": ["tasks/slalom_task/slalom/slalom.scn"],
+      "depth": 1.2,
+      "jitter": {"x": 0.05, "y": 0.05, "z": 0.15, "yaw": DYAW / 3},
+      "faded": true,
+    },
+    "bin": {
+      "files": ["tasks/bin_task/bin/bin.scn"],
+      "depth": 2.1,
+      "jitter": {"x": DX, "y": DY, "z": DZ, "yaw": DYAW},
+      "faded": true,
+    },
+    "torpedo": {
+      "files": ["tasks/torpedoes_task/torpboard_v1/torpboard_v1.scn",
+                "tasks/torpedoes_task/torpboard_v2/torpboard_v2.scn"],
+      "depth": 2.0,
+      "jitter": {"x": DX, "y": DY, "z": DZ, "yaw": DYAW},
+      "faded": true,
+    },
+    "octagon": {
+      "files": ["tasks/octagon_task/octagon/octagon.scn"],
+      "depth": 0,
+      "jitter": {"yaw": DYAW / 5},
+    },
+    "table": {
+      "files": ["tasks/octagon_task/table/table.scn"],
+      "depth": 2.1,
+      "jitter": {"yaw": DYAW / 5},
+    },
+    "graspable": {
+      "files": [],
+      "depth": 0.7,
+      "jitter": {"x": 0.05, "y": 0.05, "yaw": DYAW},
+    },
+  } %}
+
+  {#- A prop of kind `kind` at `at` (x, y and yaw, which defaults to 0), or from
+      `file` instead of its kind's files. Its random draws are in a fixed order,
+      file, x, y, z, yaw and then args, so a seed gives the same scenario. #}
+  {%- macro place(kind, at, file=none) %}
+  {%- set prop = props[kind] %}
+  {%- set jitter = prop.jitter %}
+  {%- set scn = file or (choose(prop.files) if prop.files | length > 1 else prop.files[0]) %}
+  {%- set x = fuzz(at.x, jitter.x) if "x" in jitter else at.x %}
+  {%- set y = fuzz(at.y, jitter.y) if "y" in jitter else at.y %}
+  {%- set z = fuzz_z(prop.depth, jitter.z) if "z" in jitter else prop.depth %}
+  {%- set yaw = fuzz(at.get("yaw", 0), jitter.yaw) if "yaw" in jitter else at.get("yaw", 0) -%}
+  <include file="{{ scn }}">
+    {%- if prop.get("faded") %}
+    <!-- How faded its print is -->
+    <arg name="gray" value="{{ vary(0.7, 1.0, 1.0) }}" />
+    {%- endif %}
+    <arg name="x" value="{{ x }}" />
+    <arg name="y" value="{{ y }}" />
+    <arg name="z" value="{{ z }}" />
+    <arg name="roll" value="0" />
+    <arg name="pitch" value="0" />
+    <arg name="yaw" value="{{ yaw }}" />
+    {%- for name, options in prop.get("args", {}).items() %}
+    <arg name="{{ name }}" value="{{ choose(options) }}" />
+    {%- endfor %}
+  </include>
+  {%- endmacro %}
 
   {%- set dock = docks[course] %}
 
@@ -122,114 +202,40 @@
     <arg name="yaw" value="0" />
   </include>
 
-  {% for name, area in areas.items() %}
-  {% set gx, gy, gyaw = area.gate %}
-  {% set sx, sy = area.slalom %}
-  {% set bx, by, byaw = area.bin %}
-  {% set tx, ty, tyaw = area.torpedo %}
-  {% set ox, oy = fuzz(area.octagon[0], 0.05), fuzz(area.octagon[1], 0.05) %}
+  {%- for name, area in areas.items() %}
+  {%- set octagon = {"x": fuzz(area.octagon.x, 0.05), "y": fuzz(area.octagon.y, 0.05)} %}
 
   <!-- Course area {{ name }} -->
-
-  <include file="tasks/gate_task/gate/gate.scn">
-    <!-- How faded its print is -->
-    <arg name="gray" value="{{ vary(1.0, 0.7, 1.0) }}" />
-    <arg name="x" value="{{ fuzz(gx, DX) }}" />
-    <arg name="y" value="{{ fuzz(gy, DY) }}" />
-    <arg name="z" value="{{ fuzz_z(0.2, DZ) }}" />
-    <arg name="roll" value="0" />
-    <arg name="pitch" value="0" />
-    <arg name="yaw" value="{{ fuzz(gyaw, DYAW) }}" />
-    <!-- Survey & Repair on either side, at random: the mission has to read which -->
-    <arg name="visual" value="{{ choose(['gate.obj', 'gate_swapped.obj']) }}" />
-  </include>
-
-  {% for px, py, pyaw in area.paths %}
-  <include file="tasks/path/path.scn">
-    <!-- How faded its print is -->
-    <arg name="gray" value="{{ vary(1.0, 0.7, 1.0) }}" />
-    <arg name="x" value="{{ fuzz(px, 0.05) }}" />
-    <arg name="y" value="{{ fuzz(py, 0.05) }}" />
-    <arg name="z" value="{{ fuzz_z(2.1, 0.10) }}" />
-    <arg name="roll" value="0" />
-    <arg name="pitch" value="0" />
-    <arg name="yaw" value="{{ fuzz(pyaw, DYAW / 2) }}" />
-  </include>
-  {% endfor %}
+  {{ place("gate", area.gate) }}
+  {%- for path in area.paths %}
+  {{ place("path", path) }}
+  {%- endfor %}
 
   <!-- Avoid Debris -->
-  {% for dx, dy in slalom_sets %}
-  <include file="tasks/slalom_task/slalom/slalom.scn">
-    <!-- How faded its print is -->
-    <arg name="gray" value="{{ vary(1.0, 0.7, 1.0) }}" />
-    <arg name="x" value="{{ fuzz(sx + dx, 0.05) }}" />
-    <arg name="y" value="{{ fuzz(sy + dy, 0.05) }}" />
-    <arg name="z" value="{{ rand(1.05, 1.35) }}" />
-    <arg name="roll" value="0" />
-    <arg name="pitch" value="0" />
-    <arg name="yaw" value="{{ fuzz(PI/2, DYAW/3) }}" />
-  </include>
-  {% endfor %}
+  {%- for pole in slalom_sets %}
+  {{ place("slalom", {"x": area.slalom.x + pole.dx, "y": area.slalom.y + pole.dy, "yaw": PI / 2}) }}
+  {%- endfor %}
 
   <!-- Recon -->
-  <include file="tasks/bin_task/bin/bin.scn">
-    <!-- How faded its print is -->
-    <arg name="gray" value="{{ vary(1.0, 0.7, 1.0) }}" />
-    <arg name="x" value="{{ fuzz(bx, DX) }}" />
-    <arg name="y" value="{{ fuzz(by, DY) }}" />
-    <arg name="z" value="{{ fuzz_z(2.1, DZ) }}" />
-    <arg name="roll" value="0" />
-    <arg name="pitch" value="0" />
-    <arg name="yaw" value="{{ fuzz(byaw, DYAW) }}" />
-  </include>
+  {{ place("bin", area.bin) }}
 
   <!-- Deploy -->
-  <include file="tasks/torpedoes_task/{{ choose(['torpboard_v1/torpboard_v1.scn', 'torpboard_v2/torpboard_v2.scn']) }}">
-    <!-- How faded its print is -->
-    <arg name="gray" value="{{ vary(1.0, 0.7, 1.0) }}" />
-    <arg name="x" value="{{ fuzz(tx, DX) }}" />
-    <arg name="y" value="{{ fuzz(ty, DY) }}" />
-    <arg name="z" value="{{ fuzz_z(2.0, DZ) }}" />
-    <arg name="roll" value="0" />
-    <arg name="pitch" value="0" />
-    <arg name="yaw" value="{{ fuzz(tyaw, DYAW) }}" />
-  </include>
+  {{ place("torpedo", area.torpedo) }}
 
   <!-- Restore -->
-  <include file="tasks/octagon_task/octagon/octagon.scn">
-    <arg name="x" value="{{ ox }}" />
-    <arg name="y" value="{{ oy }}" />
-    <arg name="z" value="0" />
-    <arg name="roll" value="0" />
-    <arg name="pitch" value="0" />
-    <arg name="yaw" value="{{ fuzz(0, DYAW / 5) }}" />
-  </include>
-
-  <include file="tasks/octagon_task/table/table.scn">
-    <arg name="x" value="{{ ox }}" />
-    <arg name="y" value="{{ oy }}" />
-    <arg name="z" value="2.1" />
-    <arg name="roll" value="0" />
-    <arg name="pitch" value="0" />
-    <arg name="yaw" value="{{ fuzz(0, DYAW / 5) }}" />
-  </include>
+  {{ place("octagon", octagon) }}
+  {{ place("table", octagon) }}
 
   {#- Only the robot's own course has objects on its table: each object's name,
       glue and odometry topic must be unique, and they are the costliest bodies
       in the physics until they settle. #}
-  {% if name == dock.area %}
-  {% for object, (dx, dy) in graspable.items() %}
-  <include file="tasks/octagon_task/{{ object }}/{{ object }}.scn">
-    <arg name="x" value="{{ fuzz(ox + dx, 0.05) }}" />
-    <arg name="y" value="{{ fuzz(oy + dy, 0.05) }}" />
-    <arg name="z" value="0.7" />
-    <arg name="roll" value="0" />
-    <arg name="pitch" value="0" />
-    <arg name="yaw" value="{{ fuzz(0, DYAW) }}" />
-  </include>
-  {% endfor %}
-  {% endif %}
-  {% endfor %}
+  {%- if name == dock.area %}
+  {%- for object, offset in graspable.items() %}
+  {{ place("graspable", {"x": octagon.x + offset.dx, "y": octagon.y + offset.dy},
+           file="tasks/octagon_task/" ~ object ~ "/" ~ object ~ ".scn") }}
+  {%- endfor %}
+  {%- endif %}
+  {%- endfor %}
 
   <!-- sim_grabber finds these glues by their services and activates one to hold
        its object, where it is, while the jaws are closed on it; each object
