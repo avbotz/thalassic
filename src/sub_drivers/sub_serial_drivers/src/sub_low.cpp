@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <tuple>
 
+#include <diagnostic_msgs/msg/diagnostic_status.hpp>
+#include <diagnostic_updater/update_functions.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
 
 namespace sub_serial_drivers {

@@ -1,8 +1,13 @@
 #include "sub_control/sub_control.hpp"
 
-#include <tf2/exceptions.h>
+#include "sub_control/trajectory.hpp"
+
+#include <diagnostic_msgs/msg/diagnostic_status.hpp>
+#include <tf2/exceptions.hpp>
+#include <tf2/time.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <format>

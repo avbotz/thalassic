@@ -3,18 +3,18 @@
 #include "sub_mission/nodes/mission.hpp"
 
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>
 #include <string>
 
-#include "tf2/exceptions.h"
+#include "tf2/exceptions.hpp"
+#include "tf2/time.hpp"
 
 namespace {
 
 // Moves the vehicle so that target_frame ends up where source_frame is now:
-// both are mounted on the vehicle (config/vehicles/<robot_name>.yaml), so this
+// both are mounted on the vehicle (its description in sub_description), so this
 // is a relative move by source minus target, measured in base_link. E.g. after
 // centering the down camera on a bin, down_camera -> dropper_link puts the
 // dropper over it. Attitude is left alone.

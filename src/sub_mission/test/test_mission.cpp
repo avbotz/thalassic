@@ -8,6 +8,8 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -16,13 +18,18 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "behaviortree_cpp/bt_factory.h"
+#include "geometry_msgs/msg/transform_stamped.hpp"
+#include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "std_msgs/msg/bool.hpp"
+#include "sub_control_interfaces/msg/error.hpp"
+#include "sub_mission/nodes/commands.hpp"
 #include "sub_mission/nodes/mission.hpp"
-#include "sub_mission/utils.hpp"
+#include "sub_vision_interfaces/msg/detection.hpp"
 #include "sub_vision_interfaces/msg/detection_array.hpp"
 
 using namespace std::chrono_literals;

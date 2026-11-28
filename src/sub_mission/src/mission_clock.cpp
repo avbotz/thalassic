@@ -4,6 +4,8 @@
 #include <memory>
 #include <utility>
 
+#include "rclcpp/rclcpp.hpp"
+
 namespace {
 
 // The simulation's clock, or null on the steady clock. Read from the

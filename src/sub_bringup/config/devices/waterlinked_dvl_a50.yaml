@@ -1,6 +1,7 @@
 # Descriptions for all DVL configurations can be found on the Water Linked
 # Documentation: https://docs.waterlinked.com/dvl/dvl-protocol
-# The DVL's static address and frame are in the vehicle description (config/vehicles/<robot_name>.yaml).
+# The DVL's static address and frame are in the vehicle description
+# (sub_description's vehicles/<robot_name>/vehicle.yaml).
 /**:
   ros__parameters:
 

@@ -9,6 +9,8 @@
 
   <depend>python3-jinja2</depend>
   <exec_depend>ament_index_python</exec_depend>
+  <!-- The vehicles' Stonefish models and their descriptions -->
+  <exec_depend>sub_description</exec_depend>
   <!-- The thrusters' thrust curve (data/t200_thrust.csv) -->
   <exec_depend>sub_control</exec_depend>
 

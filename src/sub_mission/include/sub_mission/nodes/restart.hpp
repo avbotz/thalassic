@@ -1,13 +1,8 @@
 #pragma once
 
-#include <sys/types.h>
-#include <unistd.h>
-#include <csignal>
 #include <cstdint>
-#include <cstdlib>
 #include <stdexcept>
 #include <string>
-#include <thread>
 
 #include "rclcpp/rclcpp.hpp"
 #include "std_msgs/msg/bool.hpp"

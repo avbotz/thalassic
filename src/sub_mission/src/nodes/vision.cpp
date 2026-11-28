@@ -26,7 +26,9 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <deque>
+#include <exception>
 #include <functional>
 #include <future>
 #include <limits>
@@ -35,9 +37,14 @@
 #include <string>
 #include <vector>
 
+#include "sub_mission/mission_clock.hpp"
 #include "sub_mission/nodes/mission.hpp"
 #include "sub_mission/vision_client.hpp"
-#include "tf2/exceptions.h"
+#include "sub_vision_interfaces/msg/detection.hpp"
+#include "sub_vision_interfaces/msg/detection_array.hpp"
+#include "sub_vision_interfaces/srv/load_model.hpp"
+#include "tf2/exceptions.hpp"
+#include "tf2/time.hpp"
 
 namespace {
 

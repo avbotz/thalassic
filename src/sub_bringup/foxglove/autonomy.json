@@ -243,6 +243,20 @@
             0
           ],
           "order": 1
+        },
+        "vehicle": {
+          "layerId": "foxglove.Urdf",
+          "instanceId": "vehicle",
+          "label": "Vehicle",
+          "visible": true,
+          "sourceType": "topic",
+          "topic": "/marlin_v3/robot_description",
+          "url": "",
+          "filePath": "",
+          "parameter": "",
+          "framePrefix": "marlin_v3/",
+          "displayMode": "visual",
+          "order": 2
         }
       }
     },

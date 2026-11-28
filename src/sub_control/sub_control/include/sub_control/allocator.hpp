@@ -5,6 +5,8 @@
 
 #include <array>
 
+#include <Eigen/Dense>
+
 // Where a thruster sits and which way it pushes, in base_link (FLU).
 struct ThrusterGeometry {
     Eigen::Vector3d position{Eigen::Vector3d::Zero()};    // [m]

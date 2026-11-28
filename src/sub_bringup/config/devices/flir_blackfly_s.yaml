@@ -1,5 +1,6 @@
 # FLIR Blackfly S GigE, used as the down camera.
-# The serial number is in the vehicle description (config/vehicles/<robot_name>.yaml).
+# The serial number, frame_id and frame rate are in the vehicle description
+# (sub_description's vehicles/<robot_name>/vehicle.yaml).
 /**:
   ros__parameters:
     buffer_queue_size: 1
@@ -11,7 +12,6 @@
     exposure_time: 2000.0
     trigger_mode: "Off"
     frame_rate_enable: true
-    frame_rate: 5.0
 
     # TODO: Try raising to 9000 (MTU set in deploy/jetson/files/60-thalassic-vehicle.yaml).
     gev_scps_packet_size: 1500

@@ -2,14 +2,19 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
+#include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 
 #include "fake_device.hpp"
 #include "sub_serial_drivers/naviguider_imu.hpp"
+#include "sub_serial_drivers/serial_node.hpp"
 
 namespace naviguider = sub_serial_drivers::naviguider;
 using sensor_msgs::msg::Imu;

@@ -10,7 +10,7 @@
       <particles enabled="false" />
       <!-- The pool's floor (bottom.obj): the light it reflects, and the surface reflects
            back down, is what lights everything that the sun does not -->
-      <bottom depth="2.15" albedo="{{ vary(0.60, 0.95. 0.85) }}" />
+      <bottom depth="2.15" albedo="{{ vary(0.60, 0.95, 0.85) }}" />
     </ocean>
 
     <atmosphere>
@@ -181,9 +181,9 @@
 
   {%- set dock = docks[course] %}
 
-  <!-- render_robot() renders the robot scenario template with this pose via
-       Jinja and returns the rendered file's path. Use fuzz()/fuzz_z() to
-       randomize, e.g. y=fuzz(-10.25, DY), yaw=fuzz(PI, DYAW). -->
+  <!-- render_robot() renders robot_name's model (its stonefish/layout.scn.j2 in
+       sub_description) at this pose and returns the rendered file's path. Use
+       fuzz()/fuzz_z() to randomize, e.g. y=fuzz(-10.25, DY), yaw=fuzz(PI, DYAW). -->
   <include file="{{ render_robot(
       x=dock.x,
       y=-10.25,
@@ -243,8 +243,8 @@
   {% for name in graspable %}
   <glue name="grasp_{{ name }}" activated="false">
     <first_body name="{{ name }}" />
-    <second_body name="marlin_v3/base_link_ned" />
-    <ros_service topic="/marlin_v3/sim/grasp/{{ name }}/glue" />
+    <second_body name="{{ robot_name }}/base_link_ned" />
+    <ros_service topic="/{{ robot_name }}/sim/grasp/{{ name }}/glue" />
   </glue>
   {% endfor %}
 </scenario>

@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include <Eigen/Dense>
+
 namespace {
 
 // A HOLD latches its position once the reference is this still.

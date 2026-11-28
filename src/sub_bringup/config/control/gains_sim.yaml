@@ -1,9 +1,12 @@
 /**:
   ros__parameters:
+    # The launch files load gains.yaml and then this over it: only what differs
+    # in the simulator.
+    #
     # [x, y, z, roll, pitch, yaw], base_link FLU (REP-103).
     # The controller's model of the simulated vehicle, identified from the simulator
     # (identify_model). The simulator does not read it: its vehicle comes from
-    # the robot's layout.scn.j2 in sub_sim.
+    # the robot's stonefish/layout.scn.j2 in sub_description.
     model:
       mass: [112.2, 94.1, 137.7]      # kg, rigid body + added, x y z
       inertia: [12.24, 15.46, 13.99]  # kg m^2, rigid body + added, roll pitch yaw

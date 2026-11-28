@@ -3,7 +3,6 @@
 #include "sub_mission/nodes/mission.hpp"
 
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>

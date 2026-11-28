@@ -49,7 +49,7 @@ def common_launch_arguments(
         DeclareLaunchArgument(
             "robot_name",
             default_value="marlin_v3",
-            description="Vehicle to bring up; selects config/vehicles/<robot_name>.yaml",
+            description="Vehicle to bring up; selects vehicles/<robot_name> in sub_description",
         ),
         DeclareLaunchArgument(
             "mission",

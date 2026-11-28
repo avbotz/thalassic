@@ -17,15 +17,21 @@
 
 #include "sub_mission/nodes/restart.hpp"
 
+#include <sys/types.h>
 #include <sys/wait.h>
+#include <unistd.h>
+
 #include <cerrno>
 #include <chrono>
+#include <csignal>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
 #include <memory>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #include "sub_mission/utils.hpp"

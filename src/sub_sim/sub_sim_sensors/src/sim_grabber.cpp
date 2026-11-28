@@ -6,7 +6,9 @@
 #include <string_view>
 #include <vector>
 
+#include "geometry_msgs/msg/pose.hpp"
 #include "rclcpp_components/register_node_macro.hpp"
+#include "tf2/LinearMath/Quaternion.hpp"
 
 using namespace std::chrono_literals;
 

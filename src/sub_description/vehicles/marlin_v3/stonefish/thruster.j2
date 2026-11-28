@@ -7,12 +7,12 @@
 ) -%}
   <external_part name="{{ name }}_visual" type="model" physics="submerged" buoyant="true">
     <physical>
-      <mesh filename="robots/marlin_v3/thruster/thruster_collision.obj" scale="1.0" convex="true" />
+      <mesh filename="{{ meshes }}/thruster/thruster_collision.obj" scale="1.0" convex="true" />
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
     </physical>
 
     <visual>
-      <mesh filename="robots/marlin_v3/thruster/thruster.obj" scale="1.0" />
+      <mesh filename="{{ meshes }}/thruster/thruster.obj" scale="1.0" />
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
     </visual>
 
@@ -41,7 +41,7 @@
 
     <specs max_setpoint="1.0" inverted_setpoint="false" normalized_setpoint="false" />
     <propeller diameter="0.0765" right="{{ right }}">
-      <mesh filename="robots/marlin_v3/thruster/propeller_{{ 'cw' if right == 'true' else 'ccw' }}.obj" scale="1.0" />
+      <mesh filename="{{ meshes }}/thruster/propeller_{{ 'cw' if right == 'true' else 'ccw' }}.obj" scale="1.0" />
       <material name="{{ material }}" />
       <look name="{{ look_name }}" />
     </propeller>

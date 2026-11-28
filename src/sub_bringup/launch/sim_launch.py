@@ -32,12 +32,8 @@ from sub_bringup.entities import (
     recorder,
     vision_entities,
 )
-from sub_bringup.vehicle import load_vehicle
-from sub_sim.generate_robot import (
-    mount_poses,
-    render_robot_scenario,
-    thruster_specs,
-)
+from sub_description.vehicle import load_vehicle
+from sub_sim.generate_robot import render_robot_scenario
 from sub_sim.randomize_locs import randomize_scenario_locations, vary_limited
 
 
@@ -65,12 +61,9 @@ def _render_scn(context, *_, **__):
         raise ValueError("The segmentation camera needs cameras, which headless:=true has none of")
 
     sub_sim_share = Path(get_package_share_directory("sub_sim"))
-    robot_scenario_file = sub_sim_share / "data" / "robots" / robot_name / "layout.scn.j2"
-    # Thrusters and actuators go where the vehicle description says, as for the
-    # allocator and the transforms.
+    # The vehicle's Stonefish model, rendered from its description: thrusters,
+    # sensors and actuators go where it says, as for the allocator and the transforms.
     vehicle = load_vehicle(robot_name)
-    thrusters = thruster_specs(vehicle.thrusters)
-    frames = mount_poses(vehicle)
 
     battery_voltage = float(LaunchConfiguration("battery_voltage").perform(context))
 
@@ -96,10 +89,8 @@ def _render_scn(context, *_, **__):
     def render_robot(**pose):
         nonlocal rendered_robot
         rendered_robot = render_robot_scenario(
-            robot_scenario_file,
+            vehicle,
             **pose,
-            thrusters=thrusters,
-            frames=frames,
             sensor_noise=sensor_noise,
             segmentation_camera=segmentation_camera,
             depth_camera=depth_camera,
@@ -117,6 +108,7 @@ def _render_scn(context, *_, **__):
         render_robot=render_robot,
         appearance=appearance,
         course=LaunchConfiguration("course").perform(context),
+        robot_name=vehicle.name,
         **offsets,
     )
     if rendered_robot is None:
@@ -218,9 +210,11 @@ def _sim_sensors(context, *_, **__):
     """The sensor bridges, which need the vehicle description, so robot_name must be resolved first."""
     vehicle = load_vehicle(LaunchConfiguration("robot_name").perform(context))
 
-    # The grabber holds things between its jaws, below their hinges.
-    frames = mount_poses(vehicle)
-    hinges = [frames[jaw].xyz for jaw in ("left_grabber_link", "right_grabber_link")]
+    # The grabber holds things between its jaws, below their hinges (in base_link_ned).
+    hinges = [
+        vehicle.pose(jaw, "base_link_ned").xyz
+        for jaw in ("left_grabber_link", "right_grabber_link")
+    ]
     grasp_point = [(left + right) / 2 for left, right in zip(*hinges, strict=True)]
     grasp_point[2] += 0.07
 

@@ -19,7 +19,7 @@ simulation describes.
 
 It prints the RMS velocity error per axis and writes the velocities
 (<out>.csv) and a plot of them (<out>.png). Against a pool bag the errors
-measure the simulated vehicle's physics (the robot's layout.scn.j2 in sub_sim).
+measure the simulated vehicle's physics (the robot's stonefish/layout.scn.j2 in sub_description).
 """
 
 import argparse
@@ -45,14 +45,9 @@ from rosgraph_msgs.msg import Clock
 from std_msgs.msg import Float64MultiArray
 from stonefish_ros2.srv import Step
 
-from sub_bringup.vehicle import load_vehicle
 from sub_control_interfaces.msg import ThrusterCommand
-from sub_sim.generate_robot import (
-    base_link_ned_pose,
-    mount_poses,
-    render_robot_scenario,
-    thruster_specs,
-)
+from sub_description.vehicle import load_vehicle
+from sub_sim.generate_robot import render_robot_scenario
 
 AXES = ["surge", "sway", "heave", "roll rate", "pitch rate", "yaw rate"]
 SIMULATION_RATE = 500.0  # [Hz] as sim_launch.py runs it
@@ -247,14 +242,7 @@ def main():
         raise SystemExit("Too little of the bag has both commands and odometry")
 
     vehicle = load_vehicle(args.robot)
-    base_link_ned = np.array(base_link_ned_pose(vehicle).R)
-    robot_template = (
-        Path(get_package_share_directory("sub_sim"))
-        / "data"
-        / "robots"
-        / args.robot
-        / "layout.scn.j2"
-    )
+    base_link_ned = vehicle.pose("base_link_ned").M[:3, :3]
 
     os.environ["ROS_DOMAIN_ID"] = str(args.domain)
     rclpy.init()
@@ -279,13 +267,11 @@ def main():
             enu_to_ned = np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]])
             roll, pitch, yaw = rpy(enu_to_ned @ rotation(state[4:8]) @ base_link_ned)
             robot = render_robot_scenario(
-                robot_template,
+                vehicle,
                 z=max(-state[3], 0.3),
                 roll=roll,
                 pitch=pitch,
                 yaw=yaw,
-                thrusters=thruster_specs(vehicle.thrusters),
-                frames=mount_poses(vehicle),
                 sensor_noise=False,
                 cameras=False,
                 battery_voltage=args.battery_voltage,

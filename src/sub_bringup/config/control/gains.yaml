@@ -49,10 +49,10 @@
       axis_weights: [1.0, 1.0, 100.0, 100.0, 100.0, 10.0]
       max_command_rate: 4.0  # 1/s on the normalized command
 
-    # Names in allocation order (use your own). Mark one failed at runtime with
+    # By the thrusters' names in the vehicle description (vehicle.yaml in
+    # sub_description), which the launch files check these against. Mark one
+    # failed at runtime with
     #   ros2 param set /<robot_name>/sub_control thrusters.fwd_port_vert.health 0.0
-    thruster_names: [fwd_port_vert, fwd_stbd_vert, aft_port_vert, aft_stbd_vert,
-                     fwd_port_horiz, fwd_stbd_horiz, aft_port_horiz, aft_stbd_horiz]
     thrusters:
       fwd_port_vert:  {health: 1.0}
       fwd_stbd_vert:  {health: 1.0}

@@ -33,8 +33,8 @@ sub_control:
       bounds<>: [10.0, 20.0]  # the range the T200's thrust was measured over (data/t200_thrust.csv)
 
   allocation:
-    # From config/vehicles/<robot_name>.yaml via the launch file
-    # (sub_bringup/vehicle.py), base_link FLU; no default.
+    # From the vehicle description (sub_description's
+    # vehicles/<robot_name>/vehicle.yaml) via the launch file, base_link FLU; no default.
     thruster_positions:
       type: double_array
       description: "x, y, z per thruster in base_link [m]"
@@ -78,8 +78,9 @@ sub_control:
         finite: null
         gt_eq<>: [0.0]
 
-  # No defaults, so that a gains file without them (one in another format, whose
-  # gains would all read as zero) fails at startup instead of running.
+  # From the vehicle description via the launch file, like the allocation; no
+  # default, and no health default, so a thruster the gains file does not name
+  # fails at startup instead of running.
   thruster_names:
     type: string_array
     description: "A name for each thruster, in allocation order"

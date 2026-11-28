@@ -1,6 +1,9 @@
 #include "sub_serial_drivers/serial_node.hpp"
 
+#include <exception>
 #include <format>
+
+#include <diagnostic_msgs/msg/diagnostic_status.hpp>
 
 using namespace std::chrono_literals;
 

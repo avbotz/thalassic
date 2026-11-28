@@ -10,8 +10,6 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <thread>
-#include <vector>
 
 #include "behaviortree_cpp/bt_factory.h"
 #include "behaviortree_cpp/loggers/groot2_publisher.h"
@@ -21,8 +19,8 @@
 #include "sub_control_interfaces/msg/error.hpp"
 #include "sub_mission/nodes/commands.hpp"
 #include "sub_mission/vision_client.hpp"
-#include "tf2_ros/buffer.h"
-#include "tf2_ros/transform_listener.h"
+#include "tf2_ros/buffer.hpp"
+#include "tf2_ros/transform_listener.hpp"
 
 using namespace std::chrono_literals;
 
@@ -71,7 +69,7 @@ class MissionNode : public rclcpp::Node {
     // Detections + load_model access for the vision BT nodes (src/nodes/vision.cpp).
     VisionClient &vision() { return *vision_client; }
 
-    // The vehicle's frames (config/vehicles/<robot_name>.yaml), for NavigateToTransform.
+    // The vehicle's frames (its description in sub_description), for NavigateToTransform.
     tf2_ros::Buffer &tfBuffer() { return *tf_buffer; }
     // `name` as sub_bringup publishes it: <namespace>/<name>, the namespace
     // being the robot name.

@@ -2,6 +2,7 @@
 #define SIM_DROPPER_HPP_
 
 #include <array>
+#include <memory>
 #include <optional>
 
 #include <rclcpp/rclcpp.hpp>

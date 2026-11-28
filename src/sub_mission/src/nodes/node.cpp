@@ -39,9 +39,9 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
-#include <vector>
 
 #include "behaviortree_cpp/bt_factory.h"
+#include "tf2_ros/qos.hpp"
 
 namespace {
 

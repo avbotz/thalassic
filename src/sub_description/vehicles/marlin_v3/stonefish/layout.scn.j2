@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <scenario>
-  {% from "thruster.j2" import thruster_actuator, thruster_visual %}
+  {% from "thruster.j2" import thruster_actuator, thruster_visual with context %}
   {% from "torpedo.j2" import torpedo_robot with context %}
 
   <looks>
@@ -24,19 +24,19 @@
     <sleeping_thresholds linear="0.05" angular="0.1" />
   </solver>
 
-  <robot name="marlin_v3" fixed="false" self_collisions="true" algorithm="featherstone">
+  <robot name="{{ vehicle.name }}" fixed="false" self_collisions="true" algorithm="featherstone">
     <base_link name="base_link_ned" type="compound" physics="submerged">
 
       <!-- Frame -->
 
       <external_part name="frame_top" type="model" physics="submerged" buoyant="true">
         <physical>
-          <mesh filename="robots/marlin_v3/frame/frame_top/frame_top_collision.obj" scale="1.0" convex="true" />
+          <mesh filename="{{ meshes }}/frame/frame_top/frame_top_collision.obj" scale="1.0" convex="true" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </physical>
 
         <visual>
-          <mesh filename="robots/marlin_v3/frame/frame_top/frame_top.obj" scale="1.0" />
+          <mesh filename="{{ meshes }}/frame/frame_top/frame_top.obj" scale="1.0" />
           <origin xyz="0.0 0.0 0.025" rpy="0.0 0.0 0.0" />
         </visual>
 
@@ -50,12 +50,12 @@
 
       <external_part name="frame_front" type="model" physics="submerged" buoyant="true">
         <physical>
-          <mesh filename="robots/marlin_v3/frame/frame_front/frame_front_collision.obj" scale="1.0" convex="true" />
+          <mesh filename="{{ meshes }}/frame/frame_front/frame_front_collision.obj" scale="1.0" convex="true" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </physical>
 
         <visual>
-          <mesh filename="robots/marlin_v3/frame/frame_front/frame_front.obj" scale="1.0" />
+          <mesh filename="{{ meshes }}/frame/frame_front/frame_front.obj" scale="1.0" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </visual>
 
@@ -69,12 +69,12 @@
 
       <external_part name="frame_back" type="model" physics="submerged" buoyant="true">
         <physical>
-          <mesh filename="robots/marlin_v3/frame/frame_back/frame_back_collision.obj" scale="1.0" convex="true" />
+          <mesh filename="{{ meshes }}/frame/frame_back/frame_back_collision.obj" scale="1.0" convex="true" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </physical>
 
         <visual>
-          <mesh filename="robots/marlin_v3/frame/frame_back/frame_back.obj" scale="1.0" />
+          <mesh filename="{{ meshes }}/frame/frame_back/frame_back.obj" scale="1.0" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </visual>
 
@@ -88,12 +88,12 @@
 
       <external_part name="frame_left" type="model" physics="submerged" buoyant="true">
         <physical>
-          <mesh filename="robots/marlin_v3/frame/frame_left/frame_left_collision.obj" scale="1.0" convex="true" />
+          <mesh filename="{{ meshes }}/frame/frame_left/frame_left_collision.obj" scale="1.0" convex="true" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </physical>
 
         <visual>
-          <mesh filename="robots/marlin_v3/frame/frame_left/frame_left.obj" scale="1.0" />
+          <mesh filename="{{ meshes }}/frame/frame_left/frame_left.obj" scale="1.0" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </visual>
 
@@ -107,12 +107,12 @@
 
       <external_part name="frame_right" type="model" physics="submerged" buoyant="true">
         <physical>
-          <mesh filename="robots/marlin_v3/frame/frame_right/frame_right_collision.obj" scale="1.0" convex="true" />
+          <mesh filename="{{ meshes }}/frame/frame_right/frame_right_collision.obj" scale="1.0" convex="true" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </physical>
 
         <visual>
-          <mesh filename="robots/marlin_v3/frame/frame_right/frame_right.obj" scale="1.0" />
+          <mesh filename="{{ meshes }}/frame/frame_right/frame_right.obj" scale="1.0" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </visual>
 
@@ -139,32 +139,16 @@
         <compound_transform xyz="0.0 0.0 -0.227" rpy="0.0 0.0 0.0" />
       </external_part>
 
-      <!-- TODO: Add transparency to Stonefish -->
-      <!-- <external_part name="meb_front_camera_dome" type="model" physics="surface">
-        <physical>
-          <mesh filename="robots/marlin_v3/meb_front_camera_dome/meb_front_camera_dome_collision.obj" scale="1.0" convex="true" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </physical>
-
-        <visual>
-          <mesh filename="empty.obj" scale="1.0" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </visual>
-
-        <material name="acrylic" />
-        <look name="white" />
-
-        <compound_transform xyz="0.0 -0.348744 -0.166305" rpy="0.0 0.0 0.0" />
-      </external_part> -->
+      <!-- We don't render the front camera dome as Stonefish does not support transparency -->
 
       <external_part name="meb_mounting_front" type="model" physics="submerged" buoyant="true">
         <physical>
-          <mesh filename="robots/marlin_v3/meb_mounting_front/meb_mounting_front_collision.obj" scale="1.0" convex="true" />
+          <mesh filename="{{ meshes }}/meb_mounting_front/meb_mounting_front_collision.obj" scale="1.0" convex="true" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </physical>
 
         <visual>
-          <mesh filename="robots/marlin_v3/meb_mounting_front/meb_mounting_front.obj" scale="1.0" />
+          <mesh filename="{{ meshes }}/meb_mounting_front/meb_mounting_front.obj" scale="1.0" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </visual>
 
@@ -176,12 +160,12 @@
 
       <external_part name="meb_mounting_rear" type="model" physics="submerged" buoyant="true">
         <physical>
-          <mesh filename="robots/marlin_v3/meb_mounting_rear/meb_mounting_rear_collision.obj" scale="1.0" convex="true" />
+          <mesh filename="{{ meshes }}/meb_mounting_rear/meb_mounting_rear_collision.obj" scale="1.0" convex="true" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </physical>
 
         <visual>
-          <mesh filename="robots/marlin_v3/meb_mounting_rear/meb_mounting_rear.obj" scale="1.0" />
+          <mesh filename="{{ meshes }}/meb_mounting_rear/meb_mounting_rear.obj" scale="1.0" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </visual>
 
@@ -192,39 +176,64 @@
       </external_part>
 
 
-      <!-- ESC Boxes -->
-
-      <external_part name="esc_box_left" type="box" physics="submerged" buoyant="true">
-        <dimensions xyz="0.15 0.22 0.04" thickness="0.01" />
+      <!-- ESC Boxes: a sealed box on each mounting plate, its lid held by a toggle
+           latch at each corner. Size and place from the latch hardware in the Marlin
+           CAD of Boops-Boops (src/sub_sim/meshes/marlin.dae, whose box body is a
+           placeholder cube; its right box, as the left one there sits 2 cm into the
+           frame): 0.207 x 0.234 x 0.041 m outside, standing on the mounting plate at
+           z -0.0273. The shell is flooded (only its walls displace water) and the dry
+           inside is each box's internal part below, so together they displace the
+           box's outside volume. The masses are not measured: 1.437 kg, the earlier
+           model's 1 cm aluminum shell, and the internal part's 0.85 kg. -->
+      {% for side, x, yaw in [("left", -0.221, PI), ("right", 0.221, 0.0)] %}
+      <external_part name="esc_box_{{ side }}" type="box" physics="submerged" buoyant="true">
+        <!-- At the middle of the 3 mm wall, which so ends at the outside -->
+        <dimensions xyz="0.204 0.231 0.038" thickness="0.003" />
         <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+
+        <mass value="1.437" />
 
         <material name="aluminum"/>
         <look name="white"/>
 
-        <compound_transform xyz="-0.237215 0.0 -0.0475" rpy="0.0 0.0 0.0" />
+        <compound_transform xyz="{{ x }} 0.011 -0.0479" rpy="0.0 0.0 0.0" />
       </external_part>
 
-      <external_part name="esc_box_right" type="box" physics="submerged" buoyant="true">
-        <dimensions xyz="0.15 0.22 0.04" thickness="0.01" />
-        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+      <!-- The latches, for their looks: no fluid forces, next to no mass, and their
+           bounding box to collide with (their own mesh took Stonefish 5 s each to
+           process at startup). The left box's are the right one's turned about z, the
+           same layout. -->
+      <external_part name="esc_box_{{ side }}_latches" type="model" physics="surface" buoyant="false">
+        <physical>
+          <mesh filename="{{ meshes }}/esc_box/esc_box_latches_collision.obj" scale="1.0" convex="true" />
+          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+        </physical>
 
-        <material name="aluminum"/>
-        <look name="white"/>
+        <visual>
+          <mesh filename="{{ meshes }}/esc_box/esc_box_latches.obj" scale="1.0" />
+          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+        </visual>
 
-        <compound_transform xyz="0.237215 0.0 -0.0475" rpy="0.0 0.0 0.0" />
+        <mass value="0.001" />
+
+        <material name="aluminum" />
+        <look name="gray" />
+
+        <compound_transform xyz="{{ x }} 0.011 -0.0479" rpy="0.0 0.0 {{ yaw }}" />
       </external_part>
+      {% endfor %}
 
 
       <!-- Task Based Component Mounting -->
 
       <external_part name="grabber_mounting" type="model" physics="surface">
         <physical>
-          <mesh filename="robots/marlin_v3/grabber_mounting/grabber_mounting_collision.obj" scale="1.0" convex="true" />
+          <mesh filename="{{ meshes }}/grabber_mounting/grabber_mounting_collision.obj" scale="1.0" convex="true" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </physical>
 
         <visual>
-          <mesh filename="robots/marlin_v3/grabber_mounting/grabber_mounting.obj" scale="1.0" />
+          <mesh filename="{{ meshes }}/grabber_mounting/grabber_mounting.obj" scale="1.0" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </visual>
 
@@ -238,12 +247,12 @@
 
       <external_part name="dropper_mounting" type="model" physics="surface">
         <physical>
-          <mesh filename="robots/marlin_v3/dropper_mounting/dropper_mounting_collision_bracket.obj" scale="1.0" convex="true" />
+          <mesh filename="{{ meshes }}/dropper_mounting/dropper_mounting_collision.obj" scale="1.0" convex="true" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </physical>
 
         <visual>
-          <mesh filename="robots/marlin_v3/dropper_mounting/dropper_mounting.obj" scale="1.0" />
+          <mesh filename="{{ meshes }}/dropper_mounting/dropper_mounting.obj" scale="1.0" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </visual>
 
@@ -257,12 +266,12 @@
 
       <external_part name="torpedo_mounting" type="model" physics="surface">
         <physical>
-          <mesh filename="robots/marlin_v3/torpedo_mounting/torpedo_mounting_collision.obj" scale="1.0" convex="true" />
+          <mesh filename="{{ meshes }}/torpedo_mounting/torpedo_mounting_collision.obj" scale="1.0" convex="true" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </physical>
 
         <visual>
-          <mesh filename="robots/marlin_v3/torpedo_mounting/torpedo_mounting.obj" scale="1.0" />
+          <mesh filename="{{ meshes }}/torpedo_mounting/torpedo_mounting.obj" scale="1.0" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </visual>
 
@@ -275,11 +284,11 @@
       </external_part>
 
 
-      <!-- Thrusters, excluding propeller which is added below. Placed from
-           config/vehicles/<robot>.yaml (sub_bringup/vehicle.py), like the
-           actuators further down. -->
-      {% for thruster in thrusters %}
-      {{ thruster_visual(name="thruster_" ~ loop.index0, xyz=thruster.xyz, rpy=thruster.rpy) }}
+      <!-- Thrusters, excluding propeller which is added below. Placed at the
+           vehicle description's thruster frames, like the actuators further down. -->
+      {% for thruster in vehicle.thrusters %}
+      {% set pose = frames[thruster.frame] %}
+      {{ thruster_visual(name="thruster_" ~ loop.index0, xyz=pose.xyz | join(' '), rpy=pose.rpy | join(' ')) }}
       {% endfor %}
 
 
@@ -345,8 +354,10 @@
         <compound_transform xyz="-0.345 0.35 0.095" rpy="0.0 {{ PI / 2 }} 0.0" />
       </internal_part>
 
-      <internal_part name="esc_box_left_internal" type="box" physics="submerged" buoyant="true">
-        <dimensions xyz="0.13 0.2 0.03" />
+      <!-- The ESC boxes' dry insides, within their 3 mm walls; the mass is the ESCs' -->
+      {% for side, x in [("left", -0.221), ("right", 0.221)] %}
+      <internal_part name="esc_box_{{ side }}_internal" type="box" physics="submerged" buoyant="true">
+        <dimensions xyz="0.201 0.228 0.035" />
 
         <mass value="0.85" />
 
@@ -354,20 +365,9 @@
         <look name="white"/>
 
         <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
-        <compound_transform xyz="-0.237215 0.0 0.0" rpy="0.0 0.0 0.0" />
+        <compound_transform xyz="{{ x }} 0.011 -0.0479" rpy="0.0 0.0 0.0" />
       </internal_part>
-
-      <internal_part name="esc_box_right_internal" type="box" physics="submerged" buoyant="true">
-        <dimensions xyz="0.13 0.2 0.03" />
-
-        <mass value="0.85" />
-
-        <material name="air"/>
-        <look name="white"/>
-
-        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
-        <compound_transform xyz="0.237215 0.0 0.0" rpy="0.0 0.0 0.0" />
-      </internal_part>
+      {% endfor %}
 
       <!-- The vehicle's mass properties, added mass and damping, from CFD and mechanical,
            in base_link_ned: X right, Y back, Z down, so sway, surge, heave (and roll
@@ -390,12 +390,12 @@
     {% set left = frames.left_grabber_link %}
     <link name="left_grabber_link" type="model" physics="surface">
       <physical>
-        <mesh filename="robots/marlin_v3/grabber/left/left_collision.obj" scale="1.0" convex="false" />
+        <mesh filename="{{ meshes }}/grabber/left/left_collision.obj" scale="1.0" convex="false" />
         <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
       </physical>
 
       <visual>
-        <mesh filename="robots/marlin_v3/grabber/left/left.obj" scale="1.0" />
+        <mesh filename="{{ meshes }}/grabber/left/left.obj" scale="1.0" />
         <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
       </visual>
 
@@ -424,13 +424,13 @@
     {% set right = frames.right_grabber_link %}
     <link name="right_grabber_link" type="model" physics="surface">
       <physical>
-        <mesh filename="robots/marlin_v3/grabber/right/right_collision.obj" scale="1.0"
+        <mesh filename="{{ meshes }}/grabber/right/right_collision.obj" scale="1.0"
           convex="false" />
         <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
       </physical>
 
       <visual>
-        <mesh filename="robots/marlin_v3/grabber/right/right.obj" scale="1.0" />
+        <mesh filename="{{ meshes }}/grabber/right/right.obj" scale="1.0" />
         <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
       </visual>
 
@@ -457,12 +457,12 @@
     {% set dropper = frames.dropper_link %}
     <link name="dropper_link" type="model" physics="surface">
       <physical>
-        <mesh filename="robots/marlin_v3/dropper/dropper_collision.obj" scale="1.0" convex="true" />
+        <mesh filename="{{ meshes }}/dropper/dropper_collision.obj" scale="1.0" convex="true" />
         <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
       </physical>
 
       <visual>
-        <mesh filename="robots/marlin_v3/dropper/dropper.obj" scale="1.0" />
+        <mesh filename="{{ meshes }}/dropper/dropper.obj" scale="1.0" />
         <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
       </visual>
 
@@ -513,7 +513,7 @@
 
       <origin xyz="{{ frames.dvl_link.xyz | join(' ') }}" rpy="{{ frames.dvl_link.rpy | join(' ') }}" />
 
-      <ros_publisher topic="/marlin_v3/sim/dvl" />
+      <ros_publisher topic="/{{ vehicle.name }}/sim/dvl" />
     </sensor>
 
     <!-- The NaviGuider reports its orientation at 50 Hz -->
@@ -540,7 +540,7 @@
       <!-- In base_link_ned's axes, which sim_imu_remapper turns into imu_link's -->
       <origin xyz="{{ frames.imu_link.xyz | join(' ') }}" rpy="0.0 0.0 0.0"/>
 
-      <ros_publisher topic="/marlin_v3/sim/imu"/>
+      <ros_publisher topic="/{{ vehicle.name }}/sim/imu"/>
     </sensor>
 
     <!-- The firmware reports the depth at 5 Hz -->
@@ -557,7 +557,7 @@
       {% endif %}
       <origin xyz="{{ frames.pressure_link.xyz | join(' ') }}" rpy="{{ frames.pressure_link.rpy | join(' ') }}" />
 
-      <ros_publisher topic="/marlin_v3/sim/pressure" />
+      <ros_publisher topic="/{{ vehicle.name }}/sim/pressure" />
     </sensor>
 
     <!-- Ground truth: base_link_ned's pose and velocity in world_ned. Only the
@@ -566,18 +566,20 @@
     <sensor name="ground_truth" rate="50.0" type="odometry">
       <link name="base_link_ned" />
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-      <ros_publisher topic="/marlin_v3/sim/odometry" />
+      <ros_publisher topic="/{{ vehicle.name }}/sim/odometry" />
     </sensor>
 
     {% if cameras %}
     <!-- Cameras look along their frame's z with y down, like a ROS optical
          frame, which is how the description's camera frames are set up -->
     {% set front = frames.front_camera %}
+    {% set front_camera = vehicle.devices.front_camera.camera %}
+    {% set down_camera = vehicle.devices.down_camera.camera %}
     <!-- Logitech C922: 1920x1080 at 24 Hz -->
-    <sensor name="front_camera" rate="24.0" type="camera">
+    <sensor name="front_camera" rate="{{ front_camera.rate }}" type="camera">
       <link name="base_link_ned" />
 
-      <specs resolution_x="1920" resolution_y="1080" horizontal_fov="70.4" />
+      <specs resolution_x="{{ front_camera.width }}" resolution_y="{{ front_camera.height }}" horizontal_fov="{{ front_camera.horizontal_fov }}" />
       <!-- Exposed like the real one in the July 2026 Woollett footage (camera_look
            moves it, with the appearance launch argument). With camera_effects, what a
            webcam does to its image: it blurs with the vehicle's motion over its
@@ -592,15 +594,15 @@
       <white_balance gains="{{ camera_look.white_balance | join(' ') }}" />
       {% endif %}
       <origin xyz="{{ front.xyz | join(' ') }}" rpy="{{ front.rpy | join(' ') }}" />
-      <ros_publisher topic="/marlin_v3/front_camera"{% if camera_effects %} jpeg_quality="80"{% endif %} />
+      <ros_publisher topic="/{{ vehicle.name }}/front_camera"{% if camera_effects %} jpeg_quality="80"{% endif %} />
     </sensor>
 
     {% set down = frames.down_camera %}
     <!-- FLIR Blackfly S: 1280x1024 at 5 Hz -->
-    <sensor name="down_camera" rate="5.0" type="camera">
+    <sensor name="down_camera" rate="{{ down_camera.rate }}" type="camera">
       <link name="base_link_ned" />
 
-      <specs resolution_x="1280" resolution_y="1024" horizontal_fov="69.0" />
+      <specs resolution_x="{{ down_camera.width }}" resolution_y="{{ down_camera.height }}" horizontal_fov="{{ down_camera.horizontal_fov }}" />
       {% if camera_effects %}
       <!-- A fixed 2 ms exposure with automatic gain (config/devices/flir_blackfly_s.yaml):
            little motion blur, more noise; its frames are not compressed -->
@@ -608,20 +610,20 @@
       <noise read="0.006" shot="0.03" />
       {% endif %}
       <origin xyz="{{ down.xyz | join(' ') }}" rpy="{{ down.rpy | join(' ') }}" />
-      <ros_publisher topic="/marlin_v3/down_camera" />
+      <ros_publisher topic="/{{ vehicle.name }}/down_camera" />
     </sensor>
     {% endif %}
 
     {% if depth_camera %}
     <!-- At the front camera, as on a stereo or RGB-D camera -->
-    <sensor name="depth_camera" rate="24.0" type="depth_camera">
+    <sensor name="depth_camera" rate="{{ front_camera.rate }}" type="depth_camera">
       <link name="base_link_ned" />
 
-      <specs resolution_x="1920" resolution_y="1080" horizontal_fov="70.4" depth_min="0.2" depth_max="20.0" />
+      <specs resolution_x="{{ front_camera.width }}" resolution_y="{{ front_camera.height }}" horizontal_fov="{{ front_camera.horizontal_fov }}" depth_min="0.2" depth_max="20.0" />
       <noise depth="0.0" />
       <origin xyz="{{ front.xyz | join(' ') }}" rpy="{{ front.rpy | join(' ') }}" />
 
-      <ros_publisher topic="/marlin_v3/sim/depth_camera" />
+      <ros_publisher topic="/{{ vehicle.name }}/sim/depth_camera" />
     </sensor>
     {% endif %}
 
@@ -633,13 +635,13 @@
     <sensor name="seg_cam" rate="10.0" type="segmentation">
       <link name="base_link_ned" />
 
-      <specs resolution_x="1920" resolution_y="1080" horizontal_fov="70.4" />
+      <specs resolution_x="{{ front_camera.width }}" resolution_y="{{ front_camera.height }}" horizontal_fov="{{ front_camera.horizontal_fov }}" />
       <origin xyz="{{ front.xyz | join(' ') }}" rpy="{{ front.rpy | join(' ') }}" />
       <paired_camera name="front_camera" />
 
       <!-- sim/segment/boxes: the bounding box of every object with 100 pixels or more
            in view, named like the labels, to annotate the front camera's frames -->
-      <ros_publisher topic="/marlin_v3/sim/segment" boxes_topic="/marlin_v3/sim/segment/boxes" boxes_min_pixels="100" />
+      <ros_publisher topic="/{{ vehicle.name }}/sim/segment" boxes_topic="/{{ vehicle.name }}/sim/segment/boxes" boxes_min_pixels="100" />
     </sensor>
     {% endif %}
 
@@ -647,24 +649,25 @@
          (sub_sim_sensors) feeds them sim/thruster_setpoints from sub_control's
          control/thruster_<i>, in this order. -->
     <!-- Cannot use include tag here because they can only be used at the top level -->
-    {% for thruster in thrusters %}
+    {% for thruster in vehicle.thrusters %}
+    {% set pose = frames[thruster.frame] %}
     {{ thruster_actuator(
       name="thruster_" ~ loop.index0,
       thrust=thrust,
       battery_voltage=battery_voltage,
       link_name="base_link_ned",
-      xyz=thruster.xyz,
-      rpy=thruster.rpy,
-      right=thruster.right
+      xyz=pose.xyz | join(' '),
+      rpy=pose.rpy | join(' '),
+      right="false" if thruster.left_hand else "true"
     ) }}
     {% endfor %}
 
     <ros_base_link_transform publish="false" />
 
-    <ros_publisher servos="/marlin_v3/sim/joint_states" thrusters="/marlin_v3/sim/thruster_states" />
+    <ros_publisher servos="/{{ vehicle.name }}/sim/joint_states" thrusters="/{{ vehicle.name }}/sim/thruster_states" />
     <!-- sim/battery_voltage (std_msgs/Float64) sets the thrusters' supply voltage, to run a
          battery down. -->
-    <ros_subscriber servos="/marlin_v3/sim/joint_setpoints" thrusters="/marlin_v3/sim/thruster_setpoints" supply_voltage="/marlin_v3/sim/battery_voltage" />
+    <ros_subscriber servos="/{{ vehicle.name }}/sim/joint_setpoints" thrusters="/{{ vehicle.name }}/sim/thruster_setpoints" supply_voltage="/{{ vehicle.name }}/sim/battery_voltage" />
 
     <world_transform xyz="{{ x }} {{ y }} {{ z }}" rpy="{{ roll }} {{ pitch }} {{ yaw }}" />
   </robot>
@@ -673,13 +676,13 @@
        released; world_pose() starts them where the vehicle description mounts them. -->
   {{ torpedo_robot(
     name="torpedo_0",
-    mesh="robots/marlin_v3/torpedoes/torpedo_right_facing.obj",
+    mesh=meshes ~ "/torpedoes/torpedo_right_facing.obj",
     frame=frames.torpedo_0_link,
   ) }}
 
   {{ torpedo_robot(
     name="torpedo_1",
-    mesh="robots/marlin_v3/torpedoes/torpedo_left_facing.obj",
+    mesh=meshes ~ "/torpedoes/torpedo_left_facing.obj",
     frame=frames.torpedo_1_link,
   ) }}
 
@@ -703,7 +706,7 @@
     <sensor name="{{ name }}_odometry" rate="10.0" type="odometry">
       <link name="base_link" />
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-      <ros_publisher topic="/marlin_v3/sim/{{ name }}/odometry" />
+      <ros_publisher topic="/{{ vehicle.name }}/sim/{{ name }}/odometry" />
     </sensor>
 
     {% set ball = world_pose(frames.dropper_link, offset=[-0.00226 - left, -0.04502, -0.04065]) %}
@@ -712,8 +715,8 @@
 
   <glue name="{{ name }}_glue" activated="true">
     <first_body name="{{ name }}/base_link" />
-    <second_body name="marlin_v3/base_link_ned" />
-    <ros_service topic="/marlin_v3/sim/{{ name }}/glue" />
+    <second_body name="{{ vehicle.name }}/base_link_ned" />
+    <ros_service topic="/{{ vehicle.name }}/sim/{{ name }}/glue" />
   </glue>
   {% endfor %}
 </scenario>

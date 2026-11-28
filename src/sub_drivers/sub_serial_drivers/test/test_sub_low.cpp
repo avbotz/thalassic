@@ -6,23 +6,29 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
+#include <diagnostic_msgs/msg/diagnostic_status.hpp>
+#include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <sub_control_interfaces/msg/thruster_command.hpp>
 #include <sub_driver_interfaces/srv/launch_torpedo.hpp>
 #include <sub_driver_interfaces/srv/set_grabber.hpp>
 
 #include "fake_device.hpp"
+#include "sub_serial_drivers/serial_node.hpp"
 #include "sub_serial_drivers/sub_low.hpp"
 
 namespace maritime = sub_serial_drivers::maritime;

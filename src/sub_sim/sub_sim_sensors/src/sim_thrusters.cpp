@@ -1,5 +1,6 @@
 #include "sub_sim_sensors/sim_thrusters.hpp"
 
+#include "rcl_interfaces/msg/set_parameters_result.hpp"
 #include "rclcpp_components/register_node_macro.hpp"
 
 #include <algorithm>

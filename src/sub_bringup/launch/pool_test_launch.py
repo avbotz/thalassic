@@ -1,8 +1,8 @@
 """Bring the stack up on the vehicle.
 
-Everything specific to the hull - device names, the down camera's serial
-number, mounting geometry - comes from
-sub_bringup/config/vehicles/<robot_name>.yaml via sub_bringup.vehicle.
+Everything specific to the hull - device addresses, the down camera's serial
+number, the cameras' image size and rate, mounting geometry - comes from the
+vehicle description, sub_description's vehicles/<robot_name>/vehicle.yaml.
 """
 
 from launch import LaunchDescription
@@ -18,7 +18,7 @@ from sub_bringup.entities import (
     recorder,
     vision_entities,
 )
-from sub_bringup.vehicle import Vehicle, load_vehicle
+from sub_description.vehicle import Vehicle, load_vehicle
 
 
 def camera_entities(vehicle: Vehicle) -> list[Node]:
@@ -37,6 +37,7 @@ def camera_entities(vehicle: Vehicle) -> list[Node]:
                 {
                     "serial_number": down.serial_number,
                     "frame_id": down.frame,
+                    "frame_rate": down.camera.rate,
                     "parameter_file": PathJoinSubstitution(
                         [FindPackageShare("spinnaker_camera_driver"), "config", "blackfly.yaml"]
                     ),
@@ -55,6 +56,9 @@ def camera_entities(vehicle: Vehicle) -> list[Node]:
                 {
                     "video_device": front.video_device,
                     "frame_id": front.frame,
+                    "image_width": front.camera.width,
+                    "image_height": front.camera.height,
+                    "framerate": front.camera.rate,
                     # Its JPEG copy (image_raw/compressed), which the bag records.
                     **jpeg_quality(front_namespace, [f"/{front_namespace}/image_raw"]),
                 },

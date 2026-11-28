@@ -10,11 +10,14 @@
 #include "sub_control/reference_generator.hpp"
 #include "sub_control/utils.hpp"
 
+#include <array>
 #include <cmath>
 #include <numbers>
 
-// config/vehicles/marlin_v3.yaml, in base_link (FLU): 0-3 vertical (mounted +X
-// down), 4-7 vectored horizontal; 1, 2, 5, 6 have left-hand propellers.
+#include <Eigen/Dense>
+
+// sub_description's vehicles/marlin_v3/vehicle.yaml, in base_link (FLU): 0-3 vertical
+// (mounted +X down), 4-7 vectored horizontal; 1, 2, 5, 6 have left-hand propellers.
 inline ThrusterGeometries marlin_thrusters() {
     const double s = std::numbers::sqrt2 / 2.0;
     ThrusterGeometries t;

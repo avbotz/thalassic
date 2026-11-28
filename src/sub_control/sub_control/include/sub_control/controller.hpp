@@ -5,6 +5,8 @@
 
 #include <array>
 
+#include <Eigen/Dense>
+
 // Low-speed 6-DOF model of the vehicle (Fossen, with diagonal mass and drag and
 // moments about the centre of gravity), in body FLU. All of it is
 // feedforward: what it gets wrong shows up as a disturbance that the feedback,
