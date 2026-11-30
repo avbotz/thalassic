@@ -147,6 +147,37 @@ def assert_same_pose(origin: ET.Element, pose: Transform, what: str):
     assert rendered.M[:3, :3] == pytest.approx(pose.M[:3, :3], abs=1e-6), what
 
 
+def test_the_base_link_is_drawn_where_it_is_modelled():
+    """The visual meshes of base_link_ned's parts are cut from the vehicle's model, in
+    base_link_ned's own coordinates: a part's visual origin has to undo the part's own
+    placement, or its mesh is drawn somewhere else than on the vehicle. The thrusters'
+    mesh is one thruster in its own frame, drawn at each of the description's."""
+    _, [(_, robot)] = render()
+    [model] = [r for r in ET.parse(robot).getroot().iter("robot") if r.get("name") == VEHICLE.name]
+    frames = VEHICLE.poses("base_link_ned")
+    thrusters = {f"thruster_{i}_visual": t.frame for i, t in enumerate(VEHICLE.thrusters)}
+    parts = [
+        p for tag in ("external_part", "internal_part") for p in model.find("base_link").iter(tag)
+    ]
+    drawn = [p for p in parts if p.find("visual") is not None]
+    assert len(drawn) > len(thrusters)
+    for part in drawn:
+        name = part.get("name")
+        placed = rotation(part.find("compound_transform")) @ rotation(part.find("visual/origin"))
+        expected = frames[thrusters[name]] if name in thrusters else Transform.identity()
+        assert placed.M == pytest.approx(expected.M, abs=1e-6), name
+
+
+def test_every_mesh_of_the_models_materials_is_drawn():
+    """meshes/visual holds what the model has besides the parts with physics, one mesh per
+    material, and the model lists them by name: one it misses would just not be drawn."""
+    _, [(_, robot)] = render()
+    drawn = {Path(mesh.get("filename")) for mesh in ET.parse(robot).iter("mesh")}
+    meshes = sorted((VEHICLE.directory / "meshes" / "visual").glob("*.obj"))
+    assert meshes
+    assert [path.name for path in meshes if path not in drawn] == []
+
+
 def test_the_model_matches_the_description():
     """Everything the model takes from the vehicle description is where it says: the
     sensors' and thrusters' poses in base_link_ned, the propellers' hands, the cameras."""

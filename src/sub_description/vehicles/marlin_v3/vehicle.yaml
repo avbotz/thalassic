@@ -33,15 +33,20 @@ transforms:
 # the T200 curve's weaker half). 0-3 are the vertical units (heave/roll/pitch),
 # 4-7 the vectored horizontals (surge/sway/yaw), the same layout as a BlueROV2
 # Heavy.
+# Each is where the mechanical model mounts it: the origin on the thrust axis at
+# the middle of the propeller. The forward horizontals sit 22 mm further in and
+# forward than the aft ones are out and back. The verticals' roll is a turn about
+# their own thrust axis: it changes no force, only which way the thruster is
+# drawn, its mounting pad to its bracket.
 thrusters:
-  - {name: fwd_port_vert,  x: -0.230, y: -0.220, z:  0.00, pitch: -90, propeller: right}
-  - {name: fwd_stbd_vert,  x:  0.230, y: -0.220, z:  0.00, pitch: -90, propeller: left}
-  - {name: aft_port_vert,  x: -0.230, y:  0.220, z:  0.00, pitch: -90, propeller: left}
-  - {name: aft_stbd_vert,  x:  0.230, y:  0.220, z:  0.00, pitch: -90, propeller: right}
-  - {name: fwd_port_horiz, x: -0.285, y: -0.315, z: -0.08, yaw: -45, propeller: right}
-  - {name: fwd_stbd_horiz, x:  0.285, y: -0.315, z: -0.08, yaw: 225, propeller: left}
-  - {name: aft_port_horiz, x: -0.285, y:  0.315, z: -0.08, yaw: 225, propeller: left}
-  - {name: aft_stbd_horiz, x:  0.285, y:  0.315, z: -0.08, yaw: -45, propeller: right}
+  - {name: fwd_port_vert,  x: -0.2283, y: -0.2200, z:  0.0120, roll:  90, pitch: -90, propeller: right}
+  - {name: fwd_stbd_vert,  x:  0.2283, y: -0.2200, z:  0.0120, roll:  90, pitch: -90, propeller: left}
+  - {name: aft_port_vert,  x: -0.2283, y:  0.2200, z:  0.0120, roll: -90, pitch: -90, propeller: left}
+  - {name: aft_stbd_vert,  x:  0.2283, y:  0.2200, z:  0.0120, roll: -90, pitch: -90, propeller: right}
+  - {name: fwd_port_horiz, x: -0.2665, y: -0.3410, z: -0.0788, yaw: -45, propeller: right}
+  - {name: fwd_stbd_horiz, x:  0.2665, y: -0.3410, z: -0.0788, yaw: 225, propeller: left}
+  - {name: aft_port_horiz, x: -0.2885, y:  0.3190, z: -0.0788, yaw: 225, propeller: left}
+  - {name: aft_stbd_horiz, x:  0.2885, y:  0.3190, z: -0.0788, yaw: -45, propeller: right}
 
 depth:
   frame: pressure_link

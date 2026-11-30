@@ -8,16 +8,16 @@
     # (identify_model). The simulator does not read it: its vehicle comes from
     # the robot's stonefish/layout.scn.j2 in sub_description.
     model:
-      mass: [112.2, 94.1, 137.7]      # kg, rigid body + added, x y z
-      inertia: [12.24, 15.46, 13.99]  # kg m^2, rigid body + added, roll pitch yaw
+      mass: [88.1, 87.9, 237.5]       # kg, rigid body + added, x y z
+      inertia: [11.88, 17.23, 11.73]  # kg m^2, rigid body + added, roll pitch yaw
       restoring:
-        net_buoyancy: 20.8                        # N, buoyancy - weight (+ floats)
-        buoyancy: 401.0                           # N, from the scene's volume
-        center_of_gravity: [0.0, 0.0, 0.08]       # m
-        center_of_buoyancy: [0.0013, 0.0, 0.207]  # m, 12.7 cm above the CG: 51 N m/rad of righting
+        net_buoyancy: 20.8                           # N, buoyancy - weight (+ floats)
+        buoyancy: 389.7                              # N, from the layout's displaced volume
+        center_of_gravity: [0.0, 0.0, 0.08]          # m
+        center_of_buoyancy: [0.0004, 0.0001, 0.2212] # m, 14.1 cm above the CG: 55 N m/rad of righting
       drag:  # force opposes motion: F = -(linear*v + quadratic*|v|*v)
-        linear: [93.2, 69.0, 196.8, 3.90, 5.56, 6.69]   # N/(m/s), N m/(rad/s)
-        quadratic: [149.7, 156.6, 0.0, 0.0, 0.0, 5.12]  # N/(m/s)^2, N m/(rad/s)^2
+        linear: [30.36, 21.41, 65.96, 0.0, 0.44, 0.48]   # N/(m/s), N m/(rad/s)
+        quadratic: [154.41, 147.27, 0.0, 0.0, 0.0, 3.49] # N/(m/s)^2, N m/(rad/s)^2
 
     feedforward:  # fraction of each term applied
       acceleration: 1.0

@@ -297,9 +297,11 @@ class Vehicle:
     def from_file(cls, path: Path) -> "Vehicle":
         path = Path(path)
 
-        # Launch prints only an exception's message, so it has to say which file and key.
         try:
             description = yaml.safe_load(path.read_text()) or {}
+
+            if not isinstance(description, dict):
+                description = {}
 
             return cls.from_yaml(path.parent.name, description, path.parent)
         except KeyError as e:

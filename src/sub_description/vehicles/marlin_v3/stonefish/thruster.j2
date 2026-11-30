@@ -3,7 +3,7 @@
     xyz="0.0 0.0 0.0",
     rpy="0.0 0.0 0.0",
     material="plastic",
-    look_name="black"
+    look_name="plastic_black"
 ) -%}
   <external_part name="{{ name }}_visual" type="model" physics="submerged" buoyant="true">
     <physical>
@@ -16,7 +16,8 @@
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
     </visual>
 
-    <mass value="0.239" />
+    <!-- T200 with its cable, in air (datasheet); it weighs 0.239 kg in water -->
+    <mass value="0.427" />
 
     <material name="{{ material }}" />
     <look name="{{ look_name }}" />
@@ -34,12 +35,14 @@
     rpy="0.0 0.0 0.0",
     right="true",
     material="plastic",
-    look_name="marlin_blue"
+    look_name="plastic_blue"
 ) -%}
   <actuator name="{{ name }}" type="thruster">
     <link name="{{ link_name }}" />
 
     <specs max_setpoint="1.0" inverted_setpoint="false" normalized_setpoint="false" />
+    <!-- Stonefish turns the mesh about the actuator's X; `right` changes the thrust's
+         direction, not the mesh, so each hand of propeller is a mesh of its own -->
     <propeller diameter="0.0765" right="{{ right }}">
       <mesh filename="{{ meshes }}/thruster/propeller_{{ 'cw' if right == 'true' else 'ccw' }}.obj" scale="1.0" />
       <material name="{{ material }}" />

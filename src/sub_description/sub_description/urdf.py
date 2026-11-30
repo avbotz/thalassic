@@ -7,7 +7,7 @@ from sub_description.vehicle import Vehicle
 
 def _numbers(values) -> str:
     """Each the shortest that reads back as the same float, so no precision is lost."""
-    return " ".join(repr(float(v) + 0.0) for v in values)
+    return " ".join(str(float(v) + 0.0) for v in values)
 
 
 def _mesh_visual(link: ET.Element, uri: str) -> None:
@@ -18,7 +18,6 @@ def _mesh_visual(link: ET.Element, uri: str) -> None:
 
 def urdf(vehicle: Vehicle, root: str = "base_link") -> str:
     """The URDF of the frames below `root`."""
-    meshes = vehicle.directory / "meshes"
     uri = f"package://sub_description/vehicles/{vehicle.name}/meshes"
     thruster_frames = {thruster.frame for thruster in vehicle.thrusters}
 
@@ -27,9 +26,10 @@ def urdf(vehicle: Vehicle, root: str = "base_link") -> str:
 
     for name in (root, *(mount.child for mount in mounts)):
         link = ET.SubElement(robot, "link", name=name)
-        if name == "base_link_ned" and (meshes / f"{vehicle.name}.glb").is_file():
+        if name == "base_link_ned":
             _mesh_visual(link, f"{uri}/{vehicle.name}.glb")
-        if name in thruster_frames and (meshes / "thruster" / "thruster.glb").is_file():
+
+        if name in thruster_frames:
             _mesh_visual(link, f"{uri}/thruster/thruster.glb")
 
     for mount in mounts:

@@ -7,221 +7,104 @@
     <look name="white" gray="0.9" roughness="0.5" />
     <look name="gray" gray="0.5" roughness="0.5" />
     <look name="black" gray="0.05" roughness="0.5" />
-    <look name="marlin_blue" rgb="{{ 59 / 255 }} {{ 96 / 255 }} {{ 180 / 255 }}" roughness="0.5" />
     <look name="ball_red" rgb="0.95 0.1 0.1" roughness="0.4" />
+    <!-- For parts that only collide and weigh -->
+    <look name="invisible" gray="0.0" roughness="1.0" opacity="0.0" />
+
+    <!-- The vehicle model's materials, named as in the model (meshes/{{ vehicle.name }}.glb), with
+         its colours (linear RGB, as Stonefish takes them), roughness, metalness and opacity. A
+         Stonefish body has one look and its meshes carry no materials, so the model is
+         drawn as one mesh per material. -->
+    <!-- clearer than the model's 0.17: under water acrylic all but disappears -->
+    <look name="acrylic_clear" rgb="0.86 0.94 0.98" roughness="0.03" opacity="0.1" />
+    <look name="aluminum_anodized_black" rgb="0.02 0.02 0.024" roughness="0.55" metalness="0.35" />
+    <look name="aluminum_anodized_blue" rgb="0.0685 0.1441 0.4287" roughness="0.33" metalness="0.8" />
+    <look name="aluminum_anodized_dark_gray" rgb="0.035 0.035 0.04" roughness="0.45" metalness="0.6" />
+    <look name="aluminum_bare" rgb="0.7 0.71 0.73" roughness="0.36" metalness="0.9" />
+    <look name="brass" rgb="0.552 0.314 0.0545" roughness="0.35" metalness="1.0" />
+    <look name="cable_jacket_black" rgb="0.013 0.013 0.015" roughness="0.5" />
+    <look name="glass_lens_dark" rgb="0.01 0.012 0.03" roughness="0.08" metalness="0.3" />
+    <look name="lead_cast" rgb="0.17 0.17 0.185" roughness="0.7" metalness="0.4" />
+    <look name="plastic_black" rgb="0.014 0.014 0.016" roughness="0.5" />
+    <look name="plastic_blue" rgb="0.0612 0.2623 0.7529" roughness="0.38" />
+    <look name="plastic_gray_light" rgb="0.6584 0.6724 0.6795" roughness="0.55" />
+    <look name="plastic_printed_dark" rgb="0.035 0.035 0.04" roughness="0.62" />
+    <look name="plastic_red" rgb="0.6724 0.008 0.0103" roughness="0.42" />
+    <look name="rubber_black" rgb="0.011 0.011 0.012" roughness="0.72" />
+    <look name="steel_gray" rgb="0.48 0.49 0.5" roughness="0.42" metalness="0.85" />
+    <look name="steel_rusty" rgb="0.2016 0.0931 0.0423" roughness="0.75" metalness="0.5" />
+    <look name="steel_stainless" rgb="0.74 0.75 0.76" roughness="0.26" metalness="1.0" />
+    <look name="steel_zinc_plated" rgb="0.4 0.4 0.37" roughness="0.56" metalness="0.85" />
+    <look name="transducer_face_dark" rgb="0.035 0.04 0.055" roughness="0.28" metalness="0.2" />
+    <look name="vinyl_avbotz_blue" rgb="0.0666 0.1441 0.4342" roughness="0.45" />
+    <look name="vinyl_white" rgb="0.956 0.956 0.956" roughness="0.45" />
   </looks>
 
   <solver>
-    <!-- No damping but the water's -->
     <global_damping value="0.0"/>
     <!-- The fluid forces of the scene's few small bodies are quicker to compute
          on the physics thread than to hand out to worker threads every step -->
     <multithreading max_physics_threads="1" />
-    <!-- Lets free bodies (the octagon's bottles and ladles) sleep once they have
-         settled; resting in contact they otherwise take half the physics time.
-         Touching one wakes it. Robots' links never sleep. Stonefish applies all
-         of these settings together, so they live in this one solver block. -->
+    <!-- Lets free bodies (the octagon's bottles and ladles) sleep once they have settled -->
     <sleeping_thresholds linear="0.05" angular="0.1" />
   </solver>
 
   <robot name="{{ vehicle.name }}" fixed="false" self_collisions="true" algorithm="featherstone">
     <base_link name="base_link_ned" type="compound" physics="submerged">
 
-      <!-- Frame -->
-
-      <external_part name="frame_top" type="model" physics="submerged" buoyant="true">
+      <!-- Frame, hull cradles and ESC boxes. Each part's physical mesh is the convex
+           hull of the model's part and its visual mesh the part itself, both in
+           base_link_ned. Masses: the frame is the mechanical model's volume at
+           2.70 g/cm3, the cradles are from mechanical, the ESC boxes are estimated.
+           frame_left is the side plate at +X, esc_box_left the box at -X. -->
+      {% for name, mesh, mass, material, look in [
+        ("frame_top",          "frame/frame_top/frame_top",             5.065, "aluminum", "aluminum_anodized_black"),
+        ("frame_front",        "frame/frame_front/frame_front",         0.450, "aluminum", "aluminum_anodized_black"),
+        ("frame_back",         "frame/frame_back/frame_back",           0.578, "aluminum", "aluminum_anodized_black"),
+        ("frame_left",         "frame/frame_left/frame_left",           0.481, "aluminum", "aluminum_anodized_black"),
+        ("frame_right",        "frame/frame_right/frame_right",         0.481, "aluminum", "aluminum_anodized_black"),
+        ("meb_mounting_front", "meb_mounting_front/meb_mounting_front", 0.258, "plastic",  "aluminum_anodized_blue"),
+        ("meb_mounting_rear",  "meb_mounting_rear/meb_mounting_rear",   0.274, "plastic",  "aluminum_anodized_blue"),
+        ("esc_box_left",       "esc_box/esc_box_left",                  1.3,   "plastic",  "plastic_gray_light"),
+        ("esc_box_right",      "esc_box/esc_box_right",                 1.3,   "plastic",  "plastic_gray_light"),
+      ] %}
+      <external_part name="{{ name }}" type="model" physics="submerged" buoyant="true">
         <physical>
-          <mesh filename="{{ meshes }}/frame/frame_top/frame_top_collision.obj" scale="1.0" convex="true" />
+          <mesh filename="{{ meshes }}/{{ mesh }}_collision.obj" scale="1.0" convex="true" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </physical>
 
         <visual>
-          <mesh filename="{{ meshes }}/frame/frame_top/frame_top.obj" scale="1.0" />
-          <origin xyz="0.0 0.0 0.025" rpy="0.0 0.0 0.0" />
-        </visual>
-
-        <mass value="3.460" />
-
-        <material name="aluminum" />
-        <look name="black" />
-
-        <compound_transform xyz="0.0 0.0 -0.025" rpy="0.0 0.0 0.0" />
-      </external_part>
-
-      <external_part name="frame_front" type="model" physics="submerged" buoyant="true">
-        <physical>
-          <mesh filename="{{ meshes }}/frame/frame_front/frame_front_collision.obj" scale="1.0" convex="true" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </physical>
-
-        <visual>
-          <mesh filename="{{ meshes }}/frame/frame_front/frame_front.obj" scale="1.0" />
+          <mesh filename="{{ meshes }}/{{ mesh }}.obj" scale="1.0" />
           <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
         </visual>
 
-        <mass value="0.274" />
+        <mass value="{{ mass }}" />
 
-        <material name="aluminum" />
-        <look name="black" />
+        <material name="{{ material }}" />
+        <look name="{{ look }}" />
 
-        <compound_transform xyz="0.0 -0.314 0.08462" rpy="0.0 0.0 0.0" />
+        <compound_transform xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
       </external_part>
-
-      <external_part name="frame_back" type="model" physics="submerged" buoyant="true">
-        <physical>
-          <mesh filename="{{ meshes }}/frame/frame_back/frame_back_collision.obj" scale="1.0" convex="true" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </physical>
-
-        <visual>
-          <mesh filename="{{ meshes }}/frame/frame_back/frame_back.obj" scale="1.0" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </visual>
-
-        <mass value="0.274" />
-
-        <material name="aluminum" />
-        <look name="black" />
-
-        <compound_transform xyz="0.0 0.309 0.08462" rpy="0.0 0.0 0.0" />
-      </external_part>
-
-      <external_part name="frame_left" type="model" physics="submerged" buoyant="true">
-        <physical>
-          <mesh filename="{{ meshes }}/frame/frame_left/frame_left_collision.obj" scale="1.0" convex="true" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </physical>
-
-        <visual>
-          <mesh filename="{{ meshes }}/frame/frame_left/frame_left.obj" scale="1.0" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </visual>
-
-        <mass value="0.481" />
-
-        <material name="aluminum" />
-        <look name="black" />
-
-        <compound_transform xyz="0.3304 0.016419 0.083065" rpy="0.0 0.0 0.0" />
-      </external_part>
-
-      <external_part name="frame_right" type="model" physics="submerged" buoyant="true">
-        <physical>
-          <mesh filename="{{ meshes }}/frame/frame_right/frame_right_collision.obj" scale="1.0" convex="true" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </physical>
-
-        <visual>
-          <mesh filename="{{ meshes }}/frame/frame_right/frame_right.obj" scale="1.0" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </visual>
-
-        <mass value="0.481" />
-
-        <material name="aluminum" />
-        <look name="black" />
-
-        <compound_transform xyz="-0.3304 0.016419 0.083065" rpy="0.0 0.0 0.0" />
-      </external_part>
+      {% endfor %}
 
 
-      <!-- Meb -->
+      <!-- Meb: the hull's acrylic tube (1.776 kg, from mechanical), to collide and to
+           weigh. What is seen is the model's tube, visual_hull_tube below. -->
 
       <external_part name="meb" type="cylinder" physics="surface">
         <dimensions radius="0.117" height="0.66" thickness="0.003" />
         <origin xyz="0.0 0.0 0.0" rpy="{{ PI / 2 }} 0.0 0.0"/>
 
-        <material name="acrylic"/>
-        <look name="white"/>
+        <mass value="1.776" />
 
-        <hydrodynamics viscous_drag="5.0 5.0 5.0" quadratic_drag="1.2 1.2 1.2"/> 
+        <material name="acrylic"/>
+        <look name="invisible"/>
+
+        <hydrodynamics viscous_drag="5.0 5.0 5.0" quadratic_drag="1.2 1.2 1.2"/>
 
         <compound_transform xyz="0.0 0.0 -0.227" rpy="0.0 0.0 0.0" />
       </external_part>
-
-      <!-- We don't render the front camera dome as Stonefish does not support transparency -->
-
-      <external_part name="meb_mounting_front" type="model" physics="submerged" buoyant="true">
-        <physical>
-          <mesh filename="{{ meshes }}/meb_mounting_front/meb_mounting_front_collision.obj" scale="1.0" convex="true" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </physical>
-
-        <visual>
-          <mesh filename="{{ meshes }}/meb_mounting_front/meb_mounting_front.obj" scale="1.0" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </visual>
-
-        <material name="plastic" />
-        <look name="marlin_blue" />
-
-        <compound_transform xyz="0.0 -0.32 -0.2" rpy="0.0 0.0 0.0" />
-      </external_part>
-
-      <external_part name="meb_mounting_rear" type="model" physics="submerged" buoyant="true">
-        <physical>
-          <mesh filename="{{ meshes }}/meb_mounting_rear/meb_mounting_rear_collision.obj" scale="1.0" convex="true" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </physical>
-
-        <visual>
-          <mesh filename="{{ meshes }}/meb_mounting_rear/meb_mounting_rear.obj" scale="1.0" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </visual>
-
-        <material name="plastic" />
-        <look name="marlin_blue" />
-
-        <compound_transform xyz="0.0 0.32 -0.2" rpy="0.0 0.0 0.0" />
-      </external_part>
-
-
-      <!-- ESC Boxes: a sealed box on each mounting plate, its lid held by a toggle
-           latch at each corner. Size and place from the latch hardware in the Marlin
-           CAD of Boops-Boops (src/sub_sim/meshes/marlin.dae, whose box body is a
-           placeholder cube; its right box, as the left one there sits 2 cm into the
-           frame): 0.207 x 0.234 x 0.041 m outside, standing on the mounting plate at
-           z -0.0273. The shell is flooded (only its walls displace water) and the dry
-           inside is each box's internal part below, so together they displace the
-           box's outside volume. The masses are not measured: 1.437 kg, the earlier
-           model's 1 cm aluminum shell, and the internal part's 0.85 kg. -->
-      {% for side, x, yaw in [("left", -0.221, PI), ("right", 0.221, 0.0)] %}
-      <external_part name="esc_box_{{ side }}" type="box" physics="submerged" buoyant="true">
-        <!-- At the middle of the 3 mm wall, which so ends at the outside -->
-        <dimensions xyz="0.204 0.231 0.038" thickness="0.003" />
-        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
-
-        <mass value="1.437" />
-
-        <material name="aluminum"/>
-        <look name="white"/>
-
-        <compound_transform xyz="{{ x }} 0.011 -0.0479" rpy="0.0 0.0 0.0" />
-      </external_part>
-
-      <!-- The latches, for their looks: no fluid forces, next to no mass, and their
-           bounding box to collide with (their own mesh took Stonefish 5 s each to
-           process at startup). The left box's are the right one's turned about z, the
-           same layout. -->
-      <external_part name="esc_box_{{ side }}_latches" type="model" physics="surface" buoyant="false">
-        <physical>
-          <mesh filename="{{ meshes }}/esc_box/esc_box_latches_collision.obj" scale="1.0" convex="true" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </physical>
-
-        <visual>
-          <mesh filename="{{ meshes }}/esc_box/esc_box_latches.obj" scale="1.0" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </visual>
-
-        <mass value="0.001" />
-
-        <material name="aluminum" />
-        <look name="gray" />
-
-        <compound_transform xyz="{{ x }} 0.011 -0.0479" rpy="0.0 0.0 {{ yaw }}" />
-      </external_part>
-      {% endfor %}
 
 
       <!-- Task Based Component Mounting -->
@@ -240,7 +123,7 @@
         <mass value="0.001" />
 
         <material name="plastic" />
-        <look name="marlin_blue" />
+        <look name="aluminum_anodized_black" />
 
         <compound_transform xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
       </external_part>
@@ -259,7 +142,7 @@
         <mass value="0.001" />
 
         <material name="plastic" />
-        <look name="marlin_blue" />
+        <look name="plastic_printed_dark" />
 
         <compound_transform xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
       </external_part>
@@ -278,7 +161,7 @@
         <mass value="0.001" />
 
         <material name="plastic" />
-        <look name="marlin_blue" />
+        <look name="plastic_printed_dark" />
 
         <compound_transform xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
       </external_part>
@@ -292,13 +175,52 @@
       {% endfor %}
 
 
-      <!-- internal_part so it doesn't affect drag, mainly for buoyancy -->
+      <!-- The rest of the vehicle model: looks only. As internal parts they neither
+           collide nor feel the water, they are not buoyant, and their physical mesh
+           (sub_sim's placeholder) weighs a tenth of a gram. One mesh per material, and
+           one per clear part: Stonefish blends transparent bodies farthest first. The
+           dome is its rim only, so the front camera does not look through it. -->
+      {% macro drawn(mesh, look) %}
+      <internal_part name="visual_{{ mesh }}" type="model" physics="surface" buoyant="false" always_visible="true">
+        <physical>
+          <mesh filename="empty.obj" scale="1.0" convex="true" />
+          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+        </physical>
+
+        <visual>
+          <mesh filename="{{ meshes }}/visual/{{ mesh }}.obj" scale="1.0" />
+          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+        </visual>
+
+        <mass value="0.0001" />
+
+        <material name="plastic" />
+        <look name="{{ look }}" />
+
+        <compound_transform xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      </internal_part>
+      {% endmacro %}
+      {% for look in [
+        "aluminum_anodized_black", "aluminum_anodized_dark_gray", "aluminum_bare", "brass",
+        "cable_jacket_black", "glass_lens_dark", "lead_cast", "plastic_black",
+        "plastic_printed_dark", "plastic_red", "rubber_black", "steel_gray", "steel_rusty",
+        "steel_stainless", "steel_zinc_plated", "transducer_face_dark", "vinyl_avbotz_blue",
+        "vinyl_white",
+      ] %}
+      {{ drawn(look, look) }}
+      {% endfor %}
+      {% for part in ["down_camera_window", "hull_camera_dome", "hull_tube"] %}
+      {{ drawn(part, "acrylic_clear") }}
+      {% endfor %}
+
+
+      <!-- The hull's sealed volume, which floats the vehicle, and what is in it. The
+           contents' mass and place are not measured: these make the vehicle float
+           level with 2.3 kg to spare. -->
 
       <internal_part name="rack" type="cylinder" physics="submerged" buoyant="true">
         <dimensions radius="0.117" height="0.66" />
         <origin xyz="0.0 0.0 0.0" rpy="{{ PI / 2 }} 0.0 0.0"/>
-
-        <mass value="10" />
 
         <material name="air"/>
         <look name="gray"/>
@@ -306,68 +228,49 @@
         <compound_transform xyz="0.0 0.0 -0.227" rpy="0.0 0.0 0.0" />
       </internal_part>
 
-      <internal_part name="disk_weights_front_right" type="cylinder" physics="submerged" buoyant="false">
+      <internal_part name="hull_contents" type="box" physics="submerged" buoyant="false">
+        <dimensions xyz="0.17 0.55 0.12" />
+        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+
+        <mass value="7.7" />
+
+        <material name="aluminum"/>
+        <look name="gray"/>
+
+        <compound_transform xyz="0.0 -0.012 -0.227" rpy="0.0 0.0 0.0" />
+      </internal_part>
+
+      <!-- Ballast: a 3.5 kg lead disc bolted to the outside of each side plate, fore and
+           aft. They are drawn from the model (visual_lead_cast). -->
+      {% for name, x, y in [
+        ("front_right", 0.3436, -0.3262), ("front_left", -0.3436, -0.3262),
+        ("back_right", 0.3436, 0.3183), ("back_left", -0.3436, 0.3183),
+      ] %}
+      <internal_part name="disk_weights_{{ name }}" type="cylinder" physics="submerged" buoyant="true">
         <dimensions radius="0.07" height="0.023" />
         <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
 
         <mass value="3.5" />
 
         <material name="aluminum"/>
-        <look name="black"/>
+        <look name="gray"/>
 
-        <compound_transform xyz="0.345 -0.35 0.095" rpy="0.0 {{ PI / 2 }} 0.0" />
-      </internal_part>
-
-      <internal_part name="disk_weights_front_left" type="cylinder" physics="submerged" buoyant="false">
-        <dimensions radius="0.07" height="0.023" />
-        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
-
-        <mass value="3.5" />
-
-        <material name="aluminum"/>
-        <look name="black"/>
-
-        <compound_transform xyz="-0.345 -0.35 0.095" rpy="0.0 {{ PI / 2 }} 0.0" />
-      </internal_part>
-
-      <internal_part name="disk_weights_back_right" type="cylinder" physics="submerged" buoyant="false">
-        <dimensions radius="0.07" height="0.023" />
-        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
-
-        <mass value="3.5" />
-
-        <material name="aluminum"/>
-        <look name="black"/>
-
-        <compound_transform xyz="0.345 0.35 0.095" rpy="0.0 {{ PI / 2 }} 0.0" />
-      </internal_part>
-
-      <internal_part name="disk_weights_back_left" type="cylinder" physics="submerged" buoyant="false">
-        <dimensions radius="0.07" height="0.023" />
-        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
-
-        <mass value="3.5" />
-
-        <material name="aluminum"/>
-        <look name="black"/>
-
-        <compound_transform xyz="-0.345 0.35 0.095" rpy="0.0 {{ PI / 2 }} 0.0" />
-      </internal_part>
-
-      <!-- The ESC boxes' dry insides, within their 3 mm walls; the mass is the ESCs' -->
-      {% for side, x in [("left", -0.221), ("right", 0.221)] %}
-      <internal_part name="esc_box_{{ side }}_internal" type="box" physics="submerged" buoyant="true">
-        <dimensions xyz="0.201 0.228 0.035" />
-
-        <mass value="0.85" />
-
-        <material name="air"/>
-        <look name="white"/>
-
-        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
-        <compound_transform xyz="{{ x }} 0.011 -0.0479" rpy="0.0 0.0 0.0" />
+        <compound_transform xyz="{{ x }} {{ y }} 0.1132" rpy="0.0 {{ PI / 2 }} 0.0" />
       </internal_part>
       {% endfor %}
+
+      <!-- DVL A50: 0.170 kg (datasheet) -->
+      <internal_part name="dvl" type="cylinder" physics="submerged" buoyant="true">
+        <dimensions radius="0.033" height="0.025" />
+        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+
+        <mass value="0.170" />
+
+        <material name="aluminum"/>
+        <look name="black"/>
+
+        <compound_transform xyz="0.0 0.0 -0.0125" rpy="0.0 0.0 0.0" />
+      </internal_part>
 
       <!-- The vehicle's mass properties, added mass and damping, from CFD and mechanical,
            in base_link_ned: X right, Y back, Z down, so sway, surge, heave (and roll
@@ -380,6 +283,11 @@
                      linear_damping="X Y Z K M N" quadratic_damping="X Y Z K M N"
                      displaced_volume="m^3" center_of_buoyancy="x y z" />
       -->
+      <!-- The whole vehicle's displaced volume and centre of buoyancy. The physical
+           meshes are convex hulls, which hold far more water than a cut-out plate or a
+           ducted thruster displaces, so these are from the model's solid volumes and
+           the datasheets' weights in water (stonefish_ledger.py). -->
+      <hydrodynamics displaced_volume="0.039723" center_of_buoyancy="-0.0003 -0.0051 -0.1692" />
     </base_link>
 
 
@@ -402,7 +310,7 @@
       <mass value="0.069" />
 
       <material name="plastic" />
-      <look name="white" />
+      <look name="plastic_printed_dark" />
     </link>
 
     <!-- sim_grabber closes the jaws with a positive angle on the left and a negative
@@ -437,7 +345,7 @@
       <mass value="0.043" />
 
       <material name="plastic" />
-      <look name="white" />
+      <look name="plastic_printed_dark" />
     </link>
 
     <joint name="right_grabber_joint" type="revolute">
@@ -469,7 +377,7 @@
       <mass value="0.018" />
 
       <material name="plastic"/>
-      <look name="white"/>
+      <look name="plastic_printed_dark"/>
     </link>
 
     <joint name="dropper_joint" type="revolute">
