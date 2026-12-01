@@ -1,5 +1,3 @@
-"""Checks that the launch files and configs parse, and the vehicle description is valid."""
-
 from pathlib import Path
 
 import pytest
@@ -30,7 +28,6 @@ def test_launch_file_builds(launch_file):
 
 
 def test_hardware_entities_build():
-    """The drivers and cameras of pool_test_launch.py, built only once robot_name is known."""
     launch = load_python_launch_file_as_module(str(LAUNCH_DIR / "pool_test_launch.py"))
     context = LaunchContext()
     context.launch_configurations["robot_name"] = "marlin_v3"
@@ -57,24 +54,20 @@ def test_the_vehicle_has_what_the_launch_files_use():
     assert vehicle.devices["down_camera"].camera and vehicle.devices["front_camera"].camera
 
 
-def test_the_sim_profile_only_overrides_gains_yaml():
-    """gains_sim.yaml is loaded over gains.yaml, so a parameter only it sets is a typo."""
-    assert set(gains("gains_sim.yaml")) <= set(gains("gains.yaml"))
+def test_the_gains_profiles_set_the_same_parameters():
+    """Each is loaded alone, so one missing a parameter falls back to sub_control's default."""
+    assert set(gains("gains_sim.yaml")) == set(gains("gains.yaml"))
 
 
-def test_the_gains_name_the_vehicles_thrusters():
-    """What common_launch.py checks before it starts sub_control."""
-    common = load_python_launch_file_as_module(str(LAUNCH_DIR / "common_launch.py"))
-    vehicle = load_vehicle("marlin_v3")
-    for profile in ("control/gains.yaml", "control/gains_sim.yaml"):
-        context = LaunchContext()
-        context.launch_configurations["gains"] = profile
-        common._check_thruster_names(vehicle, common._gains_files(context))
+@pytest.mark.parametrize("profile", ["gains.yaml", "gains_sim.yaml"])
+def test_the_gains_name_the_vehicles_thrusters(profile):
+    """sub_control silently ignores the health of a thruster it does not have."""
+    names = {t.name for t in load_vehicle("marlin_v3").thrusters}
+    in_gains = {p.split(".")[1] for p in gains(profile) if p.startswith("thrusters.")}
+    assert in_gains == names
 
 
 def test_description_entities_build():
-    """robot_state_publisher and the static transform publishers, built once robot_name is
-    known."""
     common = load_python_launch_file_as_module(str(LAUNCH_DIR / "common_launch.py"))
     context = LaunchContext()
     context.launch_configurations["robot_name"] = "marlin_v3"

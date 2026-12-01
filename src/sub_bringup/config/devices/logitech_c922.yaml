@@ -1,6 +1,5 @@
-# Logitech C922, used as front camera.
-# The video_device, frame_id, image size and frame rate are in the vehicle
-# description (sub_description's vehicles/<robot_name>/vehicle.yaml).
+# Logitech C922, the front camera.
+# Its video_device, frame_id, image size and frame rate are in sub_description's vehicle.yaml.
 /**:
   ros__parameters:
     # Decoded to rgb8 (usb_cam has no output encoding parameter).
@@ -8,7 +7,6 @@
     io_method: "mmap"
     camera_name: "logitech_c922_webcam"
 
-    # Camera Control Parameters
     brightness: -1
     contrast: -1
     saturation: -1

@@ -1,20 +1,15 @@
 # Marlin V3 hardware description.
 
-# Frames not namespaced with the robot name. "map" is shared by every vehicle
-# in a graph; everything else below is published as <robot_name>/<frame>.
-global_frames: [map]
-
 # Static transforms for the frames that are not a device's (devices carry their
-# own mount, below). The ones below base_link reach TF through
-# robot_state_publisher (the launch files render this file as a URDF), the rest
-# (map to odom) through a static transform publisher beside it.
+# own mount, below). Every frame must be below base_link: they reach TF as
+# <robot_name>/<frame> through robot_state_publisher (the launch files render
+# this file as a URDF).
 # Translations are metres; roll/pitch/yaw are degrees, applied Z-Y-X.
 #
 # base_link is REP-103 FLU. base_link_ned (X right, Y back, Z down) is the
 # frame the mechanical drawings dimension the vehicle in, so most offsets are
 # measured from it.
 transforms:
-  - {parent: map, child: odom}
   - {parent: base_link, child: base_link_ned, roll: 180, yaw: -90}
   - {parent: base_link_ned, child: pressure_link, y: 0.34012, z: -0.19384}
   - {parent: base_link_ned, child: dropper_link, x: -0.19074, y: 0.40252, z: 0.15565}

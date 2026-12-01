@@ -1,10 +1,4 @@
-# diagnostic_aggregator's grouping of /diagnostics into /diagnostics_agg (and the
-# overall level on /diagnostics_toplevel_state), for Foxglove's diagnostics panel
-# and `ros2 run sub_bringup preflight`. An item that stops reporting for `timeout` seconds
-# turns stale, so a dead driver shows up even though it can no longer say so.
-# Names are "<node name>: <task>" (diagnostic_updater).
-# diagnostics_vehicle.yaml adds the hardware drivers on the vehicle (an empty
-# group would read as stale in the simulator).
+# Groups /diagnostics into /diagnostics_agg. Items are named "<node name>: <task>".
 /**:
   ros__parameters:
     path: Vehicle
@@ -24,3 +18,8 @@
       path: Vision
       startswith: ["sub_vision"]
       timeout: 5.0
+    drivers:
+      type: diagnostic_aggregator/GenericAnalyzer
+      path: Drivers
+      startswith: ["sub_low", "naviguider_imu", "waterlinked_dvl", "down_camera", "logitech_c922"]
+      timeout: 3.0

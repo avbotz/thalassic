@@ -20,7 +20,7 @@
       drag: 0.0
       restoring: 0.0
 
-    # Smooth reference [max velocity, max acceleration, max jerk] per group,
+    # [max velocity, max acceleration, max jerk]
     trajectory:
       horizontal: [0.3, 0.15, 0.3]
       vertical: [0.25, 0.15, 0.3]
@@ -39,8 +39,7 @@
       pitch: {kp: 7.2,   ki: 0.0,   kd: 6.0,   integral_limit: 6.0}
       yaw:   {kp: 28.35, ki: 0.9,   kd: 23.0,  integral_limit: 6.0}
 
-    # Disturbance observer bandwidth per axis [rad/s]; 0 is off. Turn it on
-    # once the model is identified (https://sw.avbotz.com/thalassic/control/#disturbance-observer).
+    # [rad/s] per axis; 0 is off. https://sw.avbotz.com/thalassic/control/#disturbance-observer
     observer:
       bandwidth: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
@@ -49,10 +48,7 @@
       axis_weights: [1.0, 1.0, 100.0, 100.0, 100.0, 10.0]
       max_command_rate: 4.0  # 1/s on the normalized command
 
-    # By the thrusters' names in the vehicle description (vehicle.yaml in
-    # sub_description), which the launch files check these against. Mark one
-    # failed at runtime with
-    #   ros2 param set /<robot_name>/sub_control thrusters.fwd_port_vert.health 0.0
+    # Names from sub_description's vehicle.yaml.
     thrusters:
       fwd_port_vert:  {health: 1.0}
       fwd_stbd_vert:  {health: 1.0}
@@ -63,9 +59,7 @@
       aft_port_horiz: {health: 1.0}
       aft_stbd_horiz: {health: 1.0}
 
-    # [s], ages by message stamp. dvl and depth are variances in odometry/filtered
-    # instead, which grow while those sensors are not fused; at ekf.yaml's
-    # process noise these cross after about 1.5 s and 1.0 s without them.
+    # Ages [s]; dvl and depth are odometry/filtered variances, reached after about 1.5 s and 1.0 s.
     safety:
       require_kill_cycle: true
       max_stamp_lead: 0.05  # stamps further ahead of now are a fault

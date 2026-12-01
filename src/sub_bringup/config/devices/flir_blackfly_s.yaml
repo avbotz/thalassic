@@ -1,6 +1,5 @@
-# FLIR Blackfly S GigE, used as the down camera.
-# The serial number, frame_id and frame rate are in the vehicle description
-# (sub_description's vehicles/<robot_name>/vehicle.yaml).
+# FLIR Blackfly S GigE, the down camera.
+# Its serial number, frame_id and frame rate are in sub_description's vehicle.yaml.
 /**:
   ros__parameters:
     buffer_queue_size: 1

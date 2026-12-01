@@ -1,14 +1,4 @@
-"""The whole stack against the headless simulator (sim_launch.py headless:=true).
-
-It must arm once the simulated kill switch is released, run the pid_tuning
-mission (position, relative and attitude moves, each completed only on an
-acknowledged control/error) to SUCCESS, drop z feedback when depth stops, and
-cut the thrusters when the IMU stops. No GPU or display
-is needed, so it runs in CI; it takes a minute or two.
-
-It runs on its own ROS domain and Foxglove port, so a simulator someone already
-has open on the same machine is neither disturbed nor mistaken for this one.
-"""
+"""The whole stack against the headless simulator; takes a minute or two."""
 
 import os
 import re
@@ -18,25 +8,22 @@ import launch_testing
 import launch_testing.actions
 import pytest
 import rclpy
-from ament_index_python.packages import get_package_share_directory
 from composition_interfaces.srv import ListNodes, UnloadNode
 from launch import LaunchDescription
 from launch.actions import IncludeLaunchDescription
-from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch_ros.substitutions import FindPackageShare
 
-# Before anything starts: every process launched below inherits these.
+# Its own domain and port, so a simulator already running is left alone.
 os.environ["ROS_DOMAIN_ID"] = str(150 + os.getpid() % 50)
 FOXGLOVE_PORT = str(20000 + os.getpid() % 10000)
 
-MISSION_TIMEOUT = 240.0  # [s] the mission takes about 60 in simulated time
+MISSION_TIMEOUT = 240.0  # [s]; the mission takes about 60
 
 
 @pytest.mark.launch_test
 def generate_test_description():
     sim = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            os.path.join(get_package_share_directory("sub_bringup"), "launch", "sim_launch.py")
-        ),
+        FindPackageShare("sub_bringup") / "launch" / "sim_launch.py",
         launch_arguments={
             "headless": "true",
             "seed": "3",
@@ -50,23 +37,19 @@ def generate_test_description():
 
 class TestSimulatedRun(unittest.TestCase):
     def test_run(self, proc_output):
-        # sim_kill_switch releases after 6 s; sub_control arms once its sensors are fresh.
         proc_output.assertWaitFor(re.compile(r"sub_control\]: armed$", re.MULTILINE), timeout=90)
         proc_output.assertWaitFor(
             "Mission 'pid_tuning' finished with SUCCESS", timeout=MISSION_TIMEOUT
         )
 
-        # Losing depth (its bridge unloaded) must show in the EKF's z variance.
         unload_component("/marlin_v3/sim_sensors_container", "/marlin_v3/sim_pressure_to_depth")
         proc_output.assertWaitFor("(no depth?): z feedback off, floating up", timeout=20)
 
-        # Losing the IMU (its bridge unloaded from the sensor container) must cut the thrusters.
         unload_component("/marlin_v3/sim_sensors_container", "/marlin_v3/sim_imu_remapper")
         proc_output.assertWaitFor("no IMU for 1.00 s: thrusters off", timeout=20)
 
 
 def unload_component(container: str, node_name: str) -> None:
-    """Unloads a composable node through its container's services."""
     rclpy.init()
     try:
         node = rclpy.create_node("test_sim_unloader")

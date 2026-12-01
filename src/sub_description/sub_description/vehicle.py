@@ -103,8 +103,8 @@ class Device:
     """
 
     name: str
-    frame: str | None = None
     """The frame the device reports in (its mount's child frame), namespaced."""
+    frame: str | None = None
     serial_number: str | None = None
     video_device: str | None = None
     serial_port: str | None = None
@@ -141,8 +141,6 @@ class Vehicle:
     name: str
     directory: Path
     """vehicles/<name>, which holds its meshes and its simulator model too."""
-    global_frames: frozenset[str]
-    """Frames shared between vehicles, which frame() leaves un-namespaced."""
     mounts: tuple[Mount, ...]
     """Every static transform: the listed ones, device mounts and thrusters."""
     devices: dict[str, Device]
@@ -150,8 +148,8 @@ class Vehicle:
     thrusters: tuple[Thruster, ...] = ()
 
     def frame(self, name: str) -> str:
-        """Namespace a frame name, leaving the frames shared between vehicles alone."""
-        return name if name in self.global_frames else f"{self.name}/{name}"
+        """Namespace a frame name."""
+        return f"{self.name}/{name}"
 
     def _top(self, frame: str) -> tuple[str, Transform]:
         """The top of the frame's tree of mounts, and the frame's pose in it."""
@@ -197,10 +195,8 @@ class Vehicle:
 
     @classmethod
     def from_yaml(cls, name: str, description: dict[str, Any], directory: Path) -> "Vehicle":
-        global_frames = frozenset(description.get("global_frames", []))
-
         def frame(f: str) -> str:
-            return f if f in global_frames else f"{name}/{f}"
+            return f"{name}/{f}"
 
         def mount(entry: dict[str, Any]) -> Mount:
             """Takes keyword arguments only from the file, so an unknown key raises rather than
@@ -283,15 +279,19 @@ class Vehicle:
         if depth_frame not in {f for m in mounts for f in (m.parent, m.child)}:
             raise ValueError(f"depth frame {depth_frame!r} is not a frame in the description")
 
-        return cls(
+        vehicle = cls(
             name=name,
             directory=directory,
-            global_frames=global_frames,
             mounts=mounts,
             devices=devices,
             depth=depth,
             thrusters=tuple(thrusters),
         )
+        # The URDF holds only the frames below base_link, so any other would never reach TF.
+        below_base_link = vehicle.tree("base_link")
+        if detached := sorted(m.child for m in mounts if m not in below_base_link):
+            raise ValueError(f"frames not below base_link: {detached}")
+        return vehicle
 
     @classmethod
     def from_file(cls, path: Path) -> "Vehicle":

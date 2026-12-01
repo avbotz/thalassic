@@ -1,5 +1,6 @@
 {
   "extraPaths": [
+    "build/sub_description",
     "build/sub_sim",
     "install/lib/python3.12/site-packages",
     ".pixi/envs/default/lib/python3.12/site-packages"

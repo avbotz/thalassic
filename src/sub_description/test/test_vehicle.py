@@ -47,7 +47,7 @@ def test_thrusters_are_named_and_mounted_on_base_link_ned():
         MINIMAL
         + """
 thrusters:
-  - {name: a, x: 0.2, yaw: 90}
+  - {name: a, x: 0.2, yaw: 90, propeller: right}
   - {name: b, x: -0.2, yaw: 90, propeller: left}
 """
     )
@@ -63,13 +63,14 @@ thrusters:
     "extra, message",
     [
         ("thrusters: [{x: 0.1}]", "has no name"),
-        ("thrusters: [{name: a}, {name: a}]", "unique"),
+        ("thrusters: [{name: a, propeller: right}, {name: a, propeller: right}]", "unique"),
         ("thrusters: [{name: a, propeller: middle}]", "right or left"),
-        ("thrusters: [{name: a, parent: base_link}]", "no parent or child"),
-        ("thrusters: [{name: a, twist: 1}]", "twist"),
+        ("thrusters: [{name: a, propeller: right, parent: base_link}]", "no parent or child"),
+        ("thrusters: [{name: a, propeller: right, twist: 1}]", "twist"),
         ("devices: {cam: {serial_number: 1, video_device: /dev/x}}", "exactly one address"),
         ("devices: {cam: {serial_number: 1, camera: {width: 1, height: 1, rate: 1}}}", "fov"),
         ("transforms: [{parent: base_link, child: pressure_link}]", "more than one parent"),
+        ("transforms: [{parent: map, child: odom}]", "not below base_link"),
     ],
 )
 def test_mistakes_are_refused(extra, message):

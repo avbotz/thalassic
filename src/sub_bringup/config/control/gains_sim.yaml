@@ -1,20 +1,17 @@
 /**:
   ros__parameters:
-    # The launch files load gains.yaml and then this over it: only what differs
-    # in the simulator.
-    #
+    control_rate_hz: 50.0
+
     # [x, y, z, roll, pitch, yaw], base_link FLU (REP-103).
-    # The controller's model of the simulated vehicle, identified from the simulator
-    # (identify_model). The simulator does not read it: its vehicle comes from
-    # the robot's stonefish/layout.scn.j2 in sub_description.
+    # Identified from the simulator (identify_model), which does not read this.
     model:
       mass: [88.1, 87.9, 237.5]       # kg, rigid body + added, x y z
       inertia: [11.88, 17.23, 11.73]  # kg m^2, rigid body + added, roll pitch yaw
       restoring:
         net_buoyancy: 20.8                           # N, buoyancy - weight (+ floats)
-        buoyancy: 389.7                              # N, from the layout's displaced volume
+        buoyancy: 389.7                              # N, for the righting moment
         center_of_gravity: [0.0, 0.0, 0.08]          # m
-        center_of_buoyancy: [0.0004, 0.0001, 0.2212] # m, 14.1 cm above the CG: 55 N m/rad of righting
+        center_of_buoyancy: [0.0004, 0.0001, 0.2212] # m, above CG or there's no righting moment
       drag:  # force opposes motion: F = -(linear*v + quadratic*|v|*v)
         linear: [30.36, 21.41, 65.96, 0.0, 0.44, 0.48]   # N/(m/s), N m/(rad/s)
         quadratic: [154.41, 147.27, 0.0, 0.0, 0.0, 3.49] # N/(m/s)^2, N m/(rad/s)^2
@@ -24,7 +21,18 @@
       drag: 1.0
       restoring: 1.0
 
+    # [max velocity, max acceleration, max jerk]
+    trajectory:
+      horizontal: [0.3, 0.15, 0.3]
+      vertical: [0.25, 0.15, 0.3]
+      roll: [0.5, 0.5, 1.0]
+      pitch: [0.5, 0.5, 1.0]
+      yaw: [0.6, 0.5, 1.0]
+      translation_leash: 0.5
+      rotation_leash: 0.5
+
     gains:
+      anti_windup: 5.0  # 1/s
       x:     {kp: 1.92, ki: 0.512, kd: 2.4, integral_limit: 1.0}
       y:     {kp: 1.92, ki: 0.512, kd: 2.4, integral_limit: 1.0}
       z:     {kp: 3.0,  ki: 1.0,   kd: 3.0, integral_limit: 1.0}
@@ -32,5 +40,33 @@
       pitch: {kp: 6.75, ki: 3.375, kd: 4.5, integral_limit: 6.0}
       yaw:   {kp: 4.32, ki: 1.728, kd: 3.6, integral_limit: 6.0}
 
+    # [rad/s] per axis; 0 is off. https://sw.avbotz.com/thalassic/control/#disturbance-observer
+    observer:
+      bandwidth: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+    allocation:
+      power_limit: 0.6
+      axis_weights: [1.0, 1.0, 100.0, 100.0, 100.0, 10.0]
+      max_command_rate: 4.0  # 1/s on the normalized command
+
+    # Names from sub_description's vehicle.yaml.
+    thrusters:
+      fwd_port_vert:  {health: 1.0}
+      fwd_stbd_vert:  {health: 1.0}
+      aft_port_vert:  {health: 1.0}
+      aft_stbd_vert:  {health: 1.0}
+      fwd_port_horiz: {health: 1.0}
+      fwd_stbd_horiz: {health: 1.0}
+      aft_port_horiz: {health: 1.0}
+      aft_stbd_horiz: {health: 1.0}
+
+    # Ages [s]; dvl and depth are odometry/filtered variances, reached after about 1.5 s and 1.0 s.
     safety:
+      require_kill_cycle: true
       max_stamp_lead: 0.25  # stamps further ahead of now are a fault
+      odometry: {thrusters_off_after: 0.5}
+      imu:      {rate_from_ekf_after: 0.2, thrusters_off_after: 1.0}
+      dvl:      {xy_feedback_off_above: 0.1}   # m^2/s^2, x/y velocity
+      depth:    {z_feedback_off_above: 0.07}  # m^2, z; drops z feedforward too, so it floats
+      altitude: {depth_hold_after: 1.0}
+      cmd_vel:  {stop_after: 0.5}

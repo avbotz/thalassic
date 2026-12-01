@@ -1,9 +1,3 @@
-"""Bring the stack up against the Stonefish simulator.
-
-Renders a randomised scenario, starts Stonefish and the sensor bridges, then
-the same estimation, control, vision and mission stack the vehicle runs.
-"""
-
 import random
 from pathlib import Path
 
@@ -11,6 +5,8 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
+    IncludeLaunchDescription,
+    LogInfo,
     OpaqueFunction,
     RegisterEventHandler,
     SetEnvironmentVariable,
@@ -18,199 +14,94 @@ from launch.actions import (
 )
 from launch.conditions import IfCondition
 from launch.event_handlers import OnShutdown
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.launch_context import LaunchContext
+from launch.substitutions import IfElseSubstitution, LaunchConfiguration
 from launch_ros.actions import ComposableNodeContainer, Node
 from launch_ros.descriptions import ComposableNode
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
-from sub_bringup.entities import (
-    common_launch_include,
-    compressed_parameter,
-    jpeg_quality,
-    package_config,
-    recorder,
-    vision_entities,
-)
+from sub_bringup.entities import common_launch_arguments, recorder
 from sub_description.vehicle import load_vehicle
 from sub_sim.generate_robot import render_robot_scenario
 from sub_sim.randomize_locs import randomize_scenario_locations, vary_limited
 
 
-def _render_scn(context, *_, **__):
-    """Render a randomised scenario with the robot placed in it."""
-    robot_name = LaunchConfiguration("robot_name").perform(context)
-    offsets = {
-        k: float(LaunchConfiguration(k).perform(context)) for k in ("DX", "DY", "DZ", "DYAW")
-    }
-    # Always seeded, so the seed recorded with the run reproduces its scenario.
-    seed = LaunchConfiguration("seed").perform(context) or str(random.randrange(2**31))
-    # As IfCondition reads them (true, false, 1 or 0; anything else is an error).
-    sensor_noise, segmentation_camera, depth_camera, headless, camera_effects = (
-        IfCondition(LaunchConfiguration(k)).evaluate(context)
-        for k in (
-            "sensor_noise",
-            "segmentation_camera",
-            "depth_camera",
-            "headless",
-            "camera_effects",
-        )
-    )
-    appearance = float(LaunchConfiguration("appearance").perform(context))
-    if headless and segmentation_camera:
+def _render_scn(context: LaunchContext):
+    config = context.launch_configurations
+
+    def flag(name: str) -> bool:
+        return IfCondition(LaunchConfiguration(name)).evaluate(context)
+
+    headless = flag("headless")
+    if headless and flag("segmentation_camera"):
         raise ValueError("The segmentation camera needs cameras, which headless:=true has none of")
 
-    sub_sim_share = Path(get_package_share_directory("sub_sim"))
-    # The vehicle's Stonefish model, rendered from its description: thrusters,
-    # sensors and actuators go where it says, as for the allocator and the transforms.
-    vehicle = load_vehicle(robot_name)
+    seed = config["seed"] or str(random.randrange(2**31))
+    appearance = float(config["appearance"])
+    vehicle = load_vehicle(config["robot_name"])
+    template = Path(get_package_share_directory("sub_sim")) / "scenarios" / "woollett.scn.j2"
 
-    battery_voltage = float(LaunchConfiguration("battery_voltage").perform(context))
-
-    # With appearance, the front camera's exposure and colour balance stray from the
-    # ones tuned to the pool footage, as a camera's do from day to day.
     look_rng = random.Random(int(seed))
     camera_look = {
-        "exposure_compensation": vary_limited(look_rng, appearance, -0.7, -1.5, 0.2),
+        "exposure_compensation": vary_limited(look_rng, -1.5, 0.2, -0.7, appearance),
         "white_balance": (
             (
-                vary_limited(look_rng, appearance, 1.0, 0.8, 1.4),
+                vary_limited(look_rng, 0.8, 1.4, 1.0, appearance),
                 1.0,
-                vary_limited(look_rng, appearance, 1.0, 0.75, 1.2),
+                vary_limited(look_rng, 0.75, 1.2, 1.0, appearance),
             )
             if appearance > 0.0
             else None
         ),
     }
 
-    # The scenario template calls back into this with the robot's pose.
-    rendered_robot = None
+    rendered: list[Path] = []
 
-    def render_robot(**pose):
-        nonlocal rendered_robot
-        rendered_robot = render_robot_scenario(
-            vehicle,
-            **pose,
-            sensor_noise=sensor_noise,
-            segmentation_camera=segmentation_camera,
-            depth_camera=depth_camera,
-            # Stonefish without a GPU cannot render cameras.
-            cameras=not headless,
-            battery_voltage=battery_voltage,
-            camera_effects=camera_effects,
-            camera_look=camera_look,
+    def render_robot(**pose) -> str:
+        """Called by the scenario template with the robot's pose."""
+        rendered.append(
+            render_robot_scenario(
+                vehicle,
+                **pose,
+                sensor_noise=flag("sensor_noise"),
+                segmentation_camera=flag("segmentation_camera"),
+                depth_camera=flag("depth_camera"),
+                cameras=not headless,
+                battery_voltage=float(config["battery_voltage"]),
+                camera_effects=flag("camera_effects"),
+                camera_look=camera_look,
+            )
         )
-        return rendered_robot.as_posix()
+        return rendered[-1].as_posix()
 
     scenario = randomize_scenario_locations(
-        scenario_template_file=sub_sim_share / "scenarios" / "woollett.scn.j2",
+        scenario_template_file=template,
         seed=int(seed),
         render_robot=render_robot,
         appearance=appearance,
-        course=LaunchConfiguration("course").perform(context),
+        course=config["course"],
         robot_name=vehicle.name,
-        **offsets,
+        **{k: float(config[k]) for k in ("DX", "DY", "DZ", "DYAW")},
     )
-    if rendered_robot is None:
-        raise RuntimeError("The scenario template did not render a robot")
+    rendered.append(scenario)
 
-    # The rendered files are temporary, and Stonefish reads them only as it starts.
-    def remove_scenario(*_):
-        for path in (scenario, rendered_robot):
-            if path is not None:
-                path.unlink(missing_ok=True)
+    def remove_rendered(*_):
+        for path in rendered:
+            path.unlink(missing_ok=True)
 
     return [
+        LogInfo(msg=f"Using seed {seed} to render scenario"),
         SetLaunchConfiguration("seed", seed),
         SetLaunchConfiguration("scenario_file", scenario.as_posix()),
-        RegisterEventHandler(OnShutdown(on_shutdown=remove_scenario)),
+        RegisterEventHandler(OnShutdown(on_shutdown=remove_rendered)),
     ]
 
 
-def _stonefish(context, *_, **__):
-    """The simulator, whose camera parameters are named after the robot's camera topics."""
-    robot_name = LaunchConfiguration("robot_name").perform(context)
-    headless, offscreen, lock_step = (
-        IfCondition(LaunchConfiguration(k)).evaluate(context)
-        for k in ("headless", "offscreen", "lock_step")
-    )
-    window = (
-        []
-        if headless
-        else [
-            LaunchConfiguration("window_width"),
-            LaunchConfiguration("window_height"),
-            LaunchConfiguration("rendering_quality"),
-        ]
-    )
-    return [
-        Node(
-            package="stonefish_ros2",
-            # The console build needs no GPU or display: physics and the
-            # non-vision sensors only.
-            executable="stonefish_simulator_nogpu" if headless else "stonefish_simulator",
-            name="stonefish_simulator",
-            namespace="stonefish_ros2",
-            output="screen",
-            arguments=[
-                PathJoinSubstitution([FindPackageShare("sub_sim"), "data"]),
-                LaunchConfiguration("scenario_file"),
-                "500.0",  # simulation rate [Hz]
-                *window,
-            ],
-            parameters=[
-                {
-                    # Everything else runs on this clock (use_sim_time, which
-                    # common_launch.py sets for every node but this one).
-                    "publish_clock": True,
-                    "use_sim_time": False,
-                    "realtime_factor": 1.0,
-                    # The same sensor noise for the same seed, and every frame of the
-                    # cameras rendered at the step it is due: a run does not depend on
-                    # how fast the computer is, only its speed does.
-                    "seed": int(LaunchConfiguration("seed").perform(context)),
-                    "lock_step": lock_step,
-                    # No window: only the cameras are rendered, and no display is needed.
-                    "offscreen": offscreen,
-                    # /clock and the robot's joint and thruster states, published from the
-                    # physics thread at a cost per subscriber, and every node on sim time
-                    # subscribes to /clock. A whole number of physics steps, into which the
-                    # 100 Hz thruster setpoints and the 50 Hz control and EKF periods divide.
-                    "state_publish_rate": 100.0,
-                    # The cameras' JPEG copies (image_raw/compressed), which the bag
-                    # records and Foxglove shows.
-                    **jpeg_quality(
-                        "stonefish_ros2",
-                        [
-                            f"/{robot_name}/{camera}/image_raw"
-                            for camera in ("front_camera", "down_camera")
-                        ],
-                    ),
-                    # The segmentation camera's images are 16-bit object ids, which
-                    # JPEG cannot hold: the copy the bag records is a lossless PNG.
-                    **compressed_parameter(
-                        "stonefish_ros2", f"/{robot_name}/sim/segment/image_raw", "format", "png"
-                    ),
-                }
-            ],
-            # A shared-memory segment large enough for the camera images, which the
-            # default one drops and delays (see the profile). The profile sets up
-            # localhost-only discovery itself, so rmw must not.
-            additional_env={
-                "FASTRTPS_DEFAULT_PROFILES_FILE": package_config(
-                    "sub_bringup", "stonefish_fastdds.xml"
-                ),
-                "ROS_AUTOMATIC_DISCOVERY_RANGE": "SYSTEM_DEFAULT",
-            },
-        )
-    ]
-
-
-def _sim_sensors(context, *_, **__):
-    """The sensor bridges, which need the vehicle description, so robot_name must be resolved first."""
+def _sim_sensors(context: LaunchContext):
     vehicle = load_vehicle(LaunchConfiguration("robot_name").perform(context))
 
-    # The grabber holds things between its jaws, below their hinges (in base_link_ned).
+    # 7 cm below the midpoint of the jaws' hinges (z is down).
     hinges = [
         vehicle.pose(jaw, "base_link_ned").xyz
         for jaw in ("left_grabber_link", "right_grabber_link")
@@ -218,13 +109,13 @@ def _sim_sensors(context, *_, **__):
     grasp_point = [(left + right) / 2 for left, right in zip(*hinges, strict=True)]
     grasp_point[2] += 0.07
 
-    def bridge(name: str, plugin: str, parameters: dict | None = None) -> ComposableNode:
+    def bridge(name: str, plugin: str, **parameters) -> ComposableNode:
         return ComposableNode(
             package="sub_sim_sensors",
             plugin=plugin,
             name=name,
             namespace=vehicle.name,
-            parameters=[parameters or {}],
+            parameters=[parameters],
             extra_arguments=[{"use_intra_process_comms": True}],
         )
 
@@ -240,48 +131,42 @@ def _sim_sensors(context, *_, **__):
                 bridge(
                     "sim_dvl_remapper",
                     "SimDVLRemapper",
-                    {"dvl_link": vehicle.devices["dvl"].frame, "use_sim_time": False},
+                    dvl_link=vehicle.devices["dvl"].frame,
+                    use_sim_time=False,
                 ),
                 bridge(
                     "sim_imu_remapper",
                     "SimIMURemapper",
-                    {"imu_link": vehicle.devices["imu"].frame, "use_sim_time": False},
+                    imu_link=vehicle.devices["imu"].frame,
+                    use_sim_time=False,
                 ),
-                # Reports exactly like sub_low does on the vehicle.
                 bridge(
                     "sim_pressure_to_depth",
                     "SimPressureToDepth",
-                    {
-                        "frame_id": vehicle.frame("odom"),
-                        "child_frame_id": vehicle.depth.frame,
-                        "z_variance": vehicle.depth.z_variance,
-                        "use_sim_time": False,
-                    },
+                    frame_id=vehicle.frame("odom"),
+                    child_frame_id=vehicle.depth.frame,
+                    z_variance=vehicle.depth.z_variance,
+                    use_sim_time=False,
                 ),
-                # Stands in for the ESCs; injects thruster faults on request.
                 bridge("sim_thrusters", "SimThrusters"),
                 bridge("sim_torpedo_launcher", "SimTorpedoLauncher"),
-                bridge(
-                    "sim_dropper", "SimDropper", {"joint_name": f"{vehicle.name}/dropper_joint"}
-                ),
+                bridge("sim_dropper", "SimDropper", joint_name=f"{vehicle.name}/dropper_joint"),
                 bridge(
                     "sim_grabber",
                     "SimGrabber",
-                    {
-                        "left_joint": f"{vehicle.name}/left_grabber_joint",
-                        "right_joint": f"{vehicle.name}/right_grabber_joint",
-                        "grasp_point": grasp_point,
-                    },
+                    left_joint=f"{vehicle.name}/left_grabber_joint",
+                    right_joint=f"{vehicle.name}/right_grabber_joint",
+                    grasp_point=grasp_point,
                 ),
-                bridge("sim_kill_switch", "SimKillSwitch", {"off_delay": 6.0}),
+                bridge("sim_kill_switch", "SimKillSwitch", off_delay=6.0),
             ],
             ros_arguments=["--disable-stdout-logs"],
         )
     ]
 
 
-def sim_entities() -> list:
-    args = [
+def sim_launch_arguments() -> list[DeclareLaunchArgument]:
+    return [
         DeclareLaunchArgument(
             "seed",
             default_value="",
@@ -290,7 +175,6 @@ def sim_entities() -> list:
                 "empty picks one at random"
             ),
         ),
-        # Half-widths of the uniform jitter the scenario's random placements get.
         DeclareLaunchArgument("DX", default_value="0.25", description="Placement jitter in x [m]"),
         DeclareLaunchArgument("DY", default_value="0.25", description="Placement jitter in y [m]"),
         DeclareLaunchArgument("DZ", default_value="0.10", description="Placement jitter in z [m]"),
@@ -308,13 +192,13 @@ def sim_entities() -> list:
             default_value="false",
             description=(
                 "Add the segmentation camera (sim/segment), which labels the front camera's "
-                "frames with the object each pixel shows; record:=true keeps them for remora"
+                "frames with the object each pixel shows"
             ),
         ),
         DeclareLaunchArgument(
             "depth_camera",
             default_value="false",
-            description="Add the depth camera (sim/depth_camera), which nothing in the stack reads yet",
+            description="Add the depth camera (sim/depth_camera)",
         ),
         DeclareLaunchArgument("window_width", default_value="1280"),
         DeclareLaunchArgument("window_height", default_value="720"),
@@ -327,31 +211,26 @@ def sim_entities() -> list:
         DeclareLaunchArgument(
             "headless",
             default_value="false",
-            description=(
-                "Run Stonefish without a window or GPU (stonefish_simulator_nogpu): no cameras, "
-                "so no vision; for control, safety and mission-logic tests"
-            ),
+            description="Run Stonefish without a window, GPU or cameras, so without vision",
         ),
         DeclareLaunchArgument(
             "offscreen",
             default_value="false",
-            description=("Render the cameras without a window, so without a display"),
+            description="Render the cameras without a window, so without a display",
         ),
         DeclareLaunchArgument(
             "lock_step",
             default_value="true",
             description=(
-                "Make the simulation wait for the cameras' frames: each is rendered at the "
-                "step it is due and none is skipped, so on a slow computer the simulation "
-                "runs slower instead of the cameras dropping frames"
+                "Make the simulation wait for the cameras' frames, so a slow computer "
+                "slows the simulation instead of dropping frames"
             ),
         ),
         DeclareLaunchArgument(
             "sensor_noise",
             default_value="true",
             description=(
-                "Give the simulated DVL, IMU and pressure sensor the errors of the real ones: "
-                "noise, bias, latency, dropouts and lost DVL beams"
+                "Give the simulated DVL, IMU and pressure sensor the errors of the real ones"
             ),
         ),
         DeclareLaunchArgument(
@@ -366,75 +245,88 @@ def sim_entities() -> list:
             "appearance",
             default_value="0.0",
             description=(
-                "How far the scene's look strays from the one tuned to the pool footage, 0 to "
-                "1: the water's clarity, the sun, the ripples, the floor, the props' prints and "
-                "the front camera's exposure and colour balance are drawn from the seed "
-                "(for training data that does not all look alike)"
+                "How far the scene's look and the front camera's exposure and colour balance "
+                "stray from the ones tuned to the pool footage, 0 to 1"
             ),
         ),
         DeclareLaunchArgument(
             "battery_voltage",
             default_value="16.0",
-            description=(
-                "Supply voltage of the simulated thrusters [V], 10 to 20; their thrust falls with "
-                "it, while sub_control assumes its thruster_voltage (sim/battery_voltage changes "
-                "it while running)"
-            ),
+            description="Supply voltage of the simulated thrusters [V], 10 to 20",
         ),
-        DeclareLaunchArgument(
-            "vision_depth",
-            default_value="false",
-            description=(
-                "Run Depth Anything on the front camera beside the detector (torp uses it to find "
-                "the board) and publish its maps; each run delays that frame's detections"
-            ),
-        ),
-    ]
-
-    return [
-        *args,
-        OpaqueFunction(function=_render_scn),
-        OpaqueFunction(function=_stonefish),
-        OpaqueFunction(function=_sim_sensors),
     ]
 
 
 def generate_launch_description():
-    vision_depth = ParameterValue(LaunchConfiguration("vision_depth"), value_type=bool)
+    robot_name = LaunchConfiguration("robot_name")
+    jpeg_quality = ParameterValue(LaunchConfiguration("jpeg_quality"), value_type=int)
+    fastdds_profile = FindPackageShare("sub_bringup") / "config" / "stonefish_fastdds.xml"
+
+    stonefish = Node(
+        package="stonefish_ros2",
+        executable=IfElseSubstitution(
+            LaunchConfiguration("headless"),
+            if_value="stonefish_simulator_nogpu",
+            else_value="stonefish_simulator",
+        ),
+        name="stonefish_simulator",
+        output="screen",
+        arguments=[
+            FindPackageShare("sub_sim") / "data",
+            LaunchConfiguration("scenario_file"),
+            "500.0",  # simulation rate [Hz]
+            # The window, which stonefish_simulator_nogpu ignores.
+            LaunchConfiguration("window_width"),
+            LaunchConfiguration("window_height"),
+            LaunchConfiguration("rendering_quality"),
+        ],
+        parameters=[
+            {
+                "publish_clock": True,
+                "use_sim_time": False,
+                "seed": ParameterValue(LaunchConfiguration("seed"), value_type=int),
+                "lock_step": ParameterValue(LaunchConfiguration("lock_step"), value_type=bool),
+                "offscreen": ParameterValue(LaunchConfiguration("offscreen"), value_type=bool),
+                # Also the rate of /clock [Hz]: a whole number of physics steps.
+                "state_publish_rate": 100.0,
+                # compressed_image_transport's parameters: the topic, dots for slashes.
+                (robot_name, ".front_camera.image_raw.compressed.jpeg_quality"): jpeg_quality,
+                (robot_name, ".down_camera.image_raw.compressed.jpeg_quality"): jpeg_quality,
+                # 16-bit object ids need a lossless format.
+                (robot_name, ".sim.segment.image_raw.compressed.format"): "png",
+            }
+        ],
+        # The profile sets up localhost discovery itself, so rmw must not.
+        additional_env={
+            "FASTRTPS_DEFAULT_PROFILES_FILE": fastdds_profile,
+            "ROS_AUTOMATIC_DISCOVERY_RANGE": "SYSTEM_DEFAULT",
+        },
+    )
+
     return LaunchDescription(
         [
-            # OpenCV's OpenMP workers (cv_bridge colour conversion, the compressed
-            # image transport) otherwise spin between frames: with several image
-            # nodes that is a few cores, taken from the physics thread.
+            # Stops OpenCV's OpenMP threads busy-waiting between frames.
             SetEnvironmentVariable("OMP_WAIT_POLICY", "PASSIVE"),
-            # Transforms, EKF, controller, mission executive, Foxglove bridge.
-            # Foxglove connects over localhost, where compression only adds latency.
-            *common_launch_include(
-                gains="control/gains_sim.yaml", use_sim_time="true", foxglove_compression="false"
+            *common_launch_arguments(use_sim_time="true", foxglove_compression="false"),
+            IncludeLaunchDescription(
+                FindPackageShare("sub_bringup") / "launch" / "common_launch.py"
             ),
-            *sim_entities(),
-            # Stonefish publishes both cameras as rgb8; cv_bridge converts to
-            # bgr8 inside the node, so no bridge is needed.
-            *vision_entities(
-                front_parameters={"depth_enabled": vision_depth, "depth_debug": vision_depth},
-            ),
-            # After sim_entities(), which picks the seed the bag records.
+            *sim_launch_arguments(),
+            OpaqueFunction(function=_render_scn),
+            stonefish,
+            OpaqueFunction(function=_sim_sensors),
+            # After _render_scn, which sets the seed it records.
             recorder(
                 exclude=[
-                    # Recorded as JPEG (image_raw/compressed): a tenth the size or less.
+                    # Recorded as image_raw/compressed (JPEG) instead.
                     "front_camera/image_raw",
                     "down_camera/image_raw",
-                    # vision_depth's maps, about 6 MB a frame, for viewing.
+                    # About 6 MB a frame.
                     "sub_vision.*/depth(/color)?",
-                    # The bag's timestamps are already sim time.
                     "clock",
-                    # The depth camera's images are 32-bit float, which its JPEG copy
-                    # cannot hold (subscribing makes it log an error every frame),
-                    # so they are recorded raw.
+                    # JPEG cannot hold 32-bit float depth, so it is recorded raw.
                     "sim/depth_camera/image_depth/compressed",
-                    # The segmentation camera's object ids are recorded as their lossless
-                    # PNG copy (image_raw/compressed, see _stonefish), with the latched
-                    # label_info naming each id. image_color is the same ids in false colour.
+                    # Recorded as image_raw/compressed (PNG) instead.
                     "sim/segment/image_raw",
                     "sim/segment/image_color.*",
                 ]

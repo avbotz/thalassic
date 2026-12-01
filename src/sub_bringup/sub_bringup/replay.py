@@ -2,24 +2,9 @@
 
     ros2 run sub_bringup replay <bag> [--out replay]
 
-How far the simulator is from the vehicle, as numbers: the bag's thruster
-commands (control/thrusters) are fed to the simulated vehicle, open loop, and its
-velocity is compared with the one the bag recorded (odometry/filtered). The bag
-can be from the pool or from the simulator.
-
-The run is cut into windows. Each starts a fresh simulator with the vehicle at
-the depth and attitude the bag has at that moment, at rest, in open water, and
-steps it in lock with the recorded commands, so the result does not depend on
-the computer. Open loop the two drift apart, which is why the windows are
-short. The simulated vehicle starts each one at rest, so a window ends where
-the recorded one is nearly at rest too (or after twice its length), and the
-first seconds of each are left out of the errors. So is the time the recorded
-vehicle spends at the surface, where it is not the submerged vehicle the
-simulation describes.
-
-It prints the RMS velocity error per axis and writes the velocities
-(<out>.csv) and a plot of them (<out>.png). Against a pool bag the errors
-measure the simulated vehicle's physics (the robot's stonefish/layout.scn.j2 in sub_description).
+Feeds the bag's control/thrusters to the simulated vehicle, open loop, and compares its velocity
+with the bag's odometry/filtered. The two drift apart, so the run is cut into short windows. Prints
+the RMS velocity error per axis and writes <out>.csv and <out>.png.
 """
 
 import argparse
@@ -33,9 +18,12 @@ import tempfile
 import time
 from pathlib import Path
 
+import matplotlib
+import matplotlib.pyplot as plt
 import numpy as np
 import rclpy
 import rosbag2_py
+import tf_transformations as tft
 from ament_index_python.packages import get_package_share_directory
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
@@ -46,14 +34,18 @@ from std_msgs.msg import Float64MultiArray
 from stonefish_ros2.srv import Step
 
 from sub_control_interfaces.msg import ThrusterCommand
-from sub_description.vehicle import load_vehicle
+from sub_description.vehicle import Transform, load_vehicle
 from sub_sim.generate_robot import render_robot_scenario
 
-AXES = ["surge", "sway", "heave", "roll rate", "pitch rate", "yaw rate"]
-SIMULATION_RATE = 500.0  # [Hz] as sim_launch.py runs it
-MAX_COMMAND = 0.6  # what the ESCs' firmware and sim_thrusters clamp to
+matplotlib.use("Agg")
 
-# Open water with the materials the robot's parts are made of (as the pool scenario's).
+AXES = ["surge", "sway", "heave", "roll rate", "pitch rate", "yaw rate"]
+SIMULATION_RATE = 500.0  # [Hz], as in sim_launch.py
+MAX_COMMAND = 0.6  # the ESCs' clamp
+# odom is ENU, the simulator's world NED.
+ENU_TO_NED = Transform.from_xyz_rpy((0.0, 0.0, 0.0), (math.pi, 0.0, math.pi / 2))
+
+# Open water, with the robot's materials.
 SCENARIO = """<?xml version="1.0"?>
 <scenario>
   <environment>
@@ -80,9 +72,8 @@ def stamp_seconds(stamp) -> float:
     return stamp.sec + stamp.nanosec * 1e-9
 
 
-def read_bag(bag: Path, robot: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The bag's thruster commands [t, 8 commands] and odometry [t, x, y, z, qx, qy, qz, qw,
-    u, v, w, p, q, r] (pose in odom ENU, velocity in base_link FLU), by their stamps."""
+def read_bag(bag: Path, robot: str) -> tuple[np.ndarray, np.ndarray]:
+    """Commands [t, 8 commands] and odometry [t, x, y, z, qx, qy, qz, qw, u, v, w, p, q, r]."""
     reader = rosbag2_py.SequentialReader()
     reader.open(
         rosbag2_py.StorageOptions(uri=str(bag), storage_id=""),
@@ -108,38 +99,23 @@ def read_bag(bag: Path, robot: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]
     return commands[np.argsort(commands[:, 0])], odometry[np.argsort(odometry[:, 0])]
 
 
-def rotation(q: np.ndarray) -> np.ndarray:
-    x, y, z, w = q / np.linalg.norm(q)
-    return np.array(
-        [
-            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-        ]
-    )
-
-
-def rpy(R: np.ndarray) -> tuple[float, float, float]:
-    """Roll, pitch and yaw of R = Rz(yaw) Ry(pitch) Rx(roll), as Stonefish's rpy."""
-    return (
-        math.atan2(R[2, 1], R[2, 2]),
-        math.atan2(-R[2, 0], math.hypot(R[0, 0], R[1, 0])),
-        math.atan2(R[1, 0], R[0, 0]),
-    )
-
-
 class Simulator:
-    """A paused stonefish_simulator_nogpu with the robot alone in open water, stepped on request."""
+    """A paused headless simulator, stepped on request."""
 
     def __init__(self, node: Node, scenario: Path, robot: str, domain: int):
         data = Path(get_package_share_directory("sub_sim")) / "data"
+        # fmt: off
+        command = [
+            "ros2", "run", "stonefish_ros2", "stonefish_simulator_nogpu",
+            str(data), str(scenario), str(SIMULATION_RATE),
+            "--ros-args",
+            "-p", "start_paused:=true",
+            "-p", "publish_clock:=true",
+            "-p", "seed:=0",
+        ]
+        # fmt: on
         self.process = subprocess.Popen(
-            [
-                *("ros2", "run", "stonefish_ros2", "stonefish_simulator_nogpu"),
-                *(str(data), str(scenario), str(SIMULATION_RATE)),
-                *("--ros-args", "-p", "start_paused:=true", "-p", "publish_clock:=true"),
-                *("-p", "seed:=0"),
-            ],
+            command,
             env={**os.environ, "ROS_DOMAIN_ID": str(domain)},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -164,7 +140,7 @@ class Simulator:
         if not self.step_client.wait_for_service(timeout_sec=30.0):
             self.close()
             raise SystemExit("The simulator did not start")
-        # Until the setpoint publisher is matched, the first commands would be lost.
+        # Until the simulator subscribes, commands are lost.
         deadline = time.monotonic() + 10.0
         while self.setpoints.get_subscription_count() == 0 and time.monotonic() < deadline:
             rclpy.spin_once(node, timeout_sec=0.05)
@@ -173,15 +149,13 @@ class Simulator:
         self.clock = stamp_seconds(msg.clock)
 
     def _on_odometry(self, msg: Odometry):
-        # Ground truth: the velocity of base_link_ned (X right, Y back, Z down) in its
-        # own axes, turned into base_link's (FLU).
+        # base_link_ned (X right, Y back, Z down) to FLU.
         v, w = msg.twist.twist.linear, msg.twist.twist.angular
         self.velocities.append(
             [stamp_seconds(msg.header.stamp), -v.y, -v.x, -v.z, -w.y, -w.x, -w.z]
         )
 
     def advance(self, steps: int, command: np.ndarray):
-        """Applies the command and simulates `steps` steps."""
         if steps <= 0:
             return
         clamped = np.clip(np.nan_to_num(command), -MAX_COMMAND, MAX_COMMAND)
@@ -209,7 +183,7 @@ class Simulator:
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("bag", type=Path, help="the recorded run (a rosbag2 directory)")
     parser.add_argument("--robot", default="marlin_v3")
     parser.add_argument("--window", type=float, default=10.0, help="length of a window [s]")
@@ -232,7 +206,6 @@ def main():
     args = parser.parse_args()
 
     commands, odometry = read_bag(args.bag, args.robot)
-    # Only while the thrusters were being driven.
     driven = commands[np.any(np.abs(commands[:, 1:]) > 1e-3, axis=1)]
     if len(driven) == 0:
         raise SystemExit("The bag's thruster commands are all zero")
@@ -242,30 +215,28 @@ def main():
         raise SystemExit("Too little of the bag has both commands and odometry")
 
     vehicle = load_vehicle(args.robot)
-    base_link_ned = vehicle.pose("base_link_ned").M[:3, :3]
+    base_link_ned = vehicle.pose("base_link_ned")
 
     os.environ["ROS_DOMAIN_ID"] = str(args.domain)
     rclpy.init()
     node = Node("replay")
     rows = []
     try:
-        # Where the recorded vehicle is nearly at rest: 3 cm/s and 0.03 rad/s.
         quiet = (np.linalg.norm(odometry[:, 8:11], axis=1) < 0.03) & (
             np.linalg.norm(odometry[:, 11:14], axis=1) < 0.03
         )
         window_start = begin
         while window_start + args.warmup + 1.0 <= end:
-            # The window's length, then on to the next quiet moment.
+            # Ends at the next quiet moment, or at twice its length.
             later = (odometry[:, 0] >= window_start + args.window) & quiet
             window_end = odometry[np.argmax(later), 0] if later.any() else end
             window_end = min(window_end, window_start + 2.0 * args.window, end)
-            # The vehicle as the bag has it at the window's start: odom is ENU and
-            # base_link FLU, the simulator's world NED and its base link base_link_ned.
+            # base_link in odom to base_link_ned in the simulator's world.
             state = odometry[
                 np.searchsorted(odometry[:, 0], window_start).clip(0, len(odometry) - 1)
             ]
-            enu_to_ned = np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]])
-            roll, pitch, yaw = rpy(enu_to_ned @ rotation(state[4:8]) @ base_link_ned)
+            attitude = Transform(tft.quaternion_matrix(state[4:8]))
+            roll, pitch, yaw = (ENU_TO_NED @ attitude @ base_link_ned).rpy
             robot = render_robot_scenario(
                 vehicle,
                 z=max(-state[3], 0.3),
@@ -295,7 +266,7 @@ def main():
                 Path(scenario.name).unlink(missing_ok=True)
                 robot.unlink(missing_ok=True)
             if len(sim) > 1:
-                # The simulator's time starts at zero in every window.
+                # Simulator time starts at zero in every window.
                 t = sim[:, 0] - sim[0, 0]
                 recorded = np.column_stack(
                     [
@@ -338,13 +309,6 @@ def main():
         writer.writerows(data.tolist())
     print(f"\nvelocities: {csv_path}")
 
-    try:
-        import matplotlib
-
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except ImportError:
-        return
     figure, plots = plt.subplots(6, 1, figsize=(11, 13), sharex=True)
     for k, (axis, plot) in enumerate(zip(AXES, plots, strict=True)):
         plot.plot(data[:, 0], data[:, 2 + k], label="recorded", linewidth=1.0)
