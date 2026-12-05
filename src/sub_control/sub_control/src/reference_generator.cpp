@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include <Eigen/Dense>
+
 namespace {
 
 // A HOLD latches its position once the reference is this still.
@@ -60,8 +62,7 @@ std::string ReferenceGenerator::apply(const MotionCommand& command, const Vector
         }
     }
 
-    // Switching z between depth and altitude rebases it onto the new
-    // measurement without disturbing its motion.
+    // Switching z between depth and altitude rebases it onto the new measurement without disturbing its motion.
     if (z_position && command.altitude != altitude_) {
         vertical_.set_position(scalar(command.altitude ? altitude : pose[Z]));
         altitude_ = command.altitude;

@@ -11,24 +11,20 @@
 SimKillSwitch::SimKillSwitch(const rclcpp::NodeOptions& options) : Node("sim_kill_switch", options) {
     const double off_delay = this->declare_parameter("off_delay", 5.0);
     esc_startup_ = this->declare_parameter("esc_startup", 3.0);
-    // Timer periods: a NaN one is undefined, and a negative esc_startup would throw from
-    // sim_callback and take the whole container down.
+    // Timer periods: NaN is undefined, and a negative esc_startup would throw from sim_callback and kill the container.
     if (!std::isfinite(off_delay) || !std::isfinite(esc_startup_) || esc_startup_ < 0.0) {
         throw std::invalid_argument("off_delay must be finite and esc_startup finite and non-negative");
     }
 
-    // Latched (transient_local) so sub_control picks up the current state even if
-    // it subscribes after we publish.
+    // Latched so sub_control gets the current state even if it subscribes late.
     rclcpp::QoS qos(1);
     qos.transient_local();
 
     pub_ = this->create_publisher<std_msgs::msg::Bool>("kill_switch", qos);
-    // Volatile: a transient_local subscription never hears volatile publishers, such as
-    // `ros2 topic pub`'s and Foxglove's.
+    // Volatile: a transient_local subscription never hears volatile publishers such as `ros2 topic pub` and Foxglove.
     sim_sub_ = this->create_subscription<std_msgs::msg::Bool>(
         "sim/kill_switch", 10, [this](const std_msgs::msg::Bool& msg) { sim_callback(msg); });
 
-    // Start killed, then release after the startup delay; without one, start released.
     if (off_delay <= 0.0) {
         release();
         return;
@@ -48,8 +44,6 @@ void SimKillSwitch::release() {
 }
 
 void SimKillSwitch::sim_callback(const std_msgs::msg::Bool& msg) {
-    // Ignore external commands during startup window
-    // Afterwards pass them through to kill_switch topic
     if (!startup_done_) {
         return;
     }

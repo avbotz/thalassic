@@ -8,14 +8,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <stdexcept>
 
 using std::placeholders::_1;
 
 SimDVLRemapper::SimDVLRemapper(const rclcpp::NodeOptions& options) : Node("sim_dvl_remapper", options) {
     this->declare_parameter("dvl_link", "dvl_link");
-    // Least variance reported with each velocity. Stonefish gives zero when no noise
-    // is configured, which would tell the EKF the DVL is perfect.
+    // Variance floor: Stonefish gives zero without configured noise, which would tell the EKF the DVL is perfect.
     this->declare_parameter("velocity_variance", 1e-4);
     this->declare_parameter("max_altitude", 50.0);
     dvl_link_ = this->get_parameter("dvl_link").as_string();

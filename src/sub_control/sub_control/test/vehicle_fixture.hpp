@@ -1,20 +1,22 @@
 #ifndef SUB_CONTROL_TEST_VEHICLE_FIXTURE_HPP_
 #define SUB_CONTROL_TEST_VEHICLE_FIXTURE_HPP_
 
-// Marlin's thruster layout and a small 6-DOF rigid-body plant for closed-loop
-// tests. The plant is deliberately not the controller's model: the tests
-// check that the loop holds up against the error a pool-identified model has.
+// Marlin's thruster layout and a 6-DOF rigid-body plant for closed-loop tests. The plant deliberately differs from
+// the controller's model, as a pool-identified model would.
 
 #include "sub_control/allocator.hpp"
 #include "sub_control/controller.hpp"
 #include "sub_control/reference_generator.hpp"
 #include "sub_control/utils.hpp"
 
+#include <array>
 #include <cmath>
 #include <numbers>
 
-// config/vehicles/marlin_v3.yaml, in base_link (FLU): 0-3 vertical (mounted +X
-// down), 4-7 vectored horizontal; 1, 2, 5, 6 have left-hand propellers.
+#include <Eigen/Dense>
+
+// sub_description's vehicles/marlin_v3/vehicle.yaml, in base_link (FLU): 0-3 vertical
+// (mounted +X down), 4-7 vectored horizontal; 1, 2, 5, 6 have left-hand propellers.
 inline ThrusterGeometries marlin_thrusters() {
     const double s = std::numbers::sqrt2 / 2.0;
     ThrusterGeometries t;

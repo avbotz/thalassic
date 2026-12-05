@@ -5,16 +5,10 @@
 
 #include <algorithm>
 
-// Jerk-limited kinematic shaping: turns a position or velocity target that may
-// jump into a smooth reference (position, velocity, acceleration) the vehicle
-// can actually follow, so the controller gets velocity and acceleration to feed
-// forward and the thrusters are not asked for a step. Online, so the target can
-// change at any time (visual servoing moves it every frame). The shaping laws are
-// ArduPilot's (AP_Math/control.cpp): a square-root position controller that
-// brakes at half the acceleration limit, then a jerk-limited acceleration slew.
-// One change: near the target ArduPilot's gains make the approach a damping
-// ratio of 0.7, which overshoots a few percent; here the position gain is a
-// quarter of the velocity gain, which makes it critically damped.
+// Online jerk-limited shaping of a target that may jump (every frame, when visual servoing) into a smooth position,
+// velocity and acceleration reference. ArduPilot's laws (AP_Math/control.cpp): a square-root position controller
+// braking at half the acceleration limit, then a jerk-limited acceleration slew. Unlike ArduPilot (damping 0.7,
+// overshoots), the position gain is a quarter of the velocity gain, so the approach is critically damped.
 
 struct ShaperLimits {
     double max_velocity{0.5};
@@ -22,23 +16,20 @@ struct ShaperLimits {
     double max_jerk{0.5};
 };
 
-// Velocity that closes `error` braking at `accel`: proportional (gain p) near
-// zero, square-root (constant deceleration) far from it, and never more than the
-// error can absorb in one step of dt.
+// Velocity closing `error` braking at `accel`: linear (gain p) near zero, square-root (constant deceleration)
+// farther out, never more than closes it in one dt.
 double sqrt_controller(double error, double p, double accel, double dt);
 
-// Position, velocity and acceleration of an N-dimensional reference. The limits
-// apply to the vector's length, so a diagonal move travels in a straight line.
+// Limits apply to the vector's length, so a diagonal move is a straight line.
 template <int N>
 class KinematicShaper {
    public:
     using Vector = Eigen::Matrix<double, N, 1>;
 
-    void reset(const Vector& position, const Vector& velocity = Vector::Zero(),
-               const Vector& acceleration = Vector::Zero()) {
+    void reset(const Vector& position) {
         position_ = position;
-        velocity_ = velocity;
-        acceleration_ = acceleration;
+        velocity_.setZero();
+        acceleration_.setZero();
     }
 
     // Advance by dt toward `target`, arriving at rest.
@@ -49,8 +40,7 @@ class KinematicShaper {
         shape_velocity(velocity, limits, dt);
     }
 
-    // The target update_position() would ask for the current velocity at: where
-    // to latch a hold so that switching to it neither brakes nor pulls back.
+    // Where update_position() would command the current velocity: a hold latched here neither brakes nor pulls back.
     Vector stopping_point(const ShaperLimits& limits) const { return position_ + velocity_ / position_gain(limits); }
 
     // Advance by dt toward moving at `target` (position keeps integrating).
@@ -59,8 +49,7 @@ class KinematicShaper {
         shape_velocity(target, limits, dt);
     }
 
-    // Moves the reference without disturbing its motion (used to keep it on a
-    // leash near the vehicle, or to rebase it after the estimate jumps).
+    // Moves the reference without disturbing its motion (leash, or rebase after an estimate jump).
     void set_position(const Vector& position) { position_ = position; }
 
     bool stopped(double velocity_tolerance, double acceleration_tolerance) const {
@@ -72,8 +61,6 @@ class KinematicShaper {
     const Vector& acceleration() const { return acceleration_; }
 
    private:
-    // Velocity gain (jerk / acceleration, as ArduPilot) and a quarter of it for
-    // position, so the linear region near the target is critically damped.
     static double velocity_gain(const ShaperLimits& limits) {
         return limits.max_jerk / std::max(limits.max_acceleration, 1e-6);
     }

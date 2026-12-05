@@ -12,7 +12,7 @@
 enum class AxisMode : std::uint8_t { KEEP = 0, POSITION = 1, VELOCITY = 2, HOLD = 3, EFFORT = 4 };
 enum class VelocityFrame : std::uint8_t { HEADING = 0, WORLD = 1 };
 
-// One MotionSetpoint, decoded. Rotations are ZYX Euler angles and their rates.
+// Decoded MotionSetpoint; rotations are ZYX Euler angles and their rates.
 struct MotionCommand {
     std::array<AxisMode, NUM_DOF> mode{};
     Vector6d position{Vector6d::Zero()};
@@ -33,44 +33,35 @@ struct ReferenceLimits {
     double rotation_leash{0.5};     // [rad]
 };
 
-// The trajectory generator: holds each axis's mode and target and shapes them
-// into a smooth reference with ReferenceLimits. Translation is in odom ENU (x/y
-// shaped together so moves are straight lines); z is depth or, while holding
-// altitude, DVL altitude; rotations are ZYX Euler angles kept continuous (no
-// wrap) so a turn always takes the short way and never jumps.
+// Shapes each axis's target into a smooth reference. Translation is odom ENU (x/y together, so moves are straight);
+// z is depth or DVL altitude; rotations are ZYX Euler angles kept unwrapped so turns take the short way, no jumps.
 class ReferenceGenerator {
    public:
-    // Every axis holds `pose` ([x, y, z, roll, pitch, yaw], z in depth
-    // coordinates), except roll and pitch, which level out.
+    // Holds `pose` ([x, y, z, roll, pitch, yaw], z as depth), except roll and pitch, which level out.
     void reset(const Vector6d& pose);
 
-    // Applies the axes `command` sets. `pose` is the measured pose and
-    // `altitude` the measured DVL altitude (NaN if unknown). Returns why the
-    // command was rejected, or "" if it was applied.
+    // `altitude` is the measured DVL altitude (NaN if unknown). Returns why it was rejected, or "" if applied.
     std::string apply(const MotionCommand& command, const Vector6d& pose, double altitude);
 
-    // Advances the reference by dt toward the targets. `pose` is the measured
-    // pose with z in the coordinates altitude() says.
+    // `pose` has z in the coordinates altitude() says.
     void update(double now, double dt, const Vector6d& pose, const ReferenceLimits& limits);
 
-    // Axes without feedback (e.g. x/y while the DVL is out) follow the measured
-    // pose instead of a trajectory, keeping their mode and target so they pick up
-    // from wherever the vehicle is once feedback returns. EFFORT axes always do.
+    // Passive axes (no feedback) follow the measured pose but keep mode and target, so they resume from wherever
+    // the vehicle is. EFFORT axes always do.
     void set_passive(int axis, bool passive);
-    bool passive(int axis) const { return passive_[axis]; }
 
-    // Gives up holding altitude: z holds its current depth instead.
+    // z holds its current depth instead.
     void drop_altitude(double depth_z);
 
     AxisMode mode(int axis) const { return mode_[axis]; }
     bool altitude() const { return altitude_; }
     VelocityFrame velocity_frame() const { return velocity_frame_; }
 
-    // Where each axis is headed: its POSITION target, or else the reference.
+    // POSITION target, or else the reference.
     Vector6d target() const;
-    // VELOCITY target of an axis in its command frame, or 0.
+    // In its command frame, or 0.
     double velocity_target(int axis) const { return mode_[axis] == AxisMode::VELOCITY ? velocity_target_[axis] : 0.0; }
-    // Open-loop effort of an EFFORT axis (body, [N] or [N m]), or 0.
+    // Body [N] or [N m], or 0.
     double effort(int axis) const { return mode_[axis] == AxisMode::EFFORT ? effort_[axis] : 0.0; }
 
     Vector6d position() const;

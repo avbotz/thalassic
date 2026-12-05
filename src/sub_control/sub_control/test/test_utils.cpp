@@ -16,8 +16,7 @@ TEST(ThrustCurve, CommandRoundTripsForBothPropellerHands) {
 }
 
 TEST(ThrustCurve, LeftHandPropellerPushesBackOnPositiveCommand) {
-    // A mirrored propeller spun forward pushes the other way, with the curve's
-    // weaker (reverse) half.
+    // A mirrored propeller spun forward pushes the other way, with the curve's weaker (reverse) half.
     EXPECT_NEAR(thruster_force(0.6, true), norm_to_force(-0.6), 1e-9);
     EXPECT_LT(thruster_force(0.6, true), 0.0);
     EXPECT_GT(thruster_command(30.0, true), -1.0);
@@ -29,6 +28,39 @@ TEST(ThrustCurve, NaNIsOffNotFullScale) {
         EXPECT_EQ(thruster_command(NAN, reversed), 0.0) << "reversed " << reversed;
         EXPECT_EQ(thruster_force(NAN, reversed), 0.0) << "reversed " << reversed;
     }
+}
+
+TEST(ThrustCurve, MatchesTheMeasuredCurveAtSixteenVolts) {
+    // T200 data at 16 V: 5.25 kgf forward, 4.07 kgf reverse at full command, nothing within 7% of zero.
+    EXPECT_EQ(thruster_voltage(), DEFAULT_THRUSTER_VOLTAGE);
+    EXPECT_NEAR(norm_to_force(1.0), 51.44, 0.01);
+    EXPECT_NEAR(norm_to_force(-1.0), -39.91, 0.01);
+    EXPECT_EQ(norm_to_force(0.07), 0.0);
+    EXPECT_EQ(norm_to_force(-0.07), 0.0);
+    EXPECT_GT(norm_to_force(0.08), 0.0);
+    EXPECT_LT(norm_to_force(-0.08), 0.0);
+}
+
+TEST(ThrustCurve, FollowsTheSupplyVoltage) {
+    const double at_16 = norm_to_force(0.6);
+    set_thruster_voltage(12.0);
+    EXPECT_EQ(thruster_voltage(), 12.0);
+    const double at_12 = norm_to_force(0.6);
+    EXPECT_LT(at_12, 0.8 * at_16);
+    // The same force needs a larger command on a lower battery.
+    EXPECT_GT(force_to_norm(10.0), 0.3);
+    for (double force = -25.0; force <= 30.0; force += 0.5) {
+        EXPECT_NEAR(norm_to_force(force_to_norm(force)), force, 0.1) << "force " << force;
+    }
+    // Interpolated between measured voltages; the nearest curve outside their range.
+    set_thruster_voltage(14.0);
+    const double at_14 = norm_to_force(0.6);
+    set_thruster_voltage(13.0);
+    EXPECT_NEAR(norm_to_force(0.6), 0.5 * (at_12 + at_14), 1e-9);
+    set_thruster_voltage(5.0);
+    EXPECT_EQ(thruster_voltage(), 10.0);
+    set_thruster_voltage(DEFAULT_THRUSTER_VOLTAGE);
+    EXPECT_NEAR(norm_to_force(0.6), at_16, 1e-12);
 }
 
 TEST(Attitude, ErrorIsBodyRotationVector) {

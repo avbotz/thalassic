@@ -1,28 +1,33 @@
-// sub_low against a pretend board on a pseudo-terminal: the protocol, stale
-// commands and reconnecting after the link drops.
+// sub_low against a pretend board on a pseudo-terminal: the protocol, stale commands and reconnecting.
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
+#include <diagnostic_msgs/msg/diagnostic_status.hpp>
+#include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <sub_control_interfaces/msg/thruster_command.hpp>
 #include <sub_driver_interfaces/srv/launch_torpedo.hpp>
 #include <sub_driver_interfaces/srv/set_grabber.hpp>
 
 #include "fake_device.hpp"
+#include "sub_serial_drivers/serial_node.hpp"
 #include "sub_serial_drivers/sub_low.hpp"
 
 namespace maritime = sub_serial_drivers::maritime;
@@ -174,8 +179,7 @@ class SubLowTest : public ::testing::Test {
         ASSERT_TRUE(eventually([this]() { return publisher->get_subscription_count() > 0; }));
     }
 
-    // The driver drops everything for SETTLE_TIME after connecting, then the first
-    // record, as the end of one cut off.
+    // The driver drops everything for SETTLE_TIME after connecting, then the first record, as the end of one cut off.
     void connected() {
         std::this_thread::sleep_for(sub_serial_drivers::SETTLE_TIME + 50ms);
         board.send("\0"s);
@@ -189,8 +193,7 @@ class SubLowTest : public ::testing::Test {
         publisher->publish(msg);
     }
 
-    // The records the driver has sent since the last clear(), less the empty ones
-    // between one frame's delimiter and the next's.
+    // The records the driver has sent since the last clear(), less the empty ones between adjacent frames' delimiters.
     std::vector<std::string> sent() const {
         std::vector<std::string> records;
         std::ranges::copy_if(board.log(), std::back_inserter(records), [](const std::string& r) { return !r.empty(); });

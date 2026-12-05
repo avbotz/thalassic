@@ -4,10 +4,8 @@
 #include "rclcpp/rclcpp.hpp"
 #include "std_msgs/msg/bool.hpp"
 
-// Sub is kept killed for the first `off_delay` seconds (0 starts it released), then released
-// (true -> false on kill_switch).
-// After, what is published on sim/kill_switch is forwarded to kill_switch; a release
-// `esc_startup` seconds later, as the ESCs take that long to start.
+// Kills for the first `off_delay` s (0 starts released), then releases. After that, sim/kill_switch is forwarded to
+// kill_switch, a release `esc_startup` s late as the ESCs take that long to start.
 class SimKillSwitch : public rclcpp::Node {
    public:
     explicit SimKillSwitch(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());

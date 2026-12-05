@@ -5,13 +5,10 @@
 
 #include "rclcpp_components/register_node_macro.hpp"
 
-// Each torpedo in the scenario (torpedo.j2) is glued in its tube. Launching releases the glue
-// and then pushes the torpedo along its axis for a short burst, standing in for the spring.
-// The service answers once the glue has let go, and only one launch per torpedo: the sim
-// cannot reload.
+// Each torpedo (layout.scn.j2) is glued in its tube. Launching releases the glue, then pushes the torpedo along its
+// axis for a short burst in place of the spring. Answers once the glue lets go; one launch each: the sim cannot reload.
 SimTorpedoLauncher::SimTorpedoLauncher(const rclcpp::NodeOptions& options) : Node("sim_torpedo_launcher", options) {
-    // A 0.25 N s impulse. Drag takes the 16 g torpedo from there to about 1.7 m of travel,
-    // and range grows only with the log of the impulse.
+    // 0.25 N s: drag stops the 16 g torpedo after about 1.7 m, and range grows only with the log of the impulse.
     this->declare_parameter<double>("launch_force", 2.5);    // N
     this->declare_parameter<double>("burst_duration", 0.1);  // s, on the sim clock
 

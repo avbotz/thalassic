@@ -3,13 +3,9 @@
     ros2 run sub_bringup preflight            # the vehicle (pixi run -e jetson up pool_test)
     ros2 run sub_bringup preflight --sim      # the simulator (pixi run up)
 
-(A headless simulator has no cameras, so their checks fail there.)
-
-It listens for a few seconds and checks that every sensor and controller
-topic arrives at its rate, that the kill switch is reported, that both
-cameras are calibrated, that nothing in /diagnostics_agg is in error or
-stale, and that every released model is on disk. It sends nothing and moves
-nothing. https://sw.avbotz.com/thalassic/deployment/ has the pool-day checklist it belongs to.
+Listens for a few seconds, publishing nothing, and checks topic rates, the kill switch, camera
+calibration, /diagnostics_agg and that the models are on disk. Fails on a headless simulator, which
+has no cameras. See https://sw.avbotz.com/thalassic/deployment/.
 """
 
 import argparse
@@ -39,7 +35,7 @@ class Rate:
     topic: str
     kind: type
     minimum: float  # [Hz]
-    required: bool = True  # False: a warning only (the DVL has no lock out of the water)
+    required: bool = True  # False: a warning only
     count: int = 0
 
 
@@ -54,14 +50,12 @@ LEVELS = {
 
 
 def rates() -> list[Rate]:
-    # Well under each stream's rate (IMU 100 Hz, 30 in the simulator; depth 5; DVL
-    # 4-15; control 50; cameras 24 and 5): these catch a dead or collapsing
-    # stream, not a few hertz of jitter.
+    # Well under each stream's rate, to catch a dead stream, not jitter.
     return [
         Rate("imu/data", Imu, 20.0),
         Rate("odometry/depth", Odometry, 3.0),
+        # No lock out of the water.
         Rate("dvl/velocity", TwistWithCovarianceStamped, 3.0, required=False),
-        # The EKF publishes as measurements arrive: about the IMU's rate.
         Rate("odometry/filtered", Odometry, 20.0),
         Rate("control/thrusters", ThrusterCommand, 30.0),
         Rate("front_camera/image_raw", Image, 5.0),
@@ -71,7 +65,7 @@ def rates() -> list[Rate]:
 
 class Preflight(Node):
     def __init__(self, robot: str, sim: bool):
-        # Rates are counted on the stack's clock: the simulator's can run slower than the wall's.
+        # Rates are counted on the stack's clock.
         super().__init__(
             "preflight",
             namespace=f"/{robot}",
@@ -79,7 +73,7 @@ class Preflight(Node):
         )
         self.rates = rates()
         for rate in self.rates:
-            # Raw: counting needs no deserialising, and the images are large.
+            # Raw: counting needs no deserialising.
             self.create_subscription(
                 rate.kind,
                 rate.topic,
@@ -122,7 +116,6 @@ class Preflight(Node):
 
 
 def check_models(root: Path) -> list[str]:
-    """Problems with weights/: released models missing."""
     manifest = root / "weights" / "manifest.toml"
     if not manifest.is_file():
         return [f"{manifest} missing: is --root the workspace?"]
@@ -135,7 +128,7 @@ def check_models(root: Path) -> list[str]:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--sim", action="store_true", help="check the simulator's stack")
     parser.add_argument("--robot", default="marlin_v3", help="robot_name (the namespace)")
     parser.add_argument("--seconds", type=float, default=5.0, help="how long to listen")
@@ -194,7 +187,7 @@ def main(argv=None) -> int:
     if not node.diagnostics:
         failures.append("nothing on /diagnostics_agg (is diagnostic_aggregator running?)")
     for name, status in sorted(node.diagnostics.items()):
-        # Only the leaves: each group's status repeats the worst of its items.
+        # Leaves only: a group repeats the worst of its items.
         if any(other.startswith(name + "/") for other in node.diagnostics):
             continue
         level = LEVELS.get(status.level, str(status.level))

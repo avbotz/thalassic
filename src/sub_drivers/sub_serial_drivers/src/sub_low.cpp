@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <tuple>
 
+#include <diagnostic_msgs/msg/diagnostic_status.hpp>
+#include <diagnostic_updater/update_functions.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
 
 namespace sub_serial_drivers {
@@ -35,8 +38,7 @@ std::uint32_t get_u32(std::string_view in) {
 }  // namespace
 
 std::string cobs_encode(std::string_view data) {
-    // Blocks of up to 254 bytes that are not zero, each after a code byte one more
-    // than its length. A zero follows every block whose code is not 0xFF.
+    // Blocks of up to 254 nonzero bytes, each after a code byte of length + 1; a zero follows each not coded 0xFF.
     std::string out(1, '\0');
     size_t code_at = 0;
     const auto finish = [&]() {
@@ -81,8 +83,7 @@ std::optional<std::string> cobs_decode(std::string_view encoded) {
 std::string frame(std::uint8_t type, std::string_view payload) {
     std::string body(1, static_cast<char>(type));
     body += payload;
-    // The leading delimiter ends whatever came before: a frame cut off when the
-    // port closed.
+    // The leading delimiter ends whatever came before: a frame cut off when the port closed.
     return '\0' + cobs_encode(body) + '\0';
 }
 
@@ -139,7 +140,6 @@ namespace {
 
 constexpr int NUM_TORPEDOES = 2;
 constexpr int NUM_DROPPERS = 2;
-// Stopping every thruster.
 const std::string STOP = maritime::thruster_frame({});
 
 }  // namespace
@@ -177,24 +177,20 @@ SubLow::SubLow(const rclcpp::NodeOptions& options)
                                                                                        min_rate(maritime::STATE_RATE));
     depth_diagnostic_ = std::make_unique<diagnostic_updater::HeaderlessTopicDiagnostic>("odometry/depth", *diagnostics_,
                                                                                         min_rate(maritime::STATE_RATE));
-    // Fewer than one per watchdog period, and the board has been stopping the
-    // thrusters between them. Stamps from up to 1 s ahead (the library's default)
-    // to command_timeout behind.
+    // Fewer than one per watchdog period, and the board has been stopping the thrusters between them. Stamps from up to
+    // 1 s ahead (the library's default) to command_timeout behind.
     command_diagnostic_ = std::make_unique<diagnostic_updater::TopicDiagnostic>(
         "control/thrusters", *diagnostics_, min_rate(1.0 / maritime::COMMAND_WATCHDOG),
         diagnostic_updater::TimeStampStatusParam(-1.0, params_.command_timeout), get_clock());
 }
 
 SubLow::~SubLow() {
-    // Rather than leave the thrusters on their last command until the board's
-    // watchdog notices.
+    // Rather than leave the thrusters on their last command until the board's watchdog notices.
     write(STOP);
 }
 
 void SubLow::on_connect() {
-    // Start from stopped thrusters, whatever the board was last told, without
-    // waiting for its watchdog. The frame's leading delimiter ends any frame the
-    // board was cut off in.
+    // Stop the thrusters without waiting for the watchdog. The leading delimiter ends any frame the board was cut in.
     write(STOP);
 }
 
@@ -264,8 +260,7 @@ void SubLow::thrusters_callback(const sub_control_interfaces::msg::ThrusterComma
     command_diagnostic_->tick(stamp);
     const double age = (now - stamp).seconds();
     if (age > params_.command_timeout) {
-        // Delayed in the graph: acting on it would replay the past. The board's
-        // watchdog stops the thrusters if nothing fresher comes.
+        // Delayed in the graph: acting on it would replay the past. The watchdog stops the thrusters if none follows.
         RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 1000, "ignoring a thruster command %.2f s old", age);
         return;
     }

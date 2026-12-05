@@ -2,12 +2,13 @@ cmake_minimum_required(VERSION 3.16)
 project(sub_sim_sensors)
 
 set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
-# find dependencies
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
@@ -46,8 +47,6 @@ ament_target_dependencies(${PROJECT_NAME}_components
   tf2
 )
 
-# Each registration also generates a standalone executable of the same name, so
-# the components can still be run individually (ros2 run sub_sim_sensors <name>).
 rclcpp_components_register_node(${PROJECT_NAME}_components
   PLUGIN "SimDVLRemapper" EXECUTABLE sim_dvl_remapper)
 rclcpp_components_register_node(${PROJECT_NAME}_components

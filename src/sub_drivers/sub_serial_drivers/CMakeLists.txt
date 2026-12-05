@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.14)
 project(sub_serial_drivers)
 
 set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
@@ -19,8 +21,7 @@ find_package(std_msgs REQUIRED)
 find_package(sub_control_interfaces REQUIRED)
 find_package(sub_driver_interfaces REQUIRED)
 
-# Declare and validate the parameters: each generates
-# sub_serial_drivers/<name>.hpp from its YAML.
+# Each generates sub_serial_drivers/<name>.hpp from its YAML.
 foreach(parameters serial_node_parameters sub_low_parameters naviguider_imu_parameters)
   generate_parameter_library(${parameters} src/${parameters}.yaml src/sub_serial_drivers_validators.hpp)
 endforeach()
@@ -37,7 +38,6 @@ target_link_libraries(${PROJECT_NAME} serial_node_parameters sub_low_parameters 
 ament_target_dependencies(${PROJECT_NAME} diagnostic_msgs diagnostic_updater nav_msgs rclcpp rclcpp_components
   sensor_msgs std_msgs sub_control_interfaces sub_driver_interfaces)
 
-# Each registration also generates a standalone executable of the same name.
 rclcpp_components_register_node(${PROJECT_NAME}
   PLUGIN "sub_serial_drivers::SubLow" EXECUTABLE sub_low)
 rclcpp_components_register_node(${PROJECT_NAME}
@@ -50,9 +50,7 @@ install(TARGETS ${PROJECT_NAME}
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  # Each driver against a pretend device on a pseudo-terminal. The nodes talk only
-  # to each other: Fast DDS 2.14 can deadlock destroying a node while it is
-  # discovering another process (such as another package's tests).
+  # Discovery off: Fast DDS 2.14 can deadlock destroying a node while discovering another process (other tests).
   ament_add_gtest(${PROJECT_NAME}_test
     test/test_serial_port.cpp
     test/test_sub_low.cpp

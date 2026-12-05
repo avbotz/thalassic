@@ -25,8 +25,7 @@ int count(const AxisFlags& flags) { return static_cast<int>(std::count(flags.beg
 }  // namespace
 
 TEST(Allocator, VerticalsAndHorizontalsSplitTheAxes) {
-    // With the horizontals level with the centre of gravity, the verticals do
-    // heave/roll/pitch and the horizontals surge/sway/yaw.
+    // Horizontals level with the CG: verticals do heave/roll/pitch, horizontals surge/sway/yaw.
     const auto B = marlin().matrix();
     for (int t = 0; t < 4; ++t) {
         EXPECT_NEAR(B(X, t), 0.0, 1e-12);

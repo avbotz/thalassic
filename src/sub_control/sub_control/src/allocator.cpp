@@ -6,8 +6,7 @@
 
 namespace {
 
-// A health or power limit clamped into [0, 1]. std::clamp passes NaN through,
-// which would leave a thruster with NaN bounds and force; it counts as 0 (off).
+// Into [0, 1], NaN as 0 (off): std::clamp would pass it through to the bounds and force.
 double unit_fraction(double value) { return std::isnan(value) ? 0.0 : std::clamp(value, 0.0, 1.0); }
 
 }  // namespace
@@ -30,9 +29,7 @@ ThrusterArray ThrusterAllocator::allocate(const Vector6d& wrench, const Thruster
     using Forces = Eigen::Matrix<double, NUM_THRUSTERS, 1>;
     using Hessian = Eigen::Matrix<double, NUM_THRUSTERS, NUM_THRUSTERS>;
 
-    // Weight on ||f||^2 relative to the wrench error. Small enough that it only
-    // chooses among forces that achieve the wrench (the null space of B), but
-    // nonzero so the problem is strictly convex and the solution unique.
+    // Small enough to only choose within B's null space, nonzero so the solution is unique (strictly convex).
     constexpr double POWER_WEIGHT = 1e-6;
 
     Eigen::Matrix<double, NUM_DOF, NUM_THRUSTERS> weighted_b;
@@ -46,9 +43,8 @@ ThrusterArray ThrusterAllocator::allocate(const Vector6d& wrench, const Thruster
     const Hessian H = weighted_b.transpose() * weighted_b + POWER_WEIGHT * Hessian::Identity();
     const Forces g = weighted_b.transpose() * weighted_wrench;
 
-    // Primal active-set method. Every iterate is feasible; each pass either pins
-    // a thruster at the bound it ran into or frees the one whose bound costs the
-    // most. With eight variables it finishes in a handful of passes.
+    // Primal active-set method: every iterate is feasible; each pass pins a thruster at the bound it ran into or
+    // frees the one whose bound costs the most.
     enum class Bound { FREE, LOWER, UPPER, FIXED };
     std::array<Bound, NUM_THRUSTERS> state{};
     Forces f;
@@ -59,8 +55,7 @@ ThrusterArray ThrusterAllocator::allocate(const Vector6d& wrench, const Thruster
 
     const double tolerance = 1e-9 * (1.0 + g.cwiseAbs().maxCoeff());
     for (int pass = 0; pass < 4 * NUM_THRUSTERS; ++pass) {
-        // Optimum over the free thrusters with the rest held where they are:
-        // pinned rows become identity rows that reproduce the current value.
+        // Optimum over the free thrusters; pinned rows become identity rows that keep their current value.
         Hessian K = H;
         Forces pinned = f;
         for (int t = 0; t < NUM_THRUSTERS; ++t) {
@@ -101,8 +96,7 @@ ThrusterArray ThrusterAllocator::allocate(const Vector6d& wrench, const Thruster
             continue;
         }
 
-        // At the optimum for this set of pinned thrusters. Release the one whose
-        // bound most prevents a better solution; if none does, this is optimal.
+        // Optimal for this pinned set: release the bound that most blocks a better solution, or stop if none does.
         const Forces gradient = H * f - g;
         int release = -1;
         double worst = tolerance;
@@ -130,8 +124,7 @@ ThrusterArray ThrusterAllocator::allocate(const Vector6d& wrench, const Thruster
 
 AxisFlags ThrusterAllocator::controllable_axes(const std::array<bool, NUM_THRUSTERS>& usable,
                                                const std::array<int, NUM_DOF>& priority) const {
-    // Gram-Schmidt over the rows of B restricted to the usable thrusters, in
-    // priority order (PX4's control allocator drops dependent axes the same way).
+    // Gram-Schmidt over the rows of B restricted to the usable thrusters, in priority order.
     constexpr double DEPENDENT = 1e-3;
 
     Eigen::Matrix<double, NUM_DOF, NUM_THRUSTERS> rows = b_;
@@ -185,8 +178,7 @@ ThrusterOutput drive_thrusters(const ThrusterAllocator& allocator, const Vector6
         bool limited = false;
         if (settings.max_command_rate > 0.0 && dt > 0.0) {
             const double step = settings.max_command_rate * dt;
-            // The power limit caps the slewed command too: right after the limit
-            // is lowered, `previous` can be above it (dropping to it reverses nothing).
+            // Cap the slewed command too: `previous` can exceed a just-lowered power limit.
             const double slewed =
                 std::clamp(std::clamp(command, previous[t] - step, previous[t] + step), -power, power);
             limited = slewed != command;

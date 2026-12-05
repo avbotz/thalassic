@@ -1,8 +1,6 @@
 #pragma once
 
-// Validators for the *_parameters.yaml files that rsl does not have. Its gt<>
-// lets inf through, and its bounds let NaN through (every comparison with it is
-// false).
+// Validators rsl lacks: its gt<> lets inf through, and its bounds let NaN through (every comparison with it is false).
 
 #include <cmath>
 #include <format>
@@ -13,7 +11,6 @@
 
 namespace sub_serial_drivers {
 
-// The double parameter is finite: not NaN or inf.
 inline tl::expected<void, std::string> finite(const rclcpp::Parameter& parameter) {
     if (std::isfinite(parameter.as_double())) {
         return {};

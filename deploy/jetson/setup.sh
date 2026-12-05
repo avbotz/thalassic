@@ -49,7 +49,6 @@ systemctl restart thalassic-power-mode.service thalassic-fan.service
 nvpmodel -q | sed 's/^/    /'
 
 step "Static address and jumbo frames"
-# Validate netplan config before installing it.
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/etc"

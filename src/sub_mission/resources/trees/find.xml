@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root BTCPP_format="4">
+  <!-- Looks all the way round for {prop}; after each look that misses it, moves {step} m ahead to look again. -->
+  <BehaviorTree ID="Find">
+    <RetryUntilSuccessful num_attempts="{attempts}">
+      <Fallback>
+        <Sequence>
+          <Spin/>
+          <WaitForProp prop="{prop}" timeout_msec="3000"/>
+        </Sequence>
+        <ForceFailure>
+          <Move name="step" frame="relative" x="{step}"/>
+        </ForceFailure>
+      </Fallback>
+    </RetryUntilSuccessful>
+  </BehaviorTree>
+</root>
