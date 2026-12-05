@@ -36,11 +36,14 @@ make = ">=4,<5"
 colcon-common-extensions = ">=0.3,<0.4"
 
 # ROS packages
-ros-jazzy-ros-base = ">=0.11,<0.12"
-ros-jazzy-eigen3-cmake-module = ">=0.3,<0.4"          # libwaterlinked
+ros-jazzy-ros-core = ">=0.11,<0.12"
+ros-jazzy-robot-state-publisher = ">=3,<4"
+ros-jazzy-tf2-ros = ">=0.36,<0.37"
+ros-jazzy-ros2bag = ">=0.26,<0.27"                    # recorder
+ros-jazzy-rosbag2-py = ">=0.26,<0.27"                 # replay
+ros-jazzy-rosbag2-storage-mcap = ">=0.26,<0.27"
 ros-jazzy-generate-parameter-library = ">=0.7,<0.8"   # sub_control, sub_serial_drivers, waterlinked_dvl_driver
 ros-jazzy-tf2-geometry-msgs = ">=0.36,<0.37"
-ros-jazzy-tf2-tools = ">=0.36,<0.37"
 ros-jazzy-foxglove-bridge = ">=3,<4"
 ros-jazzy-robot-localization = ">=3,<4"               # EKF
 ros-jazzy-behaviortree-cpp = ">=4,<5"                 # sub_mission
@@ -50,7 +53,7 @@ ros-jazzy-vision-msgs = ">=4,<5"
 ros-jazzy-diagnostic-updater = ">=4,<5"               # drivers', sub_control's and sub_vision's /diagnostics
 ros-jazzy-diagnostic-aggregator = ">=4,<5"            # /diagnostics_agg (config/diagnostics.yaml)
 ros-jazzy-image-transport = ">=5,<6"
-ros-jazzy-image-transport-plugins = ">=4,<5"          # compressed image transport for off-board vision
+ros-jazzy-compressed-image-transport = ">=4,<5"       # off-board vision
 ros-jazzy-camera-info-manager = ">=5,<6"              # spinnaker_camera_driver
 ros-jazzy-usb-cam = ">=0.8,<0.9"                      # Logitech C922 front camera
 
@@ -64,7 +67,7 @@ llvm-openmp = ">=23,<24"                              # Spinnaker SDK runtime
 
 # Python
 numpy = ">=2,<3"
-opencv = ">=4,<5"                                     # cv_bridge
+opencv = { version = ">=4,<5", build = "headless*" }  # cv_bridge
 pyyaml = ">=6,<7"                                     # sub_bringup
 onnxruntime = ">=1.32,<2"
 setuptools = "<80"                                    # needed for colcon (see colcon/colcon-core#696 and RoboStack/ros-jazzy#103)
@@ -72,11 +75,10 @@ setuptools = "<80"                                    # needed for colcon (see c
 # Jazzy's launch_testing pytest plugins fail to load under pytest 9 (fixed in Rolling by ros2/launch#972).
 pytest = ">=8,<9"
 ros2-tf-transformations = ">=1.1.1,<2"
-matplotlib = ">=3.11.2,<4"
 
 [feature.dev.dependencies]
 # ROS packages
-ros-jazzy-rviz2 = ">=14,<15"
+ros-jazzy-tf2-tools = ">=0.36,<0.37"                  # view_frames
 ros-jazzy-ament-cmake-vendor-package = ">=2,<3"       # stonefish_vendor
 ros-jazzy-pcl-conversions = ">=2,<3"                  # stonefish_ros2
 ros-jazzy-rclcpp-components = ">=28,<29"              # sub_sim_sensors
