@@ -10,11 +10,8 @@
 
 namespace {
 
-// Turns through `yaw` at `rate`, then holds the heading it was meant to reach.
-// The turn is a yaw velocity, since a yaw target goes the short way round.
-// Within HANDOFF of the end it becomes a target at the final heading, which
-// sub_control's trajectory brakes into; stopping the velocity at the end
-// instead would overshoot by the braking distance and pull back.
+// Turns through `yaw` at `rate` as a yaw velocity (a yaw target goes the short way). Within HANDOFF of the end it
+// switches to a target at the final heading, which sub_control brakes into; stopping the velocity would overshoot.
 class SpinAction : public BT::StatefulActionNode {
    public:
     SpinAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node,
@@ -74,10 +71,7 @@ class SpinAction : public BT::StatefulActionNode {
             return BT::NodeStatus::FAILURE;
         }
 
-        // The measured rate is per second of ROS time (the simulator's clock in
-        // simulation, which falls behind the wall clock when it cannot keep
-        // up), so dt is too. The deadline is on the mission's clock, which is
-        // that time in simulation.
+        // Measured rate is per second of ROS time (sim time in simulation, which can lag the wall clock), so dt is too.
         const rclcpp::Time now = clock_->now();
         const double dt = (now - last_time_).seconds();
         last_time_ = now;
@@ -113,9 +107,8 @@ class SpinAction : public BT::StatefulActionNode {
     }
 
    private:
-    // Under pi, so the short way to the final heading is still the way the
-    // spin turns; over the braking distance at sub_control's yaw limits
-    // (0.45 rad on the vehicle, 0.72 in simulation), so it brakes, not stops.
+    // Under pi, so the short way to the final heading is the spin's direction; over the braking distance at
+    // sub_control's yaw limits (0.45 rad vehicle, 0.72 sim), so it brakes, not stops.
     static constexpr double HANDOFF = M_PI_2;
 
     void stopSpin() {

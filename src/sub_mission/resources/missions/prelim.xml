@@ -24,7 +24,6 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- Description of Node Models (used by Groot) -->
   <TreeNodesModel>
     <Action ID="AttSetpoint">
       <input_port name="roll"

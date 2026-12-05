@@ -1,19 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  RoboSub 2026 slalom task: three sets of a red pipe between two white ones.
-  More points for keeping each red pipe on the same side as the gate's red
-  divider; GateMission goes through the left opening, so the divider is to its
-  right and the vehicle passes left of each red pipe.
-
-  The heading the task starts on holds throughout: each set is one centering
-  on the red pipe (the post-processor's class 2, the nearest red pipe), a
-  strafe left onto the opening and one forward pass, and nothing in this tree
-  turns the vehicle.
+  Three sets of a red pipe between two white ones. Points for passing each red pipe on the same side as the gate's
+  red divider: GateMission takes the left opening, so the vehicle passes left of each red pipe. The start heading
+  holds throughout: per set, one centering on the red pipe (class 2, the nearest), a strafe left and a forward pass.
 -->
 <root BTCPP_format="4" main_tree_to_execute="SlalomMission">
-  <!-- Onto the red pipe's ray, sideways at a fixed speed, following the live
-       bearing: a pipe at the edge of the frame has an inflated range, which a
-       locked target would overshoot on. -->
+  <!-- Onto the red pipe's ray, sideways at a fixed speed, following the live bearing: a pipe at the frame
+       edge has an inflated range, which a locked target would overshoot on. -->
   <BehaviorTree ID="AlignToSlalomPole">
     <LateralAlignToDetection camera="front"
                              task="slalom_redpoles_osu"
@@ -40,11 +33,9 @@
 
   <BehaviorTree ID="SlalomLayer">
     <Sequence name="center_red_then_pass_left">
-      <!-- A 1.15 m strafe at 0.25 m/s; 0.95 m after a moving search, which
-           leaves the vehicle drifting the way it searched. -->
+      <!-- 1.15 m strafe at 0.25 m/s; 0.95 m after a moving search, which leaves the vehicle drifting. -->
       <Script code="post_align_strafe_msec := 4600"/>
-      <!-- A pipe that is lost again for 8 s during the alignment fails over
-           to a moving search. -->
+      <!-- A pipe lost again for 8 s during the alignment fails over to a moving search. -->
       <Fallback name="stationary_then_moving_acquisition">
         <Sequence name="stationary_acquisition">
           <WaitForDetection camera="front"
@@ -70,8 +61,7 @@
                        detection_distance_m="{red_pole_distance}"/>
         </Sequence>
       </Fallback>
-      <!-- The white pipes are 1.524 m from the red one: this centers the
-           left opening, with the red pipe to the right. -->
+      <!-- The white pipes are 1.524 m from the red one: this centers the left opening. -->
       <TimedVelocity y="0.25"
                      duration_msec="{post_align_strafe_msec}"/>
       <ForwardFixedTransit vision_distance_m="{red_pole_distance}"
@@ -89,8 +79,7 @@
       <LoadModel camera="front"
                  task="slalom_redpoles_osu"
                  timeout_msec="120000"/>
-      <!-- The first set may be anywhere across the course: search 5 m left,
-           then 10 m right. The later ones are searched for to the right. -->
+      <!-- The first set may be anywhere across: search 5 m left, then 10 m right. Later ones are to the right. -->
       <SubTree ID="SlalomLayer"
                name="slalom_layer_1"
                search_lateral_velocity="0.10"

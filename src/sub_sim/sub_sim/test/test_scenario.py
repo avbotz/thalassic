@@ -11,19 +11,17 @@ from sub_sim.randomize_locs import randomize_scenario_locations
 
 PACKAGE = Path(__file__).parents[1]
 DATA = PACKAGE / "data"
-COURSES = ["A", "C", "D"]
+COURSES = ["A1", "A2", "B1", "B2", "C1", "C2", "D1", "D2"]
 VEHICLE = load_vehicle("marlin_v3")
 
 
 @pytest.fixture(autouse=True)
 def render_into_tmp_path(tmp_path, monkeypatch):
-    """The rendered scenarios go to the test's own directory, which pytest cleans up."""
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
 
-def render(course="D", seed=0, **robot_options):
-    """The rendered scenario, and the robot it includes rendered at each pose asked for.
-    `robot_options` go to render_robot_scenario()."""
+def render(course="D1", seed=0, **robot_options):
+    """The scenario, and each robot it includes; `robot_options` go to render_robot_scenario()."""
     robots = []
 
     def render_robot(**pose):
@@ -46,8 +44,8 @@ def render(course="D", seed=0, **robot_options):
 
 
 def used_files(scn: Path, args: dict[str, str]) -> list[Path]:
-    """The files a scenario uses, through its includes, with their $(arg ...) substituted.
-    Stonefish looks for relative paths in the data directory."""
+    """The files a scenario uses through its includes, with $(arg ...) substituted. Stonefish
+    resolves relative paths in the data directory."""
     text = scn.read_text()
     for name, value in args.items():
         text = text.replace(f"$(arg {name})", value)
@@ -74,8 +72,10 @@ def test_robot_starts_at_its_dock_facing_away_from_the_wall(course):
     _, robots = render(course)
     assert len(robots) == 1
     pose, _ = robots[0]
-    assert pose["y"] == -10.25
-    assert pose["yaw"] == math.pi
+    if course.endswith("1"):
+        assert (pose["y"], pose["yaw"]) == (-10.25, math.pi)
+    else:
+        assert (pose["y"], pose["yaw"]) == (10.25, 0.0)
 
 
 @pytest.mark.parametrize("course", COURSES)
@@ -87,9 +87,21 @@ def test_every_file_the_scenario_uses_exists(course, seed):
     assert [str(path) for path in files if not path.is_file()] == []
 
 
+@pytest.mark.parametrize("course", COURSES)
+def test_each_glue_has_its_object_on_the_table(course):
+    """Stonefish refuses a scenario with a glue whose body is missing."""
+    scenario, _ = render(course)
+    root = ET.fromstring(scenario.read_text())
+    glued = [glue.find("first_body").get("name") for glue in root.iter("glue")]
+    included = [include.get("file") for include in root.iter("include")]
+    assert glued
+    for name in glued:
+        assert sum(f"/{name}/{name}.scn" in str(file) for file in included) == 1, name
+
+
 def test_a_seed_reproduces_its_scenario():
     def props(seed):
-        # Without the robot's include, whose temporary file name differs each time.
+        # Without the robot's include, whose temporary file name differs each time
         scenario, _ = render(seed=seed)
         robot = f"/{VEHICLE.name}_"
         return [line for line in scenario.read_text().splitlines() if robot not in line]
@@ -111,11 +123,11 @@ def test_every_robot_option_renders(option, value):
     sensors = {sensor.get("name") for sensor in ET.parse(robot).iter("sensor")}
     assert ("seg_cam" in sensors) == (option == "segmentation_camera" and value)
     assert ("depth_camera" in sensors) == (option == "depth_camera" and value)
-    assert {"front_camera", "down_camera"} <= sensors
+    assert {"front_camera_optical", "down_camera_optical"} <= sensors
 
 
 def test_without_cameras_there_are_none_of_any_kind():
-    # Stonefish without a GPU (headless) cannot render them.
+    # Stonefish without a GPU cannot render them
     _, [(_, robot)] = render(cameras=False, segmentation_camera=True, depth_camera=True)
     types = {sensor.get("type") for sensor in ET.parse(robot).iter("sensor")}
     assert not types & {"camera", "depth_camera", "segmentation"}
@@ -123,7 +135,7 @@ def test_without_cameras_there_are_none_of_any_kind():
 
 
 def test_the_dvl_looks_down():
-    """Its beams point down base_link_ned's +z, at the pool's bottom, not up at the frame."""
+    """Its beams point along base_link_ned's +z (down)."""
     _, [(_, robot)] = render()
     [dvl] = [sensor for sensor in ET.parse(robot).iter("sensor") if sensor.get("type") == "dvl"]
     origin = dvl.find("origin")
@@ -143,15 +155,13 @@ def rotation(origin: ET.Element) -> Transform:
 
 def assert_same_pose(origin: ET.Element, pose: Transform, what: str):
     rendered = rotation(origin)
-    assert rendered.t == pytest.approx(pose.t, abs=1e-6), what
+    assert rendered.xyz == pytest.approx(pose.xyz, abs=1e-6), what
     assert rendered.M[:3, :3] == pytest.approx(pose.M[:3, :3], abs=1e-6), what
 
 
 def test_the_base_link_is_drawn_where_it_is_modelled():
-    """The visual meshes of base_link_ned's parts are cut from the vehicle's model, in
-    base_link_ned's own coordinates: a part's visual origin has to undo the part's own
-    placement, or its mesh is drawn somewhere else than on the vehicle. The thrusters'
-    mesh is one thruster in its own frame, drawn at each of the description's."""
+    """Visual meshes are in base_link_ned coordinates, so a part's visual origin must undo its
+    placement. The thruster mesh is in its own frame, drawn at each thruster's."""
     _, [(_, robot)] = render()
     [model] = [r for r in ET.parse(robot).getroot().iter("robot") if r.get("name") == VEHICLE.name]
     frames = VEHICLE.poses("base_link_ned")
@@ -169,8 +179,7 @@ def test_the_base_link_is_drawn_where_it_is_modelled():
 
 
 def test_every_mesh_of_the_models_materials_is_drawn():
-    """meshes/visual holds what the model has besides the parts with physics, one mesh per
-    material, and the model lists them by name: one it misses would just not be drawn."""
+    """The model lists meshes/visual by name, so a missed one would silently not be drawn."""
     _, [(_, robot)] = render()
     drawn = {Path(mesh.get("filename")) for mesh in ET.parse(robot).iter("mesh")}
     meshes = sorted((VEHICLE.directory / "meshes" / "visual").glob("*.obj"))
@@ -179,20 +188,19 @@ def test_every_mesh_of_the_models_materials_is_drawn():
 
 
 def test_the_model_matches_the_description():
-    """Everything the model takes from the vehicle description is where it says: the
-    sensors' and thrusters' poses in base_link_ned, the propellers' hands, the cameras."""
+    """Sensor and thruster poses in base_link_ned, propeller hands, and cameras."""
     _, [(_, robot)] = render(segmentation_camera=True, depth_camera=True)
     root = ET.parse(robot).getroot()
     [model] = [r for r in root.iter("robot") if r.get("name") == VEHICLE.name]
     frames = VEHICLE.poses("base_link_ned")
     sensors = {sensor.get("name"): sensor for sensor in model.iter("sensor")}
 
-    for name in ("dvl_link", "pressure_link", "front_camera", "down_camera"):
+    for name in ("dvl_link", "pressure_link", "front_camera_optical", "down_camera_optical"):
         assert_same_pose(sensors[name].find("origin"), frames[name], name)
-    # Stonefish reports the IMU in the axes of the link it is on; sim_imu_remapper turns
-    # them into imu_link's, so only its position comes from the description.
+    # Stonefish reports the IMU in its link's axes and sim_imu_remapper rotates them, so only the
+    # position comes from the description
     imu = sensors["imu_link"].find("origin")
-    assert tuple(float(v) for v in imu.get("xyz").split()) == pytest.approx(frames["imu_link"].t)
+    assert tuple(float(v) for v in imu.get("xyz").split()) == pytest.approx(frames["imu_link"].xyz)
 
     thrusters = [a for a in model.iter("actuator") if a.get("type") == "thruster"]
     assert len(thrusters) == len(VEHICLE.thrusters)
@@ -203,15 +211,16 @@ def test_the_model_matches_the_description():
 
     for name in ("front_camera", "down_camera"):
         camera = VEHICLE.devices[name].camera
-        specs = sensors[name].find("specs")
-        assert float(sensors[name].get("rate")) == camera.rate
+        sensor = sensors[f"{name}_optical"]
+        specs = sensor.find("specs")
+        assert float(sensor.get("rate")) == camera.rate
         assert (int(specs.get("resolution_x")), int(specs.get("resolution_y"))) == (
             camera.width,
             camera.height,
         )
         assert float(specs.get("horizontal_fov")) == camera.horizontal_fov
-    # The segmentation camera renders the front camera's frames, so it needs their size.
-    front = sensors["front_camera"].find("specs")
+    # The segmentation camera labels the front camera's frames
+    front = sensors["front_camera_optical"].find("specs")
     segment = sensors["seg_cam"].find("specs")
     assert [segment.get(k) for k in ("resolution_x", "resolution_y")] == [
         front.get(k) for k in ("resolution_x", "resolution_y")

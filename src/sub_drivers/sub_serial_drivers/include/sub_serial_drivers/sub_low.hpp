@@ -23,13 +23,11 @@
 
 namespace sub_serial_drivers {
 
-// The maritime board's protocol 3 (https://sw.avbotz.com/maritime/protocol/ has the
-// board's side). Every frame on the wire is
+// Maritime board protocol 3 (board side: https://sw.avbotz.com/maritime/protocol/). Every frame on the wire is
 //
 //   0x00, COBS(type, payload), 0x00
 //
-// with multi-byte fields little-endian and floats IEEE 754 single precision. The
-// parts sub_low uses:
+// with multi-byte fields little-endian and floats IEEE 754 single precision. The parts sub_low uses:
 //
 //   host -> board
 //     THRUSTERS   f32 command[8]
@@ -41,18 +39,15 @@ namespace sub_serial_drivers {
 //                 u32 command_timeouts, u32 rx_errors
 namespace maritime {
 
-// The protocol the board must speak (PROTOCOL_VERSION in the firmware). Older
-// firmware speaks text, so sends sub_low no frames at all.
+// PROTOCOL_VERSION in the firmware. Older firmware speaks text, so sends no frames at all.
 constexpr int PROTOCOL = 3;
 constexpr int NUM_THRUSTERS = 8;
-// Hard ceiling on |normalized thruster command|: the board sends 1500 +/- 400 *
-// command us to the Basic ESCs, so this keeps them within 1260-1740 us whatever is
-// published. Matches MAX_POWER_LIMIT in sub_control and MAX_POWER in the firmware.
+// Hard ceiling on |normalized thruster command|: the board sends 1500 +/- 400 * command us to the Basic ESCs, so this
+// keeps them within 1260-1740 us. Matches MAX_POWER_LIMIT in sub_control and MAX_POWER in the firmware.
 constexpr double MAX_COMMAND = 0.6;
-// The board stops every thruster after this long without a thruster command [s]
-// (COMMAND_TIMEOUT_MS in the firmware).
+// The board stops every thruster after this long without a command [s] (COMMAND_TIMEOUT_MS in the firmware).
 constexpr double COMMAND_WATCHDOG = 0.5;
-// How often the board sends its state [Hz] (STATE_PERIOD_MS in the firmware).
+// [Hz] (STATE_PERIOD_MS in the firmware).
 constexpr double STATE_RATE = 5.0;
 // Five missed states [s].
 constexpr double STATE_TIMEOUT = 5.0 / STATE_RATE;
@@ -70,41 +65,35 @@ struct State {
     // [m, positive down]; nothing while the board cannot read its pressure sensor.
     std::optional<double> depth;
     std::uint32_t uptime_ms;
-    // The times the board's watchdog stopped the thrusters because commands stopped.
+    // Times the board's watchdog stopped the thrusters because commands stopped.
     std::uint32_t stops;
-    // The frames from the host the board dropped.
+    // Host frames the board dropped.
     std::uint32_t rx_errors;
     bool operator==(const State&) const = default;
 };
 
-// `data` with its zero bytes encoded away, so that a zero can end it.
+// `data` with its zero bytes encoded away, so a zero can end it.
 std::string cobs_encode(std::string_view data);
 // What cobs_encode() made `encoded` from, or nothing if it cannot have.
 std::optional<std::string> cobs_decode(std::string_view encoded);
 // The frame of `type`, delimiters and all.
 std::string frame(std::uint8_t type, std::string_view payload);
-// The STATE in `record` (what came between two delimiters), or nothing if it is
-// another frame or garbled. Only `protocol` is set when it is not PROTOCOL: the
-// rest of another protocol's layout is unknown.
+// The STATE in `record` (between two delimiters), or nothing if it is another frame or garbled. Only `protocol` is set
+// when it is not PROTOCOL: another protocol's layout is unknown.
 std::optional<State> parse_state(std::string_view record);
 // A thruster command the ESCs can take: NaN/inf stop, the rest within +/-MAX_COMMAND.
 double sanitize(double command);
-// The THRUSTERS frame that sets every thruster.
 std::string thruster_frame(const std::array<double, NUM_THRUSTERS>& commands);
-// The GRABBER frame that opens or closes the grabber all the way.
+// Opens or closes the grabber all the way.
 std::string grabber_frame(bool open);
 
 }  // namespace maritime
 
-// Bridge to the maritime board over USB serial: control/thrusters out, one
-// THRUSTERS frame each; kill_switch and odometry/depth in; the launch_torpedo,
-// set_dropper and set_grabber services.
+// Bridge to the maritime board over USB serial: control/thrusters out, one THRUSTERS frame each; kill_switch and
+// odometry/depth in; the launch_torpedo, set_dropper and set_grabber services.
 //
-// The thrusters are stopped whenever the port (re)opens and when this node
-// exits, and a command older than `command_timeout` is not acted on. When the
-// commands stop (sub_control, this node or the link died), the board's own
-// watchdog stops the thrusters; nothing here fakes a kill when the link is lost.
-// Its parameters are in sub_low_parameters.yaml.
+// Thrusters are stopped whenever the port (re)opens and on exit, and a command older than `command_timeout` is not
+// acted on. When commands stop, the board's own watchdog stops the thrusters; a lost link does not fake a kill.
 class SubLow : public SerialNode {
    public:
     explicit SubLow(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());

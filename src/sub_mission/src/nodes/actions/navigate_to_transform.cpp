@@ -13,11 +13,8 @@
 
 namespace {
 
-// Moves the vehicle so that target_frame ends up where source_frame is now:
-// both are mounted on the vehicle (its description in sub_description), so this
-// is a relative move by source minus target, measured in base_link. E.g. after
-// centering the down camera on a bin, down_camera -> dropper_link puts the
-// dropper over it. Attitude is left alone.
+// Moves so target_frame ends where source_frame is now (both vehicle-mounted): a relative move by source minus target
+// in base_link, e.g. down_camera_link -> dropper_link puts the dropper over a centered bin. Attitude is left alone.
 class NavigateToTransformAction : public BT::StatefulActionNode {
    public:
     NavigateToTransformAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node,
@@ -77,9 +74,7 @@ class NavigateToTransformAction : public BT::StatefulActionNode {
         if (active_axes_[2]) {
             target_pos[2] = node_.positionTarget(2) + offset[2];
         }
-        // An altitude below the bottom: sub_control would reject the whole
-        // command, and control/error would go on describing the old target,
-        // which can read as arrival.
+        // sub_control would reject it, leaving control/error on the old target, which can read as arrival.
         if (altitude && active_axes_[2] && target_pos[2] < 0.0) {
             RCLCPP_ERROR(logger_, "NavigateToTransform %s -> %s: altitude target %.3f is below the bottom.",
                          source.c_str(), target.c_str(), target_pos[2]);

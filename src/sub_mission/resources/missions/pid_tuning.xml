@@ -1,10 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-  Gain-tuning profile: one step input per controlled axis with a hold after
-  each so the response (overshoot, settling) is visible in the plots. Every
-  setpoint node already waits until the tracking error is within tolerance;
-  the Sleep is the observation window.
--->
+<!-- Gain tuning: one step per axis. Setpoints wait for tolerance; the Sleep after each is the observation window. -->
 <root BTCPP_format="4" main_tree_to_execute="PidTuningRun">
   <BehaviorTree ID="PidTuningRun">
     <Sequence name="pid_tuning">

@@ -4,8 +4,7 @@
 
 namespace {
 
-// Topic/service names are relative, so they resolve inside the node's
-// namespace (e.g. /marlin_v3/...) — the same convention sub_vision uses.
+// Relative names, so they resolve in the node's namespace, as in sub_vision.
 struct CameraSpec {
     const char *name;
     const char *detections_topic;
@@ -23,9 +22,7 @@ VisionClient::VisionClient(rclcpp::Node &node) {
     for (const CameraSpec &spec : kCameras) {
         Source &source = sources_[spec.name];
 
-        // Through a pointer, as map nodes do not move: sources_[camera] would
-        // count as modifying the map, which hasCamera and loadModelClient
-        // read without the lock.
+        // Capture a pointer (map nodes don't move): sources_[] counts as a write, and other readers skip the lock.
         source.subscription = node.create_subscription<sub_vision_interfaces::msg::DetectionArray>(
             spec.detections_topic, rclcpp::SensorDataQoS(),
             [this, snapshot = &source.snapshot](sub_vision_interfaces::msg::DetectionArray::ConstSharedPtr msg) {

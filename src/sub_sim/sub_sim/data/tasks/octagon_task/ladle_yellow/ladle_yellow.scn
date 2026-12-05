@@ -15,12 +15,11 @@
     </visual>
 
     <material name="plastic"/>
-    <!-- The full ladle mesh's volume at plastic's density; the low-poly
-         collision mesh is thinner and would make it lighter. -->
+    <!-- Full mesh volume at plastic's density; the thinner collision mesh would be lighter -->
     <mass value="0.0104"/>
     <look name="ladle_yellow"/>
 
-    <!-- Where the object is, for sim_grabber: the middle of its collision hull -->
+    <!-- For sim_grabber: the middle of its collision hull -->
     <sensor name="odometry" rate="10.0" type="odometry">
       <origin xyz="0.006 0.065 -0.055" rpy="0 0 0"/>
       <ros_publisher topic="/sim/objects/ladle_yellow/odometry"/>

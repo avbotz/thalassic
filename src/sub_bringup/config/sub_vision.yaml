@@ -1,4 +1,4 @@
-# Shared by both cameras' nodes; common_launch.py sets each one's topics and the device.
+# Shared by both cameras' nodes; common_launch.py remaps each one's topics and sets the device.
 /**:
   ros__parameters:
     model_dir: "weights"  # <task>.onnx models, relative to the workspace root
@@ -9,10 +9,3 @@
     warmup_iterations: 3
 
     image_transport: "raw"  # or "compressed", for vision over the network
-
-    # Depth Anything V2, for torp. Runs in the frame callback, so it costs detection frames.
-    depth_enabled: false
-    depth_model: "depth_anything_v2_vits"
-    depth_input_size: 518  # used only by exports without a fixed input size
-    depth_rate_hz: 5.0
-    depth_debug: false  # publishes ~/depth and ~/depth/color

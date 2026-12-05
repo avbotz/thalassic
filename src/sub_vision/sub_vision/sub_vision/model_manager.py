@@ -1,7 +1,6 @@
-"""Thread-safe loading, swapping, and inference of a single resident model."""
+"""Loading, swapping, and inference of a single resident model."""
 
 import os
-import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -10,11 +9,9 @@ import numpy as np
 
 from sub_vision import backends
 
-# Tasks whose model file is not <task>.onnx. Mission XML loads tasks by what they are for,
-# so the model behind one can change here without touching the missions.
+# Tasks whose model file is not <task>.onnx, so a model can change without touching the missions.
 TASK_MODELS = {
-    # The front-camera model of RoboSub 2026's printed images; the gate reads its role icons.
-    "gate": "ffc_rs_26",
+    "gate": "ffc_rs_26",  # the gate reads its role icons
 }
 
 
@@ -30,21 +27,14 @@ class LoadResult:
 
 @dataclass
 class WarmupStats:
-    """Timing collected during post-load warmup, for diagnostics."""
-
     iterations: int
     mean_ms: float
     last_ms: float
 
 
 class ModelManager:
-    """Owns the one resident detector and serializes inference against swaps.
-
-    Only one model is resident at a time. ``load`` builds the new backend
-    *without* holding the inference lock (loading a model can be slow), then
-    atomically swaps it in under the lock and frees the previous one, so a model
-    swap can never race a frame in flight.
-    """
+    """Owns the one resident detector. The node is single-threaded, so loads and inference never
+    overlap."""
 
     def __init__(
         self,
@@ -68,8 +58,6 @@ class ModelManager:
         self._warmup_iterations = warmup_iterations
         self._log = log
 
-        # Guards the active backend reference and serializes inference vs. swap.
-        self._lock = threading.Lock()
         self._backend: backends.Detector | None = None
         self._active_task: str | None = None
         self._last_warmup: WarmupStats | None = None
@@ -89,10 +77,7 @@ class ModelManager:
         return self._last_warmup
 
     def load(self, task: str) -> LoadResult:
-        """Make ``task`` the active model, loading it from its file.
-
-        No-ops (success) if ``task`` is already active. On failure the previous model stays active.
-        """
+        """Make ``task`` the active model. On failure the previous model stays active."""
         if not task:
             return LoadResult(False, "empty task name", self.active_model, 0.0)
 
@@ -102,7 +87,6 @@ class ModelManager:
         start = time.perf_counter()
         model = TASK_MODELS.get(task, task)
         try:
-            # Slow path (model load) runs outside the lock.
             runner = backends.open_runner(
                 os.path.join(self._model_dir, f"{model}.onnx"),
                 self._device_pref,
@@ -115,8 +99,7 @@ class ModelManager:
                 False, f"failed to load '{task}' ({model}): {exc}", self.active_model, 0.0
             )
 
-        # A model that cannot run on a blank frame would fail on every camera frame: keep the
-        # previous one instead.
+        # A model that cannot run on a blank frame would fail on every frame: keep the previous one
         try:
             warmup = self._warmup(backend)
         except Exception as exc:
@@ -128,14 +111,11 @@ class ModelManager:
                 0.0,
             )
 
-        # Atomic swap: replace the active backend and free the old one.
-        with self._lock:
-            old = self._backend
-            self._backend = backend
-            self._active_task = task
-            self._last_warmup = warmup
-        if old is not None:
-            old.close()
+        if self._backend is not None:
+            self._backend.close()
+        self._backend = backend
+        self._active_task = task
+        self._last_warmup = warmup
 
         load_time = time.perf_counter() - start
         msg = f"loaded '{task}'" + (f" ({model})" if model != task else "") + f" via {backend.name}"
@@ -145,23 +125,18 @@ class ModelManager:
         return LoadResult(True, msg, self.active_model, load_time)
 
     def infer(self, image_bgr: np.ndarray) -> tuple[str, backends.InferenceResult] | None:
-        """Run detection under the lock, as ``(task, result)``: the task is read under the same
-        lock, so it always names the model that ran. ``None`` if no model is loaded."""
-        with self._lock:
-            if self._backend is None:
-                return None
-            return self._active_task, self._backend.infer(image_bgr)
+        """``(task, result)``, or ``None`` if no model is loaded."""
+        if self._backend is None:
+            return None
+        return self._active_task, self._backend.infer(image_bgr)
 
     def close(self) -> None:
-        """Free the resident model; none is active after."""
-        with self._lock:
-            backend, self._backend, self._active_task = self._backend, None, None
-        if backend is not None:
-            backend.close()
+        if self._backend is not None:
+            self._backend.close()
+        self._backend, self._active_task = None, None
 
     def _warmup(self, backend: backends.Detector) -> WarmupStats | None:
-        """Run a few inferences so the first real frame isn't penalized. Raises what inference
-        raises."""
+        """Run a few inferences so the first real frame isn't penalized."""
         if self._warmup_iterations <= 0:
             return None
         dummy = np.zeros((self._input_size, self._input_size, 3), dtype=np.uint8)

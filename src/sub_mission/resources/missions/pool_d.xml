@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- RoboSub 2026 competition run, pool D start. Same headings as pool A;
-     see pool_a.xml for what each value means. -->
+<!-- Same headings as pool A; see pool_a.xml. -->
 <root BTCPP_format="4" main_tree_to_execute="CompetitionPoolD">
   <BehaviorTree ID="CompetitionPoolD">
     <Sequence name="pool_d">

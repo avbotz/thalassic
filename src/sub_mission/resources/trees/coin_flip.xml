@@ -1,9 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-  Coin flip: find the gate from whichever way the vehicle was set down, and
-  face it. Class 8 is the gate post-processor's left-opening target, which
-  GateMission goes on to search for.
--->
+<!-- Find the gate from any starting heading and face it. Class 8 is the gate post-processor's left-opening target. -->
 <root BTCPP_format="4"
       main_tree_to_execute="CoinFlipMission">
   <BehaviorTree ID="CoinFlipMission">
@@ -80,8 +76,8 @@
                             max_depth_step="0.5"
                             timeout_msec="10000"/>
         </Sequence>
-        <!-- Heads only puts the sub parallel to the gate (handbook 3.2.1),
-             so the gate can be on either side: check the other quarter too. -->
+        <!-- Heads only puts the sub parallel to the gate (handbook 3.2.1), so it can be on either side:
+             check the other quarter too. -->
         <Sequence name="gate_after_three_quarter_turn">
           <AttSetpoint roll="nan"
                        pitch="nan"
@@ -106,7 +102,6 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- Description of Node Models (used by Groot) -->
   <TreeNodesModel>
     <Action ID="AlignToDetection">
       <input_port name="camera"

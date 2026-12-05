@@ -10,10 +10,6 @@ sha256 = "03c6cea317ac3be38648d21c7465521a1ac78337cca204acd34afb2b8660e61c"
 url = "https://github.com/avbotz/thalassic/releases/download/v2026.0.1/bins_fire.onnx"
 sha256 = "d807d669da61acf0ae30b4014992fd571ef7c082dbff2e1711efcb71de2748a4"
 
-["depth_anything_v2_vits.onnx"]
-url = "https://github.com/avbotz/thalassic/releases/download/v2026.0.1/depth_anything_v2_vits.onnx"
-sha256 = "443e95f17819f347f5f987384b8cb7d7d18ed6af6ac46dec9b0152748ba7dfd0"
-
 ["ffc_rs_26.onnx"]
 url = "https://github.com/avbotz/thalassic/releases/download/v2026.0.1/ffc_rs_26.onnx"
 sha256 = "1f3cddce93cab8a77a89d4d8749c0bc33ead38a542b18c1964976f9162b6424b"

@@ -1,13 +1,9 @@
-"""Gate role-icon grouping and left-lane targeting.
+"""Gate: a left-lane target from the role icons.
 
-The gate task runs the front-facing-camera model (``ffc_rs_26``, see
-``model_manager.TASK_MODELS``), which detects the two role icons printed on
-each gate panel, not the PVC gate itself. This processor groups the icons into
-the two panels, reads the role shown on the left one, and adds one synthetic
-class-8 detection at the centre of that left opening, so the mission aligns to
-one target whichever role the course puts on the left. With both panels in view
-it also ranges the right one, and from the two the way the gate faces, so the
-mission can square up to a gate set at an angle to the course.
+The model detects the two role icons on each gate panel, not the gate itself. The icons are grouped
+into panels, the left panel's role read, and a class-8 target added at the left opening's centre,
+whichever role is on the left. With both panels in view, also the right panel's range and the
+gate's facing.
 """
 
 from __future__ import annotations
@@ -20,27 +16,21 @@ from diagnostic_msgs.msg import KeyValue
 
 from sub_vision import geometry
 from sub_vision.post_processors.base import TaskPostProcessor
-from sub_vision.post_processors.registry import register_post_processor
 
 BUOY_CLASS_ID = 1
 COMPASS_CLASS_ID = 2
 HAMMER_AND_WRENCH_CLASS_ID = 5
 SOS_CLASS_ID = 7
 LEFT_GATE_TARGET_CLASS_ID = 8
-# Each icon's height on the simulator's 0.311 m square panels (gate.png): about
-# half the panel, more for the buoy's rope. Ranging from each icon still works
-# when only one of the two survives detection, and from its height, which a
-# gate turned away from the camera leaves alone while it narrows the icons.
+# Icon heights on the simulator's panels (gate.png). Height, since turning the gate narrows icons.
 ICON_HEIGHT_M = {
     BUOY_CLASS_ID: 0.164,
     COMPASS_CLASS_ID: 0.154,
     HAMMER_AND_WRENCH_CLASS_ID: 0.149,
     SOS_CLASS_ID: 0.154,
 }
-# Between the centres of the simulator gate's two panels, one over each
-# opening. The gate's facing is only measured from panels about this far apart
-# (within PANEL_SPACING_TOLERANCE of it), so two icons of one panel split
-# apart, or a stray box, cannot pass for the gate.
+# Between the simulator gate's panel centres. Facing is only measured from panels this far apart
+# (within the fractional tolerance), so a split panel or a stray box cannot pass for the gate.
 PANEL_SPACING_M = 1.59
 PANEL_SPACING_TOLERANCE = 0.5
 # A box this close to the image's edge may be cut off by it, too short to range from.
@@ -82,11 +72,7 @@ def _center_x(det) -> float:
 
 
 def _split_panels(icons) -> tuple[list, list]:
-    """Split icons, ordered left to right, at the widest gap between them.
-
-    The two icons on one panel can themselves be apart, so a gap only counts as
-    the space between panels when it is well over a typical icon's width.
-    """
+    """Split icons, left to right, at the widest gap, if it is well over a typical icon width."""
     ordered = sorted(icons, key=_center_x)
     if len(ordered) < 2:
         return ordered, []
@@ -118,8 +104,8 @@ def _panel_center_x(panel) -> float:
 
 
 def _panel_range(panel, fy: float, image_size: tuple[float, float]) -> float:
-    """Depth to a panel along the optical axis: the median of ``ICON_HEIGHT_M * fy / box
-    height`` over its icons that the image's edge does not cut off; NaN without one."""
+    """Depth to a panel along the optical axis, the median over its icons the image edge does not
+    cut off; NaN without one."""
     width, height = image_size
     ranges = []
     for det in panel:
@@ -139,13 +125,8 @@ def _panel_range(panel, fy: float, image_size: tuple[float, float]) -> float:
 def _facing_yaw_deg(
     left_bearing: float, left_range: float, right_bearing: float, right_range: float
 ) -> tuple[float | None, float]:
-    """The turn (degrees, counter-clockwise) that squares the camera to the gate, and the
-    panels' spacing (m).
-
-    The panels' centres, right of and ahead of the camera, lie on the gate's line, and the way
-    through is that line turned a quarter left. The turn is None when a range is unknown (the
-    spacing then NaN) or the panels are not about PANEL_SPACING_M apart.
-    """
+    """The turn (degrees, counter-clockwise) that squares the camera to the gate, and the panels'
+    spacing (m). The turn is None when a range is unknown or the spacing is off."""
     left_x, right_x = left_range * math.tan(left_bearing), right_range * math.tan(right_bearing)
     across, along = right_x - left_x, right_range - left_range
     spacing = math.hypot(across, along)
@@ -166,11 +147,10 @@ def _panel_bounds(panel) -> tuple[float, float, float, float]:
     )
 
 
-@register_post_processor("gate")
 class GatePostProcessor(TaskPostProcessor):
     """Keep the role icons and add the left-lane target ahead of them."""
 
-    def process(self, detections, rgb_image, depth_image, camera_info, model_masks=None):
+    def process(self, detections, rgb_image, camera_info, model_masks=None):
         icons = sorted(
             (det for det in detections.detections if _class_id(det) in CLASS_NAMES),
             key=_center_x,
@@ -185,9 +165,8 @@ class GatePostProcessor(TaskPostProcessor):
         if fx <= 0.0 or fy <= 0.0:  # uncalibrated: no bearing or range
             return detections
 
-        # With both panels in view the left one is unambiguous. With one, keep
-        # it only while it is on or near the left half, so a lone right panel
-        # is never taken for the left lane when the gate first comes into view.
+        # A lone panel counts only on or near the left half, so a lone right panel is never taken
+        # for the left lane
         two_panel_view = bool(right_panel)
         if rgb_image is not None:
             image_size = (float(rgb_image.shape[1]), float(rgb_image.shape[0]))

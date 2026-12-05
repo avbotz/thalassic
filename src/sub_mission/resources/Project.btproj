@@ -62,11 +62,6 @@
             <input_port name="yaw" default="nan">Yaw setpoint in radians (odom, counter-clockwise)</input_port>
             <input_port name="timeout_msec" default="0">Maximum wait before FAILURE; 0 scales it with the size of the move</input_port>
         </Action>
-        <Action ID="AverageAngles">
-            <input_port name="a">First angle in radians</input_port>
-            <input_port name="b">Second angle in radians</input_port>
-            <output_port name="out">Circular mean of a and b in radians</output_port>
-        </Action>
         <Condition ID="DetectionVisible">
             <input_port name="camera" default="front">Detection source: front or down</input_port>
             <input_port name="task">Only accept detections from this task's model</input_port>

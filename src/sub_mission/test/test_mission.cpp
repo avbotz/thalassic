@@ -1,6 +1,4 @@
-// Mission executive tests. They need no other ROS node: control/error is
-// scripted by writing MissionNode's fields directly, the way its callbacks
-// would, and trees are ticked from this thread.
+// Need no other ROS node: tests write MissionNode's fields as its callbacks would and tick trees on this thread.
 
 #include <gtest/gtest.h>
 
@@ -78,8 +76,7 @@ class MissionTest : public ::testing::Test {
         }
     }
 
-    // Ticks until the tree stops RUNNING or `limit` passes, reporting the
-    // vehicle on target after every tick when `arriving`.
+    // Ticks until not RUNNING or `limit` passes; with `arriving`, every axis reports on target after each tick.
     BT::NodeStatus run(BT::Tree &tree, const bool arriving, const std::chrono::milliseconds limit = 3s) {
         const auto deadline = std::chrono::steady_clock::now() + limit;
         BT::NodeStatus status = tree.tickOnce();
@@ -137,8 +134,7 @@ class MissionTest : public ::testing::Test {
         ASSERT_NE(node->vision().latest(camera).received_at, before) << "frame not delivered";
     }
 
-    // Ticks while showing `seen` to `camera`, until done or `limit` passes,
-    // reporting the vehicle on target after every tick when `arriving`.
+    // As run(), showing `seen` to `camera` before every tick.
     BT::NodeStatus watch(BT::Tree &tree, const std::string &camera, const std::string &task,
                          const std::vector<Seen> &seen, const std::chrono::milliseconds limit = 3s,
                          const bool arriving = true) {
@@ -154,7 +150,6 @@ class MissionTest : public ::testing::Test {
         return status;
     }
 
-    // A frame of the vehicle's, as description_launch.py publishes it.
     void mount(const std::string &frame, const double x, const double y, const double z) {
         geometry_msgs::msg::TransformStamped transform;
         transform.header.frame_id = "base_link";
@@ -185,8 +180,7 @@ TEST_F(MissionTest, EveryPackagedMissionLoads) {
 }
 
 TEST_F(MissionTest, TreeIdsAreUnique) {
-    // trees/ and missions/ are registered into one factory, where a second
-    // tree with an ID silently replaces the first.
+    // trees/ and missions/ share one factory, where a duplicate ID silently replaces the first.
     const std::string marker = R"(<BehaviorTree ID=")";
     std::map<std::string, std::string> files;
     for (const char *directory : {"trees", "missions"}) {
@@ -224,7 +218,6 @@ TEST_F(MissionTest, NormalizeAngleWrapsAnyAngle) {
     EXPECT_NEAR(normalizeAngle(2.0 * M_PI + 0.5), 0.5, 1e-12);
     EXPECT_NEAR(normalizeAngle(-3.5 * M_PI), 0.5 * M_PI, 1e-12);
     EXPECT_LE(std::fabs(normalizeAngle(1e12)), M_PI);
-    // An infinite angle (a bad port value or bearing) used to loop forever.
     EXPECT_TRUE(std::isnan(normalizeAngle(std::numeric_limits<double>::infinity())));
     EXPECT_TRUE(std::isnan(normalizeAngle(UNSPECIFIED_PORT)));
 }
@@ -270,7 +263,7 @@ TEST_F(MissionTest, MissingBlackboardEntryFailsWithoutMoving) {
 }
 
 TEST_F(MissionTest, MoveRelativeTreatsNanAsNoOffset) {
-    // As in gate.xml: x moves, y and z stay where they are.
+    // As gate.xml uses it.
     auto t = tree(R"(<MoveRelative x="1.0" y="nan" z="nan"/>)");
     EXPECT_EQ(run(t, true), BT::NodeStatus::SUCCESS);
     EXPECT_DOUBLE_EQ(node->commanded_pos[0], 1.0);
@@ -279,8 +272,7 @@ TEST_F(MissionTest, MoveRelativeTreatsNanAsNoOffset) {
 }
 
 TEST_F(MissionTest, MoveRelativeIsForwardLeftUp) {
-    // Facing odom +y, a quarter turn left of the start: forward is +y and
-    // left is -x.
+    // Facing odom +y: forward is +y and left is -x.
     node->commanded_pos = {0.0, 0.0, -1.0};
     node->commanded_att[2] = M_PI_2;
     auto t = tree(R"(<MoveRelative x="1.0" y="2.0" z="-0.5"/>)");
@@ -298,8 +290,6 @@ TEST_F(MissionTest, MoveRelativeUpRaisesAnAltitude) {
 }
 
 TEST_F(MissionTest, MoveRelativeAfterAVelocityStartsFromWhereTheVehicleIs) {
-    // A velocity leaves no target behind: the next relative move is from the
-    // measured position, not from the target held before the velocity.
     node->commanded_pos = {0.0, 0.0, -1.0};
     node->measured_pos = {3.0, 0.5, -1.0};
     auto t = tree(R"(<Sequence><VelocitySetpoint x="0.25"/><MoveRelative x="1.0"/></Sequence>)");
@@ -309,7 +299,7 @@ TEST_F(MissionTest, MoveRelativeAfterAVelocityStartsFromWhereTheVehicleIs) {
 }
 
 TEST_F(MissionTest, MoveRelativePosUsesOdomAxes) {
-    // Facing odom +y makes no difference: x and y are odom's.
+    // Facing odom +y must not matter.
     node->commanded_pos = {0.0, 0.0, -1.0};
     node->commanded_att[2] = M_PI_2;
     auto t = tree(R"(<MoveRelativePos x="1.0" y="2.0"/>)");
@@ -320,8 +310,7 @@ TEST_F(MissionTest, MoveRelativePosUsesOdomAxes) {
 }
 
 TEST_F(MissionTest, NavigateToTransformMovesTheTargetFrameOntoTheSource) {
-    // The torpedo is 0.05 m ahead of the camera, 0.01 m to its right and
-    // 0.25 m below it: the vehicle moves back, left and up by as much.
+    // Torpedo 0.05 m ahead of, 0.01 m right of and 0.25 m below the camera: move back, left and up by as much.
     mount("cam", 0.30, 0.0, 0.20);
     mount("torpedo", 0.35, -0.01, -0.05);
     node->commanded_pos = {1.0, 2.0, -1.0};
@@ -365,9 +354,7 @@ TEST_F(MissionTest, SpinThatCannotTurnTimesOutHoldingHeading) {
 }
 
 TEST_F(MissionTest, SpinHandsOverToTheFinalHeadingBeforeTheEnd) {
-    // Turning at the rate commanded, a 2 rad spin at 2 rad/s takes 1 s; the
-    // final heading is a target from pi/2 before the end, about 0.2 s in, so
-    // that sub_control brakes into it.
+    // 2 rad at 2 rad/s takes 1 s; the final heading is set pi/2 before the end (~0.2 s in) so sub_control brakes.
     auto t = tree(R"(<Spin yaw="-2.0" rate="2.0"/>)");
     const auto started = std::chrono::steady_clock::now();
     BT::NodeStatus status = t.tickOnce();
@@ -400,8 +387,7 @@ TEST_F(MissionTest, StopReleasesEveryTarget) {
 }
 
 TEST_F(MissionTest, TargetsEndTheRecordedVelocity) {
-    // What WaitUntilHit measures speed against: an axis given a target no
-    // longer moves at the velocity it had, and one left alone still does.
+    // As WaitUntilHit reads it: an axis given a target loses its velocity; one left alone keeps it.
     auto t = tree(R"(<Sequence><VelocitySetpoint x="0.25" z="-0.1"/><AngularVelocitySetpoint yaw="0.3"/>
                                 <PosSetpoint x="1.0" y="0.0"/><AttSetpoint yaw="0.5"/></Sequence>)");
     EXPECT_EQ(run(t, true), BT::NodeStatus::SUCCESS);
@@ -419,8 +405,7 @@ TEST_F(MissionTest, TransitTakesDepthThenHops) {
 }
 
 TEST_F(MissionTest, TransitCarriesOnWhenAMoveFails) {
-    // Every move fails at once here (as a timed-out one does, only sooner),
-    // yet the transit still succeeds and the next task gets its attempt.
+    // Every move fails at once (like a timeout, only sooner), yet the transit succeeds so the next task gets a try.
     node->killed = true;
     auto t = tree(R"(<SubTree ID="Transit" z="-1.2" x="4.0" y="0.0"/>)");
     EXPECT_EQ(run(t, false), BT::NodeStatus::SUCCESS);
@@ -462,8 +447,7 @@ TEST_F(MissionTest, PoolMissionsSetEveryPoolSideValue) {
 }
 
 TEST_F(MissionTest, VisionNeverSteersShallowerThanHalfAMetre) {
-    // Bins without a range, holding a camera distance the pool cannot give:
-    // the old bins.xml step, which drove the sub up through the surface.
+    // No range, and a camera distance the pool cannot give: unclamped, this steers above the surface.
     node->measured_pos = {0.0, 0.0, -0.6};
     auto t = tree(R"(<DownContinuousAlign task="bin" desired_distance="2.3" min_msec="0" update_msec="1"
                                           timeout_msec="400"/>)");
@@ -491,8 +475,7 @@ TEST_F(MissionTest, SweepAngleRejectsAnUnknownSide) {
 }
 
 TEST_F(MissionTest, AlignToDetectionTurnsAndDivesTowardsTheTarget) {
-    // Right of and below the image center: turn clockwise, to a smaller yaw,
-    // and go deeper, to a smaller z.
+    // Right of and below center: a smaller yaw and a smaller z.
     node->measured_pos = {0.0, 0.0, -1.0};
     auto t = tree(R"(<AlignToDetection task="gate" depth="true" timeout_msec="300"/>)");
     watch(t, "front", "gate", {{"0", 0.9, 0.2, 0.2}}, 1s);
@@ -501,8 +484,7 @@ TEST_F(MissionTest, AlignToDetectionTurnsAndDivesTowardsTheTarget) {
 }
 
 TEST_F(MissionTest, DownAlignMovesOverTheTarget) {
-    // Down camera: image up is forward and image right is the vehicle's
-    // right, so a target up and right of the center is ahead and to the right.
+    // On the down camera, up and right of center is ahead and to the right.
     auto t = tree(R"(<DownAlignToDetection task="bin" tolerance="0.1" update_msec="1" timeout_msec="300"/>)");
     watch(t, "down", "bin", {{"0", 0.9, 0.2, -0.2}}, 1s);
     EXPECT_NEAR(node->commanded_pos[0], std::tan(0.2), 1e-6);
@@ -531,8 +513,7 @@ TEST_F(MissionTest, ForwardContinuousAlignStopsWhenClose) {
 }
 
 TEST_F(MissionTest, LateralAlignStepsTowardATargetOnTheRight) {
-    // Right of center at 2 m: step right (a smaller y) by 2 tan(0.2), keeping
-    // the heading.
+    // Right of center at 2 m: step right (smaller y) by 2 tan(0.2), heading kept.
     auto t = tree(R"(<LateralAlignToDetection task="gate" class_id="8" target_distance="2.0" align_depth="false"
                                               max_lateral_step="1.0" update_msec="1" timeout_msec="5000"/>)");
     EXPECT_EQ(watch(t, "front", "gate", {{"8", 0.9, 0.2}}, 200ms), BT::NodeStatus::RUNNING);
@@ -542,8 +523,7 @@ TEST_F(MissionTest, LateralAlignStepsTowardATargetOnTheRight) {
 }
 
 TEST_F(MissionTest, LateralAlignLocksATargetOffsetToTheLeft) {
-    // Centered, but aiming 0.5 m left of the detection: one ray locks a target
-    // 0.5 m to the left.
+    // Centered, aiming 0.5 m left of it: one ray locks a target 0.5 m left.
     auto t = tree(R"(<LateralAlignToDetection task="gate" class_id="8" target_distance="2.0" align_depth="false"
                                               target_offset_left="0.5" lock_target="true" lock_frames="1"
                                               timeout_msec="5000"/>)");
@@ -615,14 +595,13 @@ TEST_F(MissionTest, ForwardFixedTransitTakesMaxDistFromASubTreeLiteral) {
       <BehaviorTree ID="Pass"><ForwardFixedTransit vision_distance_m="1.0" max_dist="{max_transit_distance}"/></BehaviorTree>
       <BehaviorTree ID="Outer"><SubTree ID="Pass" max_transit_distance="0.5"/></BehaviorTree></root>)");
     auto t = factory.createTree("Outer");
-    // A 1 m pass over the 0.5 m limit: the literal was read, not the 10 m default.
+    // Over the 0.5 m limit: the literal was read, not the 10 m default.
     EXPECT_EQ(t.tickOnce(), BT::NodeStatus::FAILURE);
     EXPECT_DOUBLE_EQ(node->last_velocity_setpoint[0], 0.0);
 }
 
 TEST_F(MissionTest, OrientToDetectionAtDistMovesOntoTheBoardsNormal) {
-    // Board dead ahead at 3 m whose face is squared by a 0.2 rad turn left:
-    // the point 1.7 m out along its normal is ahead and to the right.
+    // Board 3 m ahead, squared by a 0.2 rad left turn: the point 1.7 m out along its normal is ahead and right.
     auto t = tree(R"(<OrientToDetectionAtDist task="torp_find" class_id="0" desired_distance="1.7"
                                               max_position_step="0.6" require_heading="true" update_msec="1"/>)");
     const double heading_deg = 0.2 * 180.0 / M_PI;
@@ -639,8 +618,7 @@ TEST_F(MissionTest, OrientToDetectionAtDistMovesOntoTheBoardsNormal) {
 TEST_F(MissionTest, OrientToDetectionAtDistTurnsToABoardWithoutAHeading) {
     auto t = tree(R"(<OrientToDetectionAtDist task="torp_find" class_id="0" require_heading="true" update_msec="1"
                                               timeout_msec="5000"/>)");
-    // Right of center and cut off by the image edge, so no heading: turn
-    // clockwise toward it, and do not move.
+    // Right of center, no heading (cut off by the image edge): turn toward it without moving.
     EXPECT_EQ(watch(t, "front", "torp_find", {{"0", 0.9, 0.3, 0.0, 3.0, {{"heading_status", "unavailable"}}}}, 300ms),
               BT::NodeStatus::RUNNING);
     EXPECT_NEAR(node->commanded_att[2], -0.3, 1e-6);
@@ -661,10 +639,8 @@ TEST_F(MissionTest, OrientToDetectionAtDistWithoutAHeadingTurnsOncePerUpdate) {
 }
 
 TEST_F(MissionTest, SquareUpToGateLinesUpOnTheLeftOpeningsNormal) {
-    // The left panel dead ahead at 3 m, on a gate squared by a 0.3 rad turn
-    // left, and the right panel further and to the right: the standoff point
-    // is 2 m back from the left panel along the gate's normal, and on the way
-    // the vehicle looks between the panels.
+    // Left panel 3 m ahead, gate squared by a 0.3 rad left turn, right panel farther right: the standoff point is
+    // 2 m back along the normal, looking between the panels on the way.
     auto t = tree(R"(<SquareUpToGate task="gate" class_id="8" standoff="2.0" min_facing_frames="3" update_msec="1"
                                      settle_msec="0"/>)");
     const double facing = 0.3;
@@ -679,7 +655,7 @@ TEST_F(MissionTest, SquareUpToGateLinesUpOnTheLeftOpeningsNormal) {
     EXPECT_NEAR(node->commanded_pos[1], y, 1e-3);
     EXPECT_NEAR(node->commanded_att[2], std::atan2(-0.5 * 3.5 * std::tan(0.4), 0.5 * (3.0 + 3.5)), 1e-3);
 
-    // There, it turns square, and is done once square.
+    // At the standoff: turn square, then done.
     node->measured_pos = {x, y, 0.0};
     EXPECT_EQ(run(t, false, 100ms), BT::NodeStatus::RUNNING);
     EXPECT_NEAR(node->commanded_att[2], facing, 1e-3);
@@ -689,7 +665,7 @@ TEST_F(MissionTest, SquareUpToGateLinesUpOnTheLeftOpeningsNormal) {
 
 TEST_F(MissionTest, SquareUpToGateRangesFromTheCamera) {
     // The camera 0.3 m ahead of base_link: the gate is 0.3 m further off.
-    mount("front_camera", 0.3, 0.0, 0.2);
+    mount("front_camera_link", 0.3, 0.0, 0.2);
     auto t = tree(R"(<SquareUpToGate task="gate" class_id="8" standoff="2.0" min_facing_frames="3" update_msec="1"/>)");
     EXPECT_EQ(watch(t, "front", "gate", {{"8", 0.9, 0.0, 0.0, 3.0, {{"heading_yaw_deg", "0.0"}}}}, 300ms, false),
               BT::NodeStatus::RUNNING);
@@ -698,8 +674,7 @@ TEST_F(MissionTest, SquareUpToGateRangesFromTheCamera) {
 }
 
 TEST_F(MissionTest, SquareUpToGateBacksOffToSeeBothPanels) {
-    // One panel in view, on the right and closer than look_distance: turn to
-    // it and back away from it.
+    // One panel, right and closer than look_distance: turn to it and back away.
     auto t = tree(R"(<SquareUpToGate task="gate" class_id="8" look_distance="2.8" update_msec="1"/>)");
     EXPECT_EQ(watch(t, "front", "gate", {{"8", 0.9, 0.2, 0.0, 1.8}}, 300ms, false), BT::NodeStatus::RUNNING);
     EXPECT_NEAR(node->commanded_att[2], -0.2, 1e-6);
@@ -708,9 +683,7 @@ TEST_F(MissionTest, SquareUpToGateBacksOffToSeeBothPanels) {
 }
 
 TEST_F(MissionTest, SquareUpToGateWithoutBothPanelsLinesUpOnTheLineOfSight) {
-    // Only ever one panel, so no facing: once facing_timeout_msec is up, the
-    // gate is taken to face along the line of sight, and the standoff point
-    // is 2 m back along it.
+    // One panel only: after facing_timeout_msec the gate faces along the line of sight, standoff 2 m back on it.
     auto t = tree(R"(<SquareUpToGate task="gate" class_id="8" standoff="2.0" facing_timeout_msec="100"
                                      update_msec="1"/>)");
     EXPECT_EQ(watch(t, "front", "gate", {{"8", 0.9, 0.2, 0.0, 3.0}}, 300ms, false), BT::NodeStatus::RUNNING);
@@ -745,8 +718,7 @@ TEST_F(MissionTest, OdometryHistoryGivesThePoseAtAFramesStamp) {
 }
 
 TEST_F(MissionTest, DownAlignTurnsByThePathMarkersYaw) {
-    // A path marker 20 degrees counter-clockwise of the heading: once three
-    // frames agree, turn left by that much.
+    // Marker 20 deg counter-clockwise of the heading: once three frames agree, turn left that much.
     auto t = tree(R"(<DownContinuousAlign task="path" update_msec="1" timeout_msec="5000"/>)");
     EXPECT_EQ(watch(t, "down", "path", {{"0", 0.9, 0.0, 0.0, 1.0, {{"yaw_deg", "20.0"}}}}, 300ms),
               BT::NodeStatus::RUNNING);
@@ -915,8 +887,7 @@ TEST_F(MissionTest, SweepCheckAveragesTheYawEachFrameWasSeenFrom) {
 }
 
 TEST_F(MissionTest, ForwardSweepAlignMovesAheadOnlyBetweenSweeps) {
-    // Nothing in view: two sweeps with one move ahead between them, then
-    // FAILURE, facing the way it started.
+    // Nothing in view: two sweeps with one move ahead between them, then FAILURE facing the start heading.
     auto two = tree(R"(<SubTree ID="ForwardSweepAlign" task="gate" class_id="" num_sweeps="2" forward_step="1.5"
                                 sample_timeout_msec="10.0"/>)");
     EXPECT_EQ(run(two, true), BT::NodeStatus::FAILURE);
@@ -952,8 +923,7 @@ TEST_F(MissionTest, ForwardSweepAlignTurnsToATargetFoundAfterAMove) {
 }
 
 TEST_F(MissionTest, ForwardSweepAlignStopsWhenAMoveDoesNotArrive) {
-    // The turns arrive and the move ahead does not: FAILURE once it times
-    // out, without another move from its target or another sweep.
+    // Only the turns arrive: FAILURE once the move times out, without another move or sweep.
     auto t = tree(R"(<SubTree ID="ForwardSweepAlign" task="gate" class_id="" num_sweeps="3" forward_step="1.0"
                               sample_timeout_msec="10.0" move_timeout_msec="300"/>)");
     const auto deadline = std::chrono::steady_clock::now() + 3s;
@@ -969,9 +939,8 @@ TEST_F(MissionTest, ForwardSweepAlignStopsWhenAMoveDoesNotArrive) {
 }
 
 TEST_F(MissionTest, DownPatternScanVisitsThePointsAroundTheStartThenReturns) {
-    // Facing odom +y from (1, 2): forward is +y and left is -x. Nothing in
-    // view: each point, (forward, left) of the start in movement_dist, then
-    // back to the start, and FAILURE.
+    // Facing odom +y from (1, 2): forward is +y, left is -x. Nothing in view: each (forward, left) point in units of
+    // movement_dist, back to the start, then FAILURE.
     node->commanded_pos = {1.0, 2.0, -1.0};
     node->commanded_att[2] = M_PI_2;
     auto t = tree(R"(<SubTree ID="DownPatternScan" task="bin" class_id="" movement_dist="0.5"
@@ -1021,9 +990,8 @@ TEST_F(MissionTest, DownPatternScanStopsWhereItSeesTheTarget) {
 }
 
 TEST_F(MissionTest, SearchSubTreesNeedATaskAndAClass) {
-    // Neither has a default, so a SubTree without one fails to load;
-    // class_id="" takes any class. A SubTree takes class_id="0" as a number,
-    // which no detection filter does: the trees give one from a Script.
+    // No defaults, so a SubTree missing either fails to load; class_id="" takes any. A SubTree reads class_id="0" as
+    // a number, which no filter accepts: trees set it from a Script.
     for (const char *body : {
              R"(<SubTree ID="SweepCheck" task="gate"/>)",
              R"(<SubTree ID="ForwardSweepAlign" class_id=""/>)",
@@ -1059,9 +1027,7 @@ TEST_F(MissionTest, InvalidSettingsFailAtStart) {
 }
 
 TEST_F(MissionTest, PackagedTreeSettingsStart) {
-    // The settings the packaged trees give these nodes (with sample values for
-    // those read from the blackboard), and a DownForwardAlign that only steps
-    // forward, without centering: each must start.
+    // Packaged trees' settings (sample values for blackboard ones), plus a DownForwardAlign that does not center.
     for (const char *body : {
              R"(<DownForwardSweepAlign task="torp_fire_blood" class_id="1" min_score="0.35" max_dist="20.0"
                                        forward_step="0.5" timeout_msec="15000"/>)",
@@ -1128,8 +1094,7 @@ TEST_F(ExecuteTest, KillEndsTheRun) {
 }
 
 TEST_F(ExecuteTest, KillShorterThanATickEndsTheRun) {
-    // sub_control re-zeroes the pose at the release, however soon it comes:
-    // here the kill and the release both arrive before either is taken.
+    // Kill and release both arrive before either is taken; sub_control still re-zeroes the pose at the release.
     load(R"(<Sleep msec="20000"/>)");
     const auto kill_switch =
         node->create_publisher<std_msgs::msg::Bool>("kill_switch", rclcpp::QoS(1).transient_local());

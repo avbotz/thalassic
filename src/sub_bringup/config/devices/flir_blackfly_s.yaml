@@ -1,7 +1,8 @@
 # FLIR Blackfly S GigE, the down camera.
-# Its serial number, frame_id and frame rate are in sub_description's vehicle.yaml.
+# Its frame_id and frame rate are in sub_description's vehicle.yaml.
 /**:
   ros__parameters:
+    ip_address: "192.168.5.249"
     buffer_queue_size: 1
     stream_buffer_handling_mode: "NewestOnly"
 

@@ -1,9 +1,8 @@
 #ifndef SUB_CONTROL_TEST_VEHICLE_FIXTURE_HPP_
 #define SUB_CONTROL_TEST_VEHICLE_FIXTURE_HPP_
 
-// Marlin's thruster layout and a small 6-DOF rigid-body plant for closed-loop
-// tests. The plant is deliberately not the controller's model: the tests
-// check that the loop holds up against the error a pool-identified model has.
+// Marlin's thruster layout and a 6-DOF rigid-body plant for closed-loop tests. The plant deliberately differs from
+// the controller's model, as a pool-identified model would.
 
 #include "sub_control/allocator.hpp"
 #include "sub_control/controller.hpp"

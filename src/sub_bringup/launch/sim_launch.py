@@ -99,14 +99,6 @@ def _render_scn(context: LaunchContext):
 def _sim_sensors(context: LaunchContext):
     vehicle = load_vehicle(LaunchConfiguration("robot_name").perform(context))
 
-    # 7 cm below the midpoint of the jaws' hinges (z is down).
-    hinges = [
-        vehicle.pose(jaw, "base_link_ned").xyz
-        for jaw in ("left_grabber_link", "right_grabber_link")
-    ]
-    grasp_point = [(left + right) / 2 for left, right in zip(*hinges, strict=True)]
-    grasp_point[2] += 0.07
-
     def bridge(name: str, plugin: str, **parameters) -> ComposableNode:
         return ComposableNode(
             package="sub_sim_sensors",
@@ -114,7 +106,6 @@ def _sim_sensors(context: LaunchContext):
             name=name,
             namespace=vehicle.name,
             parameters=[parameters],
-            extra_arguments=[{"use_intra_process_comms": True}],
         )
 
     return [
@@ -154,7 +145,7 @@ def _sim_sensors(context: LaunchContext):
                     "SimGrabber",
                     left_joint=f"{vehicle.name}/left_grabber_joint",
                     right_joint=f"{vehicle.name}/right_grabber_joint",
-                    grasp_point=grasp_point,
+                    grasp_point=list(vehicle.pose("grasp_link", "base_link_ned").xyz),
                 ),
                 bridge("sim_kill_switch", "SimKillSwitch", off_delay=6.0),
             ],
@@ -181,9 +172,12 @@ def sim_launch_arguments() -> list[DeclareLaunchArgument]:
         ),
         DeclareLaunchArgument(
             "course",
-            default_value="D",
-            choices=["A", "C", "D"],
-            description="The dock the robot starts from on the RoboSub 2026 course map",
+            default_value="D1",
+            choices=["A1", "A2", "B1", "B2", "C1", "C2", "D1", "D2"],
+            description=(
+                "The dock the robot starts from on the RoboSub 2026 course map; "
+                "2 is across the pool from 1"
+            ),
         ),
         DeclareLaunchArgument(
             "segmentation_camera",
@@ -304,8 +298,6 @@ def generate_launch_description():
                     # Recorded as image_raw/compressed (JPEG) instead.
                     "front_camera/image_raw",
                     "down_camera/image_raw",
-                    # About 6 MB a frame.
-                    "sub_vision.*/depth(/color)?",
                     "clock",
                     # JPEG cannot hold 32-bit float depth, so it is recorded raw.
                     "sim/depth_camera/image_depth/compressed",

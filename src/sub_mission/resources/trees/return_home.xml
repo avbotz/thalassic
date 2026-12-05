@@ -1,13 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  RoboSub 2026 Return Home: at the end of the run, while underwater, pass back
-  through the start gate. Runs after the octagon whether or not it succeeded.
-
-  The vehicle drives back to the gate home GateMission saved before its
-  approach (@gate_home_x/@gate_home_y, on the start side of the gate), so the
-  path crosses the gate whatever the heading: facing the gate is best effort,
-  and losing vision does not stop the drive home. The dive is not, since
-  moving off at the surface outside the octagon is a breach that ends the run.
+  Pass back through the start gate underwater, after the octagon whether or not it succeeded. Drives to the gate
+  home GateMission saved (start side), so the path crosses the gate whatever the heading: facing it is best effort,
+  and losing vision doesn't stop the drive. The dive does: moving off at the surface outside the octagon is a breach.
 -->
 <root BTCPP_format="4" main_tree_to_execute="ReturnHomeMission">
   <BehaviorTree ID="ReturnHomeMission">

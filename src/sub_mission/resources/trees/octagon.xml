@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Octagon: find the table from the front, close on it, then inside the
-  octagon turn until an image to surface at is in view, and rise. Those are
-  octagon_search_image's class 0 (SOS, buoy); its class 1 (compass, hammer and
-  wrench) turns the vehicle a further 90 degrees, once.
+  Find the table, close on it, then turn inside the octagon until a class 0 image (SOS, buoy) is in view, and rise.
+  Class 1 (compass, hammer and wrench) turns the vehicle a further 90 degrees, once.
 -->
 <root BTCPP_format="4" main_tree_to_execute="OctagonMission">
   <BehaviorTree ID="OctagonMission">

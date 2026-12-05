@@ -25,7 +25,6 @@ def camera_entities(vehicle: Vehicle) -> list[Node]:
             parameters=[
                 devices / "flir_blackfly_s.yaml",
                 {
-                    "serial_number": down.serial_number,
                     "frame_id": down.frame,
                     "frame_rate": down.camera.rate,
                     "parameter_file": blackfly,
@@ -42,7 +41,6 @@ def camera_entities(vehicle: Vehicle) -> list[Node]:
             parameters=[
                 devices / "logitech_c922.yaml",
                 {
-                    "video_device": front.video_device,
                     "frame_id": front.frame,
                     "image_width": front.camera.width,
                     "image_height": front.camera.height,
@@ -69,7 +67,7 @@ def driver_entities(vehicle: Vehicle) -> list[Node]:
             autostart=True,
             parameters=[
                 FindPackageShare("sub_bringup") / "config" / "devices" / "waterlinked_dvl_a50.yaml",
-                {"ip_address": dvl.ip_address, "frame_id": dvl.frame},
+                {"frame_id": dvl.frame},
             ],
             remappings=[("~/velocity", "dvl/velocity"), ("~/altitude", "altitude")],
         ),
@@ -81,7 +79,7 @@ def driver_entities(vehicle: Vehicle) -> list[Node]:
             output="both",
             respawn=True,
             respawn_delay=1.0,
-            parameters=[{"device": imu.serial_port, "frame_id": imu.frame}],
+            parameters=[{"device": "/dev/naviguider_imu", "frame_id": imu.frame}],
         ),
         Node(
             package="sub_serial_drivers",
@@ -93,7 +91,7 @@ def driver_entities(vehicle: Vehicle) -> list[Node]:
             respawn_delay=1.0,
             parameters=[
                 {
-                    "device": vehicle.devices["maritime_mcu"].serial_port,
+                    "device": "/dev/maritime",
                     "depth_frame_id": vehicle.frame("odom"),
                     "depth_child_frame_id": vehicle.depth.frame,
                     "depth_z_variance": vehicle.depth.z_variance,
@@ -122,8 +120,6 @@ def generate_launch_description():
                     "front_camera/image_raw",
                     # Bayer images lose their colour as JPEG, so they are recorded raw.
                     "down_camera/image_raw/compressed",
-                    # About 6 MB a frame.
-                    "sub_vision.*/depth(/color)?",
                 ]
             ),
         ]

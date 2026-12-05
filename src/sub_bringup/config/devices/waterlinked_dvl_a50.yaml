@@ -1,9 +1,10 @@
 # Water Linked DVL-A50: https://docs.waterlinked.com/dvl/dvl-protocol
-# Its address and frame are in sub_description's vehicle.yaml.
+# Its frame is in sub_description's vehicle.yaml.
 /**:
   ros__parameters:
+    ip_address: "192.168.5.250"
     port: 16171
-    timeout: 5  # seconds
+    timeout: 5  # s
     speed_of_sound: 1481  # m/s
     mounting_rotation_offset: 0  # degrees, about z
     acoustic_enabled: true

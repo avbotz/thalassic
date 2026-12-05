@@ -1,15 +1,9 @@
-# sub_control's parameters, for generate_parameter_library. It generates
-# sub_control/sub_control_parameters.hpp (sub_control::ParamListener), which
-# declares them and checks every change against the validation below; a batch
-# with any invalid value is rejected whole, with the reason. The custom
-# validators are in sub_control_validators.hpp, and the checks across
-# parameters in sub_control.cpp (invalid_parameters()).
-#
-# Sizes are NUM_THRUSTERS (8) and NUM_DOF (6) from utils.hpp. Every double is
-# checked finite first: rsl's bounds let NaN through. The values come from
-# src/sub_bringup/config/control/gains*.yaml (https://sw.avbotz.com/thalassic/control/#configuration).
+# A batch with any invalid value is rejected whole. Custom validators: sub_control_validators.hpp;
+# cross-parameter checks: invalid_parameters() in sub_control.cpp. Sizes are NUM_THRUSTERS (8) and
+# NUM_DOF (6) from utils.hpp. Doubles are checked finite first: rsl's bounds let NaN through.
+# Values: sub_bringup's gains*.yaml (https://sw.avbotz.com/thalassic/control/#configuration).
 sub_control:
-  # Only read at startup, so read-only: a change would be silently ignored.
+  # Only read at startup.
   control_rate_hz:
     type: double
     default_value: 50.0
@@ -18,23 +12,17 @@ sub_control:
     validation:
       finite: null
       gt<>: [0.0]
-  robot_name:
-    type: string
-    default_value: ""
-    description: "Namespace prefix for frame ids"
-    read_only: true
 
   thruster_voltage:
     type: double
     default_value: 16.0
-    description: "Supply (battery) voltage the thrust curve is taken at [V]; the ESCs are open loop, so thrust falls with it"
+    description: "Battery voltage the thrust curve is taken at [V]; the ESCs are open loop"
     validation:
       finite: null
-      bounds<>: [10.0, 20.0]  # the range the T200's thrust was measured over (data/t200_thrust.csv)
+      bounds<>: [10.0, 20.0]  # data/t200_thrust.csv's range
 
   allocation:
-    # From the vehicle description (sub_description's
-    # vehicles/<robot_name>/vehicle.yaml) via the launch file, base_link FLU; no default.
+    # From sub_description's vehicle.yaml via launch, base_link FLU; no default.
     thruster_positions:
       type: double_array
       description: "x, y, z per thruster in base_link [m]"
@@ -78,9 +66,8 @@ sub_control:
         finite: null
         gt_eq<>: [0.0]
 
-  # From the vehicle description via the launch file, like the allocation; no
-  # default, and no health default, so a thruster the gains file does not name
-  # fails at startup instead of running.
+  # From the vehicle description, like allocation. No health default either, so a thruster the gains
+  # file does not name fails at startup.
   thruster_names:
     type: string_array
     description: "A name for each thruster, in allocation order"
@@ -235,7 +222,7 @@ sub_control:
     yaw: *rotation_gains
 
   observer:
-    # Also below control_rate_hz: invalid_parameters() in sub_control.cpp.
+    # control_rate_hz bound: invalid_parameters() in sub_control.cpp.
     bandwidth:
       type: double_array
       default_value: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
@@ -290,14 +277,14 @@ sub_control:
     translation_leash:
       type: double
       default_value: 0.5
-      description: "How far the reference may get ahead of the vehicle [m]"
+      description: "Max reference lead over the vehicle [m]"
       validation:
         finite: null
         gt<>: [0.0]
     rotation_leash:
       type: double
       default_value: 0.5
-      description: "How far the reference may get ahead of the vehicle [rad]"
+      description: "Max reference lead over the vehicle [rad]"
       validation:
         finite: null
         gt<>: [0.0]
@@ -360,14 +347,6 @@ sub_control:
         type: double
         default_value: 1.0
         description: "Altitude hold becomes depth hold [s]"
-        validation:
-          finite: null
-          gt<>: [0.0]
-    cmd_vel:
-      stop_after:
-        type: double
-        default_value: 0.5
-        description: "cmd_vel stream stopped: stop [s]"
         validation:
           finite: null
           gt<>: [0.0]

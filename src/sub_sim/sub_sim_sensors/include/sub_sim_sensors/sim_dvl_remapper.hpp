@@ -8,10 +8,8 @@
 
 #include <string>
 
-// Stonefish DVL -> what the Water Linked driver publishes on the vehicle:
-// dvl/velocity (for the EKF) and altitude (DVL range to the bottom, for
-// altitude hold). Readings without bottom lock are dropped, as the driver drops
-// them on the vehicle.
+// Stonefish DVL -> what the Water Linked driver publishes: dvl/velocity (EKF) and altitude (range to the bottom).
+// Readings without bottom lock are dropped, as on the vehicle.
 class SimDVLRemapper : public rclcpp::Node {
    public:
     explicit SimDVLRemapper(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());

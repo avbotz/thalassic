@@ -96,7 +96,6 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- Description of Node Models (used by Groot) -->
   <TreeNodesModel>
     <Action ID="AlignToDetection">
       <input_port name="camera"

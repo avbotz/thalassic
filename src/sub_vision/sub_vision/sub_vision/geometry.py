@@ -1,9 +1,5 @@
-"""Camera geometry shared by the node and the post-processors.
-
-Everything here goes through the CameraInfo distortion model, so a calibrated lens gives the same
-answers as the pinhole formulas it replaces would on an undistorted image. Pixels and rays are in
-the camera optical frame (x right, y down, z forward).
-"""
+"""Camera geometry through the CameraInfo distortion model, in the optical frame (x right, y down,
+z forward)."""
 
 from __future__ import annotations
 
@@ -42,9 +38,8 @@ def pose_covariance(
 ) -> np.ndarray:
     """6x6 covariance of ``[tx, ty, tz, rx, ry, rz]`` for a PnP solution, per pixel² of noise.
 
-    The inverse Fisher information of the reprojection Jacobian (BumblebeeAS/pose_estimator's
-    ``estimate_covariance``): it measures only how well the point geometry constrains the solve,
-    which is enough to tell a near-degenerate fit from a good one.
+    Inverse Fisher information of the reprojection Jacobian (after BumblebeeAS/pose_estimator):
+    only how well the point geometry constrains the solve.
 
     Raises:
         numpy.linalg.LinAlgError: if the Jacobian is singular (too few or degenerate points).

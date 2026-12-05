@@ -157,11 +157,17 @@
         "frame:marlin_v3/base_link": {
           "visible": true
         },
-        "frame:marlin_v3/front_camera": {
+        "frame:marlin_v3/front_camera_link": {
           "visible": true
         },
-        "frame:marlin_v3/down_camera": {
+        "frame:marlin_v3/down_camera_link": {
           "visible": true
+        },
+        "frame:marlin_v3/front_camera_optical": {
+          "visible": false
+        },
+        "frame:marlin_v3/down_camera_optical": {
+          "visible": false
         },
         "frame:marlin_v3/base_link_ned": {
           "visible": false

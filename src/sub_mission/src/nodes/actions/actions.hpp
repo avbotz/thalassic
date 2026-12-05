@@ -10,9 +10,8 @@
 
 class MissionNode;
 
-// Reads an input port. False, with the reason logged, when the port's
-// blackboard entry is missing or does not parse: the caller fails rather than
-// carry on with a default, so a typo cannot quietly become a move to zero.
+// False, with the reason logged, if the entry is missing or doesn't parse: fail rather than default, so a typo can't
+// become a move to zero.
 template <typename T>
 bool readPort(const BT::TreeNode &node, const char *name, T &value, const rclcpp::Logger &logger) {
     const BT::Expected<T> result = node.getInput<T>(name);
@@ -24,14 +23,11 @@ bool readPort(const BT::TreeNode &node, const char *name, T &value, const rclcpp
     return true;
 }
 
-// The timeout_msec port of the actions that wait for sub_control to arrive.
 inline BT::PortsList::value_type moveTimeoutPort() {
     return BT::InputPort<int>("timeout_msec", 0, "Maximum wait before FAILURE; 0 scales it with the size of the move");
 }
 
-// When a move started now gives up: after timeout_msec (the port) if it is
-// positive, else after moveTimeout(). On the mission's clock, so in simulation
-// the move has that long in the simulator's time.
+// timeout_msec if positive, else moveTimeout(); on the mission clock, so sim time in simulation.
 inline MissionClock::time_point moveDeadline(const int timeout_msec, const double horizontal, const double vertical,
                                              const double angle) {
     const auto timeout =
@@ -73,7 +69,6 @@ void registerSpinAction(BT::BehaviorTreeFactory &factory, MissionNode &node,
 void registerWaitUntilHitAction(BT::BehaviorTreeFactory &factory, MissionNode &node, rclcpp::Logger logger);
 void registerSavePoseAction(BT::BehaviorTreeFactory &factory, MissionNode &node, rclcpp::Logger logger);
 void registerStopAction(BT::BehaviorTreeFactory &factory, MissionNode &node, rclcpp::Logger logger);
-void registerAverageAnglesAction(BT::BehaviorTreeFactory &factory, rclcpp::Logger logger);
 void registerOctagonSurfaceSweepAction(BT::BehaviorTreeFactory &factory, MissionNode &node,
                                        SetpointPublisher::SharedPtr setpoint_publisher, rclcpp::Clock::SharedPtr clock,
                                        rclcpp::Logger logger);

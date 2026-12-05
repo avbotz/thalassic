@@ -1,36 +1,21 @@
-# A single object detection enriched with 3D metadata.
-#
-# Builds on vision_msgs/Detection2D for the 2D result (bounding box, class
-# id/label, score) so downstream consumers can reuse the standard tooling,
-# and adds the perception fields this project needs on top.
+# One object detection with 3D metadata.
 
-# Standard 2D detection: bbox (pixels of the source image) + class hypotheses
-# (id/label/score) + source header.
+# bbox in source-image pixels + class hypotheses (id/label/score).
 vision_msgs/Detection2D detection
 
-# Bearing from the camera optical axis to the bbox center, in radians,
-# computed from the camera intrinsics and distortion: atan(x/z) and atan(y/z)
-# of the ray through it; a task's post-processor may aim them at a point it
-# knows better instead (gate, torp: see the sub_vision README). Positive
-# horizontal = target right of center, positive vertical = target below center
-# (optical-frame convention). This is the steering signal sub_mission
-# consumes: yaw/translate until the relevant bearing is ~0. Always filled; 0
-# when the camera is uncalibrated (CameraInfo K is zero).
+# Radians from the optical axis to the bbox center (atan(x/z), atan(y/z) of the undistorted ray);
+# a post-processor may aim them at a better-known point instead. Optical frame: positive
+# horizontal = right of center, positive vertical = below center. sub_mission steers these to ~0.
+# Always filled; 0 when the camera is uncalibrated (K is zero).
 float32 bearing_horizontal
 float32 bearing_vertical
 
-# Estimated distance from the camera optical frame to the object, in meters.
-# NaN when unknown: only a task post-processor fills it in, from geometry it
-# knows (e.g. a known width, or cv2.solvePnP).
+# Meters from the camera optical frame to the object; NaN unless a post-processor fills it in.
 float32 distance_m
 
-# Full 6-DOF pose of the object in the camera optical frame, when the task's
-# post-processor can recover it (e.g. via cv2.solvePnP on known geometry).
-# Only meaningful when pose_valid is true; otherwise left at identity/zero.
+# Object pose in the camera optical frame; meaningful only when pose_valid is true.
 geometry_msgs/Pose pose
 bool pose_valid
 
-# Task-specific metadata as free-form key/value pairs. Lets new tasks attach
-# extra information (e.g. "yaw_deg", "heading_yaw_deg") without changing this
-# message definition.
+# Task-specific metadata (e.g. "yaw_deg").
 diagnostic_msgs/KeyValue[] extra

@@ -10,8 +10,7 @@
 
 namespace {
 
-// A velocity along the heading for a fixed time, then a HOLD on the axes it
-// moved: a short open-loop offset such as the slalom strafe onto the opening.
+// A velocity along the heading for a fixed time, then a HOLD on the axes it moved: a short open-loop offset.
 class TimedVelocityAction : public BT::StatefulActionNode {
    public:
     TimedVelocityAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node,
@@ -48,8 +47,7 @@ class TimedVelocityAction : public BT::StatefulActionNode {
             return BT::NodeStatus::FAILURE;
         }
 
-        // What WaitUntilHit measures speed against, for the axes this sets (x
-        // and y go together, a NaN one at zero); an axis left alone keeps its own.
+        // For the axes this sets (x and y together, a NaN one at zero); others keep theirs.
         for (std::size_t i = 0; i < target.size(); ++i) {
             if (moved_[i]) {
                 node_.last_velocity_setpoint[i] = std::isfinite(target[i]) ? target[i] : 0.0;

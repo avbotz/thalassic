@@ -13,7 +13,7 @@ Vec3 = tuple[float, float, float]
 
 @dataclass(frozen=True, eq=False)
 class Transform:
-    """A rigid transform as a read-only 4x4 homogeneous matrix."""
+    """A rigid transform as a 4x4 homogeneous matrix."""
 
     M: np.ndarray
 
@@ -23,37 +23,24 @@ class Transform:
 
     @staticmethod
     def from_xyz_rpy(xyz: Vec3, rpy: Vec3) -> "Transform":
-        """Fixed-axis roll, pitch, yaw in radians, R = Rz(yaw) Ry(pitch) Rx(roll): tf's 'sxyz',
-        as tf2's setRPY, URDF's origin and Stonefish's rpy."""
+        """Metres; radians, fixed-axis R = Rz(yaw) Ry(pitch) Rx(roll), as URDF and Stonefish."""
         M = tft.euler_matrix(*rpy, axes="sxyz")
         M[:3, 3] = xyz
         return Transform(M)
 
     @property
-    def t(self) -> Vec3:
-        """The translation [m]."""
+    def xyz(self) -> Vec3:
         return tuple(self.M[:3, 3].tolist())
 
     @property
-    def xyz(self) -> Vec3:
-        """The translation [m], rounded to 1e-9."""
-        return self.t
-
-    @property
     def rpy(self) -> Vec3:
-        """Roll, pitch and yaw [rad], rounded to 1e-9. At pitch ±90°, where only their sum or
-        difference is defined, yaw is 0. Not tft.euler_from_matrix: it only treats pitch as ±90°
-        within 4 eps of it, below the noise of chained transforms, and past that reads roll
-        and yaw from noise."""
+        """Yaw is 0 at pitch ±90°. Not tft.euler_from_matrix: near ±90° it reads noise."""
         R = self.M
         cp = math.hypot(R[0, 0], R[1, 0])
         pitch = math.atan2(-R[2, 0], cp)
         if cp < 1e-9:
             return (math.atan2(-R[1, 2], R[1, 1]), pitch, 0.0)
         return (math.atan2(R[2, 1], R[2, 2]), pitch, math.atan2(R[1, 0], R[0, 0]))
-
-    def quaternion(self) -> tuple[float, float, float, float]:
-        return tft.quaternion_from_matrix(self.M)
 
     def rotate(self, v: Vec3) -> Vec3:
         return tuple((self.M[:3, :3] @ v).tolist())
@@ -67,10 +54,7 @@ class Transform:
 
 @dataclass(frozen=True)
 class Mount:
-    """One static transform of the description, its frame names as written (not namespaced).
-
-    `xyz` in metres and `rpy` in radians, fixed-axis and applied Z-Y-X, as in the file.
-    """
+    """Frame names are not namespaced."""
 
     parent: str
     child: str
@@ -79,55 +63,32 @@ class Mount:
 
     @property
     def transform(self) -> Transform:
-        """The child frame's pose in the parent frame."""
         return Transform.from_xyz_rpy(self.xyz, self.rpy)
 
 
 @dataclass(frozen=True)
 class Camera:
-    """What a camera delivers: its image size [px], its frame rate [Hz] and its lens's
-    horizontal field of view [deg]."""
-
     width: int
     height: int
-    rate: float
-    horizontal_fov: float
+    rate: float  # Hz
+    horizontal_fov: float  # deg
 
 
 @dataclass(frozen=True)
 class Device:
-    """One device on the vehicle: how to reach this unit, and where it is mounted.
-
-    A device is reached by exactly one of serial_number, video_device, serial_port
-    or ip_address.
-    """
-
-    name: str
-    """The frame the device reports in (its mount's child frame), namespaced."""
-    frame: str | None = None
-    serial_number: str | None = None
-    video_device: str | None = None
-    serial_port: str | None = None
-    ip_address: str | None = None
+    frame: str  # namespaced
     camera: Camera | None = None
 
 
 @dataclass(frozen=True)
 class DepthSensor:
-    """The depth reading: the frame of the pressure sensor (namespaced) and the reading's
-    variance [m^2]."""
-
-    frame: str
-    z_variance: float
+    frame: str  # namespaced
+    z_variance: float  # m^2
 
 
 @dataclass(frozen=True)
 class Thruster:
-    """One thruster: its name, its frame and whether it turns a left-hand (mirrored) propeller.
-
-    The frame's +X is the way a right-hand propeller pushes on a positive command;
-    a left-hand one pushes the other way.
-    """
+    """+X is the push of a right-hand propeller on a positive command; left-hand pushes -X."""
 
     name: str
     frame: str
@@ -136,23 +97,18 @@ class Thruster:
 
 @dataclass(frozen=True)
 class Vehicle:
-    """One vehicle's description."""
-
     name: str
     directory: Path
-    """vehicles/<name>, which holds its meshes and its simulator model too."""
     mounts: tuple[Mount, ...]
-    """Every static transform: the listed ones, device mounts and thrusters."""
     devices: dict[str, Device]
     depth: DepthSensor
     thrusters: tuple[Thruster, ...] = ()
 
     def frame(self, name: str) -> str:
-        """Namespace a frame name."""
         return f"{self.name}/{name}"
 
     def _top(self, frame: str) -> tuple[str, Transform]:
-        """The top of the frame's tree of mounts, and the frame's pose in it."""
+        """The root of the frame's tree, and the frame's pose in it."""
         by_child = {mount.child: mount for mount in self.mounts}
         pose = Transform.identity()
         while frame in by_child:
@@ -161,13 +117,7 @@ class Vehicle:
             frame = mount.parent
         return frame, pose
 
-    def tree(self, root: str) -> tuple[Mount, ...]:
-        """The mounts in the same tree as `root`."""
-        top = self._top(root)[0]
-        return tuple(mount for mount in self.mounts if self._top(mount.child)[0] == top)
-
     def pose(self, frame: str, root: str = "base_link") -> Transform:
-        """The pose of `frame` in `root`, through the description's static transforms."""
         frame_top, in_frame_top = self._top(frame)
         root_top, in_root_top = self._top(root)
         if frame_top != root_top:
@@ -175,16 +125,14 @@ class Vehicle:
         return in_root_top.inverse() @ in_frame_top
 
     def poses(self, root: str) -> dict[str, Transform]:
-        """The pose in `root` of every frame in its tree, by name."""
-        return {mount.child: self.pose(mount.child, root) for mount in self.tree(root)}
+        return {mount.child: self.pose(mount.child, root) for mount in self.mounts}
 
     def thruster_layout(self) -> dict[str, list]:
-        """The sub_control allocation parameters: each thruster's name, and its position and +X
-        in base_link (FLU)."""
+        """sub_control's thruster parameters, in base_link."""
         positions, directions = [], []
         for thruster in self.thrusters:
             pose = self.pose(thruster.frame)
-            positions.extend(pose.t)
+            positions.extend(pose.xyz)
             directions.extend(pose.rotate((1.0, 0.0, 0.0)))
         return {
             "thruster_names": [t.name for t in self.thrusters],
@@ -198,59 +146,36 @@ class Vehicle:
         def frame(f: str) -> str:
             return f"{name}/{f}"
 
-        def mount(entry: dict[str, Any]) -> Mount:
-            """Takes keyword arguments only from the file, so an unknown key raises rather than
-            silently reading as zero."""
-
-            def read(parent, child, x=0.0, y=0.0, z=0.0, roll=0.0, pitch=0.0, yaw=0.0):
-                return Mount(
-                    str(parent),
-                    str(child),
-                    (float(x), float(y), float(z)),
-                    (math.radians(roll), math.radians(pitch), math.radians(yaw)),
-                )
-
-            return read(**entry)
-
-        devices = {}
-        device_mounts = []
-        for role, entry in description.get("devices", {}).items():
-            entry = dict(entry)
-            device_mount = mount(entry.pop("mount")) if "mount" in entry else None
-            camera = Camera(**entry.pop("camera")) if "camera" in entry else None
-            identity = {key: str(value) for key, value in entry.items()}
-            if len(identity) != 1:
-                raise ValueError(f"device {role!r} needs exactly one address, has {identity}")
-            if device_mount is not None:
-                device_mounts.append(device_mount)
-            devices[role] = Device(
-                role,
-                frame(device_mount.child) if device_mount else None,
-                camera=camera,
-                **identity,
+        # mount_from and device take keyword arguments only, so an unknown key raises.
+        def mount_from(parent, child, x=0.0, y=0.0, z=0.0, roll=0.0, pitch=0.0, yaw=0.0) -> Mount:
+            return Mount(
+                str(parent),
+                str(child),
+                (float(x), float(y), float(z)),
+                (math.radians(roll), math.radians(pitch), math.radians(yaw)),
             )
+
+        def device(mount: dict, camera: dict | None = None) -> tuple[Mount, Device]:
+            device_mount = mount_from(**mount)
+            return device_mount, Device(
+                frame(device_mount.child), Camera(**camera) if camera else None
+            )
+
+        devices, device_mounts = {}, []
+        for role, entry in description.get("devices", {}).items():
+            device_mount, devices[role] = device(**entry)
+            device_mounts.append(device_mount)
 
         thrusters, thruster_mounts = [], []
         for i, entry in enumerate(description.get("thrusters", [])):
             pose = dict(entry)
-
             thruster_name = pose.pop("name", None)
             if not thruster_name:
                 raise ValueError(f"thruster {i} has no name")
-
             propeller = pose.pop("propeller", None)
             if propeller not in ("right", "left"):
                 raise ValueError(f"thruster {thruster_name}: propeller must be right or left")
-
-            if "parent" in pose or "child" in pose:
-                raise ValueError(
-                    f"thruster {thruster_name}: thrusters are always base_link_ned to "
-                    "thruster_<i>_link, so take no parent or child"
-                )
-
-            thruster_mounts.append(
-                mount({"parent": "base_link_ned", "child": f"thruster_{i}_link", **pose})
-            )
+            thruster_mounts.append(mount_from("base_link_ned", f"thruster_{i}_link", **pose))
             thrusters.append(
                 Thruster(str(thruster_name), f"thruster_{i}_link", propeller == "left")
             )
@@ -260,7 +185,7 @@ class Vehicle:
             raise ValueError(f"thruster names must be unique, not {names}")
 
         mounts = (
-            *(mount(entry) for entry in description.get("transforms", [])),
+            *(mount_from(**entry) for entry in description.get("transforms", [])),
             *device_mounts,
             *thruster_mounts,
         )
@@ -268,41 +193,22 @@ class Vehicle:
         if duplicates := sorted({c for c in children if children.count(c) > 1}):
             raise ValueError(f"frames with more than one parent: {duplicates}")
 
-        # Unknown keys raise, as for transforms.
-        depth_entry = dict(description["depth"])
-        depth_frame = depth_entry.pop("frame")
-        depth = DepthSensor(
-            frame=frame(depth_frame),
-            z_variance=float(depth_entry.pop("z_variance")),
-            **depth_entry,
-        )
-        if depth_frame not in {f for m in mounts for f in (m.parent, m.child)}:
-            raise ValueError(f"depth frame {depth_frame!r} is not a frame in the description")
+        depth = dict(description["depth"])
+        if depth["frame"] not in {f for m in mounts for f in (m.parent, m.child)}:
+            raise ValueError(f"depth frame {depth['frame']!r} is not a frame in the description")
+        depth = DepthSensor(**{**depth, "frame": frame(depth["frame"])})
 
-        vehicle = cls(
-            name=name,
-            directory=directory,
-            mounts=mounts,
-            devices=devices,
-            depth=depth,
-            thrusters=tuple(thrusters),
-        )
-        # The URDF holds only the frames below base_link, so any other would never reach TF.
-        below_base_link = vehicle.tree("base_link")
-        if detached := sorted(m.child for m in mounts if m not in below_base_link):
+        vehicle = cls(name, directory, mounts, devices, depth, tuple(thrusters))
+        # The URDF holds only the frames below base_link.
+        if detached := sorted(m.child for m in mounts if vehicle._top(m.child)[0] != "base_link"):
             raise ValueError(f"frames not below base_link: {detached}")
         return vehicle
 
     @classmethod
     def from_file(cls, path: Path) -> "Vehicle":
         path = Path(path)
-
         try:
             description = yaml.safe_load(path.read_text()) or {}
-
-            if not isinstance(description, dict):
-                description = {}
-
             return cls.from_yaml(path.parent.name, description, path.parent)
         except KeyError as e:
             raise ValueError(f"{path}: missing key {e}") from e
@@ -313,7 +219,6 @@ class Vehicle:
 def load_vehicle(robot_name: str) -> Vehicle:
     share = Path(get_package_share_directory("sub_description"))
     path = share / "vehicles" / robot_name / "vehicle.yaml"
-
     if not path.is_file():
         raise ValueError(f"no vehicle {robot_name!r} in sub_description")
 

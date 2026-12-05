@@ -6,15 +6,13 @@ vehicle unkilled in open water (2 m or more from walls and the bottom):
 
     ros2 run sub_control identify_model --ros-args -r __ns:=/marlin_v3
 
-It holds depth, then for each axis pushes open loop (MotionSetpoint EFFORT) at
-each effort in both directions, recording the thrust actually produced
-(control/status) and the motion (odometry/filtered), and fits
+Holds depth, pushes each axis open loop (EFFORT) at each effort both ways, and least-squares fits
+the achieved thrust (control/status) against the motion (odometry/filtered):
 
     x, y, z, yaw:  tau = m dv/dt + d_l v + d_q v|v| + c
     roll, pitch:   tau = J dw/dt + d_l w + k_s sin(angle) + k_c cos(angle)
 
-by least squares. It prints a `model:` block for the gains file. Rerun it
-whenever the hull's mass, trim or shape changes.
+Prints a `model:` block for the gains file.
 """
 
 import math
@@ -51,7 +49,7 @@ def smooth(values: np.ndarray, samples: int) -> np.ndarray:
 
 
 def least_squares(columns: dict[str, np.ndarray], target: np.ndarray, nonnegative: tuple[str, ...]):
-    """Least squares with the named coefficients kept >= 0 (by dropping any that come out negative)."""
+    """Least squares, dropping any `nonnegative` coefficient that comes out negative."""
     names = list(columns)
     while True:
         a = np.column_stack([columns[n] for n in names])
@@ -76,8 +74,7 @@ class Identifier(Node):
         self.declare_parameter("max_tilt", 0.6)  # [rad] a step stops tilted more than this
         self.declare_parameter("settle", 8.0)  # [s] holding between steps
         self.declare_parameter("response_time", 0.15)  # [s] thrust lag behind the command
-        # Buoyancy [N] (about the weight) to turn the fitted moments into a
-        # centre-of-buoyancy offset; 0 prints the moments only.
+        # [N], about the weight: turns fitted moments into a CB offset; 0 prints moments only.
         self.declare_parameter("buoyancy", 0.0)
         for axis, efforts, seconds in (
             ("x", [12.0, 25.0], 6.0),
@@ -89,7 +86,7 @@ class Identifier(Node):
         ):
             self.declare_parameter(f"{axis}.efforts", efforts)  # [N] or [N m], each tried both ways
             self.declare_parameter(f"{axis}.duration", seconds)  # [s] per step
-        # Now, not minutes into the session when that axis comes up.
+        # Fail now, not minutes in when that axis comes up.
         unknown = [a for a in self.get_parameter("axes").value if a not in AXES]
         if unknown:
             raise ValueError(f"axes: unknown {unknown}; choose from {AXES}")
@@ -275,8 +272,7 @@ class Identifier(Node):
         inertia = [value(a, "inertia", float("nan")) for a in ("roll", "pitch", "yaw")]
         linear = [value(a, "linear_drag") for a in AXES]
         quadratic = [value(a, "quadratic_drag") for a in AXES]
-        # z: tau = m dw/dt + drag - net_buoyancy, so the bias is minus the net
-        # buoyancy; without a z test, holding depth needed minus it too.
+        # z: tau = m dw/dt + drag - net_buoyancy, so bias = -net_buoyancy (else the hold's z).
         net = -value("z", "bias") if "z" in results else -hold[2]
         buoyancy = self.get_parameter("buoyancy").value
         righting = [value(a, "righting") for a in ("roll", "pitch") if a in results]
@@ -311,8 +307,7 @@ class Identifier(Node):
 
 
 def main():
-    # rclpy's own SIGINT handler would shut the context down before the
-    # `finally` below could send the hold that ends an open-loop step.
+    # rclpy's SIGINT handler would shut down before `finally` sends the hold ending a step.
     rclpy.init(args=sys.argv, signal_handler_options=SignalHandlerOptions.NO)
     node = Identifier()
     executor = MultiThreadedExecutor()

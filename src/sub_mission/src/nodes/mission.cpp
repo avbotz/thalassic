@@ -1,12 +1,3 @@
-/*
- * This file creates the node that
- * executes the behavior-tree mission.
- *
- * The node class that is responsible for
- * executing the tree is defined in
- * node.cpp
- */
-
 #include "sub_mission/nodes/mission.hpp"
 
 #include <atomic>
@@ -32,9 +23,7 @@ void handle_signal(int) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    // Init node. SIGINT and SIGTERM end the run through MissionNode::interrupt
-    // instead of shutting rclcpp down, so that the mission can still stop the
-    // vehicle: a velocity left running would carry on without it.
+    // SIGINT/SIGTERM go through MissionNode::interrupt, not rclcpp shutdown, so the mission can still stop the vehicle.
     RCLCPP_INFO(rclcpp::get_logger("mission"), "Init node");
     rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
     std::shared_ptr<MissionNode> node;
@@ -53,7 +42,6 @@ int main(int argc, char** argv) {
     executor.add_node(node);
     std::thread spin_thread([&executor]() { executor.spin(); });
 
-    // Run the mission behavior tree
     bool succeeded = false;
     try {
         succeeded = node->run();
@@ -66,8 +54,7 @@ int main(int argc, char** argv) {
     std::signal(SIGTERM, SIG_DFL);
     interruptible = nullptr;
 
-    // Shut down before joining: unlike executor.cancel(), it also ends a spin()
-    // that had not started yet.
+    // Shut down before joining: unlike executor.cancel(), it also ends a spin() that had not started yet.
     rclcpp::shutdown();
     spin_thread.join();
 

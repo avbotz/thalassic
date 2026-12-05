@@ -49,7 +49,7 @@ def test_the_vehicle_has_what_the_launch_files_use():
 
     assert len(vehicle.thruster_layout()["allocation.thruster_reversed"]) == 8
 
-    required_devices = {"down_camera", "front_camera", "dvl", "imu", "maritime_mcu"}
+    required_devices = {"down_camera", "front_camera", "dvl", "imu"}
     assert required_devices.issubset(vehicle.devices)
     assert vehicle.devices["down_camera"].camera and vehicle.devices["front_camera"].camera
 

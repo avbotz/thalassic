@@ -13,9 +13,8 @@ SHAPE = (1, 3, 64, 64)
 
 
 def fake_onnxruntime(monkeypatch, available, no_start=(), no_kernels=()):
-    """ONNX Runtime with these providers: ``no_start`` silently leave the session on the CPU, as
-    a provider without its GPU does, and ``no_kernels`` fail their first inference, as one without
-    kernels for this GPU does."""
+    """ONNX Runtime with these providers: ``no_start`` ones silently stay on the CPU, and
+    ``no_kernels`` ones fail their first inference."""
 
     class Session:
         def __init__(self, _path, _options, providers, enable_fallback):

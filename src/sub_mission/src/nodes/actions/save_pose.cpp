@@ -7,10 +7,7 @@
 
 namespace {
 
-// Writes where the vehicle is meant to be (its targets, or where it is on an
-// axis that holds none) to the blackboard, e.g. the gate home for Return Home
-// or a task's starting heading to recover if the task fails. Ports left
-// unconnected are skipped.
+// Writes the targets (current pose on axes holding none) to the blackboard. Unconnected ports are skipped.
 class SavePoseAction : public BT::SyncActionNode {
    public:
     SavePoseAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node, rclcpp::Logger logger)

@@ -117,7 +117,7 @@ void SerialNode::disconnect(const std::string& reason) {
 void SerialNode::diagnose(diagnostic_updater::DiagnosticStatusWrapper& status) {
     status.add("device", serial_params_.device);
     status.add("connected", connected() ? "true" : "false");
-    // 1 ms is low-latency mode; "none" for a board on CDC-ACM, which has no such timer.
+    // 1 ms is low-latency mode; "none" on CDC-ACM.
     const std::optional<int> latency_timer = connected() ? port_->latency_timer() : std::nullopt;
     status.add("latency timer [ms]", latency_timer ? std::to_string(*latency_timer) : "none");
     status.add("disconnects", disconnects_);

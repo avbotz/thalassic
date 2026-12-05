@@ -1,4 +1,3 @@
-# Installed at /etc/systemd/system/thalassic-power-mode.service.
 [Unit]
 Description=Thalassic: Jetson power mode for the vehicle
 Documentation=https://sw.avbotz.com/thalassic/jetson-os/

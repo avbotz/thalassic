@@ -16,8 +16,7 @@ TEST(ThrustCurve, CommandRoundTripsForBothPropellerHands) {
 }
 
 TEST(ThrustCurve, LeftHandPropellerPushesBackOnPositiveCommand) {
-    // A mirrored propeller spun forward pushes the other way, with the curve's
-    // weaker (reverse) half.
+    // A mirrored propeller spun forward pushes the other way, with the curve's weaker (reverse) half.
     EXPECT_NEAR(thruster_force(0.6, true), norm_to_force(-0.6), 1e-9);
     EXPECT_LT(thruster_force(0.6, true), 0.0);
     EXPECT_GT(thruster_command(30.0, true), -1.0);
@@ -32,8 +31,7 @@ TEST(ThrustCurve, NaNIsOffNotFullScale) {
 }
 
 TEST(ThrustCurve, MatchesTheMeasuredCurveAtSixteenVolts) {
-    // BlueRobotics' data for the T200 at 16 V: 5.25 kgf forward and 4.07 kgf in
-    // reverse at full command, and nothing within 7% of zero.
+    // T200 data at 16 V: 5.25 kgf forward, 4.07 kgf reverse at full command, nothing within 7% of zero.
     EXPECT_EQ(thruster_voltage(), DEFAULT_THRUSTER_VOLTAGE);
     EXPECT_NEAR(norm_to_force(1.0), 51.44, 0.01);
     EXPECT_NEAR(norm_to_force(-1.0), -39.91, 0.01);
@@ -54,8 +52,7 @@ TEST(ThrustCurve, FollowsTheSupplyVoltage) {
     for (double force = -25.0; force <= 30.0; force += 0.5) {
         EXPECT_NEAR(norm_to_force(force_to_norm(force)), force, 0.1) << "force " << force;
     }
-    // Between two measured voltages the curve is interpolated, and outside
-    // their range it is the nearest one.
+    // Interpolated between measured voltages; the nearest curve outside their range.
     set_thruster_voltage(14.0);
     const double at_14 = norm_to_force(0.6);
     set_thruster_voltage(13.0);

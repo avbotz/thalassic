@@ -7,9 +7,7 @@
 
 namespace {
 
-// Brings x, y, z and yaw to rest where they are (MissionNode::stop). Ends a
-// velocity or spin an earlier node left running, e.g. before a transit after
-// a task that failed part way.
+// Holds x, y, z and yaw where they come to rest, ending any velocity or spin left running.
 class StopAction : public BT::SyncActionNode {
    public:
     StopAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node)

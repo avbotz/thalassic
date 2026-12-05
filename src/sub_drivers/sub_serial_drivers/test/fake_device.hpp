@@ -38,9 +38,8 @@ inline std::function<bool(const std::string&)> starts_with(const std::string& pr
     return [prefix](const std::string& text) { return text.starts_with(prefix); };
 }
 
-// The device end of a serial link: a pseudo-terminal behind a symlink, as
-// /dev/maritime is. Unplugging closes it, so the driver sees the device go away;
-// plugging it back in puts a new one behind the same path.
+// The device end of a serial link: a pseudo-terminal behind a symlink, as /dev/maritime is. Unplugging closes it, so
+// the driver sees the device go away; plugging it back in puts a new one behind the same path.
 class FakeDevice {
    public:
     // `terminator` ends each command the driver sends.
@@ -101,8 +100,7 @@ class FakeDevice {
         }
     }
 
-    // Collects what the driver sends until a command since the last clear()
-    // matches; whether one did within `timeout`.
+    // Collects what the driver sends until a command since the last clear() matches; whether one did within `timeout`.
     bool wait_for(const std::function<bool(const std::string&)>& match, std::chrono::milliseconds timeout = 3s) {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
         while (!std::ranges::any_of(log_, match)) {
@@ -185,8 +183,7 @@ struct RosContext {
     ~RosContext() { rclcpp::shutdown(); }
 };
 
-// The node under test spinning beside a peer node that talks to it, in a ROS
-// context and namespace of their own.
+// The node under test spinning beside a peer node that talks to it, in a ROS context and namespace of their own.
 template <class NodeT>
 struct Rig {
     explicit Rig(const std::vector<rclcpp::Parameter>& parameters) {

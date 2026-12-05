@@ -25,8 +25,6 @@
   <exec_depend>rosbag2_py</exec_depend>
   <exec_depend>rosbag2_storage_mcap</exec_depend>
   <exec_depend>rosgraph_msgs</exec_depend>
-  <exec_depend>rtabmap_odom</exec_depend>
-  <exec_depend>rtabmap_sync</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>spinnaker_camera_driver</exec_depend>
   <exec_depend>std_msgs</exec_depend>

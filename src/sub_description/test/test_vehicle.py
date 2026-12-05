@@ -35,11 +35,11 @@ def test_rpy_round_trips():
 
 def test_pose_chains_and_inverts():
     vehicle = load(MINIMAL)
-    # base_link_ned is X right, Y back, Z down: its +Y is base_link's -X.
+    # base_link_ned +Y is base_link -X.
     pose = vehicle.pose("pressure_link")
-    assert pose.t == pytest.approx((-0.3, 0.0, 0.0))
+    assert pose.xyz == pytest.approx((-0.3, 0.0, 0.0))
     back = vehicle.pose("base_link", "pressure_link")
-    assert (pose @ back).t == pytest.approx((0.0, 0.0, 0.0))
+    assert (pose @ back).xyz == pytest.approx((0.0, 0.0, 0.0))
 
 
 def test_thrusters_are_named_and_mounted_on_base_link_ned():
@@ -54,7 +54,6 @@ thrusters:
     layout = vehicle.thruster_layout()
     assert layout["thruster_names"] == ["a", "b"]
     assert layout["allocation.thruster_reversed"] == [False, True]
-    # 0.2 m to the right; pushing +Y in base_link_ned, which is back (-X in base_link).
     assert layout["allocation.thruster_positions"][:3] == pytest.approx([0.0, -0.2, 0.0])
     assert layout["allocation.thruster_directions"][:3] == pytest.approx([-1.0, 0.0, 0.0])
 
@@ -65,21 +64,22 @@ thrusters:
         ("thrusters: [{x: 0.1}]", "has no name"),
         ("thrusters: [{name: a, propeller: right}, {name: a, propeller: right}]", "unique"),
         ("thrusters: [{name: a, propeller: middle}]", "right or left"),
-        ("thrusters: [{name: a, propeller: right, parent: base_link}]", "no parent or child"),
+        ("thrusters: [{name: a, propeller: right, parent: base_link}]", "multiple values"),
         ("thrusters: [{name: a, propeller: right, twist: 1}]", "twist"),
-        ("devices: {cam: {serial_number: 1, video_device: /dev/x}}", "exactly one address"),
-        ("devices: {cam: {serial_number: 1, camera: {width: 1, height: 1, rate: 1}}}", "fov"),
+        (
+            "devices: {cam: {mount: {parent: base_link, child: c}, serial_number: 1}}",
+            "serial_number",
+        ),
+        ("devices: {cam: {camera: {width: 1, height: 1, rate: 1, horizontal_fov: 1}}}", "mount"),
+        ("devices: {cam: {mount: {parent: base_link, child: c}, camera: {width: 1}}}", "rate"),
         ("transforms: [{parent: base_link, child: pressure_link}]", "more than one parent"),
         ("transforms: [{parent: map, child: odom}]", "not below base_link"),
     ],
 )
 def test_mistakes_are_refused(extra, message):
-    description = yaml.safe_load(MINIMAL)
-    description.update(yaml.safe_load(extra))
-    if "transforms" in yaml.safe_load(extra):
-        description["transforms"] = (
-            yaml.safe_load(MINIMAL)["transforms"] + description["transforms"]
-        )
+    description, extra = yaml.safe_load(MINIMAL), yaml.safe_load(extra)
+    description["transforms"] += extra.pop("transforms", [])
+    description.update(extra)
     with pytest.raises((ValueError, TypeError), match=message):
         Vehicle.from_yaml("test", description, Path("."))
 

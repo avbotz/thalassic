@@ -34,8 +34,7 @@ class VelocitySetpointAction : public BT::SyncActionNode {
             return BT::NodeStatus::FAILURE;
         }
 
-        // What WaitUntilHit measures speed against, for the axes this sets (x
-        // and y go together, a NaN one at zero); an axis left alone keeps its own.
+        // For the axes this sets (x and y together, a NaN one at zero); others keep theirs.
         const bool horizontal = std::isfinite(target[0]) || std::isfinite(target[1]);
         for (std::size_t i = 0; i < target.size(); ++i) {
             if (std::isfinite(target[i]) || (i < 2 && horizontal)) {

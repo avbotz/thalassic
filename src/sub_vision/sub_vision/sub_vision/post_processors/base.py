@@ -14,16 +14,10 @@ if TYPE_CHECKING:
 
 
 class TaskPostProcessor(ABC):
-    """Refines a :class:`DetectionArray` for one mission task.
+    """Adds ``pose``, ``distance_m`` and ``extra`` to one task's 2D detections.
 
-    The model manager fills in the 2D detections. A post-processor then adds
-    task-specific enrichment -- most importantly the 6-DOF ``pose`` and
-    ``distance_m`` (e.g. via ``cv2.solvePnP`` on known object geometry) and
-    any ``extra`` key/value metadata.
-
-    The node keeps one instance per task for its lifetime, so a processor may
-    carry state between frames (torp keeps its depth calibration). It must not
-    block; heavy one-time setup belongs in ``__init__``.
+    One instance per task for the node's lifetime, so it may keep state between frames. It must
+    not block; heavy one-time setup belongs in ``__init__``.
     """
 
     @abstractmethod
@@ -31,25 +25,16 @@ class TaskPostProcessor(ABC):
         self,
         detections: DetectionArray,
         rgb_image: np.ndarray,
-        depth_image: np.ndarray | None,
         camera_info: CameraInfo,
         model_masks: Sequence[np.ndarray | None] | None = None,
     ) -> DetectionArray:
         """Enrich and return the detections.
 
         Args:
-            detections: ``sub_vision_interfaces/DetectionArray`` with 2D boxes
-                already populated (``distance_m`` is NaN until a processor
-                fills it in).
-            rgb_image: Detection image as a ``numpy`` BGR array.
-            depth_image: Relative depth (Depth Anything V2, float32, larger is
-                nearer, image-sized) on the frames the depth model ran on,
-                else ``None``. Never from another frame.
-            camera_info: ``sensor_msgs/CameraInfo`` for the frame.
-            model_masks: Per detection, in order, its instance mask (uint8
-                0/255, image-sized) from a segmentation model, else ``None``.
-
-        Returns:
-            The (possibly mutated) ``DetectionArray``.
+            detections: 2D boxes populated; ``distance_m`` is NaN.
+            rgb_image: BGR detection image.
+            camera_info: For this frame.
+            model_masks: Per detection, in order, its instance mask (uint8 0/255, image-sized)
+                from a segmentation model, else ``None``.
         """
         raise NotImplementedError

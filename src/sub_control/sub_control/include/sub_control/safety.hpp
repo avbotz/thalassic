@@ -5,14 +5,10 @@
 #include <string>
 #include <vector>
 
-// How old a message stamped `stamp` is at `now` (both clock seconds): infinite
-// if there is none or it is stamped more than `max_lead` ahead, zero if it is
-// stamped a little ahead. A stamp further ahead is not believed: the clock went
-// back (the simulator restarted), or the sender's clock is not synced with this
-// one (the DVL stamps its reports with its own clock).
+// Clock seconds. Infinite if no stamp or more than `max_lead` ahead (clock went back, or an unsynced sender clock
+// like the DVL's), zero if slightly ahead.
 double message_age(const std::optional<double>& stamp, double now, double max_lead);
 
-// What the vehicle needs to be measured to be driven at all.
 struct ArmingInputs {
     bool kill_cycle_seen{false};  // the kill switch has been engaged since startup
     double state_age{0.0};        // [s] odometry/filtered
@@ -27,11 +23,8 @@ struct ArmingLimits {
     double z_variance_max{0.07};
 };
 
-// Why sub_control may not arm after a kill switch release (empty if it may).
-// It arms only once the switch has been engaged since startup, so a stack that
-// starts or restarts with the switch released does not drive off, and only
-// with a fresh state estimate, attitude and depth. The DVL is not needed: x/y
-// feedback stays off until it has bottom lock.
+// Why sub_control may not arm on a kill-switch release (empty if it may). Needs the switch engaged since startup,
+// so a stack (re)started released does not drive off. No DVL needed: x/y feedback waits for bottom lock.
 std::vector<std::string> arming_blockers(const ArmingInputs& inputs, const ArmingLimits& limits);
 
 #endif  // SUB_CONTROL_SAFETY_HPP_

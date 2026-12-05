@@ -2,7 +2,6 @@ if [ -e /etc/nv_tegra_release ] && [ "$PIXI_ENVIRONMENT_NAME" != jetson ]; then
   echo "This is a Jetson. Use 'pixi run -e jetson <task>' or 'pixi shell -e jetson'." >&2
 fi
 
-# Source the colcon workspace overlay if it has been built
 if [ -n "$ZSH_VERSION" ]; then
   _thalassic_sh=zsh
 elif [ -n "$BASH_VERSION" ]; then

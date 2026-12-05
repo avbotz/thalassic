@@ -1,9 +1,5 @@
-"""Slalom: the nearest red divider pole, for yaw-locked navigation.
-
-``slalom_redpoles_osu`` (class 0 = red pole) occasionally boxes a white pole
-as red, so a box is only kept when its crop also looks red. ``slalom``
-(0 = red pole, 1 = white pole) goes through the same filter.
-"""
+"""Slalom: the nearest red divider pole. Boxes are kept only when their crop looks red, since
+``slalom_redpoles_osu`` sometimes boxes a white pole as red."""
 
 from __future__ import annotations
 
@@ -14,10 +10,9 @@ import numpy as np
 from diagnostic_msgs.msg import KeyValue
 
 from sub_vision.post_processors.base import TaskPostProcessor
-from sub_vision.post_processors.registry import register_post_processor
 
 RED_POLE_CLASS_ID = 0
-# Class of the published target, distinct from the model's own classes
+# Distinct from the model's own classes
 TARGET_CLASS_ID = "2"
 MIN_POLE_SCORE = 0.10
 MIN_POLE_HEIGHT_PX = 8.0
@@ -96,12 +91,10 @@ def _deduplicate(poles) -> list:
     return unique
 
 
-@register_post_processor("slalom_redpoles_osu")
-@register_post_processor("slalom")
 class SlalomPostProcessor(TaskPostProcessor):
     """Publish only the nearest (tallest) red pole, ranged from its height."""
 
-    def process(self, detections, rgb_image, depth_image, camera_info, model_masks=None):
+    def process(self, detections, rgb_image, camera_info, model_masks=None):
         poles = _deduplicate(
             [
                 det
@@ -121,8 +114,7 @@ class SlalomPostProcessor(TaskPostProcessor):
         if fy <= 0.0 or height_px < MIN_POLE_HEIGHT_PX:
             return detections
 
-        # A vertical pole's image height gives its range along the optical axis,
-        # whether or not it is centred.
+        # Along the optical axis, whether or not the pole is centred
         pole_range = POLE_HEIGHT_M * fy / height_px
         source_class = _class_id(pole)
         pole.detection.results[0].hypothesis.class_id = TARGET_CLASS_ID

@@ -1,9 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-  Bins: one marker in each of the two bins of the role (MissionNode::role,
-  read off the gate by SelectGateRole): fire images (class 0) for Survey &
-  Repair, blood (class 1) for Search & Rescue.
--->
+<!-- One marker in each of the role's two bins: fire (class 0) for SURVEY, blood (class 1) for SEARCH. -->
 <root BTCPP_format="4" main_tree_to_execute="BinsMission">
   <BehaviorTree ID="BinsMission">
     <Sequence name="bins_mission">
@@ -53,7 +49,7 @@
                            min_msec="2500"
                            timeout_msec="30000"/>
       <!-- The down camera is centered on the bin: put the dropper there. -->
-      <NavigateToTransform source_frame="down_camera"
+      <NavigateToTransform source_frame="down_camera_link"
                            target_frame="dropper_link"
                            horizontal_only="true"/>
       <Sleep msec="1000"/>

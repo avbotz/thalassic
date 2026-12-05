@@ -9,16 +9,13 @@
 #include <optional>
 #include <string>
 
-// Stands in for sub_low, the firmware and the ESCs between sub_control and the
-// simulated thrusters: control/thrusters -> sim/thruster_setpoints, through a
-// per-thruster `effectiveness` that injects faults (0 dead, 0.5 half thrust;
-// settable at runtime). Like sub_low on the vehicle, it stops every thruster
-// when the commands stop or go stale for `command_timeout`. The ESCs' response
-// lag is each Stonefish thruster's rotor dynamics (thruster.j2).
+// Stands in for sub_low, the firmware and the ESCs: control/thrusters -> sim/thruster_setpoints, scaled by a
+// runtime-settable per-thruster `effectiveness` for fault injection (0 dead, 0.5 half thrust). Like sub_low, stops
+// every thruster when commands stop or go stale for `command_timeout`. ESC lag is the rotor dynamics in layout.scn.j2.
 class SimThrusters : public rclcpp::Node {
    public:
     static constexpr int NUM_THRUSTERS = 8;
-    // The cap sub_low puts on |normalized command| on the vehicle.
+    // sub_low's cap on |normalized command|.
     static constexpr double MAX_COMMAND = 0.6;
 
     explicit SimThrusters(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());

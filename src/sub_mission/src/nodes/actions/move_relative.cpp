@@ -10,8 +10,7 @@
 
 namespace {
 
-// MoveRelative offsets along the commanded heading (forward, left, up);
-// MoveRelativePos along odom's axes, whatever the heading.
+// MoveRelative offsets along the commanded heading (forward, left, up); MoveRelativePos along odom's axes.
 template <bool ODOM_AXES>
 class MoveRelativeAction : public BT::StatefulActionNode {
    public:
@@ -68,9 +67,7 @@ class MoveRelativeAction : public BT::StatefulActionNode {
         if (active_axes_[2]) {
             target[2] = node_.positionTarget(2) + z;
         }
-        // An altitude below the bottom: sub_control would reject the whole
-        // command, and control/error would go on describing the old target,
-        // which can read as arrival.
+        // sub_control would reject it, leaving control/error on the old target, which can read as arrival.
         if (altitude && active_axes_[2] && target[2] < 0.0) {
             RCLCPP_ERROR(logger_, "%s: altitude target %.3f is below the bottom.", NAME, target[2]);
             return BT::NodeStatus::FAILURE;

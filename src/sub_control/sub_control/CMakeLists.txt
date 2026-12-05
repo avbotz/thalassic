@@ -15,7 +15,6 @@ find_package(diagnostic_updater REQUIRED)
 find_package(generate_parameter_library REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sub_control_interfaces REQUIRED)
-find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
@@ -24,8 +23,7 @@ find_package(robot_localization REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 
-# The thrusters' measured thrust curves, the only copy of them: the lookup table
-# is generated from the file the simulator also reads.
+# Thrust table generated from the CSV the simulator also reads.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(THRUST_TABLE_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 add_custom_command(
@@ -35,8 +33,7 @@ add_custom_command(
   DEPENDS scripts/generate_thrust_table data/t200_thrust.csv
   VERBATIM)
 
-# The control law, trajectory generator and allocator, free of ROS so the unit
-# tests can drive them directly.
+# Free of ROS so the unit tests can drive it directly.
 add_library(${PROJECT_NAME}_core STATIC
   src/allocator.cpp
   src/controller.cpp
@@ -49,17 +46,15 @@ target_include_directories(${PROJECT_NAME}_core PUBLIC include PRIVATE ${THRUST_
 target_link_libraries(${PROJECT_NAME}_core PUBLIC Eigen3::Eigen)
 set_target_properties(${PROJECT_NAME}_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-# Declares and validates the node's parameters: generates
-# sub_control/sub_control_parameters.hpp from the YAML.
 generate_parameter_library(${PROJECT_NAME}_parameters
   src/sub_control_parameters.yaml
   src/sub_control_validators.hpp)
-# The validators header is copied when CMake configures, so reconfigure when it changes.
+# The validators header is copied at configure time, so reconfigure when it changes.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/sub_control_validators.hpp)
 
 add_executable(${PROJECT_NAME} src/sub_control.cpp)
 target_link_libraries(${PROJECT_NAME} ${PROJECT_NAME}_core ${PROJECT_NAME}_parameters)
-ament_target_dependencies(${PROJECT_NAME} rclcpp sub_control_interfaces geometry_msgs nav_msgs sensor_msgs std_msgs
+ament_target_dependencies(${PROJECT_NAME} rclcpp sub_control_interfaces nav_msgs sensor_msgs std_msgs
   std_srvs robot_localization tf2 tf2_ros diagnostic_updater)
 
 install(TARGETS

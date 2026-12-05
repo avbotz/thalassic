@@ -82,15 +82,14 @@ void NaviGuiderImu::on_connect() {
         s.accuracy.reset();
         s.fresh = false;
     }
-    // Commands are case-sensitive and end with a carriage return. Each one is sent
-    // even if it is the default: the module keeps settings from an earlier session.
+    // Case-sensitive, CR-terminated. Defaults are sent too: the module keeps settings from an earlier session.
     std::string commands =
         "M1\r"   // standard mounting
-        "V0\r"   // non-verbose: numeric sensor IDs in the stream, the shortest lines
-        "J4\r"   // ENU orientation frame (ROS convention)
-        "m0\r"   // no meta events (stillness, calibration changes): nothing reads them
-        "D1\r";  // sensor data shown, in case a terminal session turned it off
-    // Disabled ones too: one left running by an earlier session would only crowd the link.
+        "V0\r"   // non-verbose: numeric sensor IDs, shortest lines
+        "J4\r"   // ENU orientation frame
+        "m0\r"   // no meta events: nothing reads them
+        "D1\r";  // sensor data on, in case a terminal session turned it off
+    // Disabled ones too, so none left running by an earlier session crowds the link.
     for (const Sensor& s : sensors_) {
         commands += std::format("s {},{}\r", s.id, s.rate);
     }
@@ -104,8 +103,7 @@ bool NaviGuiderImu::handle_record(std::string_view line) {
     }
     const auto& v = sample->values;
     if (sample->sensor == naviguider::GAME_ROTATION_VECTOR) {
-        // Not a rotation: all zero (as the module sends while starting; normalizing it
-        // downstream gives NaN), or digits lost on the link.
+        // Not a rotation: all zero (sent while starting; NaN once normalized downstream), or digits lost on the link.
         const double norm = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3]);
         if (std::abs(norm - 1.0) > naviguider::MAX_QUATERNION_NORM_ERROR) {
             return false;
@@ -136,9 +134,8 @@ bool NaviGuiderImu::handle_record(std::string_view line) {
 }
 
 bool NaviGuiderImu::publish(SteadyTime now) {
-    // Until the accelerometer and the orientation have reported since the sensors
-    // started, the message's acceleration and orientation are unmeasured defaults;
-    // once one stops, they are stale. Either way, nothing goes out.
+    // Until the accelerometer and orientation report after a start, their fields are unmeasured defaults; once one
+    // stops, they are stale. Either way, nothing goes out.
     const std::chrono::duration<double> max_age(params_.max_sample_age);
     for (const Sensor& s : sensors_) {
         if (s.id != naviguider::GYROSCOPE && s.rate > 0 && (!s.last_heard || now - *s.last_heard > max_age)) {

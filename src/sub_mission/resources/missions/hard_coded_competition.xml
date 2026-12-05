@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- The dead-reckoned run (hard_coded_*.xml): gate, slalom and torpedoes, each
-     the mission of that name run as a subtree. -->
+<!-- Dead-reckoned gate, slalom and torpedoes: the hard_coded_* missions as subtrees. -->
 <root BTCPP_format="4" main_tree_to_execute="HardCodedCompetitionMission">
   <BehaviorTree ID="HardCodedCompetitionMission">
     <Sequence name="hard_coded_competition_mission">

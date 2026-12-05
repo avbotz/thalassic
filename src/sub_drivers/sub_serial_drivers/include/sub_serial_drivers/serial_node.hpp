@@ -24,38 +24,30 @@ namespace sub_serial_drivers {
 
 using SteadyTime = std::chrono::steady_clock::time_point;
 
-// How long after the port opens everything received is dropped. A CDC-ACM board
-// keeps what it sent while the port was closed (the maritime board's USB buffer
-// holds several seconds of state frames) and delivers it within milliseconds of
-// the open; an FTDI adapter keeps up to a few hundred bytes.
+// Everything received this long after opening is dropped: a CDC-ACM board delivers what it buffered while the port
+// was closed (seconds of maritime state frames) right after the open; an FTDI adapter keeps a few hundred bytes.
 constexpr std::chrono::milliseconds SETTLE_TIME{100};
 
-// A node that talks to one serial device sending records, each ended by a
-// delimiter: lines of text ('\n'), or binary frames ('\0'). It keeps the link
-// up by itself: whenever the device goes away (unplugged, reset), stops taking
-// writes, or sends nothing handle_record() accepts for
-// `data_timeout`, the port is closed and tried again every `reconnect_period`,
-// and on_connect() runs once it is back. Everything runs on the executor's
-// thread and nothing blocks for long, so there are no threads or locks. Its
-// parameters are in serial_node_parameters.yaml.
+// A node for one serial device sending delimited records: text lines ('\n') or binary frames ('\0'). When the device
+// goes away (unplugged, reset), stops taking writes, or sends nothing handle_record() accepts for `data_timeout`, the
+// port is closed and retried every `reconnect_period`; on_connect() runs once it is back. Everything runs on the
+// executor's thread without blocking for long, so there are no threads or locks.
 class SerialNode : public rclcpp::Node {
    protected:
     SerialNode(const std::string& name, const rclcpp::NodeOptions& options, char delimiter = '\n');
 
-    // What the device sent before the next delimiter. True if it shows the device working.
+    // One record, without its delimiter. True if it shows the device working.
     virtual bool handle_record(std::string_view record) = 0;
-    // The port has just been opened: tell the device whatever it needs to know.
+    // Runs after each open, to set the device up.
     virtual void on_connect() {}
 
-    // Sends `data` to the device. False if not connected, or if the device would
-    // not take it, in which case the port is reopened.
+    // False if not connected, or if the device would not take it, in which case the port is reopened.
     bool write(std::string_view data);
     bool connected() const { return port_ != nullptr; }
 
     // Its "serial link" status is already added.
     std::unique_ptr<diagnostic_updater::Updater> diagnostics_;
-    // Limits for a rate check in /diagnostics: at least `rate` [Hz], averaged over
-    // the last few updates, and no upper limit.
+    // Rate check limits for /diagnostics: at least `rate` [Hz] over the last few updates, no upper limit.
     diagnostic_updater::FrequencyStatusParam min_rate(double rate);
 
    private:
@@ -71,8 +63,7 @@ class SerialNode : public rclcpp::Node {
 
     std::unique_ptr<SerialPort> port_;
     std::string received_;
-    // Dropping what arrives up to the next delimiter: the rest of a record cut
-    // off when SETTLE_TIME ended, or of one too long to be real.
+    // Dropping up to the next delimiter: the rest of a record cut off by SETTLE_TIME, or of one too long to be real.
     bool skip_record_{true};
     std::optional<SteadyTime> last_open_attempt_;
     SteadyTime connected_at_;
@@ -93,7 +84,7 @@ std::string_view trim(std::string_view text);
 // `text` cut at each `delimiter`, empty fields included.
 std::vector<std::string_view> split(std::string_view text, char delimiter);
 
-// The number `text` (spaces around it allowed) is exactly, if it is one and finite.
+// `text` (surrounding spaces allowed) as a number, if it is exactly one and finite.
 template <class T>
 std::optional<T> parse_number(std::string_view text) {
     text = trim(text);

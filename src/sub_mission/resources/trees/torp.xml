@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Torpedoes: find the board, square up to its face at 1.7 m, center the
-  camera on the target image, then move each torpedo onto the camera's line
-  of sight before firing it (NavigateToTransform with the vehicle's
-  torpedo_0_link and torpedo_1_link frames). A failed approach still fires.
+  Find the board, square up to it at 1.7 m, center the camera on the target image, then move each torpedo onto the
+  camera's line of sight (torpedo_0_link, torpedo_1_link) and fire. A failed approach still fires.
 -->
 <root BTCPP_format="4" main_tree_to_execute="TorpMission">
   <BehaviorTree ID="TorpMission">
@@ -39,9 +37,8 @@
                      attempts="2"
                      num_sweeps="4"/>
           </Fallback>
-          <!-- Up to the board until it is 2.4 m away. Lost on the way, give
-               it a few seconds to come back into view, then carry on either
-               way: OrientToDetectionAtDist closes the rest. -->
+          <!-- Up to 2.4 m from the board. If lost, wait a few seconds for it, then carry on either way:
+               OrientToDetectionAtDist closes the rest. -->
           <Fallback name="approach_torp_board">
             <ForwardContinuousAlign task="torp_find"
                                     min_score="0.2"
@@ -89,20 +86,19 @@
                             timeout_msec="10000"/>
           <MoveRelative x="0.3"/>
           <RetryUntilSuccessful num_attempts="2">
-            <NavigateToTransform source_frame="front_camera" target_frame="torpedo_0_link"/>
+            <NavigateToTransform source_frame="front_camera_link" target_frame="torpedo_0_link"/>
           </RetryUntilSuccessful>
         </Sequence>
       </ForceSuccess>
       <ForceSuccess>
         <ShootTorpedo torpedo_id="0"/>
       </ForceSuccess>
-      <!-- Back to the camera's view, 0.15 m left of the first shot, and the
-           other torpedo onto it. -->
+      <!-- Back to the camera's view, 0.15 m left of the first shot, and the other torpedo onto it. -->
       <ForceSuccess>
         <Sequence name="torp_reposition">
-          <NavigateToTransform source_frame="torpedo_0_link" target_frame="front_camera"/>
+          <NavigateToTransform source_frame="torpedo_0_link" target_frame="front_camera_link"/>
           <MoveRelative y="0.15"/>
-          <NavigateToTransform source_frame="front_camera" target_frame="torpedo_1_link"/>
+          <NavigateToTransform source_frame="front_camera_link" target_frame="torpedo_1_link"/>
         </Sequence>
       </ForceSuccess>
       <ForceSuccess>

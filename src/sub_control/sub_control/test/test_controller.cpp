@@ -107,8 +107,7 @@ TEST(ClosedLoop, RidesThroughAnUndeclaredVerticalThrusterFailure) {
         loop.run(loop.dt);
         worst_tilt = std::max(worst_tilt, tilt(loop.plant));
     }
-    // Passively: the integrators carry the vehicle while the allocator still
-    // leans on the dead thruster. Declaring the failure does better (below).
+    // The integrators carry it while the allocator leans on the dead thruster; declaring it does better (below).
     EXPECT_NEAR(loop.plant.state.position.z(), -1.0, 0.05);
     EXPECT_LT(tilt(loop.plant), 3.0 * DEG);
     EXPECT_LT(worst_tilt, 10.0 * DEG);
@@ -238,10 +237,8 @@ TEST(ClosedLoop, RetuningTheMassMidSurgeKeepsTheObserverEstimate) {
 }
 
 TEST(ClosedLoop, PoseResetKeepsHoldingAgainstACurrent) {
-    // Held at yaw 90° against a current along world x until the integrators
-    // carry it, then x, y and yaw are re-zeroed where the vehicle is, as
-    // reset_pose does. The world-frame integral has to turn with the frame, or
-    // it pushes against a current that is no longer there.
+    // Held at yaw 90° against a world-x current until the integrators carry it, then re-zeroed as reset_pose does.
+    // The world-frame integral must turn with the frame, or it pushes against a current no longer there.
     std::array<double, 2> drift{};
     for (const bool rotate : {false, true}) {
         ClosedLoop loop;

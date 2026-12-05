@@ -47,7 +47,7 @@ SimThrusters::SimThrusters(const rclcpp::NodeOptions& options) : Node("sim_thrus
     });
 
     command_sub_ = this->create_subscription<sub_control_interfaces::msg::ThrusterCommand>(
-        "control/thrusters", 10,
+        "control/thrusters", rclcpp::QoS(1).best_effort(),  // as sub_low
         [this](const sub_control_interfaces::msg::ThrusterCommand::SharedPtr msg) { command_callback(*msg); });
 
     setpoint_pub_ = this->create_publisher<std_msgs::msg::Float64MultiArray>("sim/thruster_setpoints", 10);

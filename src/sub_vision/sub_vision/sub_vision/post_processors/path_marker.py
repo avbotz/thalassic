@@ -1,15 +1,12 @@
 """Path marker (down camera): the marker's heading as a relative yaw.
 
-The model only boxes the marker, so its long axis is estimated inside the box
-by several independent methods (the model's mask when there is one, Otsu
-blobs, line segments); a yaw is published only when they agree or one is very
-confident. When the model misses, one central elongated blob found by OpenCV
-alone stands in for it.
+The long axis is estimated in the box by independent methods (model mask, Otsu blobs, line
+segments); a yaw is published only when they agree or one is very confident. When the model
+misses, a central elongated OpenCV blob stands in.
 
-``yaw_deg`` is the yaw that would line the vehicle up with the marker, in
-degrees, counter-clockwise positive (REP-103), in [-90, 90): the marker is a
-line, so which of its two ends to follow is left to the mission. It assumes the
-down camera's image top is the vehicle's forward and image right its starboard.
+``yaw_deg`` lines the vehicle up with the marker: degrees, counter-clockwise positive, in
+[-90, 90); which end to follow is left to the mission. Assumes image top is the vehicle's forward
+and image right its starboard.
 """
 
 from __future__ import annotations
@@ -24,7 +21,6 @@ from vision_msgs.msg import ObjectHypothesisWithPose
 
 from sub_vision import geometry
 from sub_vision.post_processors.base import TaskPostProcessor
-from sub_vision.post_processors.registry import register_post_processor
 from sub_vision_interfaces.msg import Detection
 
 MIN_LONG_AXIS_PX = 18.0
@@ -64,8 +60,7 @@ def _axial_mean_deg(yaws_deg: list[float], weights: list[float]) -> float:
 
 
 def _vector_yaw_deg(axis_u: float, axis_v: float) -> float:
-    """The relative ROS yaw of an image line (u right, v down): up the image is 0, up and to the
-    right is negative."""
+    """Relative yaw of an image line (u right, v down): up the image is 0, up-right negative."""
     if axis_v > 0.0 or (abs(axis_v) < 1e-9 and axis_u < 0.0):
         axis_u, axis_v = -axis_u, -axis_v
     return _normalize_axial_deg(math.degrees(-math.atan2(axis_u, -axis_v)))
@@ -178,7 +173,7 @@ def _threshold_estimates(
 
 
 def _has_competing_warm_components(crop_bgr: np.ndarray) -> bool:
-    """Use colour only to veto two similarly sized warm objects in one box."""
+    """Two similarly sized warm objects in one box (colour is only used to veto)."""
     hsv = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2HSV)
     warm = cv2.inRange(hsv, np.array([0, 60, 25]), np.array([55, 255, 255]))
     warm = cv2.morphologyEx(warm, cv2.MORPH_OPEN, np.ones((3, 3), dtype=np.uint8))
@@ -245,8 +240,7 @@ def _best_axis_estimate(
     if bounds is None:
         return None
     x0, y0, x1, y1 = bounds
-    # A box cut off by the image edge can lose an end of the marker and skew its
-    # axis. Publish no yaw, so the mission falls back to centring only.
+    # A box cut off by the image edge can lose an end of the marker and skew its axis
     if x0 == 0 or y0 == 0 or x1 == image_width or y1 == image_height:
         return None
     px0, py0, px1, py1 = _padded_bounds(bounds, image_width, image_height)
@@ -343,17 +337,15 @@ def _opencv_fallback_detection(image_bgr: np.ndarray, camera_info) -> Detection 
         detection.bearing_horizontal, detection.bearing_vertical = geometry.bearings_from_pixel(
             bbox.center.position.x, bbox.center.position.y, camera_info
         )
-    detection.distance_m = math.nan  # unknown, as on the model's own detections
+    detection.distance_m = math.nan
     detection.extra.append(KeyValue(key="detection_source", value="opencv_fallback"))
     return detection
 
 
-@register_post_processor("path")
-@register_post_processor("path_marker")
 class PathMarkerPostProcessor(TaskPostProcessor):
     """Add the marker's relative yaw to each path-marker detection."""
 
-    def process(self, detections, rgb_image, depth_image, camera_info, model_masks=None):
+    def process(self, detections, rgb_image, camera_info, model_masks=None):
         if not detections.detections:
             fallback = _opencv_fallback_detection(rgb_image, camera_info)
             if fallback is not None:

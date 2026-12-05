@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-Fast DDS profile for the Stonefish process (sim_launch.py), which publishes the camera images.
-
-The default 512 KB shared-memory segment is overwritten before subscribers have read a 6.2 MB camera
-frame, so frames are dropped. sim_launch.py clears ROS_AUTOMATIC_DISCOVERY_RANGE for this process,
-and the rest is what rmw_fastrtps sets up for LOCALHOST.
+Stonefish's profile: the default 512 KB SHM segment drops 6.2 MB camera frames. The rest replaces
+rmw_fastrtps's LOCALHOST setup, which sim_launch.py turns off for this process.
 -->
 <profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
     <transport_descriptors>

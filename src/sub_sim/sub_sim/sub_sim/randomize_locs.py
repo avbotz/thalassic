@@ -29,24 +29,15 @@ def randomize_scenario_locations(
 ) -> Path:
     scenario_template_file = Path(scenario_template_file)
 
-    # Clamp appearance to [0.0, 1.0]
     appearance = max(min(appearance, 1.0), 0.0)
 
-    rng = random.Random()
-    if seed is not None:
-        rng.seed(seed)
+    rng = random.Random(seed)
 
     def fuzz(base, mag):
         return base + rng.uniform(-mag, mag)
 
     def fuzz_z(base, mag):
         return max(0.0, fuzz(base, mag))
-
-    def rand(a, b):
-        return rng.uniform(a, b)
-
-    def choose(options):
-        return rng.choice(options)
 
     def vary(low, high, base):
         return vary_limited(rng, low, high, base, appearance)
@@ -57,8 +48,7 @@ def randomize_scenario_locations(
     rendered = scenario_template.render(
         fuzz=fuzz,
         fuzz_z=fuzz_z,
-        rand=rand,
-        choose=choose,
+        choose=rng.choice,
         vary=vary,
         DX=DX,
         DY=DY,

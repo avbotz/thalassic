@@ -77,11 +77,6 @@ def common_launch_arguments(
             description="Where sub_vision runs its models; auto falls back to the CPU, gpu does not",
         ),
         DeclareLaunchArgument(
-            "vision_depth",
-            default_value="false",
-            description="Run Depth Anything on the front camera and publish its depth maps",
-        ),
-        DeclareLaunchArgument(
             "record",
             default_value="false",
             description="Record the run into an MCAP bag under bag_dir",

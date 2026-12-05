@@ -14,10 +14,8 @@ namespace {
 
 using SteadyClock = MissionClock;
 
-// Inside the octagon: turn in yaw_step_deg steps, looking at the front camera,
-// until a surface_class_id image is in view, then rise to surface_z. The first
-// diversion_class_id image turns the vehicle diversion_deg once, away from
-// the images that are not the ones to surface at.
+// Turns in yaw_step_deg steps until the front camera sees surface_class_id, then rises to surface_z. The first
+// diversion_class_id sighting turns diversion_deg once, away from the wrong images.
 class OctagonSurfaceSweepAction : public BT::StatefulActionNode {
    public:
     OctagonSurfaceSweepAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node,
@@ -98,7 +96,7 @@ class OctagonSurfaceSweepAction : public BT::StatefulActionNode {
     void inspectLatestFrame() {
         const VisionClient::Snapshot snapshot = node_.vision().latest("front");
         if (!snapshot.detections || snapshot.received_at <= last_processed_ ||
-            !node_.visionTaskMatches(snapshot.detections->task, task_)) {
+            (!task_.empty() && snapshot.detections->task != task_)) {
             return;
         }
         last_processed_ = snapshot.received_at;
@@ -136,8 +134,7 @@ class OctagonSurfaceSweepAction : public BT::StatefulActionNode {
         setpoint_publisher_->publish(attitudeCommand(*clock_, target));
     }
 
-    // surface_z is the tree's own value, not one derived from a detection, so
-    // it is not bounded like vision steering is.
+    // surface_z comes from the tree, not a detection, so it isn't bounded like vision steering.
     void rise() {
         surfacing_ = true;
         const std::array<double, 3> target{UNSPECIFIED_PORT, UNSPECIFIED_PORT, surface_z_};

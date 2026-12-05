@@ -7,8 +7,7 @@
       <VelocitySetpoint x="0.25"/>
       <Sleep msec="10000"/>
       <Spin yaw="-12.56637061"/>
-      <!-- End the forward velocity before surfacing; a depth command would
-           leave it running. -->
+      <!-- End the forward velocity before surfacing: a depth command leaves it running. -->
       <Stop/>
       <PosSetpoint z="0.0"/>
     </Sequence>

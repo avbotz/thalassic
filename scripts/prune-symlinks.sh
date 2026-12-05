@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Delete dangling symlinks from the build and install folders left by deleted files after symlink-install.
-# Refer to https://github.com/colcon/colcon-core/issues/633 and https://github.com/colcon/colcon-core/issues/692 for more info.
+# Deletes symlinks that --symlink-install left to deleted files.
+# https://github.com/colcon/colcon-core/issues/633, https://github.com/colcon/colcon-core/issues/692
 
 set -euo pipefail
 
@@ -21,9 +21,7 @@ if [ ${#dirs[@]} -eq 0 ]; then
   exit 0
 fi
 
-# -xtype l matches links whose target is missing (and link loops, which are
-# equally useless). Null-delimited so paths with spaces survive; the Spinnaker
-# SDK ships a few.
+# -xtype l: missing target or loop. Null-delimited for the Spinnaker SDK's paths with spaces.
 count=0
 while IFS= read -r -d '' link; do
   echo "removing $link -> $(readlink "$link")"

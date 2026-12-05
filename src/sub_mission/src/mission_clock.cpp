@@ -8,8 +8,7 @@
 
 namespace {
 
-// The simulation's clock, or null on the steady clock. Read from the
-// subscriptions' threads, so through an atomic pointer; `owner` keeps it alive.
+// Sim clock, or null for the steady clock. Atomic: read from subscription threads; `owner` keeps it alive.
 std::shared_ptr<rclcpp::Clock> owner;
 std::atomic<rclcpp::Clock *> simulation_clock{nullptr};
 

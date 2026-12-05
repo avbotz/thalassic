@@ -1,5 +1,4 @@
 <?xml version="1.0"?>
-<!-- Change language type to XML in VSCode for syntax highlighting -->
 <scenario>
   <environment>
     <ned latitude="33.701722" longitude="-117.780354" />
@@ -8,8 +7,7 @@
       <water density="1000.0" jerlov="{{ vary(0.05, 0.45, 0.20) }}" />
       <waves height="0" ripples="{{ vary(0.02, 0.10, 0.05) }}" />
       <particles enabled="false" />
-      <!-- The pool's floor (bottom.obj): the light it reflects, and the surface reflects
-           back down, is what lights everything that the sun does not -->
+      <!-- The floor (bottom.obj); its reflected light lights what the sun does not -->
       <bottom depth="2.15" albedo="{{ vary(0.60, 0.95, 0.85) }}" />
     </ocean>
 
@@ -29,18 +27,22 @@
   </materials>
 
   
+  {#- Docks: 1 on the y < 0 wall, 2 on the y > 0 wall, each facing away from its wall. #}
   {%- set docks = {
-    "A":  {"x": -20.49, "area": "A/B"},
-    "C": {"x": 5.09,   "area": "C"},
-    "D":  {"x": 17.18,  "area": "D"},
+    "A1": {"x": -20.49, "y": -10.25, "yaw": PI,  "area": "A/B1"},
+    "A2": {"x": -20.49, "y": 10.25,  "yaw": 0.0, "area": "A/B1"},
+    "B1": {"x": -6.95,  "y": -10.25, "yaw": PI,  "area": "A/B1"},
+    "B2": {"x": -6.95,  "y": 10.25,  "yaw": 0.0, "area": "A/B1"},
+    "C1": {"x": 5.09,   "y": -10.25, "yaw": PI,  "area": "C1"},
+    "C2": {"x": 5.09,   "y": 10.25,  "yaw": 0.0, "area": "C1"},
+    "D1": {"x": 17.18,  "y": -10.25, "yaw": PI,  "area": "D"},
+    "D2": {"x": 17.18,  "y": 10.25,  "yaw": 0.0, "area": "D"},
   } %}
 
-  {#- Where each area's props are. A path's yaw is along its length, the bin's
-      across it, and the gate's and torpedo board's the way through them. The
-      slalom is its middle set's red pole: the map draws one set, but the
-      handbook's three are 4 m deep, so the second path is 1 m past the last set,
-      pointing at the bin, and C1's slalom is 0.9 m further on than drawn to clear
-      its first path. #}
+  {#- A path's yaw is along its length, the bin's across it, the gate's and torpedo board's the
+      way through. The slalom is its middle set's red pole. The map draws one slalom set but the
+      handbook's three are 4 m deep, so the second path is 1 m past the last set, pointing at the
+      bin, and C1's slalom is 0.9 m further than drawn to clear its first path. #}
   {%- set areas = {
     "A/B1": {
       "gate":    {"x": -20.28, "y": -7.14, "yaw": 1.07},
@@ -71,17 +73,14 @@
     },
   } %}
 
-  {#- The slalom's three sets of white, red, white, from the 2026 handbook: 2 m apart
-      along the course, the second 1 m to the left (+x) of the first and the third
-      0.4 m. Each set's red pole from the middle set's. #}
+  {#- Each slalom set's red pole from the middle set's (2026 handbook). #}
   {%- set slalom_sets = [
     {"dx": -1.0, "dy": -2.0},
     {"dx": 0.0,  "dy": 0.0},
     {"dx": -0.6, "dy": 2.0},
   ] %}
 
-  {#- What the grabber can pick up, and where each starts on the table, from the
-      octagon's middle. #}
+  {#- What the grabber can pick up, and where each starts, from the octagon's middle. #}
   {%- set graspable = {
     "bottle_red":    {"dx": -0.3, "dy": 0.0},
     "bottle_yellow": {"dx": 0.1,  "dy": 0.0},
@@ -89,18 +88,11 @@
     "ladle_yellow":  {"dx": 0.1,  "dy": -0.1},
   } %}
 
-  {#- Each kind of prop: its scenario (one of `files` at random), the depth of its
-      origin, how far fuzz() may move it from its place in x, y, z and yaw (an axis
-      not listed stays put), whether its print fades (`gray`), and arguments
-      drawn from their options. The path's, bin's, table's and torpedo board's
-      origins are at their base, so they stand 5 cm (the board 15 cm) off the
-      floor at 2.146 m; the gate's is at its top bar, the slalom's at its middle
-      and the octagon's at the surface. The graspable objects drop from above the
-      table and sink onto it.
-
-      The gate's Survey & Repair image is on either side at random: the mission
-      has to read which. The octagon's x and y are drawn at the start of its area
-      (`octagon` below), as the table and its objects are placed from them. #}
+  {#- Per kind: `files` (one at random), origin depth, fuzz() `jitter` per axis (unlisted axes
+      stay put), whether its print fades, and `args` drawn from their options. Path, bin, table and
+      torpedo board origins are at their base, 5 cm (the board 15 cm) off the 2.146 m floor; the
+      gate's is at its top bar, the slalom's at its middle, the octagon's at the surface.
+      Graspable objects drop onto the table. The gate's images swap sides at random. #}
   {%- set props = {
     "gate": {
       "files": ["tasks/gate_task/gate/gate.scn"],
@@ -151,9 +143,8 @@
     },
   } %}
 
-  {#- A prop of kind `kind` at `at` (x, y and yaw, which defaults to 0), or from
-      `file` instead of its kind's files. Its random draws are in a fixed order,
-      file, x, y, z, yaw and then args, so a seed gives the same scenario. #}
+  {#- A prop of `kind` at `at` (x, y, yaw defaulting to 0), optionally from `file`. Random draws
+      are in a fixed order (file, x, y, z, yaw, args) so a seed reproduces the scenario. #}
   {%- macro place(kind, at, file=none) %}
   {%- set prop = props[kind] %}
   {%- set jitter = prop.jitter %}
@@ -164,7 +155,6 @@
   {%- set yaw = fuzz(at.get("yaw", 0), jitter.yaw) if "yaw" in jitter else at.get("yaw", 0) -%}
   <include file="{{ scn }}">
     {%- if prop.get("faded") %}
-    <!-- How faded its print is -->
     <arg name="gray" value="{{ vary(0.7, 1.0, 1.0) }}" />
     {%- endif %}
     <arg name="x" value="{{ x }}" />
@@ -181,16 +171,14 @@
 
   {%- set dock = docks[course] %}
 
-  <!-- render_robot() renders robot_name's model (its stonefish/layout.scn.j2 in
-       sub_description) at this pose and returns the rendered file's path. Use
-       fuzz()/fuzz_z() to randomize, e.g. y=fuzz(-10.25, DY), yaw=fuzz(PI, DYAW). -->
+  <!-- render_robot() renders robot_name's model at this pose and returns its path -->
   <include file="{{ render_robot(
       x=dock.x,
-      y=-10.25,
+      y=dock.y,
       z=0.25,
       roll=0.0,
       pitch=0.0,
-      yaw=PI
+      yaw=dock.yaw
   ) }}" />
 
   <include file="pools/woollett/woollett.scn">
@@ -226,9 +214,8 @@
   {{ place("octagon", octagon) }}
   {{ place("table", octagon) }}
 
-  {#- Only the robot's own course has objects on its table: each object's name,
-      glue and odometry topic must be unique, and they are the costliest bodies
-      in the physics until they settle. #}
+  {#- Only the robot's own course has objects: their names, glues and topics must be unique, and
+      they are the costliest bodies in the physics until they settle. #}
   {%- if name == dock.area %}
   {%- for object, offset in graspable.items() %}
   {{ place("graspable", {"x": octagon.x + offset.dx, "y": octagon.y + offset.dy},
@@ -237,9 +224,7 @@
   {%- endif %}
   {%- endfor %}
 
-  <!-- sim_grabber finds these glues by their services and activates one to hold
-       its object, where it is, while the jaws are closed on it; each object
-       reports where it is on /sim/objects/<name>/odometry. -->
+  <!-- sim_grabber activates one by its service to hold its object while the jaws are closed -->
   {% for name in graspable %}
   <glue name="grasp_{{ name }}" activated="false">
     <first_body name="{{ name }}" />

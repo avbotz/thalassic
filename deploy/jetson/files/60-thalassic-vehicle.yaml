@@ -3,19 +3,16 @@
 network:
   version: 2
   ethernets:
-    # Jetson Default NIC
     end0:
-      # Use static IP instead of assigned by DHCP
       dhcp4: false
       dhcp6: false
       addresses:
         - 192.168.5.245/24
-      # Default gateway to router, will not always be available (ex. autonomous runs)
+      # The router; absent on autonomous runs.
       routes:
         - to: default
           via: 192.168.5.1
-      # Ensure switches and router support MTU 9000.
-      # Used for FLIR GigE cameras.
+      # For the FLIR GigE camera; the switch and router must support it.
       mtu: 9000
-      # Don't wait for network to be available to boot.
+      # Boot without waiting for the link.
       optional: true

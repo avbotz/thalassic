@@ -34,15 +34,12 @@ class MissionNode : public rclcpp::Node {
     // False if the mission could not be loaded.
     bool run();
 
-    // Ends the run as soon as the tree is between ticks, stopping the vehicle
-    // (SIGINT and SIGTERM, from mission.cpp). Async-signal-safe.
+    // Ends the run between ticks, stopping the vehicle. Called from mission.cpp's signal handler: async-signal-safe.
     void interrupt() { interrupted = true; }
 
-    // Registers every custom BT node (movement, vision, actuators) with a factory.
     void registerNodes(BT::BehaviorTreeFactory &factory);
 
-    // HOLD on x, y, z and yaw (commands.hpp holdCommand): the vehicle comes to
-    // rest where it is, submerged, and none of those axes holds a target.
+    // HOLD on x, y, z and yaw: the vehicle rests where it is, submerged, with no axis holding a target.
     void stop();
     // HOLD on the given axes ([x, y, z, roll, pitch, yaw]) only.
     void hold(const std::array<bool, 6> &axes);
@@ -55,65 +52,47 @@ class MissionNode : public rclcpp::Node {
     std::string mission;
     // Port of the Groot2 live view, which takes the next one too; 0 turns it off.
     unsigned groot_port = 0;
-    // SURVEY or SEARCH: the role parameter, until SelectGateRole reads the
-    // role off the gate the vehicle passes through.
+    // SURVEY or SEARCH: the role parameter until SelectGateRole reads it off the gate passed through.
     std::string role;
 
-    // Logical BT task name -> sub_vision model task name.
-    std::string visionModelTask(const std::string &task) const;
-    bool visionTaskMatches(const std::string &reported_task, const std::string &logical_task) const;
     bool subAlive() const { return !killed; }
-    // sub_control is armed (control/armed): released after a kill, with its sensors fresh.
+    // control/armed: released after a kill, with its sensors fresh.
     bool controlArmed() const { return armed; }
 
-    // Detections + load_model access for the vision BT nodes (src/nodes/vision.cpp).
     VisionClient &vision() { return *vision_client; }
 
-    // The vehicle's frames (its description in sub_description), for NavigateToTransform.
     tf2_ros::Buffer &tfBuffer() { return *tf_buffer; }
-    // `name` as sub_bringup publishes it: <namespace>/<name>, the namespace
-    // being the robot name.
+    // <namespace>/<name>, as sub_bringup publishes it; the namespace is the robot name.
     std::string frame(const std::string &name) const;
 
-    // The axes of a position (attitude) command that it sets: those given, not
-    // NaN. They no longer move at a velocity.
+    // Sets the non-NaN axes as targets; they stop moving at a velocity.
     void commandPosition(const std::array<double, 3> &target, bool altitude);
     void commandAttitude(const std::array<double, 3> &target);
     // Axes now moving at a velocity, which hold no target from then on.
     void releasePosition(const std::array<double, 3> &velocity);
     void releaseAttitude(const std::array<double, 3> &velocity);
 
-    // Where an axis is meant to be: its target, or where it is if it holds
-    // none. z is an altitude above the bottom while commanded_altitude.
+    // Target of an axis, or its current value if none. z is altitude above the bottom while commanded_altitude.
     double positionTarget(std::size_t axis) const;
     double attitudeTarget(std::size_t axis) const;
 
-    // Where the vehicle was at `stamp` (x, y and yaw in odom), e.g. when a
-    // camera frame was taken, interpolated from the last few seconds of
-    // odometry; nullopt outside them.
+    // x, y and yaw in odom at `stamp` (e.g. a camera frame), interpolated from recent odometry; nullopt if outside it.
     std::optional<std::array<double, 3>> horizontalPoseAt(const rclcpp::Time &stamp) const;
 
-    // The callbacks run on the executor's thread and execute() ticks the tree
-    // on another, so the state below is only touched under state_mutex (the
-    // tree holds it for each tick). `killed` is atomic for activate(), which
-    // polls it outside a tick.
+    // Callbacks run on the executor thread and execute() ticks the tree on another, so the state below is only touched
+    // under state_mutex (held for each tick). `killed` is atomic for activate(), which polls it outside a tick.
     std::atomic<bool> killed{true};
     std::atomic<bool> armed{false};
     std::array<double, 12> control_errors = {};
     std::array<std::uint64_t, 12> control_error_updates = {};
-    // The vehicle's pose from odometry/filtered, in odom (ENU, z up; see
-    // commands.hpp): position, then roll, pitch and yaw.
+    // From odometry/filtered, in odom (ENU, z up): position, then roll, pitch, yaw.
     std::array<double, 3> measured_pos = {};
     std::array<double, 3> measured_att = {};
-    // The position targets the mission last sent sub_control, in odom; NaN on
-    // an axis that holds none (it moves at a velocity, or nothing was sent
-    // since the kill switch was released).
+    // Targets last sent to sub_control, in odom; NaN on an axis holding none (at a velocity, or unset since unkill).
     std::array<double, 3> commanded_pos = UNSET;
     std::array<double, 3> commanded_att = UNSET;
     bool commanded_altitude = false;  // commanded_pos[2] is an altitude
-    // The linear velocity (along the heading) and rotation rates last sent;
-    // zero on an axis holding a target or coming to rest. What WaitUntilHit
-    // and Spin measure the vehicle's speed against.
+    // Last sent linear velocity (along the heading) and rotation rates; zero on an axis holding a target or stopping.
     std::array<double, 3> last_velocity_setpoint = {};
     std::array<double, 3> last_angvel_setpoint = {};
 
@@ -126,13 +105,11 @@ class MissionNode : public rclcpp::Node {
         rclcpp::Time stamp;
         std::array<double, 3> pose;  // x, y, yaw
     };
-    // odometry/filtered's x, y and yaw over the last few seconds, oldest
-    // first, for horizontalPoseAt.
+    // Last few seconds of odometry, oldest first.
     std::deque<PoseSample> pose_history;
 
     std::mutex state_mutex;
-    // Times the kill switch has gone from released to killed, so that
-    // execute() sees a kill shorter than a tick. Guarded by state_mutex.
+    // Released-to-killed transitions, so execute() sees a kill shorter than a tick. Guarded by state_mutex.
     std::uint64_t kill_count = 0;
     std::atomic<bool> interrupted{false};
 
@@ -147,15 +124,12 @@ class MissionNode : public rclcpp::Node {
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometry_sub;
     std::unique_ptr<VisionClient> vision_client;
     std::unique_ptr<tf2_ros::Buffer> tf_buffer;
-    std::unique_ptr<tf2_ros::TransformListener> tf_listener;
+    std::unique_ptr<tf2_ros::StaticTransformListener> tf_listener;
 
-    // Groot2's live view of the tree, from load_mission() until the process
-    // exits; null if groot_port is 0 or was taken. Before the tree, so that it
-    // still sees the halt ~Tree does.
+    // Null if groot_port is 0 or taken. Declared before `tree` so it still sees the halt ~Tree does.
     std::unique_ptr<BT::Groot2Publisher> groot_publisher;
 
-    // Built by load_mission() so XML mistakes surface at launch, ticked by
-    // execute(). Last, so that it is destroyed first: ~Tree halts any node
-    // still running, and those use the members above.
+    // Built by load_mission() so XML mistakes surface at launch. Last, so it is destroyed first: ~Tree halts running
+    // nodes, which use the members above.
     std::optional<BT::Tree> tree;
 };

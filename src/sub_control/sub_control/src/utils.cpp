@@ -9,8 +9,7 @@
 
 namespace {
 
-// The thrust curve at the supply voltage in use, interpolated between the
-// measured ones (generated from data/t200_thrust.csv).
+// Interpolated between the measured voltages.
 using ThrustCurve = std::array<double, THRUST_COMMAND_COUNT>;
 
 ThrustCurve curve_at(double voltage) {
@@ -55,9 +54,8 @@ double force_to_norm(double force_n) {
         return 1.0;
     }
 
-    // The first command to give the force, on the side of zero the force is on:
-    // the curve is flat (zero) across its deadband, and measurement noise makes
-    // a few neighbouring points not quite monotonic.
+    // First command giving the force on its side of zero: the curve is flat across the deadband, and noise makes
+    // a few neighbouring points non-monotonic.
     const size_t zero = (active_curve.size() - 1) / 2;
     if (force_n > 0.0) {
         for (size_t i = zero + 1; i < active_curve.size(); ++i) {
@@ -133,16 +131,9 @@ Eigen::Vector3d rpy_from_quaternion(const Eigen::Quaterniond& q) {
 }
 
 Eigen::Vector3d attitude_error(const Eigen::Quaterniond& target, const Eigen::Quaterniond& current) {
-    Eigen::Quaterniond error = current.normalized().conjugate() * target.normalized();
-    if (error.w() < 0.0) {
-        error.coeffs() *= -1.0;  // the same rotation the short way round
-    }
-    const Eigen::Vector3d axis = error.vec();
-    const double sine = axis.norm();
-    if (sine < 1e-9) {
-        return 2.0 * axis;
-    }
-    return (2.0 * std::atan2(sine, error.w()) / sine) * axis;
+    // AngleAxis takes the short way round.
+    const Eigen::AngleAxisd error(current.normalized().conjugate() * target.normalized());
+    return error.angle() * error.axis();
 }
 
 Eigen::Vector3d euler_rates_to_body(const Eigen::Vector3d& rpy, const Eigen::Vector3d& rates) {

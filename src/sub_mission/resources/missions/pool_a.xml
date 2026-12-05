@@ -1,22 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  RoboSub 2026 competition run, pool A start.
-
-  A mission = pool-side data + the shared CompetitionRun tree
-  (resources/trees/competition.xml). Only the values below change between
-  pools; the task ordering lives once in CompetitionRun. Pools A and D share
-  these values; B and C use the mirrored signs (see pool_b.xml).
-
-  Mirrored per pool (the sub starts on opposite sides of the course, so search
-  and exit headings flip sign). Odom yaws, counter-clockwise from the heading
-  the sub starts on:
-    gate_exit_yaw       heading to hold after clearing the gate        (rad)
-    torp_search_yaw     heading to face while searching the torp board (rad)
-    octagon_search_yaw  heading to face while searching the octagon     (rad)
-
-  The role (SURVEY or SEARCH) is the one the gate's left opening shows, read
-  off it by GateMission; the sub_mission `role` ROS parameter stands until
-  then. Vision load requests use task-agnostic model names such as gate.
+  Only these values differ between pools; the run is trees/competition.xml. Pools A and D share them; B and C
+  flip the signs, as the sub starts on the other side. Odom yaws (rad), CCW from the start heading:
+    gate_exit_yaw       heading to hold after clearing the gate
+    torp_search_yaw     heading to face while searching the torp board
+    octagon_search_yaw  heading to face while searching the octagon
+  The `role` parameter stands until GateMission reads the role off the gate's left opening.
 -->
 <root BTCPP_format="4" main_tree_to_execute="CompetitionPoolA">
   <BehaviorTree ID="CompetitionPoolA">

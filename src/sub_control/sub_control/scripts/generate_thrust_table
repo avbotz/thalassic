@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Generate sub_control/thrust_table.hpp from the thruster's measured thrust curves.
+"""Generate sub_control/thrust_table.hpp from the measured thrust curves.
 
     generate_thrust_table data/t200_thrust.csv thrust_table.hpp
 
-The CSV (see its header) has one row per normalised command and one column of
-thrust [N] per supply voltage. It is the only copy of the curve: the simulator
+The CSV has a row per normalised command and a thrust [N] column per supply voltage. The simulator
 reads the same file (sub_sim.generate_robot.thrust_curve()).
 """
 
@@ -14,7 +13,7 @@ from pathlib import Path
 
 
 def read_thrust_table(path: Path) -> tuple[list[float], list[float], list[list[float]]]:
-    """The supply voltages [V], the commands, and one list of thrusts [N] per voltage."""
+    """Supply voltages [V], commands, and thrusts [N] per voltage."""
     with open(path, newline="") as f:
         rows = list(csv.reader(line for line in f if not line.startswith("#")))
     header, data = rows[0], rows[1:]

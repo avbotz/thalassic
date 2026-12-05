@@ -9,8 +9,7 @@
       <mesh filename="tasks/gate_task/gate/gate_collision.obj" scale="1.0" convex="false" />
       <origin xyz="0 0 0" rpy="0 0 0" />
     </physical>
-    <!-- $(arg visual) is gate.obj, with the Survey & Repair image left of the way
-         through (+x) and Search & Rescue right, or gate_swapped.obj -->
+    <!-- gate.obj has Survey & Repair left of the way through (+x); gate_swapped.obj swaps them -->
     <visual>
       <mesh filename="tasks/gate_task/gate/$(arg visual)" scale="1.0" />
       <origin xyz="0 0 0" rpy="0 0 0" />

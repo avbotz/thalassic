@@ -35,8 +35,7 @@ class SimGrabber : public rclcpp::Node {
     void command_jaws(bool open);
     // Calls `name`'s glue, then answers the request with `message` if that worked.
     void set_glue(const std::string& name, bool hold, const rmw_request_id_t& header, const std::string& message);
-    // The graspable closest to the grasp point and how far it is from it; no name when
-    // there is nothing to grab.
+    // The graspable closest to the grasp point and its distance; no name if there is nothing to grab.
     std::pair<std::string, double> closest_graspable() const;
     void discover();
     void respond(rmw_request_id_t header, bool success, const std::string& message);

@@ -7,17 +7,14 @@
 #include "rclcpp/rclcpp.hpp"
 #include "std_msgs/msg/bool.hpp"
 
-// Just enough of a node to watch the kill switch and hand the mission's
-// parameters on to the `mission` process it runs. Named apart from that
-// process's node, which lives in the same namespace.
+// Watches the kill switch and passes the mission parameters to the `mission` child, whose node shares the namespace.
 class RestartNode : public rclcpp::Node {
    public:
     RestartNode() : rclcpp::Node("mission_restart") {
         mission = this->declare_parameter<std::string>("mission", "");
         role = this->declare_parameter<std::string>("role", "SURVEY");
         groot_port = this->declare_parameter<std::int64_t>("groot_port", 5555);
-        // `mission` checks these too, but only once the kill switch is
-        // released, in the water.
+        // `mission` checks these too, but only once the kill switch is released, in the water.
         if (mission.empty()) {
             throw std::invalid_argument("sub_mission restart needs a mission: -p mission:=<name or path>");
         }
@@ -27,8 +24,7 @@ class RestartNode : public rclcpp::Node {
         if (groot_port < 0 || groot_port > 65534) {
             throw std::invalid_argument("sub_mission groot_port must be 0 (off) or a port up to 65534");
         }
-        // Deeper than the one state the publisher latches, so that a kill and
-        // its release both arrive even if they come between two polls.
+        // Deeper than the one latched state, so a kill and its release both arrive between two polls.
         kill_sub_ = this->create_subscription<std_msgs::msg::Bool>(
             "kill_switch", rclcpp::QoS(10).transient_local(),
             [this](const std_msgs::msg::Bool &msg) { kill_callback(msg); });

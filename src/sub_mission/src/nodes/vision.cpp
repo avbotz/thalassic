@@ -1,21 +1,5 @@
 /** @file vision.cpp
- *  @brief Generic perception BT leaves connecting sub_mission to sub_vision.
- *
- * Reusable primitives, filtered by (camera, task, class_id, min_score):
- *
- *   LoadModel         -- ask a camera's sub_vision node to make a task's
- *                        detector active (async service call, no-op when the
- *                        model is already loaded).
- *   DetectionVisible  -- condition: a fresh matching detection exists.
- *   WaitForDetection  -- wait until a matching detection arrives, or fail
- *                        after a timeout.
- *   SearchForDetection -- move at a fixed velocity until a matching detection
- *                        arrives, then stop.
- *   AlignToDetection  -- closed-loop centering: steer yaw and/or depth until
- *                        the detection's bearing is within tolerance.
- *
- * The rest are task mechanics built on them: sweeps that search in yaw,
- * approaches that move while steering, lateral and down-camera centering.
+ *  @brief Perception BT leaves connecting sub_mission to sub_vision.
  */
 
 #include "sub_mission/nodes/vision.hpp"
@@ -52,7 +36,7 @@ using sub_vision_interfaces::msg::Detection;
 using sub_vision_interfaces::srv::LoadModel;
 using SteadyClock = MissionClock;
 
-// The (camera, task, class_id, min_score) ports shared by every vision leaf.
+// Ports shared by every vision leaf.
 struct DetectionFilter {
     std::string camera = "front";
     std::string task;
@@ -66,9 +50,7 @@ struct DetectionFilter {
                 BT::InputPort<double>("min_score", 0.0, "Minimum detection confidence")};
     }
 
-    // Reads the ports into `filter`. False, with the reason logged, when one's
-    // blackboard entry is missing or does not parse: an empty task or class_id
-    // would quietly accept anything.
+    // False (logged) when a port is missing or unparsable: an empty task or class_id would accept anything.
     static bool read(const BT::TreeNode &node, DetectionFilter &filter, const rclcpp::Logger &logger) {
         filter = DetectionFilter{};
         return readPort(node, "camera", filter.camera, logger) && readPort(node, "task", filter.task, logger) &&
@@ -81,11 +63,8 @@ struct DetectionFilter {
                " class=" + (class_id.empty() ? "*" : class_id);
     }
 
-    // False, with the reason logged, for a camera the node cannot use: one
-    // VisionClient does not know, where nothing would ever match and a search
-    // would never end; or, with `front_only`, the down camera, for the nodes
-    // that read bearings as a turn or as a sideways and vertical offset. The
-    // down camera's image axes are the vehicle's lateral and fore-aft ones.
+    // False (logged) for a camera VisionClient lacks, where a search would never end, or, with `front_only`, the
+    // down camera: its image axes are the vehicle's lateral and fore-aft, not a turn and depth.
     bool usableCamera(MissionNode &mission, const BT::TreeNode &node, const rclcpp::Logger &logger,
                       const bool front_only = false) const {
         if (!mission.vision().hasCamera(camera)) {
@@ -102,16 +81,14 @@ struct DetectionFilter {
     }
 };
 
-// Latest detection matching the filter, provided the snapshot was received
-// after `not_before`. Returns the owning array so the Detection* stays valid.
+// `array` owns `detection`, keeping the pointer valid.
 struct Match {
     sub_vision_interfaces::msg::DetectionArray::ConstSharedPtr array;
     const Detection *detection = nullptr;
     SteadyClock::time_point received_at{};
 };
 
-// `accept`, when given, further restricts which detections count. One without
-// finite bearings never does: every leaf steers or reports on them.
+// Latest match from a snapshot received after `not_before`. Detections without finite bearings never match.
 Match latestMatch(MissionNode &node, const DetectionFilter &filter, const SteadyClock::time_point not_before,
                   const std::function<bool(const Detection &)> &accept = {}) {
     Match match;
@@ -119,14 +96,12 @@ Match latestMatch(MissionNode &node, const DetectionFilter &filter, const Steady
     if (!snapshot.detections || snapshot.received_at < not_before) {
         return match;
     }
-    if (!node.visionTaskMatches(snapshot.detections->task, filter.task)) {
-        return match;
-    }
     const auto usable = [&accept](const Detection &detection) {
         return std::isfinite(detection.bearing_horizontal) && std::isfinite(detection.bearing_vertical) &&
                (!accept || accept(detection));
     };
-    match.detection = VisionClient::bestMatch(*snapshot.detections, "", filter.class_id, filter.min_score, usable);
+    match.detection =
+        VisionClient::bestMatch(*snapshot.detections, filter.task, filter.class_id, filter.min_score, usable);
     if (match.detection != nullptr) {
         match.array = snapshot.detections;
         match.received_at = snapshot.received_at;
@@ -138,8 +113,7 @@ bool validDistanceValue(const double distance) { return std::isfinite(distance) 
 
 double radians(const double degrees) { return degrees * M_PI / 180.0; }
 
-// Empty unless the value is all one finite number: a post-processor's "nan"
-// is no measurement.
+// Empty unless the whole value is one finite number: post-processors write "nan" for no measurement.
 std::optional<double> extraDouble(const Detection &detection, const std::string &key) {
     for (const auto &entry : detection.extra) {
         if (entry.key != key) {
@@ -168,9 +142,8 @@ std::optional<std::string> extraString(const Detection &detection, const std::st
     return std::nullopt;
 }
 
-// Turns, relative to the heading, from a post-processor's yaw metadata. Both
-// are ROS/FLU, so counter-clockwise-positive like every yaw here. Detection.pose
-// is not used: it is in the camera's optical frame, never a vehicle yaw.
+// Post-processor yaw metadata: turns relative to the heading, FLU (counter-clockwise positive). Detection.pose is
+// not used: it is in the camera's optical frame.
 
 // "yaw_deg": the turn that lines the vehicle up with the object (path markers).
 std::optional<double> orientationYaw(const Detection &detection) {
@@ -180,9 +153,7 @@ std::optional<double> orientationYaw(const Detection &detection) {
     return std::nullopt;
 }
 
-// "heading_yaw_deg": the turn that squares the camera to the object's face
-// (the torpedo board). Kept apart from orientationYaw, which steering toward
-// an object reads: the board's face is not the way to it.
+// "heading_yaw_deg": the turn that squares the camera to the object's face (torpedo board), not the way to it.
 std::optional<double> headingYaw(const Detection &detection) {
     if (const auto yaw_deg = extraDouble(detection, "heading_yaw_deg")) {
         return radians(*yaw_deg);
@@ -190,34 +161,27 @@ std::optional<double> headingYaw(const Detection &detection) {
     return std::nullopt;
 }
 
-// The measured pose, from odometry. Targets built from it stay convergent when
-// re-issued on every frame, instead of integrating the correction.
+// Targets built from the measured pose stay convergent when re-issued every frame.
 std::array<double, 3> actualPosition(const MissionNode &node) { return node.measured_pos; }
 
 double actualYaw(const MissionNode &node) { return node.measured_att[2]; }
 
-// sub_vision's bearings are camera-optical: positive is right of / below the
-// image center. Image right is the vehicle's right on both cameras; image down
-// is down on the front camera and backward on the down camera (image up is
-// forward). The two helpers below turn them into the mission's ENU/FLU.
+// sub_vision bearings are optical: positive is right of / below image center. Image right is vehicle right on both
+// cameras; image down is down on the front camera and backward on the down camera.
 
-// The yaw that faces a front-camera bearing: a target on the right is a turn
-// clockwise, to a smaller yaw.
+// A target on the right is a clockwise turn, to a smaller yaw.
 double yawToward(const MissionNode &node, const double bearing_horizontal) {
     return actualYaw(node) - bearing_horizontal;
 }
 
-// The body (forward, left) offset that puts the vehicle over a down-camera
-// detection `distance` below the camera.
+// Body (forward, left) offset that puts the vehicle over a down-camera detection `distance` below the camera.
 std::array<double, 2> downOffset(const Detection &detection, const double distance) {
     return {-std::tan(detection.bearing_vertical) * distance, -std::tan(detection.bearing_horizontal) * distance};
 }
 
-// The yaw steps of a sweep, each from the one before [deg]: ahead, 40 and 80
-// right, 80 and 40 left, then ahead again. Right is clockwise, so negative.
+// Each relative to the last [deg]: ahead, 40 and 80 right, 80 and 40 left, ahead. Right is negative.
 constexpr std::array<double, 6> SWEEP_DEGREES = {0.0, -40.0, -40.0, 160.0, -40.0, -40.0};
 
-// A position target at the vehicle's horizontal position, leaving z alone.
 std::array<double, 3> horizontalTarget(const MissionNode &node) {
     return {node.measured_pos[0], node.measured_pos[1], UNSPECIFIED_PORT};
 }
@@ -227,13 +191,11 @@ void addBodyOffset(std::array<double, 3> &target, const double forward, const do
     target[1] += std::sin(yaw) * forward + std::cos(yaw) * left;
 }
 
-// The highest z vision may steer to, 0.5 m deep. A breach outside the octagon
-// ends a RoboSub run, so a bad range or bearing must not drive the sub up
-// through the surface; surfacing is always an explicit PosSetpoint in the tree.
+// Highest z vision may steer to: a breach outside the octagon ends a RoboSub run, so surfacing is always an
+// explicit PosSetpoint in the tree.
 constexpr double MAX_VISION_Z = -0.5;
 
-// Sends a position target, setting only the axes it gives, z no higher than
-// MAX_VISION_Z.
+// Sets only the finite axes; z no higher than MAX_VISION_Z.
 void sendPosition(MissionNode &node, SetpointPublisher &publisher, const rclcpp::Clock &clock,
                   std::array<double, 3> target) {
     if (std::isfinite(target[2])) {
@@ -249,13 +211,10 @@ void sendYaw(MissionNode &node, SetpointPublisher &publisher, const rclcpp::Cloc
     publisher.publish(attitudeCommand(clock, target));
 }
 
-// Moves at `velocity` along the heading (forward, left, up) until replaced;
-// axes given as NaN carry on as they were, but x and y go together
-// (linearVelocityCommand).
+// `velocity` is body (forward, left, up), held until replaced; NaN axes carry on, but x and y go together.
 void sendVelocity(MissionNode &node, SetpointPublisher &publisher, const rclcpp::Clock &clock,
                   const std::array<double, 3> &velocity) {
-    // What WaitUntilHit measures speed against, for the axes this sets (x
-    // and y go together, a NaN one at zero); an axis left alone keeps its own.
+    // WaitUntilHit measures speed against this: x and y together (NaN as zero); unset axes keep theirs.
     const bool horizontal = std::isfinite(velocity[0]) || std::isfinite(velocity[1]);
     for (std::size_t i = 0; i < velocity.size(); ++i) {
         if (std::isfinite(velocity[i]) || (i < 2 && horizontal)) {
@@ -266,10 +225,9 @@ void sendVelocity(MissionNode &node, SetpointPublisher &publisher, const rclcpp:
     publisher.publish(linearVelocityCommand(clock, velocity));
 }
 
-// HOLD on x and y, ending a velocity along the heading.
 void stopHorizontal(MissionNode &node) { node.hold({true, true, false, false, false, false}); }
 
-// Of a non-empty `values`.
+// `values` must be non-empty.
 double median(std::vector<double> values) {
     const std::size_t middle = values.size() / 2;
     std::nth_element(values.begin(), values.begin() + middle, values.end());
@@ -312,8 +270,7 @@ class LoadModelAction : public BT::StatefulActionNode {
             return BT::NodeStatus::FAILURE;
         }
 
-        task_ = node_.visionModelTask(task);
-        logical_task_ = task;
+        task_ = task;
         camera_ = camera;
         deadline_ = SteadyClock::now() + std::chrono::milliseconds(timeout_msec);
         sent_ = false;
@@ -335,11 +292,10 @@ class LoadModelAction : public BT::StatefulActionNode {
                 request_id_ = future_and_id.request_id;
                 future_ = future_and_id.future.share();
                 sent_ = true;
-                RCLCPP_INFO(logger_, "LoadModel: requested '%s' for task '%s' on camera '%s'.", task_.c_str(),
-                            logical_task_.c_str(), camera_.c_str());
+                RCLCPP_INFO(logger_, "LoadModel: requested '%s' on camera '%s'.", task_.c_str(), camera_.c_str());
             } else if (SteadyClock::now() >= deadline_) {
-                RCLCPP_ERROR(logger_, "LoadModel '%s' for task '%s': camera '%s' vision service unavailable.",
-                             task_.c_str(), logical_task_.c_str(), camera_.c_str());
+                RCLCPP_ERROR(logger_, "LoadModel '%s': camera '%s' vision service unavailable.", task_.c_str(),
+                             camera_.c_str());
                 return BT::NodeStatus::FAILURE;
             }
             return BT::NodeStatus::RUNNING;
@@ -348,18 +304,16 @@ class LoadModelAction : public BT::StatefulActionNode {
         if (future_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             const auto response = future_.get();
             if (response->success) {
-                RCLCPP_INFO(logger_, "LoadModel: '%s' active for task '%s' (%s, %.1fs).", task_.c_str(),
-                            logical_task_.c_str(), response->active_model.c_str(), response->load_time_s);
+                RCLCPP_INFO(logger_, "LoadModel: '%s' active (%s, %.1fs).", task_.c_str(),
+                            response->active_model.c_str(), response->load_time_s);
                 return BT::NodeStatus::SUCCESS;
             }
-            RCLCPP_ERROR(logger_, "LoadModel '%s' for task '%s' failed: %s", task_.c_str(), logical_task_.c_str(),
-                         response->message.c_str());
+            RCLCPP_ERROR(logger_, "LoadModel '%s' failed: %s", task_.c_str(), response->message.c_str());
             return BT::NodeStatus::FAILURE;
         }
 
         if (SteadyClock::now() >= deadline_) {
-            RCLCPP_ERROR(logger_, "LoadModel '%s' for task '%s' timed out waiting for the load to finish.",
-                         task_.c_str(), logical_task_.c_str());
+            RCLCPP_ERROR(logger_, "LoadModel '%s' timed out waiting for the load to finish.", task_.c_str());
             dropPendingRequest();
             return BT::NodeStatus::FAILURE;
         }
@@ -380,7 +334,6 @@ class LoadModelAction : public BT::StatefulActionNode {
     std::shared_future<LoadModel::Response::SharedPtr> future_;
     std::int64_t request_id_ = 0;
     std::string task_;
-    std::string logical_task_;
     std::string camera_;
     bool sent_ = false;
     SteadyClock::time_point deadline_;
@@ -413,8 +366,7 @@ class DetectionVisibleCondition : public BT::ConditionNode {
     MissionNode &node_;
 };
 
-// A timeout that starts now, or with the camera's first frame from now on: a
-// model that has just been loaded can take seconds to produce one.
+// Starts now, or with the camera's next frame: a just-loaded model can take seconds to produce one.
 struct FrameTimeout {
     SteadyClock::time_point started_at;
     SteadyClock::time_point deadline;
@@ -477,8 +429,7 @@ class WaitForDetectionAction : public BT::StatefulActionNode {
    private:
     // No kill-switch guard: passive, bounded by timeout_msec.
     BT::NodeStatus check() {
-        // Only frames that arrived after this node started count: a stale
-        // detection from a previous task must not satisfy the wait.
+        // Only frames since this node started: a stale detection from a previous task must not count.
         const Match match = latestMatch(node_, filter_, timeout_.started_at);
         if (match.detection != nullptr) {
             const auto &hypothesis = match.detection->detection.results[0].hypothesis;
@@ -501,10 +452,8 @@ class WaitForDetectionAction : public BT::StatefulActionNode {
     FrameTimeout timeout_;
 };
 
-// Reads the role off the gate: the post-processor's left-opening target
-// carries the role of the images on that side (gate_role), and the vehicle
-// passes through that opening. Sets MissionNode::role once enough frames in a
-// row agree, for SurveyRole/SearchRole further on.
+// Sets MissionNode::role, for SurveyRole/SearchRole, from the gate_role of the left opening, which the vehicle
+// passes through, once confirmation_frames in a row agree.
 class SelectGateRoleAction : public BT::StatefulActionNode {
    public:
     SelectGateRoleAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node,
@@ -586,10 +535,8 @@ class SelectGateRoleAction : public BT::StatefulActionNode {
     int candidate_frames_ = 0;
 };
 
-// Moves at a fixed velocity along the heading, holding the heading it started
-// on, until a matching detection arrives; then stops. With sweep_left_m and
-// sweep_right_m it is a lateral search instead: left that far, then back right
-// that far from where it turned.
+// Moves at a fixed body velocity, holding its starting heading, until a matching detection arrives. With
+// sweep_left_m and sweep_right_m, a lateral search instead: left that far, then right that far from the turn.
 class SearchForDetectionAction : public BT::StatefulActionNode {
    public:
     SearchForDetectionAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node,
@@ -603,7 +550,7 @@ class SearchForDetectionAction : public BT::StatefulActionNode {
 
     static BT::PortsList providedPorts() {
         BT::PortsList ports = DetectionFilter::ports();
-        // Unset axes keep doing what they were (e.g. holding depth).
+        // Unset axes carry on (e.g. holding depth).
         ports.insert(BT::InputPort<double>("x", UNSPECIFIED_PORT, "Forward velocity in meters per second"));
         ports.insert(BT::InputPort<double>("y", UNSPECIFIED_PORT, "Left velocity in meters per second"));
         ports.insert(BT::InputPort<double>("z", UNSPECIFIED_PORT, "Up velocity in meters per second"));
@@ -713,7 +660,7 @@ class SearchForDetectionAction : public BT::StatefulActionNode {
         return BT::NodeStatus::RUNNING;
     }
 
-    // How far the vehicle is left of `point`, across the heading the search holds.
+    // Vehicle's offset left of `point`, across entry_yaw_.
     double leftOf(const std::array<double, 2> &point) const {
         return -std::sin(entry_yaw_) * (node_.measured_pos[0] - point[0]) +
                std::cos(entry_yaw_) * (node_.measured_pos[1] - point[1]);
@@ -776,8 +723,7 @@ class AlignToDetectionAction : public BT::StatefulActionNode {
             RCLCPP_ERROR(logger_, "AlignToDetection has both yaw and depth disabled; nothing to do.");
             return BT::NodeStatus::FAILURE;
         }
-        // A negative gain would steer away from the target; a negative step,
-        // an empty clamp.
+        // A negative gain steers away from the target; a negative step makes an empty clamp.
         if (tolerance_ <= 0.0 || depth_gain_ <= 0.0 || max_depth_step_ <= 0.0 || timeout_msec <= 0) {
             RCLCPP_ERROR(logger_,
                          "AlignToDetection needs a positive tolerance, depth_gain, max_depth_step and timeout_msec.");
@@ -802,8 +748,7 @@ class AlignToDetectionAction : public BT::StatefulActionNode {
             return BT::NodeStatus::FAILURE;
         }
 
-        // Act once per camera frame: only a snapshot newer than the last one
-        // we steered on carries new information.
+        // Act once per camera frame.
         const Match match = latestMatch(node_, filter_, last_processed_ + std::chrono::nanoseconds(1));
         if (match.detection == nullptr) {
             return BT::NodeStatus::RUNNING;
@@ -819,8 +764,6 @@ class AlignToDetectionAction : public BT::StatefulActionNode {
             return BT::NodeStatus::SUCCESS;
         }
 
-        // Absolute targets referenced to the *measured* state, so re-issuing on
-        // every frame stays convergent instead of integrating the correction.
         if (align_yaw_ && !yaw_aligned) {
             sendYaw(node_, *setpoint_publisher_, *clock_, yawToward(node_, bearing_h));
         }
@@ -850,15 +793,10 @@ class AlignToDetectionAction : public BT::StatefulActionNode {
     SteadyClock::time_point deadline_;
 };
 
-// Centers a front-camera detection by moving sideways (and in z), keeping the
-// heading: e.g. onto the gate's left opening, or onto a slalom pole's ray.
-// Bearings become offsets at a projection distance, target_distance or the
-// detection's range. One of three ways to get there:
-//   lock_target                  -- lock_frames consistent rays fix one odom
-//                                   target, held until the vehicle is on it;
-//   use_lateral_velocity_alignment -- move sideways at a fixed speed to the
-//                                   last ray's point, even once detections stop;
-//   neither                      -- a bounded position step every update_msec.
+// Centers a front-camera detection by moving sideways (and in z) at constant heading. Modes:
+//   lock_target: lock_frames consistent rays fix one odom target, held until reached;
+//   use_lateral_velocity_alignment: fixed sideways speed to the last ray's point, even once detections stop;
+//   neither: a bounded position step every update_msec.
 class LateralAlignToDetectionAction : public BT::StatefulActionNode {
    public:
     LateralAlignToDetectionAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node,
@@ -985,8 +923,7 @@ class LateralAlignToDetectionAction : public BT::StatefulActionNode {
 
         const Match match = latestMatch(node_, filter_, last_processed_ + std::chrono::nanoseconds(1));
         if (match.detection == nullptr) {
-            // Detectors drop frames of an object that has not moved: a velocity
-            // alignment finishes on the last ray once enough frames confirmed it.
+            // Detectors drop frames of a still object: a velocity alignment finishes on the last confirmed ray.
             if (have_velocity_target_) {
                 const BT::NodeStatus status = tickVelocityTarget();
                 if (status != BT::NodeStatus::RUNNING) {
@@ -1013,7 +950,7 @@ class LateralAlignToDetectionAction : public BT::StatefulActionNode {
             }
             distance = match.detection->distance_m;
         }
-        // The aim point's bearings, still optical (positive right / below).
+        // Aim point's bearings, optical (positive right / below).
         const double horizontal =
             match.detection->bearing_horizontal + std::atan2(-target_offset_left_, target_distance_);
         const double vertical = match.detection->bearing_vertical + std::atan2(-target_offset_up_, target_distance_);
@@ -1021,8 +958,7 @@ class LateralAlignToDetectionAction : public BT::StatefulActionNode {
             return skipFrame();
         }
         ++accepted_frames_;
-        // Only a frame whose bearing was accepted gives the range: a jump's is
-        // another object's.
+        // Only an accepted bearing's range counts: a jump's is another object's.
         if (use_detection_distance_) {
             distance = aligned_distance_ = lock_target_ ? recordPlaneSample(distance) : distance;
         }
@@ -1085,8 +1021,7 @@ class LateralAlignToDetectionAction : public BT::StatefulActionNode {
     }
 
    private:
-    // Low-passes the bearings, rejecting a jump (another object, a box that
-    // swapped) rather than steering on it.
+    // Low-pass; rejects a jump (another object, a swapped box) rather than steering on it.
     bool filterBearing(const double horizontal, const double vertical) {
         if (!have_filtered_bearing_) {
             filtered_horizontal_ = horizontal;
@@ -1108,9 +1043,7 @@ class LateralAlignToDetectionAction : public BT::StatefulActionNode {
         return true;
     }
 
-    // Where the filtered ray points, `distance` out: sideways (right of center
-    // is a negative left offset) and, when aligning depth, in z (below center
-    // is a smaller z). Leaves z NaN otherwise.
+    // Filtered ray's point `distance` out; right of / below center is negative left / z. z NaN unless align_depth_.
     std::array<double, 3> rayPoint(const double distance) const {
         std::array<double, 3> target = horizontalTarget(node_);
         addBodyOffset(target, 0.0, -distance * std::tan(filtered_horizontal_), actualYaw(node_));
@@ -1155,9 +1088,7 @@ class LateralAlignToDetectionAction : public BT::StatefulActionNode {
         return BT::NodeStatus::RUNNING;
     }
 
-    // A frame without a range or with a rejected bearing steers nothing. A
-    // velocity alignment still stops on its last target, as when no frame
-    // comes, instead of moving on past it until timeout_msec.
+    // Steers nothing, but a velocity alignment still stops at its last target instead of overshooting.
     BT::NodeStatus skipFrame() { return have_velocity_target_ ? tickVelocityTarget() : BT::NodeStatus::RUNNING; }
 
     BT::NodeStatus tickVelocityTarget() {
@@ -1183,7 +1114,7 @@ class LateralAlignToDetectionAction : public BT::StatefulActionNode {
         return BT::NodeStatus::SUCCESS;
     }
 
-    // How far the vehicle is left of `point`, across its heading.
+    // Vehicle's offset left of `point`, across the current heading.
     double leftOf(const std::array<double, 2> &point) const {
         const double yaw = actualYaw(node_);
         return -std::sin(yaw) * (node_.measured_pos[0] - point[0]) + std::cos(yaw) * (node_.measured_pos[1] - point[1]);
@@ -1195,10 +1126,8 @@ class LateralAlignToDetectionAction : public BT::StatefulActionNode {
                std::sin(plane_yaw_) * (node_.measured_pos[1] - plane_origin_[1]);
     }
 
-    // A range from the box size moves as the detector trims the box. Each range
-    // plus the progress since the first becomes one estimate of where the
-    // target's plane is along the heading; the median of the last few is the
-    // remaining range used.
+    // Box-size ranges shift as the detector trims the box: each range plus progress since the first estimates the
+    // target plane along the heading, and the remaining range comes from the median of the last few.
     double recordPlaneSample(const double distance) {
         if (plane_samples_.empty()) {
             plane_origin_ = {node_.measured_pos[0], node_.measured_pos[1]};
@@ -1264,10 +1193,8 @@ class LateralAlignToDetectionAction : public BT::StatefulActionNode {
     bool have_velocity_target_ = false;
 };
 
-// Turns through the steps of SWEEP_DEGREES and, at the first heading where
-// `attempts` front-camera frames see the target, writes the average of their
-// yaws toward it to `yaw`. The SweepCheck and ForwardSweepAlign subtrees
-// (resources/trees/search.xml) turn to it.
+// At the first SWEEP_DEGREES heading where `attempts` front-camera frames see the target, writes their mean yaw
+// toward it to `yaw`, for the SweepCheck and ForwardSweepAlign subtrees (resources/trees/search.xml).
 class SweepAngleAction : public BT::StatefulActionNode {
    public:
     SweepAngleAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node,
@@ -1376,9 +1303,7 @@ class SweepAngleAction : public BT::StatefulActionNode {
         return BT::NodeStatus::RUNNING;
     }
 
-    // Whether a detection lies on side_ of reference_yaw_ (yaw grows
-    // counter-clockwise, so left is the larger angle); every detection when no
-    // side is given.
+    // Left of reference_yaw_ is the larger yaw (counter-clockwise positive).
     bool onSide(const Detection &detection) const {
         if (side_.empty()) {
             return true;
@@ -1392,8 +1317,7 @@ class SweepAngleAction : public BT::StatefulActionNode {
                                         [this](const Detection &detection) { return onSide(detection); });
         if (match.detection != nullptr) {
             last_processed_ = match.received_at;
-            // Each frame's yaw toward the object, from the heading it was seen
-            // on: the vehicle is still settling into the step while it samples.
+            // From the heading each frame was seen on: the vehicle is still settling into the step.
             yaw_offset_sum_ += normalizeAngle(yawToward(node_, match.detection->bearing_horizontal) - step_yaw_);
             ++detection_count_;
             if (detection_count_ >= attempts_) {
@@ -1446,16 +1370,13 @@ class SweepAngleAction : public BT::StatefulActionNode {
     int move_timeout_msec_ = 20000;
     double sample_timeout_msec_ = 2500.0;
     int detection_count_ = 0;
-    double step_yaw_ = 0.0;        // the yaw this step of the sweep turns to
-    double yaw_offset_sum_ = 0.0;  // the samples' yaws toward the object, relative to step_yaw_
+    double step_yaw_ = 0.0;
+    double yaw_offset_sum_ = 0.0;  // relative to step_yaw_
     std::string side_;
     double reference_yaw_ = UNSPECIFIED_PORT;
 };
 
-// Moves forward at a fixed velocity, steering the heading toward a front-camera
-// detection every frame, until the target is close, lost, max_dist away or
-// timeout_msec on. Propulsion starts once confirmation_frames frames in a row
-// have seen it.
+// Moves forward while yawing toward a front-camera detection, until close, lost, max_dist or timeout_msec.
 class ForwardContinuousAlignAction : public BT::StatefulActionNode {
    public:
     ForwardContinuousAlignAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node,
@@ -1538,7 +1459,7 @@ class ForwardContinuousAlignAction : public BT::StatefulActionNode {
         const SteadyClock::time_point newest_frame = node_.vision().latest(filter_.camera).received_at;
         const Match match = latestMatch(node_, filter_, last_processed_ + std::chrono::nanoseconds(1));
         if (match.detection == nullptr && newest_frame > last_processed_) {
-            // A frame that missed it: confirmation_frames counts frames in a row.
+            // A newer frame missed it: confirmation_frames must be in a row.
             consecutive_frames_ = 0;
         }
         if (match.detection != nullptr) {
@@ -1561,8 +1482,7 @@ class ForwardContinuousAlignAction : public BT::StatefulActionNode {
                 }
             }
         } else if (seen_ && SteadyClock::now() - last_processed_ >= std::chrono::milliseconds(detection_loss_msec_)) {
-            // A target that was close and then leaves the camera's view has
-            // been passed; lost far away, it has not.
+            // Lost after being close means passed; lost far away does not.
             if (loss_is_success_ && seen_close_) {
                 RCLCPP_INFO(logger_, "ForwardContinuousAlign: passed the target after %.2fm.", travel);
                 return stop(BT::NodeStatus::SUCCESS);
@@ -1584,8 +1504,7 @@ class ForwardContinuousAlignAction : public BT::StatefulActionNode {
     }
 
    private:
-    // Toward the detection: its yaw_deg turn when the post-processor gives
-    // one, else its bearing; a step at most max_yaw_step_deg from the heading.
+    // Its yaw_deg turn if given, else its bearing, clamped to max_yaw_step_deg.
     void steer(const Detection &detection) {
         const double max_step = radians(max_yaw_step_deg_);
         const double turn =
@@ -1625,10 +1544,8 @@ class ForwardContinuousAlignAction : public BT::StatefulActionNode {
     bool seen_close_ = false;
 };
 
-// One forward pass along the heading, at a fixed velocity, through something a
-// previous node ranged (the gate, a slalom opening): vision_distance_m plus
-// pass_distance, measured by odometry. No detections: close up, the camera
-// loses what it is passing through.
+// Drives vision_distance_m + pass_distance forward by odometry through something a previous node ranged. Uses no
+// detections: close up, the camera loses what it passes through.
 class ForwardFixedTransitAction : public BT::StatefulActionNode {
    public:
     ForwardFixedTransitAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node,
@@ -1662,8 +1579,7 @@ class ForwardFixedTransitAction : public BT::StatefulActionNode {
         double completion_tolerance = 0.15;
         double max_dist = 10.0;
         int timeout_msec = 30000;
-        // A missing blackboard entry fails the node rather than quietly taking
-        // the default: max_dist, for one, bounds the pass.
+        // A missing entry fails rather than taking the default: max_dist bounds the pass.
         if (!readPort(*this, "vision_distance_m", vision_distance, logger_) ||
             !readPort(*this, "pass_distance", pass_distance, logger_) ||
             !readPort(*this, "min_transit_distance", min_transit_distance, logger_) ||
@@ -1716,7 +1632,7 @@ class ForwardFixedTransitAction : public BT::StatefulActionNode {
         }
         const double dx = node_.measured_pos[0] - start_[0];
         const double dy = node_.measured_pos[1] - start_[1];
-        // Along the heading it started on: a sideways or backward drift is not progress.
+        // Along the starting heading: sideways or backward drift is not progress.
         const double progress = std::cos(heading_) * dx + std::sin(heading_) * dy;
         if (progress <= -REVERSE_ABORT_M) {
             RCLCPP_ERROR(logger_, "ForwardFixedTransit: moved %.2fm backward.", -progress);
@@ -1769,13 +1685,9 @@ class ForwardFixedTransitAction : public BT::StatefulActionNode {
     SteadyClock::time_point progress_deadline_;
 };
 
-// Squares the camera to an object's face (the torpedo board) at
-// desired_distance from it, looking at its center: from the face's heading
-// (heading_yaw_deg), the point desired_distance out along its normal, reached
-// in steps of at most max_position_step while the heading tracks the bearing.
-// Without a heading it only closes to desired_distance or, with
-// require_heading, only turns to look at it. A first observation, and any jump
-// after, must be confirmed by a second consistent one before it is steered on.
+// Squares the camera to an object's face (torpedo board) desired_distance out along its normal (heading_yaw_deg),
+// stepping at most max_position_step while yawing toward it. Without a heading it only closes the distance or, with
+// require_heading, only turns toward it.
 class OrientToDetectionAtDistAction : public BT::StatefulActionNode {
    public:
     OrientToDetectionAtDistAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node,
@@ -1855,15 +1767,13 @@ class OrientToDetectionAtDistAction : public BT::StatefulActionNode {
     void onHalted() override { RCLCPP_INFO(logger_, "OrientToDetectionAtDist halted."); }
 
    private:
-    // One observation: bearing (optical, positive right), range, and the turn
-    // that squares the camera to the face.
+    // bearing is optical (positive right); heading is the turn that squares the camera to the face.
     struct Observation {
         double bearing = 0.0;
         double distance = 0.0;
         double heading = 0.0;
     };
 
-    // Whether `seen` is within the spread allowed of `reference`.
     static bool consistent(const Observation &seen, const Observation &reference, const double range_m,
                            const double bearing_rad, const double heading_rad) {
         return std::fabs(seen.distance - reference.distance) <= range_m &&
@@ -1871,8 +1781,7 @@ class OrientToDetectionAtDistAction : public BT::StatefulActionNode {
                std::fabs(normalizeAngle(seen.heading - reference.heading)) <= heading_rad;
     }
 
-    // A first observation, or one that jumped from the filtered one, is used
-    // only once a second one agrees with it.
+    // A first observation, or a jump from the filtered one, counts only once a second agrees.
     bool confirmed(const Observation &seen) {
         static const double MAX_HEADING_JUMP = radians(18.0);
         if (have_filtered_ &&
@@ -1920,8 +1829,7 @@ class OrientToDetectionAtDistAction : public BT::StatefulActionNode {
             have_candidate_ = false;
             RCLCPP_WARN_THROTTLE(logger_, *clock_, 1000, "OrientToDetectionAtDist: %s has no heading_yaw_deg.",
                                  filter_.describe().c_str());
-            // Still look at it: a board the image edge cuts off has no heading
-            // until it is back in full view.
+            // Still look at it: a board cut off by the image edge has no heading until back in full view.
             if (SteadyClock::now() - last_commanded_ >= std::chrono::milliseconds(update_msec_)) {
                 sendYaw(node_, *setpoint_publisher_, *clock_, yawToward(node_, detection.bearing_horizontal));
                 last_commanded_ = SteadyClock::now();
@@ -1938,8 +1846,7 @@ class OrientToDetectionAtDistAction : public BT::StatefulActionNode {
         if (require_heading_ && !confirmed(seen)) {
             return BT::NodeStatus::RUNNING;
         }
-        // Monocular range and box centers are noisy; smooth them, the heading
-        // more, so the commanded point does not chase noise.
+        // Monocular range and box centers are noisy; smooth them, the heading more.
         if (!have_filtered_) {
             filtered_ = seen;
             have_filtered_ = true;
@@ -1965,8 +1872,7 @@ class OrientToDetectionAtDistAction : public BT::StatefulActionNode {
                 RCLCPP_INFO(logger_, "OrientToDetectionAtDist: aligned to %s.", filter_.describe().c_str());
                 return BT::NodeStatus::SUCCESS;
             }
-            // Already in the envelope: hold still while frames confirm it,
-            // rather than chase sub-degree noise.
+            // In the envelope: hold still while frames confirm it rather than chase noise.
             return BT::NodeStatus::RUNNING;
         }
         settled_frames_ = 0;
@@ -1975,13 +1881,11 @@ class OrientToDetectionAtDistAction : public BT::StatefulActionNode {
             return BT::NodeStatus::RUNNING;
         }
 
-        // The object's center, along the heading and to the left; right of
-        // center (positive) is a negative left offset.
+        // Object's center, body (forward, left).
         double forward = filtered_.distance * std::cos(filtered_.bearing);
         double left = -filtered_.distance * std::sin(filtered_.bearing);
         if (heading) {
-            // From the center, back desired_distance along the face's normal,
-            // which the squaring turn points along.
+            // Back desired_distance along the face's normal, which the squaring turn points along.
             forward -= desired_distance_ * std::cos(filtered_.heading);
             left -= desired_distance_ * std::sin(filtered_.heading);
         } else {
@@ -1993,9 +1897,7 @@ class OrientToDetectionAtDistAction : public BT::StatefulActionNode {
             forward *= max_position_step_ / step;
             left *= max_position_step_ / step;
         }
-        // Keep looking at the center while moving onto the normal: there the
-        // look is square to the face, and turning square first, far off the
-        // normal, could lose the object from view.
+        // Look at the center while moving onto the normal: turning square far off it could lose the object.
         const double yaw = actualYaw(node_);
         std::array<double, 3> target = horizontalTarget(node_);
         addBodyOffset(target, forward, left, yaw);
@@ -2032,24 +1934,10 @@ class OrientToDetectionAtDistAction : public BT::StatefulActionNode {
     bool have_candidate_ = false;
 };
 
-// Squares the vehicle up to the gate, however the gate is turned: standoff in
-// front of the left opening, on its normal, facing through it. The gate
-// post-processor's class-8 target is the left panel's ray and range; with both
-// panels in view it also carries the right panel's bearing and the turn that
-// would square the camera to the gate (heading_yaw_deg). Each frame, at the
-// pose the vehicle had when it was taken, gives the gate's facing and the left
-// panel's position in odom; the medians of the last few are the gate's.
-//
-// Until min_facing_frames frames have given a facing, it turns to keep both
-// panels in view, backing off to look_distance if the gate is closer. Then it
-// moves to the standoff point looking at the middle of the gate, so that both
-// panels stay in view and keep refining it, and there turns square. SUCCESS
-// once it has been within both tolerances for settle_msec. Moving on from the
-// standoff point along the facing crosses the gate's line at the aim point,
-// whatever error the facing has. If facing_timeout_msec passes with fewer
-// frames, it goes on with those; with none (the right panel never ranged), it
-// takes the gate to face back along the line of sight to the left panel, and
-// lines up on that, as keeping the heading would.
+// Ends standoff in front of the gate's left opening, on its normal, facing through it. The post-processor's class-8
+// target is the left panel's ray and range, plus, with both panels in view, the right panel's bearing and
+// heading_yaw_deg. Each frame, at the pose it was taken from, gives the gate's facing and left panel in odom; the gate
+// is the median of the last few.
 class SquareUpToGateAction : public BT::StatefulActionNode {
    public:
     SquareUpToGateAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node,
@@ -2117,12 +2005,12 @@ class SquareUpToGateAction : public BT::StatefulActionNode {
             return BT::NodeStatus::FAILURE;
         }
 
-        // Frames give rays from the camera, ahead of base_link.
+        // Rays start at the camera, not base_link.
         camera_offset_ = {0.0, 0.0};
         try {
             const auto mount =
                 node_.tfBuffer()
-                    .lookupTransform(node_.frame("base_link"), node_.frame("front_camera"), tf2::TimePointZero)
+                    .lookupTransform(node_.frame("base_link"), node_.frame("front_camera_link"), tf2::TimePointZero)
                     .transform.translation;
             camera_offset_ = {mount.x, mount.y};
         } catch (const tf2::TransformException &error) {
@@ -2184,8 +2072,6 @@ class SquareUpToGateAction : public BT::StatefulActionNode {
                     left_points_ = lone_left_points_;
                 }
                 if (facings_.empty()) {
-                    // Never both panels: the gate is taken to face along the
-                    // line of sight to the left one.
                     const auto left = medianPoint(left_points_);
                     facings_.push_back(std::atan2(left[1] - node_.measured_pos[1], left[0] - node_.measured_pos[0]));
                     RCLCPP_WARN(logger_,
@@ -2215,7 +2101,7 @@ class SquareUpToGateAction : public BT::StatefulActionNode {
    private:
     enum class Phase { LOOK, APPROACH, SQUARE };
 
-    // What the frames so far make of the gate, in odom.
+    // The gate estimate, in odom.
     struct Gate {
         double facing = 0.0;               // yaw through the gate
         std::array<double, 2> aim{};       // where to cross its line
@@ -2223,17 +2109,14 @@ class SquareUpToGateAction : public BT::StatefulActionNode {
         std::array<double, 2> standoff{};  // standoff_ out in front of aim
     };
 
-    // Frames kept for the medians: about two seconds' worth, so the closest,
-    // most accurate views soon outweigh the first ones.
+    // About two seconds: the closest, most accurate views soon outweigh the first ones.
     static constexpr std::size_t MAX_FRAMES = 25;
-    // A left-panel fix from a frame showing only one panel counts only this
-    // close to the estimate: a lone right panel can pass for the left one.
+    // Limit on a one-panel frame's left fix from the estimate: a lone right panel can pass for the left.
     static constexpr double MAX_SINGLE_PANEL_JUMP_M = 0.5;
     // A facing this far from the estimate is another object's.
     static constexpr double MAX_FACING_JUMP_RAD = 20.0 * M_PI / 180.0;
 
-    // Turns a frame into a facing and the panels' positions in odom, from the
-    // camera's position and heading when the frame was taken.
+    // Facing and panel positions in odom, from the camera pose when the frame was taken.
     void observe(const Detection &detection, const rclcpp::Time &stamp) {
         const auto pose = node_.horizontalPoseAt(stamp);
         const std::array<double, 3> at =
@@ -2252,8 +2135,7 @@ class SquareUpToGateAction : public BT::StatefulActionNode {
             }
         }
 
-        // A range is along the optical axis: the panel is that far ahead, and
-        // right of center by its bearing.
+        // Range is along the optical axis: the panel is that far ahead, offset right by its bearing.
         const auto point = [&camera, yaw](const double bearing, const double range) {
             std::array<double, 3> target = camera;
             addBodyOffset(target, range, -range * std::tan(bearing), yaw);
@@ -2275,8 +2157,7 @@ class SquareUpToGateAction : public BT::StatefulActionNode {
         }
     }
 
-    // Keeps both panels in view: turns to center them, or the one in view, and
-    // backs off along its ray when closer than look_distance.
+    // Centers both panels, or the one in view, backing off along its ray when closer than look_distance.
     void look(const Detection &detection) {
         if (SteadyClock::now() - last_commanded_ < std::chrono::milliseconds(update_msec_)) {
             return;
@@ -2304,8 +2185,7 @@ class SquareUpToGateAction : public BT::StatefulActionNode {
             RCLCPP_INFO(logger_, "SquareUpToGate: in front of the left opening; turning square to yaw %.3f.",
                         gate.facing);
         }
-        // On the way, look at the gate's middle: both panels stay in view.
-        // Once there, square up; the left panel is then straight ahead.
+        // On the way, look at the gate's middle to keep both panels in view; once there, square up.
         const double yaw = phase_ == Phase::SQUARE
                                ? gate.facing
                                : std::atan2(gate.middle[1] - position[1], gate.middle[0] - position[0]);
@@ -2328,7 +2208,7 @@ class SquareUpToGateAction : public BT::StatefulActionNode {
         if (now - settled_since_ < std::chrono::milliseconds(settle_msec_)) {
             return BT::NodeStatus::RUNNING;
         }
-        // The targets a following move starts from: the standoff point, square.
+        // The targets a following move starts from.
         sendPosition(node_, *setpoint_publisher_, *clock_, {gate.standoff[0], gate.standoff[1], UNSPECIFIED_PORT});
         sendYaw(node_, *setpoint_publisher_, *clock_, gate.facing);
         const double remaining =
@@ -2366,7 +2246,7 @@ class SquareUpToGateAction : public BT::StatefulActionNode {
         }
     }
 
-    // Of a non-empty `angles`, all within a half turn of one another.
+    // `angles` must be non-empty and within a half turn of one another.
     static double medianAngle(const std::deque<double> &angles) {
         const double reference = angles.back();
         std::vector<double> offsets;
@@ -2376,7 +2256,7 @@ class SquareUpToGateAction : public BT::StatefulActionNode {
         return normalizeAngle(reference + median(offsets));
     }
 
-    // Of a non-empty `points`, axis by axis.
+    // Per axis; `points` must be non-empty.
     static std::array<double, 2> medianPoint(const std::deque<std::array<double, 2>> &points) {
         std::vector<double> xs;
         std::vector<double> ys;
@@ -2411,8 +2291,7 @@ class SquareUpToGateAction : public BT::StatefulActionNode {
     SteadyClock::time_point settled_since_;
     std::deque<double> facings_;
     std::deque<std::array<double, 2>> left_points_;
-    // Left-panel fixes from frames with one panel in view, before any with
-    // both: used only if no frame shows both.
+    // One-panel left fixes before any two-panel frame; the fallback if left_points_ stays empty.
     std::deque<std::array<double, 2>> lone_left_points_;
     std::deque<std::array<double, 2>> right_points_;
     std::array<double, 2> camera_offset_{};
@@ -2432,9 +2311,7 @@ class SquareUpToGateAction : public BT::StatefulActionNode {
     bool settling_ = false;
 };
 
-// The filter of the down-camera nodes below, which have no camera port. False,
-// with the reason logged, when a port's blackboard entry is missing or does not
-// parse, rather than carry on with the default: an empty class_id takes any class.
+// DetectionFilter::read for the down-camera nodes, which have no camera port.
 bool readDownFilter(const BT::TreeNode &node, DetectionFilter &filter, const rclcpp::Logger &logger) {
     filter = DetectionFilter{};
     filter.camera = "down";
@@ -2442,9 +2319,8 @@ bool readDownFilter(const BT::TreeNode &node, DetectionFilter &filter, const rcl
            readPort(node, "min_score", filter.min_score, logger);
 }
 
-// Moves forward, centering a down-camera detection when there is one.
-// DownForwardSweepAlign searches instead: along a track forward from where it
-// starts, zigzagging across it, until a detection, then stops over it.
+// Moves forward, centering a down-camera detection when there is one. DownForwardSweepAlign instead zigzags along a
+// track fixed at the start until a detection, then stops over it.
 class DownForwardAlignAction : public BT::StatefulActionNode {
    public:
     DownForwardAlignAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node,
@@ -2543,18 +2419,15 @@ class DownForwardAlignAction : public BT::StatefulActionNode {
         }
         std::array<double, 3> target = horizontalTarget(node_);
         if (sweep_when_missing_) {
-            // The targets lie on a track fixed at the start: they advance
-            // forward_step an update, whether or not the vehicle keeps up, and
-            // stop max_dist along it.
+            // Advances forward_step per update whether or not the vehicle keeps up, up to max_dist.
             track_progress_ = std::min(track_progress_ + forward_step_, max_dist_);
             target = {initial_pos_[0], initial_pos_[1], UNSPECIFIED_PORT};
             addBodyOffset(target, track_progress_, sweep_direction_ * lateral_sweep_step_, track_yaw_);
             sweep_direction_ = -sweep_direction_;
         } else {
             addBodyOffset(target, forward_step_, 0.0, node_.attitudeTarget(2));
-            // Center on the newest frame since the last correction, consumed
-            // only here so none is dropped between corrections. Its offset is
-            // along the heading the camera saw it from, not the commanded one.
+            // Consumed only here so no frame is dropped between corrections. Offset along the measured heading the
+            // camera saw it from, not the commanded one.
             if (match.detection != nullptr) {
                 last_processed_ = match.received_at;
                 const double distance =
@@ -2568,9 +2441,7 @@ class DownForwardAlignAction : public BT::StatefulActionNode {
         return BT::NodeStatus::RUNNING;
     }
 
-    // Out of distance or time. The targets run ahead of the vehicle, the
-    // sweep's up to max_dist from the start, so it stops where it is rather
-    // than carry on to the last one.
+    // Targets run ahead of the vehicle: stop where it is rather than carry on to the last one.
     BT::NodeStatus finish() {
         stopHorizontal(node_);
         return sweep_when_missing_ ? BT::NodeStatus::FAILURE : BT::NodeStatus::SUCCESS;
@@ -2590,7 +2461,7 @@ class DownForwardAlignAction : public BT::StatefulActionNode {
     double default_distance_ = 1.0;
     double center_gain_ = 1.0;
     double lateral_sweep_step_ = 1.0;
-    double sweep_direction_ = -1.0;  // the next search step: 1 left, -1 right
+    double sweep_direction_ = -1.0;  // next step: 1 left, -1 right
     double track_yaw_ = 0.0;
     double track_progress_ = 0.0;
     int update_msec_ = 300;
@@ -2598,8 +2469,7 @@ class DownForwardAlignAction : public BT::StatefulActionNode {
     bool sweep_when_missing_ = false;
 };
 
-// Searches sideways over the down camera: lateral_step right of where it
-// starts, then left of it, and back, num_sweeps times, sampling at each side.
+// Samples lateral_step right of the start, then left, num_sweeps times.
 class DownSweepAlignAction : public BT::StatefulActionNode {
    public:
     DownSweepAlignAction(const std::string &name, const BT::NodeConfig &config, MissionNode &node,
@@ -2809,9 +2679,8 @@ class DownAlignToDetectionAction : public BT::StatefulActionNode {
     void onHalted() override { RCLCPP_INFO(logger_, "DownAlignToDetection halted."); }
 
    private:
-    // The orientation to yaw by, once orientation_settle_frames consistent
-    // ones agree. A path marker is a line, so its orientation is axial: kept
-    // within (-90, 90] degrees and compared modulo 180.
+    // Empty until orientation_settle_frames consistent ones agree. A path marker is a line, so orientation is axial:
+    // kept within (-90, 90] degrees and compared modulo 180.
     std::optional<double> filterOrientation(const std::optional<double> &orientation) {
         if (!orientation) {
             orientation_.reset();
@@ -2912,8 +2781,7 @@ class DownAlignToDetectionAction : public BT::StatefulActionNode {
 
 void registerVisionNodes(BT::BehaviorTreeFactory &factory, MissionNode &node, const rclcpp::Logger logger,
                          SetpointPublisher::SharedPtr setpoint_publisher, rclcpp::Clock::SharedPtr clock) {
-    // registerNodeType passes these to each constructor after (name, config);
-    // it copies them, hence std::ref for the node.
+    // registerNodeType copies the extra constructor arguments, hence std::ref for the node.
     factory.registerNodeType<LoadModelAction>("LoadModel", std::ref(node), logger);
     factory.registerNodeType<DetectionVisibleCondition>("DetectionVisible", std::ref(node));
     factory.registerNodeType<WaitForDetectionAction>("WaitForDetection", std::ref(node), logger);

@@ -31,10 +31,8 @@ class AltitudeSetpointAction : public BT::StatefulActionNode {
         if (!readPort(*this, "z", altitude, logger_) || !readPort(*this, "timeout_msec", timeout_msec, logger_)) {
             return BT::NodeStatus::FAILURE;
         }
-        // A height above the bottom, so positive. sub_control rejects one below
-        // the bottom (an odom z given here by mistake), and control/error would
-        // go on describing the old target, which can read as arrival; zero
-        // would put the vehicle on the floor.
+        // Positive: sub_control rejects a target below the bottom (e.g. an odom z by mistake), leaving control/error on
+        // the old target, which can read as arrival; zero would put the vehicle on the floor.
         if (!std::isfinite(altitude) || altitude <= 0.0) {
             RCLCPP_ERROR(logger_, "AltitudeSetpoint needs a z above the bottom (positive), not %.3f.", altitude);
             return BT::NodeStatus::FAILURE;
@@ -43,9 +41,7 @@ class AltitudeSetpointAction : public BT::StatefulActionNode {
         const std::array<double, 3> target{UNSPECIFIED_PORT, UNSPECIFIED_PORT, altitude};
         node_.commandPosition(target, true);
         start_updates_ = node_.control_error_updates;
-        // The altitude now is not measured here, and sub_control rejects the
-        // command outright without bottom lock, so allow for crossing the
-        // whole water column of a RoboSub pool (2.1 m).
+        // Altitude isn't measured here, so allow for crossing a RoboSub pool's whole 2.1 m water column.
         deadline_ = moveDeadline(timeout_msec, 0.0, 2.1, 0.0);
         setpoint_publisher_->publish(positionCommand(*clock_, target, true));
         RCLCPP_INFO(logger_, "Published altitude command: z=%.3f", altitude);

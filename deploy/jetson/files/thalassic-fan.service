@@ -1,7 +1,7 @@
 [Unit]
 Description=Thalassic: Jetson fan at full speed
 Documentation=https://sw.avbotz.com/thalassic/jetson-os/
-# Must disable nvfancontrol to manually control fan speed
+# nvfancontrol would override the duty cycle.
 After=nvfancontrol.service
 Conflicts=nvfancontrol.service
 ConditionPathExists=/usr/local/sbin/thalassic-fan-max

@@ -77,13 +77,13 @@ def _sub_control(context: LaunchContext):
                     if_value=control_dir / "gains_sim.yaml",
                     else_value=control_dir / "gains.yaml",
                 ),
-                {"robot_name": robot_name, **vehicle.thruster_layout()},
+                vehicle.thruster_layout(),
             ],
         )
     ]
 
 
-def vision_node(camera: str, suffix: str = "", **parameters) -> Node:
+def vision_node(camera: str, suffix: str = "") -> Node:
     return Node(
         package="sub_vision",
         executable="sub_vision",
@@ -92,13 +92,12 @@ def vision_node(camera: str, suffix: str = "", **parameters) -> Node:
         output="screen",
         parameters=[
             FindPackageShare("sub_bringup") / "config" / "sub_vision.yaml",
-            {
-                "rgb_topic": f"{camera}/image_raw",
-                "camera_info_topic": f"{camera}/camera_info",
-                "detections_topic": f"vision/detections{suffix}",
-                "device": LaunchConfiguration("vision_device"),
-                **parameters,
-            },
+            {"device": LaunchConfiguration("vision_device")},
+        ],
+        remappings=[
+            ("image_raw", f"{camera}/image_raw"),
+            ("camera_info", f"{camera}/camera_info"),
+            ("detections", f"vision/detections{suffix}"),
         ],
     )
 
@@ -107,7 +106,6 @@ def generate_launch_description():
     robot_name = LaunchConfiguration("robot_name")
     mission = LaunchConfiguration("mission")
     use_sim_time = LaunchConfiguration("use_sim_time")
-    vision_depth = ParameterValue(LaunchConfiguration("vision_depth"), value_type=bool)
     config = FindPackageShare("sub_bringup") / "config"
 
     ekf_node = Node(
@@ -118,7 +116,7 @@ def generate_launch_description():
         output="both",
         parameters=[
             config / "ekf.yaml",
-            # No absolute reference (like GPS), so keep world_frame as odom instead of map
+            # No absolute reference (e.g. GPS), so world_frame is odom, not map
             {
                 "odom_frame": [robot_name, "/odom"],
                 "base_link_frame": [robot_name, "/base_link"],
@@ -181,7 +179,7 @@ def generate_launch_description():
             OpaqueFunction(function=_description),
             ekf_node,
             OpaqueFunction(function=_sub_control),
-            vision_node("front_camera", depth_enabled=vision_depth, depth_debug=vision_depth),
+            vision_node("front_camera"),
             vision_node("down_camera", "_down"),
             mission_node,
             diagnostic_aggregator,
