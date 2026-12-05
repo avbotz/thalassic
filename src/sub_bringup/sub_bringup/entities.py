@@ -35,7 +35,7 @@ def common_launch_arguments(
             "role",
             default_value="SURVEY",
             choices=["SURVEY", "SEARCH"],
-            description="Mission vision role",
+            description="Role the mission takes through the gate",
         ),
         DeclareLaunchArgument(
             "restart",

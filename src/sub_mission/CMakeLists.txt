@@ -13,63 +13,38 @@ find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 find_package(behaviortree_cpp REQUIRED)
-find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(sub_control_interfaces REQUIRED)
-find_package(sub_driver_interfaces REQUIRED)
 find_package(sub_vision_interfaces REQUIRED)
 find_package(tf2 REQUIRED)
-find_package(tf2_ros REQUIRED)
 
 # Everything but main(): the mission executable and the tests link it.
 add_library(mission_core STATIC
-    src/nodes/actions/add_att_setpoint.cpp
-    src/nodes/actions/actuators.cpp
-    src/nodes/actions/altitude_setpoint.cpp
-    src/nodes/actions/angular_velocity_setpoint.cpp
-    src/nodes/actions/att_setpoint.cpp
-    src/nodes/actions/move_relative.cpp
-    src/nodes/actions/navigate_to_transform.cpp
-    src/nodes/actions/octagon_surface_sweep.cpp
-    src/nodes/actions/pos_setpoint.cpp
-    src/nodes/actions/save_pose.cpp
-    src/nodes/actions/spin.cpp
-    src/nodes/actions/stop.cpp
-    src/nodes/actions/timed_velocity.cpp
-    src/nodes/actions/velocity_setpoint.cpp
-    src/nodes/actions/wait_until_hit.cpp
-    src/nodes/node.cpp
     src/mission_clock.cpp
-    src/nodes/vision.cpp
-    src/utils.cpp
-    src/vision_client.cpp
+    src/mission_node.cpp
+    src/nodes/motion.cpp
+    src/nodes/props.cpp
+    src/resources.cpp
+    src/vehicle.cpp
 )
 target_include_directories(mission_core PUBLIC include)
 ament_target_dependencies(mission_core PUBLIC
     "rclcpp"
     "ament_index_cpp"
     "behaviortree_cpp"
-    "geometry_msgs"
     "nav_msgs"
     "std_msgs"
     "sub_control_interfaces"
-    "sub_driver_interfaces"
     "sub_vision_interfaces"
     "tf2"
-    "tf2_ros"
 )
 
-add_executable(mission
-    src/nodes/mission.cpp
-)
+add_executable(mission src/main.cpp)
 target_link_libraries(mission PRIVATE mission_core)
 
 # Only watches the kill switch and runs `mission` in a child process.
-add_executable(restart
-    src/nodes/restart.cpp
-    src/utils.cpp
-)
+add_executable(restart src/restart.cpp src/resources.cpp)
 target_include_directories(restart PRIVATE include)
 ament_target_dependencies(restart PUBLIC "rclcpp" "ament_index_cpp" "std_msgs")
 

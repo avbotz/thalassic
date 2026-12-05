@@ -1,9 +1,0 @@
-# Load and activate the model for a task: <model_dir>/<model>.onnx, where <model> is the task unless
-# model_manager.TASK_MODELS maps it. A no-op success if already active; on failure the previous
-# model stays active.
-string task
----
-bool success
-string message        # human-readable status / error
-string active_model    # "<task> (<backend>)"; "" if none
-float32 load_time_s    # wall-clock load time, 0 on no-op

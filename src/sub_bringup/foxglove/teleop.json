@@ -32,6 +32,10 @@
           "layout": "AVBotz Teleop.Motion Setpoint!setpoint"
         },
         {
+          "title": "Map",
+          "layout": "3D!map"
+        },
+        {
           "title": "Diagnostics",
           "layout": "DiagnosticSummary!diagnostics"
         },
@@ -40,6 +44,162 @@
           "layout": "RosOut!log"
         }
       ]
+    },
+    "3D!map": {
+      "cameraState": {
+        "perspective": false,
+        "distance": 10,
+        "phi": 0,
+        "thetaOffset": 0,
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-position",
+      "followTf": "marlin_v3/base_link",
+      "scene": {
+        "labelScaleFactor": 0.24,
+        "transforms": {
+          "showLabel": true
+        }
+      },
+      "transforms": {
+        "frame:marlin_v3/odom": {
+          "visible": true
+        },
+        "frame:marlin_v3/base_link": {
+          "visible": true
+        },
+        "frame:marlin_v3/front_camera_link": {
+          "visible": true
+        },
+        "frame:marlin_v3/down_camera_link": {
+          "visible": true
+        },
+        "frame:marlin_v3/front_camera_optical": {
+          "visible": false
+        },
+        "frame:marlin_v3/down_camera_optical": {
+          "visible": false
+        },
+        "frame:marlin_v3/base_link_ned": {
+          "visible": false
+        },
+        "frame:marlin_v3/imu_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/pressure_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/dvl_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/dropper_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/left_grabber_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/right_grabber_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/torpedo_0_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/torpedo_1_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/thruster_0_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/thruster_1_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/thruster_2_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/thruster_3_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/thruster_4_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/thruster_5_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/thruster_6_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/thruster_7_link": {
+          "visible": false
+        }
+      },
+      "topics": {
+        "/marlin_v3/odometry/filtered": {
+          "visible": true
+        },
+        "/marlin_v3/vision/props": {
+          "visible": true
+        },
+        "/marlin_v3/vision/detections": {
+          "visible": true
+        }
+      },
+      "layers": {
+        "grid": {
+          "layerId": "foxglove.Grid",
+          "instanceId": "grid",
+          "label": "Grid",
+          "visible": true,
+          "frameId": "marlin_v3/odom",
+          "frameLocked": true,
+          "size": 50,
+          "divisions": 50,
+          "lineWidth": 1,
+          "color": "#248eff",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "order": 1
+        },
+        "vehicle": {
+          "layerId": "foxglove.Urdf",
+          "instanceId": "vehicle",
+          "label": "Vehicle",
+          "visible": true,
+          "sourceType": "topic",
+          "topic": "/marlin_v3/robot_description",
+          "url": "",
+          "filePath": "",
+          "parameter": "",
+          "framePrefix": "marlin_v3/",
+          "displayMode": "visual",
+          "order": 2
+        }
+      }
     }
   },
   "globalVariables": {},

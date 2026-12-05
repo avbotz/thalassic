@@ -83,11 +83,11 @@ def _sub_control(context: LaunchContext):
     ]
 
 
-def vision_node(camera: str, suffix: str = "") -> Node:
+def _vision() -> Node:
     return Node(
         package="sub_vision",
         executable="sub_vision",
-        name=f"sub_vision{suffix}",
+        name="sub_vision",
         namespace=LaunchConfiguration("robot_name"),
         output="screen",
         parameters=[
@@ -95,9 +95,10 @@ def vision_node(camera: str, suffix: str = "") -> Node:
             {"device": LaunchConfiguration("vision_device")},
         ],
         remappings=[
-            ("image_raw", f"{camera}/image_raw"),
-            ("camera_info", f"{camera}/camera_info"),
-            ("detections", f"vision/detections{suffix}"),
+            ("image_raw", "front_camera/image_raw"),
+            ("camera_info", "front_camera/camera_info"),
+            ("detections", "vision/detections"),
+            ("props", "vision/props"),
         ],
     )
 
@@ -179,8 +180,7 @@ def generate_launch_description():
             OpaqueFunction(function=_description),
             ekf_node,
             OpaqueFunction(function=_sub_control),
-            vision_node("front_camera"),
-            vision_node("down_camera", "_down"),
+            _vision(),
             mission_node,
             diagnostic_aggregator,
             foxglove_bridge,

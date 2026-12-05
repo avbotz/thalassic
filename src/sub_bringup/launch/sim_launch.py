@@ -1,3 +1,4 @@
+import math
 import random
 from pathlib import Path
 
@@ -56,6 +57,11 @@ def _render_scn(context: LaunchContext):
         ),
     }
 
+    # The handbook's coin flip: heads starts parallel to the gate (either way), tails facing away
+    start_turn = {"none": 0.0, "heads": look_rng.choice([-0.5, 0.5]) * math.pi, "tails": math.pi}[
+        config["coin_flip"]
+    ]
+
     rendered: list[Path] = []
 
     def render_robot(**pose) -> str:
@@ -79,6 +85,7 @@ def _render_scn(context: LaunchContext):
         render_robot=render_robot,
         appearance=appearance,
         course=config["course"],
+        start_turn=start_turn,
         robot_name=vehicle.name,
         **{k: float(config[k]) for k in ("DX", "DY", "DZ", "DYAW")},
     )
@@ -178,6 +185,12 @@ def sim_launch_arguments() -> list[DeclareLaunchArgument]:
                 "The dock the robot starts from on the RoboSub 2026 course map; "
                 "2 is across the pool from 1"
             ),
+        ),
+        DeclareLaunchArgument(
+            "coin_flip",
+            default_value="none",
+            choices=["none", "heads", "tails"],
+            description="Start turned from the dock's heading: heads a quarter turn, tails a half",
         ),
         DeclareLaunchArgument(
             "segmentation_camera",

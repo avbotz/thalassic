@@ -1,11 +1,5 @@
-# Shared by both cameras' nodes; common_launch.py remaps each one's topics and sets the device.
 /**:
   ros__parameters:
-    model_dir: "weights"  # <task>.onnx models, relative to the workspace root
-    default_task: ""  # loaded on startup; "" waits for load_model
-
-    input_size: 640  # used only by exports without a fixed input size
-    conf_threshold: 0.25
-    warmup_iterations: 3
-
+    model_dir: "weights"  # relative to the workspace root
+    conf_threshold: 0.5
     image_transport: "raw"  # or "compressed", for vision over the network

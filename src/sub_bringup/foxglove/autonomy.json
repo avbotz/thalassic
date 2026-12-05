@@ -224,6 +224,12 @@
       "topics": {
         "/marlin_v3/odometry/filtered": {
           "visible": true
+        },
+        "/marlin_v3/vision/props": {
+          "visible": true
+        },
+        "/marlin_v3/vision/detections": {
+          "visible": true
         }
       },
       "layers": {

@@ -38,6 +38,7 @@ def render(course="D1", seed=0, **robot_options):
         render_robot=render_robot,
         seed=seed,
         course=course,
+        start_turn=0.0,
         robot_name=VEHICLE.name,
     )
     return scenario, robots
