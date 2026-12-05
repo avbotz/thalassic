@@ -1,14 +1,13 @@
-# sub_control's state, every control cycle except while it waits for the EKF's
-# pose reset after a kill-switch release (https://sw.avbotz.com/thalassic/control/#diagnostics). Axes
-# are [x, y, z, roll, pitch, yaw]; translation is in odom ENU and rotation in
-# ZYX Euler angles unless a field says body (FLU).
+# sub_control's state each control cycle, except while awaiting the EKF pose reset after a
+# kill-switch release (https://sw.avbotz.com/thalassic/control/#diagnostics). Axes are [x, y, z,
+# roll, pitch, yaw]: odom ENU translation and ZYX Euler angles unless a field says body (FLU).
 std_msgs/Header header
 
 uint8[6] mode    # MotionSetpoint mode of each axis
 bool altitude    # z is tracking DVL altitude
 float64[6] target  # where POSITION axes are headed; the reference position on the others
 
-# The smooth trajectory the controller tracks toward the target.
+# Smoothed trajectory toward the target.
 float64[6] reference_position
 float64[6] reference_velocity
 float64[6] reference_acceleration
@@ -27,12 +26,12 @@ bool[6] axis_controllable    # false where the working thrusters cannot move thi
 bool killed
 bool armed         # released after a kill and passed the pre-arm checks (control/armed)
 bool failsafe      # no state estimate or no IMU: thrusters off, the vehicle floats up
-bool imu_ok        # attitude is measured (IMU within safety.attitude_timeout)
-bool dvl_ok        # x/y feedback active
-bool depth_ok      # z feedback active
+bool imu_ok        # attitude is measured (IMU within safety.imu.thrusters_off_after)
+bool dvl_ok        # x/y feedback active (the state estimate's x/y velocity variance is small)
+bool depth_ok      # z feedback active (the state estimate's z variance is small)
 bool altitude_ok   # DVL altitude available
 float64 state_age  # [s] since the last odometry, by its stamp
 
-# As in control/error: the last MotionSetpoint taken up, and whether it was rejected.
+# As in control/error.
 uint64 command_id
 bool command_rejected

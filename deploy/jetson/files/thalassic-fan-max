@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run the Jetson fan at full speed. Run at boot by thalassic-fan.service.
+# Runs the Jetson fan at full speed.
 set -eu
 
 found=0

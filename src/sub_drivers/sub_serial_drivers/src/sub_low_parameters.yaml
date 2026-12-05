@@ -1,6 +1,4 @@
-# sub_low's parameters besides the link's (serial_node_parameters.yaml), for
-# generate_parameter_library: sub_serial_drivers/sub_low_parameters.hpp
-# (sub_low::Params). Read once at startup, so read-only.
+# sub_low's parameters besides the link's (serial_node_parameters.yaml). Read once at startup, so read-only.
 sub_low:
   command_timeout:
     type: double

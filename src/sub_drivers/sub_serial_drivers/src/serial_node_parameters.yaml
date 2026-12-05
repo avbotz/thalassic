@@ -1,7 +1,4 @@
-# Every serial driver's link parameters, for generate_parameter_library. It
-# generates sub_serial_drivers/serial_node_parameters.hpp (serial_node::Params),
-# used by SerialNode. All are read once at startup, so read-only: a change would
-# be silently ignored.
+# Every serial driver's link parameters (SerialNode). Read once at startup, so read-only.
 serial_node:
   # No default: the launch file passes the udev name (deploy/udev).
   device:

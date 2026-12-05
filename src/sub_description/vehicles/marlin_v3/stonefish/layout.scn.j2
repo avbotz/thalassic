@@ -1,0 +1,475 @@
+<?xml version="1.0"?>
+<scenario>
+  {% set identity = {"xyz": [0.0, 0.0, 0.0], "rpy": [0.0, 0.0, 0.0]} %}
+  {% macro at(pose) %}xyz="{{ pose.xyz | join(' ') }}" rpy="{{ pose.rpy | join(' ') }}"{% endmacro %}
+  <looks>
+    <look name="white" gray="0.9" roughness="0.5" />
+    <look name="gray" gray="0.5" roughness="0.5" />
+    <look name="black" gray="0.05" roughness="0.5" />
+    <look name="ball_red" rgb="0.95 0.1 0.1" roughness="0.4" />
+    <!-- For parts that only collide and weigh -->
+    <look name="invisible" gray="0.0" roughness="1.0" opacity="0.0" />
+
+    <look name="acrylic_clear" rgb="0.86 0.94 0.98" roughness="0.03" opacity="0.1" />
+    <look name="aluminum_anodized_black" rgb="0.02 0.02 0.024" roughness="0.55" metalness="0.35" />
+    <look name="aluminum_anodized_blue" rgb="0.0685 0.1441 0.4287" roughness="0.33" metalness="0.8" />
+    <look name="aluminum_anodized_dark_gray" rgb="0.035 0.035 0.04" roughness="0.45" metalness="0.6" />
+    <look name="aluminum_bare" rgb="0.7 0.71 0.73" roughness="0.36" metalness="0.9" />
+    <look name="brass" rgb="0.552 0.314 0.0545" roughness="0.35" metalness="1.0" />
+    <look name="cable_jacket_black" rgb="0.013 0.013 0.015" roughness="0.5" />
+    <look name="glass_lens_dark" rgb="0.01 0.012 0.03" roughness="0.08" metalness="0.3" />
+    <look name="lead_cast" rgb="0.17 0.17 0.185" roughness="0.7" metalness="0.4" />
+    <look name="plastic_black" rgb="0.014 0.014 0.016" roughness="0.5" />
+    <look name="plastic_blue" rgb="0.0612 0.2623 0.7529" roughness="0.38" />
+    <look name="plastic_gray_light" rgb="0.6584 0.6724 0.6795" roughness="0.55" />
+    <look name="plastic_printed_dark" rgb="0.035 0.035 0.04" roughness="0.62" />
+    <look name="plastic_red" rgb="0.6724 0.008 0.0103" roughness="0.42" />
+    <look name="rubber_black" rgb="0.011 0.011 0.012" roughness="0.72" />
+    <look name="steel_gray" rgb="0.48 0.49 0.5" roughness="0.42" metalness="0.85" />
+    <look name="steel_rusty" rgb="0.2016 0.0931 0.0423" roughness="0.75" metalness="0.5" />
+    <look name="steel_stainless" rgb="0.74 0.75 0.76" roughness="0.26" metalness="1.0" />
+    <look name="steel_zinc_plated" rgb="0.4 0.4 0.37" roughness="0.56" metalness="0.85" />
+    <look name="transducer_face_dark" rgb="0.035 0.04 0.055" roughness="0.28" metalness="0.2" />
+    <look name="vinyl_avbotz_blue" rgb="0.0666 0.1441 0.4342" roughness="0.45" />
+    <look name="vinyl_white" rgb="0.956 0.956 0.956" roughness="0.45" />
+  </looks>
+
+  <solver>
+    <global_damping value="0.0"/>
+    <!-- Few small bodies: one thread is faster than handing out work every step -->
+    <multithreading max_physics_threads="1" />
+    <sleeping_thresholds linear="0.05" angular="0.1" />
+  </solver>
+
+  <robot name="{{ vehicle.name }}" fixed="false" self_collisions="true" algorithm="featherstone">
+    <base_link name="base_link_ned" type="compound" physics="submerged">
+
+      {% macro model(name, mesh, mass, material, look, physics="submerged", pose=identity) %}
+      <external_part name="{{ name }}" type="model" physics="{{ physics }}" buoyant="true">
+        <physical>
+          <mesh filename="{{ meshes }}/{{ mesh }}_collision.obj" scale="1.0" convex="true" />
+          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+        </physical>
+
+        <visual>
+          <mesh filename="{{ meshes }}/{{ mesh }}.obj" scale="1.0" />
+          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+        </visual>
+
+        <mass value="{{ mass }}" />
+
+        <material name="{{ material }}" />
+        <look name="{{ look }}" />
+
+        <compound_transform {{ at(pose) }} />
+      </external_part>
+      {% endmacro %}
+
+      <!-- Frame mass at 2.70 g/cm3, cradles from mechanical, ESC boxes estimated. frame_left is
+           at +X, esc_box_left at -X. -->
+      {% for part in [
+        ("frame_top",          "frame/frame_top/frame_top",             5.065, "aluminum", "aluminum_anodized_black"),
+        ("frame_front",        "frame/frame_front/frame_front",         0.450, "aluminum", "aluminum_anodized_black"),
+        ("frame_back",         "frame/frame_back/frame_back",           0.578, "aluminum", "aluminum_anodized_black"),
+        ("frame_left",         "frame/frame_left/frame_left",           0.481, "aluminum", "aluminum_anodized_black"),
+        ("frame_right",        "frame/frame_right/frame_right",         0.481, "aluminum", "aluminum_anodized_black"),
+        ("meb_mounting_front", "meb_mounting_front/meb_mounting_front", 0.258, "plastic",  "aluminum_anodized_blue"),
+        ("meb_mounting_rear",  "meb_mounting_rear/meb_mounting_rear",   0.274, "plastic",  "aluminum_anodized_blue"),
+        ("esc_box_left",       "esc_box/esc_box_left",                  1.3,   "plastic",  "plastic_gray_light"),
+        ("esc_box_right",      "esc_box/esc_box_right",                 1.3,   "plastic",  "plastic_gray_light"),
+        ("grabber_mounting",   "grabber_mounting/grabber_mounting",     0.001, "plastic",  "aluminum_anodized_black", "surface"),
+        ("dropper_mounting",   "dropper_mounting/dropper_mounting",     0.001, "plastic",  "plastic_printed_dark",    "surface"),
+        ("torpedo_mounting",   "torpedo_mounting/torpedo_mounting",     0.001, "plastic",  "plastic_printed_dark",    "surface"),
+      ] %}
+      {{ model(*part) }}
+      {% endfor %}
+
+      <!-- Drawn by visual_hull_tube -->
+      <external_part name="meb" type="cylinder" physics="surface">
+        <dimensions radius="0.117" height="0.66" thickness="0.003" />
+        <origin xyz="0.0 0.0 0.0" rpy="{{ PI / 2 }} 0.0 0.0"/>
+
+        <mass value="1.776" />
+
+        <material name="acrylic"/>
+        <look name="invisible"/>
+
+        <hydrodynamics viscous_drag="5.0 5.0 5.0" quadratic_drag="1.2 1.2 1.2"/>
+
+        <compound_transform xyz="0.0 0.0 -0.227" rpy="0.0 0.0 0.0" />
+      </external_part>
+
+      <!-- Thruster bodies, T200 with cable in air; propellers are the actuators below -->
+      {% for thruster in vehicle.thrusters %}
+      {{ model("thruster_%d_visual" % loop.index0, "thruster/thruster", 0.427, "plastic", "plastic_black", pose=frames[thruster.frame]) }}
+      {% endfor %}
+
+
+      <!-- Looks only. One mesh per look, and one per clear part: Stonefish sorts transparency by
+           body. The dome is its rim only, so the front camera sees past it. -->
+      {% macro drawn(mesh, look) %}
+      <internal_part name="visual_{{ mesh }}" type="model" physics="surface" buoyant="false" always_visible="true">
+        <physical>
+          <mesh filename="empty.obj" scale="1.0" convex="true" />
+          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+        </physical>
+
+        <visual>
+          <mesh filename="{{ meshes }}/visual/{{ mesh }}.obj" scale="1.0" />
+          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+        </visual>
+
+        <mass value="0.0001" />
+
+        <material name="plastic" />
+        <look name="{{ look }}" />
+
+        <compound_transform xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      </internal_part>
+      {% endmacro %}
+      {% for look in [
+        "aluminum_anodized_black", "aluminum_anodized_dark_gray", "aluminum_bare", "brass",
+        "cable_jacket_black", "glass_lens_dark", "lead_cast", "plastic_black",
+        "plastic_printed_dark", "plastic_red", "rubber_black", "steel_gray", "steel_rusty",
+        "steel_stainless", "steel_zinc_plated", "transducer_face_dark", "vinyl_avbotz_blue",
+        "vinyl_white",
+      ] %}
+      {{ drawn(look, look) }}
+      {% endfor %}
+      {% for part in ["down_camera_window", "hull_camera_dome", "hull_tube"] %}
+      {{ drawn(part, "acrylic_clear") }}
+      {% endfor %}
+
+
+      <!-- Hull air and contents; contents tuned to float level with 2.3 kg to spare -->
+
+      <internal_part name="rack" type="cylinder" physics="submerged" buoyant="true">
+        <dimensions radius="0.117" height="0.66" />
+        <origin xyz="0.0 0.0 0.0" rpy="{{ PI / 2 }} 0.0 0.0"/>
+
+        <material name="air"/>
+        <look name="gray"/>
+
+        <compound_transform xyz="0.0 0.0 -0.227" rpy="0.0 0.0 0.0" />
+      </internal_part>
+
+      <internal_part name="hull_contents" type="box" physics="submerged" buoyant="false">
+        <dimensions xyz="0.17 0.55 0.12" />
+        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+
+        <mass value="7.7" />
+
+        <material name="aluminum"/>
+        <look name="gray"/>
+
+        <compound_transform xyz="0.0 -0.012 -0.227" rpy="0.0 0.0 0.0" />
+      </internal_part>
+
+      <!-- Lead ballast discs; drawn by visual_lead_cast -->
+      {% for name, x, y in [
+        ("front_right", 0.3436, -0.3262), ("front_left", -0.3436, -0.3262),
+        ("back_right", 0.3436, 0.3183), ("back_left", -0.3436, 0.3183),
+      ] %}
+      <internal_part name="disk_weights_{{ name }}" type="cylinder" physics="submerged" buoyant="true">
+        <dimensions radius="0.07" height="0.023" />
+        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+
+        <mass value="3.5" />
+
+        <material name="aluminum"/>
+        <look name="gray"/>
+
+        <compound_transform xyz="{{ x }} {{ y }} 0.1132" rpy="0.0 {{ PI / 2 }} 0.0" />
+      </internal_part>
+      {% endfor %}
+
+      <internal_part name="dvl" type="cylinder" physics="submerged" buoyant="true">
+        <dimensions radius="0.033" height="0.025" />
+        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+
+        <mass value="0.170" />
+
+        <material name="aluminum"/>
+        <look name="black"/>
+
+        <compound_transform xyz="0.0 0.0 -0.0125" rpy="0.0 0.0 0.0" />
+      </internal_part>
+
+      <!-- For CFD and mechanical, in base_link_ned (X sway, Y surge, Z heave). Stonefish computes
+           whatever is left out from the parts. Every attribute is optional:
+      <mass value="kg" />
+      <cg xyz="x y z" rpy="0.0 0.0 0.0" />
+      <inertia xyz="Ixx Iyy Izz" />
+      <hydrodynamics added_mass="X Y Z" added_inertia="K M N"
+                     linear_damping="X Y Z K M N" quadratic_damping="X Y Z K M N"
+                     displaced_volume="m^3" center_of_buoyancy="x y z" />
+      -->
+      <!-- The convex hulls displace far more than the parts: from the model's solid volumes and
+           datasheet weights in water -->
+      <hydrodynamics displaced_volume="0.039723" center_of_buoyancy="-0.0003 -0.0051 -0.1692" />
+    </base_link>
+
+
+    <!-- Hobby-servo speed. Grabber closing is positive on the left, negative on the right -->
+    {% for name, mesh, mass, axis, speed in [
+      ("left_grabber",  "grabber/left/left",   0.069, "0.0 1.0 0.0", 4.0),
+      ("right_grabber", "grabber/right/right", 0.043, "0.0 1.0 0.0", 4.0),
+      ("dropper",       "dropper/dropper",     0.018, "0.0 0.0 1.0", 6.0),
+    ] %}
+    <link name="{{ name }}_link" type="model" physics="surface">
+      <physical>
+        <mesh filename="{{ meshes }}/{{ mesh }}_collision.obj" scale="1.0" convex="true" />
+        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      </physical>
+
+      <visual>
+        <mesh filename="{{ meshes }}/{{ mesh }}.obj" scale="1.0" />
+        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      </visual>
+
+      <mass value="{{ mass }}" />
+
+      <material name="plastic" />
+      <look name="plastic_printed_dark" />
+    </link>
+
+    <joint name="{{ name }}_joint" type="revolute">
+      <parent name="base_link_ned" />
+      <child name="{{ name }}_link" />
+      <origin {{ at(frames[name ~ "_link"]) }} />
+      <axis xyz="{{ axis }}" />
+    </joint>
+
+    <actuator name="{{ name }}_servo" type="servo">
+      <controller position_gain="1.0" velocity_gain="1.0" max_torque="10.0" max_velocity="{{ speed }}" />
+      <joint name="{{ name }}_joint" />
+      <initial position="0.0" />
+    </actuator>
+    {% endfor %}
+
+
+    <sensor name="dvl_link" rate="10.0" type="dvl">
+      <link name="base_link_ned" />
+
+      <!-- dvl_link is FRD. max_incidence_angle is estimated. -->
+      <specs beam_angle="22.5" beam_positive_z="true" max_incidence_angle="65.0" />
+      <range velocity="3.75 3.75 3.75" altitude_min="0.05" altitude_max="50.0" />
+      <water_layer minimum_layer_thickness="10.0" boundary_near="10.0" boundary_far="30.0" />
+      <noise velocity_percent="1.0" velocity="0.005" altitude="0.01" water_velocity_percent="0.0" water_velocity="0.00" />
+      <latency value="0.15" jitter="0.02" />
+      <dropouts rate="0.05" duration="0.3" />
+      <history samples="1" />
+
+      <origin {{ at(frames.dvl_link) }} />
+
+      <ros_publisher topic="/{{ vehicle.name }}/sim/dvl" />
+    </sensor>
+
+    <sensor name="imu_link" rate="50.0" type="imu">
+      <link name="base_link_ned"/>
+
+      <range angular_velocity="100.0 100.0 50.0" linear_acceleration="30.0 30.0 30.0"/>
+      <noise angle="0.002 0.002 0.002" angular_velocity="0.003 0.003 0.003" yaw_drift="0.00005" linear_acceleration="0.02 0.02 0.02"/>
+      <!-- Estimated, not measured -->
+      <bias channel="2" random_walk="0.0005" />
+      <bias quantity="angular_velocity" initial="0.002" random_walk="0.0002" correlation_time="300.0" />
+      <latency value="0.01" />
+      <history samples="1"/>
+
+      <!-- base_link_ned axes; sim_imu_remapper turns them into imu_link's -->
+      <origin xyz="{{ frames.imu_link.xyz | join(' ') }}" rpy="0.0 0.0 0.0"/>
+
+      <ros_publisher topic="/{{ vehicle.name }}/sim/imu"/>
+    </sensor>
+
+    <sensor name="pressure_link" rate="5.0" type="pressure">
+      <link name="base_link_ned" />
+
+      <range pressure="10000000.0" />
+      <noise pressure="30.0" />
+      <resolution quantity="pressure" value="20.0" />
+      <bias quantity="pressure" initial="100.0" />
+      <origin {{ at(frames.pressure_link) }} />
+
+      <ros_publisher topic="/{{ vehicle.name }}/sim/pressure" />
+    </sensor>
+
+    <!-- Ground truth, for sim nodes only -->
+    <sensor name="ground_truth" rate="50.0" type="odometry">
+      <link name="base_link_ned" />
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <ros_publisher topic="/{{ vehicle.name }}/sim/odometry" />
+    </sensor>
+
+    {% if cameras %}
+    <!-- Named after their optical frames, which stonefish_ros2 stamps their images with -->
+    {% set front = frames.front_camera_optical %}
+    {% set front_camera = vehicle.devices.front_camera.camera %}
+    {% set down_camera = vehicle.devices.down_camera.camera %}
+    <sensor name="front_camera_optical" rate="{{ front_camera.rate }}" type="camera">
+      <link name="base_link_ned" />
+
+      <specs resolution_x="{{ front_camera.width }}" resolution_y="{{ front_camera.height }}" horizontal_fov="{{ front_camera.horizontal_fov }}" />
+      <!-- Exposure and noise typical of a webcam, not measured -->
+      <rendering exposure_compensation="{{ camera_look.exposure_compensation }}" exposure_time="0.01" />
+      <noise read="0.004" shot="0.02" />
+
+      {% if camera_look.white_balance %}
+      <white_balance gains="{{ camera_look.white_balance | join(' ') }}" />
+      {% endif %}
+      <origin {{ at(front) }} />
+      <ros_publisher topic="/{{ vehicle.name }}/front_camera" jpeg_quality="80" />
+    </sensor>
+
+    {% set down = frames.down_camera_optical %}
+    <sensor name="down_camera_optical" rate="{{ down_camera.rate }}" type="camera">
+      <link name="base_link_ned" />
+
+      <specs resolution_x="{{ down_camera.width }}" resolution_y="{{ down_camera.height }}" horizontal_fov="{{ down_camera.horizontal_fov }}" />
+      <rendering exposure_time="0.002" />
+      <noise read="0.006" shot="0.03" />
+      <origin {{ at(down) }} />
+      <ros_publisher topic="/{{ vehicle.name }}/down_camera" />
+    </sensor>
+    {% endif %}
+
+    {% if depth_camera %}
+    <sensor name="depth_camera" rate="{{ front_camera.rate }}" type="depth_camera">
+      <link name="base_link_ned" />
+
+      <specs resolution_x="{{ front_camera.width }}" resolution_y="{{ front_camera.height }}" horizontal_fov="{{ front_camera.horizontal_fov }}" depth_min="0.2" depth_max="20.0" />
+      <noise depth="0.0" />
+      <origin {{ at(front) }} />
+
+      <ros_publisher topic="/{{ vehicle.name }}/sim/depth_camera" />
+    </sensor>
+    {% endif %}
+
+    {% if segmentation_camera %}
+    <!-- Paired with the front camera: needs its resolution; origin and fov are unused -->
+    <sensor name="seg_cam" rate="10.0" type="segmentation">
+      <link name="base_link_ned" />
+
+      <specs resolution_x="{{ front_camera.width }}" resolution_y="{{ front_camera.height }}" horizontal_fov="{{ front_camera.horizontal_fov }}" />
+      <origin {{ at(front) }} />
+      <paired_camera name="front_camera_optical" />
+
+      <ros_publisher topic="/{{ vehicle.name }}/sim/segment" boxes_topic="/{{ vehicle.name }}/sim/segment/boxes" boxes_min_pixels="100" />
+    </sensor>
+    {% endif %}
+
+    <!-- In thruster index order, as sim/thruster_setpoints -->
+    {% for thruster in vehicle.thrusters %}
+    {% set pose = frames[thruster.frame] %}
+    <actuator name="thruster_{{ loop.index0 }}" type="thruster">
+      <link name="base_link_ned" />
+
+      <specs max_setpoint="1.0" inverted_setpoint="false" normalized_setpoint="false" />
+      <!-- `right` flips the thrust, not the mesh, so each hand has its own mesh -->
+      <propeller diameter="0.0765" right="{{ 'false' if thruster.left_hand else 'true' }}">
+        <mesh filename="{{ meshes }}/thruster/propeller_{{ 'ccw' if thruster.left_hand else 'cw' }}.obj" scale="1.0" />
+        <material name="plastic" />
+        <look name="plastic_blue" />
+      </propeller>
+
+      <rotor_dynamics type="first_order">
+        <time_constant value="0.1" />
+      </rotor_dynamics>
+      <!-- Thrust [N] vs command (-1 to 1) per voltage, from sub_control's t200_thrust.csv -->
+      <thrust_model type="linear_interpolation" supply_voltage="{{ battery_voltage }}">
+        <input value="{{ thrust.commands }}" />
+        <output voltage="{{ thrust.voltages }}" value="{{ thrust.forces }}" />
+      </thrust_model>
+
+      <origin {{ at(pose) }} />
+    </actuator>
+    {% endfor %}
+
+    <ros_base_link_transform publish="false" />
+
+    <ros_publisher servos="/{{ vehicle.name }}/sim/joint_states" thrusters="/{{ vehicle.name }}/sim/thruster_states" />
+    <ros_subscriber servos="/{{ vehicle.name }}/sim/joint_setpoints" thrusters="/{{ vehicle.name }}/sim/thruster_setpoints" supply_voltage="/{{ vehicle.name }}/sim/battery_voltage" />
+
+    <world_transform xyz="{{ x }} {{ y }} {{ z }}" rpy="{{ roll }} {{ pitch }} {{ yaw }}" />
+  </robot>
+
+  <!-- Free bodies glued to the robot until released -->
+
+  <!-- Torpedo frame: origin at the tail, +X the launch direction. The mesh points along -Y and
+       is 0.106 m long; Stonefish places a base link by its mesh's frame, so the robot is turned
+       instead. Mass is just over the 15.5 g displaced: a buoyant torpedo climbs off its aim. -->
+  {% for facing in ["right", "left"] %}
+  {% set name = "torpedo_" ~ loop.index0 %}
+  <robot name="{{ name }}" fixed="false" self_collisions="false" algorithm="featherstone">
+    <base_link name="base_link" type="model" physics="submerged" buoyant="true">
+      <physical>
+        <mesh filename="{{ meshes }}/torpedoes/torpedo_{{ facing }}_facing.obj" scale="1.0" convex="true" />
+        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      </physical>
+
+      <mass value="0.016" />
+      <!-- Isotropic: Stonefish's estimate adds a Munk moment, which the real fins cancel, and
+           the simulation blows up -->
+      <hydrodynamics added_mass="0.002 0.002 0.002" />
+
+      <material name="plastic" />
+      <look name="white" />
+    </base_link>
+
+    <sensor name="{{ name }}_odometry" rate="10.0" type="odometry">
+      <link name="base_link" />
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <ros_publisher topic="/{{ vehicle.name }}/sim/{{ name }}/odometry" />
+    </sensor>
+
+    <!-- Along -Y, at mid-length -->
+    <actuator name="{{ name }}_push" type="push">
+      <link name="base_link" />
+      <specs inverted="false" />
+      <limits max_positive_force="5.0" max_negative_force="0.0" />
+      <origin xyz="0.0 -0.053 0.0" rpy="0.0 0.0 {{ -PI / 2 }}" />
+      <ros_subscriber topic="/{{ vehicle.name }}/sim/{{ name }}/force" />
+    </actuator>
+
+    {% set pose = world_pose(frames[name ~ "_link"], rpy=[0.0, 0.0, PI / 2]) %}
+    <world_transform {{ at(pose) }} />
+  </robot>
+
+  <glue name="{{ name }}_glue" activated="true">
+    <first_body name="{{ name }}/base_link" />
+    <second_body name="{{ vehicle.name }}/base_link_ned" />
+    <ros_service topic="/{{ vehicle.name }}/sim/{{ name }}/glue" />
+  </glue>
+  {% endfor %}
+
+  <!-- Dropper balls by dropper_id. Ball 1 sits left of ball 0, clear of the open gate. -->
+  {% for left in [0.0, 0.032] %}
+  {% set name = "dropper_ball_" ~ loop.index0 %}
+  <robot name="{{ name }}" fixed="false" self_collisions="false" algorithm="featherstone">
+    <base_link name="base_link" type="sphere" physics="submerged" buoyant="true">
+      <dimensions radius="0.0155" />
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+
+      <mass value="0.039" />
+
+      <material name="plastic" />
+      <look name="ball_red" />
+    </base_link>
+
+    <sensor name="{{ name }}_odometry" rate="10.0" type="odometry">
+      <link name="base_link" />
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <ros_publisher topic="/{{ vehicle.name }}/sim/{{ name }}/odometry" />
+    </sensor>
+
+    {% set ball = world_pose(frames.dropper_link, offset=[-0.00226 - left, -0.04502, -0.04065]) %}
+    <world_transform {{ at(ball) }} />
+  </robot>
+
+  <glue name="{{ name }}_glue" activated="true">
+    <first_body name="{{ name }}/base_link" />
+    <second_body name="{{ vehicle.name }}/base_link_ned" />
+    <ros_service topic="/{{ vehicle.name }}/sim/{{ name }}/glue" />
+  </glue>
+  {% endfor %}
+</scenario>

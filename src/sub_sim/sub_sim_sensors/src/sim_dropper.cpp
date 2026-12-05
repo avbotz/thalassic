@@ -7,9 +7,8 @@
 
 #include "rclcpp_components/register_node_macro.hpp"
 
-// Each dropper's ball (dropper_ball_<id> in layout.scn.j2) is glued in place. One servo turns
-// the gate under both: opening a dropper turns it, and that dropper's ball is released once the
-// gate has turned past release_angle. One ball per dropper: the sim cannot reload.
+// Each dropper's ball (dropper_ball_<id> in layout.scn.j2) is glued in place. One servo turns the gate under both;
+// the opened dropper's ball is released once the gate passes release_angle. One ball each: the sim cannot reload.
 SimDropper::SimDropper(const rclcpp::NodeOptions& options) : Node("sim_dropper", options) {
     this->declare_parameter<std::string>("joint_name", "dropper_joint");
     this->declare_parameter<double>("open_position", 1.5);  // rad

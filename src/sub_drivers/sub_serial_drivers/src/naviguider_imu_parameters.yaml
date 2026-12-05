@@ -1,13 +1,7 @@
-# The NaviGuider driver's parameters besides the link's
-# (serial_node_parameters.yaml), for generate_parameter_library:
-# sub_serial_drivers/naviguider_imu_parameters.hpp (naviguider_imu::Params).
-# Read once at startup, so read-only.
+# NaviGuider parameters besides the link's (serial_node_parameters.yaml). Read once at startup, so read-only.
 #
-# Output rates [Hz], 0 disabling a sensor (the module takes 0-400). The link is
-# fixed at 115200 baud of ASCII, so the rates share about 11 500 bytes/s: a
-# gyro line is up to 58 bytes, an accelerometer one 61, an orientation one 70.
-# The defaults use 81% of it. The accelerometer is off because nothing reads
-# it: the EKF fuses only orientation and rates (sub_bringup/config/ekf.yaml).
+# Rates share the fixed 115200-baud ASCII link (~11 500 bytes/s): a line is up to 58 bytes (gyro), 61 (accelerometer)
+# or 70 (orientation); the defaults use 81%. Accelerometer off: the EKF fuses only orientation and rates (ekf.yaml).
 naviguider_imu:
   # Each gyro sample is one imu/data message, so the gyro cannot be disabled.
   gyro_rate:

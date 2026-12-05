@@ -2,10 +2,14 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <string_view>
 
+#include <diagnostic_updater/diagnostic_updater.hpp>
+#include <diagnostic_updater/publisher.hpp>
+#include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 
 #include "sub_serial_drivers/naviguider_imu_parameters.hpp"
@@ -13,9 +17,8 @@
 
 namespace sub_serial_drivers {
 
-// The NaviGuider's UART protocol (NaviGuider UART user manual V1.7). In
-// non-verbose mode (V0) each line is "<timestamp>, <sensor ID>, <values>...",
-// and lines end with LF CR. The link is fixed at 115200 baud.
+// NaviGuider UART protocol (UART user manual V1.7). In non-verbose mode (V0) each line is
+// "<timestamp>, <sensor ID>, <values>..." ending LF CR. Fixed at 115200 baud.
 namespace naviguider {
 
 // Virtual sensor IDs (manual, Table 4-2).
@@ -23,8 +26,7 @@ constexpr int ACCELEROMETER = 1;          // X, Y, Z [m/s^2], accuracy
 constexpr int GYROSCOPE = 4;              // X, Y, Z [rad/s], accuracy
 constexpr int GAME_ROTATION_VECTOR = 15;  // 6-DOF accel+gyro quaternion: QX, QY, QZ, QW, accuracy
 
-// The longest line each sends [bytes]: a 10-digit timestamp, the ID, each value
-// as %f (", -1.234567"; up to "-19.613300" for an acceleration), LF CR.
+// Longest line each sends [bytes]: 10-digit timestamp, ID, each value as %f (up to "-19.613300"), LF CR.
 constexpr int line_bytes(int sensor) {
     switch (sensor) {
         case ACCELEROMETER:
@@ -35,30 +37,26 @@ constexpr int line_bytes(int sensor) {
             return 70;
     }
 }
-// The share of the link's bytes the sensors may use, leaving room for the
-// module's own timing and the odd command reply.
+// Share of the link the sensors may use, leaving room for the module's own timing and command replies.
 constexpr double LINK_BUDGET = 0.9;
 
-// The accelerometer's and the gyroscope's accuracy is the calibration status of
-// the module's SENtral-A2 fusion hub, on Android's scale (SENSOR_STATUS_*):
-// 0 unreliable, 1 low, 2 medium, 3 high. A still gyro reports 2 or 3. The manual
-// does not define the game rotation vector's: it is in the diagnostics, unused.
+// Accel and gyro accuracy is the SENtral-A2 calibration status on Android's SENSOR_STATUS_* scale: 0 unreliable,
+// 1 low, 2 medium, 3 high. A still gyro reports 2 or 3. The game rotation vector's is undefined: diagnostics only.
 constexpr double ACCURACY_MEDIUM = 2.0;
-// A unit quaternion printed to six decimals has a norm within about 1e-5 of 1;
-// one with digits lost on the link usually does not.
+// A unit quaternion printed to six decimals has a norm within ~1e-5 of 1; one with digits lost usually does not.
 constexpr double MAX_QUATERNION_NORM_ERROR = 0.01;
 
-// Measured still on the bench (June 2026): roll, pitch, yaw [rad^2].
+// Roll, pitch, yaw [rad^2], measured still on the bench.
 constexpr std::array<double, 9> ORIENTATION_COVARIANCE = {2.071706e-07,  -9.010312e-08, -1.519626e-08,  //
                                                           -9.010312e-08, 1.985541e-07,  4.694574e-09,   //
                                                           -1.519626e-08, 4.694574e-09,  3.373885e-09};
-// Measured still on the bench (June 2026), mostly at accuracy 3 [(rad/s)^2].
+// [(rad/s)^2], measured still on the bench, mostly at accuracy 3.
 constexpr std::array<double, 9> GYRO_COVARIANCE = {2.234328e-06,  3.029158e-07, -2.190460e-08,  //
                                                    3.029158e-07,  1.560898e-05, 2.350362e-06,   //
                                                    -2.190460e-08, 2.350362e-06, 2.446427e-06};
-// An uncalibrated MEMS gyro's zero-rate offset is typically a few deg/s [rad/s].
+// Typical zero-rate offset of an uncalibrated MEMS gyro [rad/s].
 constexpr double UNCALIBRATED_GYRO_BIAS = 3.0 * std::numbers::pi / 180.0;
-// The gyro covariance below ACCURACY_MEDIUM: the offset's variance added to the diagonal.
+// Gyro covariance below ACCURACY_MEDIUM: the offset's variance added to the diagonal.
 constexpr std::array<double, 9> GYRO_COVARIANCE_UNCALIBRATED = [] {
     std::array<double, 9> covariance = GYRO_COVARIANCE;
     for (const int i : {0, 4, 8}) {
@@ -67,38 +65,30 @@ constexpr std::array<double, 9> GYRO_COVARIANCE_UNCALIBRATED = [] {
     return covariance;
 }();
 constexpr std::array<double, 9> ACCEL_COVARIANCE = {1e-2, 0.0, 0.0, 0.0, 1e-2, 0.0, 0.0, 0.0, 1e-2};
-// The covariance of a field that is not measured (sensor_msgs/Imu).
+// Covariance of an unmeasured field (sensor_msgs/Imu).
 constexpr std::array<double, 9> NOT_PROVIDED = {-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
 
 struct Sample {
     int sensor;
-    // As many as the sensor sends, the last of them its accuracy.
+    // As many as the sensor sends, the last being its accuracy.
     std::array<double, 5> values;
     double accuracy;
 };
 
-// A line from one of those three sensors. Nothing for anything else: verbose
-// text, a meta event, another sensor, fewer values than the sensor sends (bytes
-// lost on the link), or a value that is not a finite number.
+// A line from one of those three sensors; nothing for verbose text, a meta event, another sensor, missing values
+// (bytes lost on the link) or a non-finite value.
 std::optional<Sample> parse_line(std::string_view line);
 
 }  // namespace naviguider
 
-// The NaviGuider IMU over USB serial, as sensor_msgs/Imu on imu/data (ENU).
+// NaviGuider IMU over USB serial, as sensor_msgs/Imu on imu/data (ENU).
 //
-// Each gyroscope sample is published with the latest orientation and
-// acceleration, but only while both are fresh (`max_sample_age`): a sensor that
-// stops reporting makes imu/data stop, which sub_control treats as losing
-// attitude, rather than repeating its last value. An orientation or
-// acceleration that has not changed since the previous message is marked not
-// provided (covariance -1), so the EKF fuses each sample once while the gyro
-// runs faster. Nothing published for `data_timeout` (the module rebooted, or
-// missed its start commands while it was booting) reopens the port and
-// restarts the sensors.
-//
-// Below medium accuracy the gyro's bias is not trusted: the published rate
-// covariance includes a typical uncalibrated offset, and the diagnostics warn.
-// Its parameters are in naviguider_imu_parameters.yaml.
+// Each gyro sample is published with the latest orientation and acceleration, only while both are fresh
+// (`max_sample_age`): a sensor that stops makes imu/data stop (sub_control treats that as losing attitude) rather than
+// repeat its last value. An orientation or acceleration unchanged since the previous message is marked not provided
+// (covariance -1), so the EKF fuses each sample once. Nothing published for `data_timeout` (module rebooted, or missed
+// its start commands while booting) reopens the port and restarts the sensors. Below medium accuracy the rate
+// covariance includes a typical uncalibrated gyro offset and the diagnostics warn.
 class NaviGuiderImu : public SerialNode {
    public:
     explicit NaviGuiderImu(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
@@ -118,7 +108,7 @@ class NaviGuiderImu : public SerialNode {
 
     bool handle_record(std::string_view line) override;
     void on_connect() override;
-    // Publishes the message unless the acceleration or orientation in it is stale. Whether it did.
+    // Publishes unless the acceleration or orientation is stale; whether it did.
     bool publish(SteadyTime now);
     Sensor& sensor(int id);
     void diagnose(diagnostic_updater::DiagnosticStatusWrapper& status);

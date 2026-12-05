@@ -1,0 +1,5 @@
+/**:
+  ros__parameters:
+    model_dir: "weights"  # relative to the workspace root
+    conf_threshold: 0.5
+    image_transport: "raw"  # or "compressed", for vision over the network

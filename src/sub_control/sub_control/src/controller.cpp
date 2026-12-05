@@ -19,9 +19,8 @@ Vector6d VehicleModel::restoring(const Eigen::Quaterniond& q) const {
 }
 
 Vector6d VehicleModel::restoring_hold(const Eigen::Quaterniond& q, const Eigen::Quaterniond& q_hold) const {
-    // The force is held at the actual attitude (it is a fixed world-vertical
-    // push); the righting moment at the reference attitude, so the hull's own
-    // stiffness still pulls toward the reference rather than being cancelled.
+    // Force at the actual attitude (a fixed world-vertical push); righting moment at the reference, so the hull's
+    // stiffness still pulls toward the reference instead of being cancelled.
     Vector6d hold;
     hold.head<3>() = -restoring(q).head<3>();
     hold.tail<3>() = -restoring(q_hold).tail<3>();
@@ -41,9 +40,8 @@ void MotionController::clamp_integrals() {
 }
 
 void MotionController::set_model(const VehicleModel& model) {
-    // The observer's estimate is K (M nu - p0 - integral), with p0 measured with
-    // the old M: shift p0 with M nu at the last velocity, or a new mass would
-    // step the estimate by K (M_new - M_old) nu.
+    // The estimate is K (M nu - p0 - integral) with p0 from the old M: shift p0 by the change in M nu, or the
+    // estimate steps by K (M_new - M_old) nu.
     if (observer_started_) {
         const Vector6d nu = momentum_.cwiseQuotient(model_.inertia_vector());
         const Vector6d shift = (model.inertia_vector() - model_.inertia_vector()).cwiseProduct(nu);
@@ -54,9 +52,8 @@ void MotionController::set_model(const VehicleModel& model) {
 }
 
 void MotionController::set_gains(const ControlGains& gains) {
-    // The observer's state is d_hat / K, so a new bandwidth alone would scale
-    // the estimate (and step the wrench) by K_new / K_old. Rescale the state
-    // to keep d_hat; the integrators store accelerations and need nothing.
+    // The observer's state is d_hat / K: rescale it, or a new bandwidth steps d_hat by K_new / K_old. The
+    // integrators store accelerations and need nothing.
     for (int axis = 0; axis < NUM_DOF; ++axis) {
         const double from = gains_.observer_bandwidth[axis];
         const double to = gains.observer_bandwidth[axis];
@@ -89,21 +86,16 @@ Vector6d MotionController::integral() const {
 }
 
 Vector6d MotionController::update(const VehicleState& state, const ControlReference& reference,
-                                  const std::array<bool, NUM_DOF>& active, double dt, double altitude,
-                                  bool use_altitude) {
+                                  const std::array<bool, NUM_DOF>& active, double dt) {
     const Eigen::Quaterniond q = state.orientation.normalized();
     const Eigen::Matrix3d R = q.toRotationMatrix();
     rotation_ = R;
     active_ = active;
 
     // Translation: world error, rotated into the body.
-    Eigen::Vector3d position = state.position;
-    if (use_altitude) {
-        position.z() = altitude;
-    }
     const Eigen::Vector3d linear_velocity_ref = R.transpose() * reference.velocity.head<3>();
     const Eigen::Vector3d linear_acceleration_ref = R.transpose() * reference.acceleration.head<3>();
-    position_error_.head<3>() = R.transpose() * (reference.position.head<3>() - position);
+    position_error_.head<3>() = R.transpose() * (reference.position.head<3>() - state.position);
     velocity_error_.head<3>() = linear_velocity_ref - state.linear_velocity;
 
     // Rotation: geodesic error, and the reference's Euler rates as body rates.
@@ -147,8 +139,7 @@ Vector6d MotionController::update(const VehicleState& state, const ControlRefere
     integral_world_ += R * translation_step;
     clamp_integrals();
 
-    // Model: inertia times the servo acceleration, plus what holds the vehicle
-    // against drag and buoyancy along the reference.
+    // Model: inertia times the servo acceleration, plus drag and buoyancy holds along the reference.
     const Vector6d inertia = model_.inertia_vector();
     Vector6d wrench = inertia.cwiseProduct(acceleration) + gains_.drag_feedforward * model_.drag(nu_ref) +
                       gains_.restoring_feedforward * model_.restoring_hold(q, q_ref);

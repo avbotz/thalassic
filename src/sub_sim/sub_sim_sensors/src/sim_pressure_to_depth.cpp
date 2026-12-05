@@ -40,7 +40,7 @@ void SimPressureToDepth::pressure_callback(const sensor_msgs::msg::FluidPressure
     odom.header.stamp = msg->header.stamp;
     odom.header.frame_id = frame_id_;
     odom.child_frame_id = child_frame_id_;
-    // depth is positive down, output ENU z (positive up)
+    // Depth is positive down; ENU z is up.
     odom.pose.pose.position.z = -depth;
     odom.pose.pose.orientation.w = 1.0;
     odom.pose.covariance[14] = z_variance_;

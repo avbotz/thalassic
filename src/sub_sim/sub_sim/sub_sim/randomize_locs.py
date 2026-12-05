@@ -8,6 +8,14 @@ from pathlib import Path
 from jinja2 import StrictUndefined, Template
 
 
+def vary_limited(rng, low, high, base, vary_factor):
+    effective_low = base - (base - low) * vary_factor
+    effective_high = base + (high - base) * vary_factor
+
+    # weigh the triangular distribution towards the base value
+    return rng.triangular(effective_low, effective_high, base)
+
+
 def randomize_scenario_locations(
     scenario_template_file: Path | str,
     DX: float,
@@ -16,17 +24,14 @@ def randomize_scenario_locations(
     DYAW: float,
     render_robot: Callable[..., str],
     seed: int | None = None,
+    appearance: float = 0.0,
     **variables,
 ) -> Path:
-    """Render the scenario template; `variables` are passed to it as they are.
-
-    A variable the template uses but is not given raises jinja2.UndefinedError.
-    """
     scenario_template_file = Path(scenario_template_file)
 
-    rng = random.Random()
-    if seed is not None:
-        rng.seed(seed)
+    appearance = max(min(appearance, 1.0), 0.0)
+
+    rng = random.Random(seed)
 
     def fuzz(base, mag):
         return base + rng.uniform(-mag, mag)
@@ -34,11 +39,8 @@ def randomize_scenario_locations(
     def fuzz_z(base, mag):
         return max(0.0, fuzz(base, mag))
 
-    def rand(a, b):
-        return rng.uniform(a, b)
-
-    def choose(options):
-        return rng.choice(options)
+    def vary(low, high, base):
+        return vary_limited(rng, low, high, base, appearance)
 
     with open(scenario_template_file) as f:
         scenario_template = Template(f.read(), undefined=StrictUndefined)
@@ -46,8 +48,8 @@ def randomize_scenario_locations(
     rendered = scenario_template.render(
         fuzz=fuzz,
         fuzz_z=fuzz_z,
-        rand=rand,
-        choose=choose,
+        choose=rng.choice,
+        vary=vary,
         DX=DX,
         DY=DY,
         DZ=DZ,

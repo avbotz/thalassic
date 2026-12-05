@@ -1,11 +1,5 @@
 #!/usr/bin/env bash
-# Setup on a fresh machine.
-#  - installs pixi if it is missing
-#  - fetches the submodules
-#  - creates the environment from pixi.lock
-#  - installs the git hooks (not on the Jetson)
-#  - builds the workspace
-#  - downloads the model weights in weights/manifest.toml
+# Sets up a fresh machine: pixi, submodules, environment, git hooks, build, model weights.
 
 set -euo pipefail
 

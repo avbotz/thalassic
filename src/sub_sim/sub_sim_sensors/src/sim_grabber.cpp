@@ -6,7 +6,9 @@
 #include <string_view>
 #include <vector>
 
+#include "geometry_msgs/msg/pose.hpp"
 #include "rclcpp_components/register_node_macro.hpp"
+#include "tf2/LinearMath/Quaternion.hpp"
 
 using namespace std::chrono_literals;
 
@@ -21,18 +23,15 @@ tf2::Transform to_transform(const geometry_msgs::msg::Pose& pose) {
 }
 }  // anonymous namespace
 
-// Stonefish cannot grip by friction reliably, so closing the jaws with an object between them
-// glues the object to the robot where it is, and opening them lets go. Where things are comes
-// from Stonefish's ground truth: the robot's (sim/odometry) and the objects' (/sim/objects/
-// <object>/odometry, at the middle of each).
+// Stonefish cannot grip reliably by friction, so closing the jaws on an object glues it to the robot where it is, and
+// opening lets go. Positions are ground truth: sim/odometry and /sim/objects/<object>/odometry (object centres).
 SimGrabber::SimGrabber(const rclcpp::NodeOptions& options) : Node("sim_grabber", options) {
     this->declare_parameter<std::string>("left_joint", "left_grabber_joint");
     this->declare_parameter<std::string>("right_joint", "right_grabber_joint");
     // The left jaw closes with a positive angle, the right one with the negative of it.
     this->declare_parameter<double>("open_position", 0.0);    // rad
     this->declare_parameter<double>("closed_position", 0.8);  // rad
-    // Where between the jaws an object is held, in base_link_ned, and how far from it the
-    // middle of an object may be and still be grabbed.
+    // Where between the jaws an object is held, in base_link_ned, and how far from it an object's middle may be.
     this->declare_parameter<std::vector<double>>("grasp_point", {0.0, 0.0, 0.0});  // m
     this->declare_parameter<double>("grasp_radius", 0.05);                         // m
 

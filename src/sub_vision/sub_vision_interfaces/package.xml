@@ -3,7 +3,7 @@
 <package format="3">
   <name>sub_vision_interfaces</name>
   <version>0.0.0</version>
-  <description>Messages and services shared by the sub_vision perception pipeline</description>
+  <description>Messages sub_vision publishes</description>
   <maintainer email="software@avbotz.com">AVBotz</maintainer>
   <license>MIT</license>
 

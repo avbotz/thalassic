@@ -1,5 +1,4 @@
-# Luxonis Oak D Pro, will be used as front camera this season.
-# Brings up an RGB + aligned stereo-depth pipeline (no on-device NN).
+# Luxonis Oak D Pro, the planned front camera: RGB + aligned stereo depth, no on-device NN.
 /**:
   ros__parameters:
     camera:

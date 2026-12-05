@@ -2,14 +2,19 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
+#include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 
 #include "fake_device.hpp"
 #include "sub_serial_drivers/naviguider_imu.hpp"
+#include "sub_serial_drivers/serial_node.hpp"
 
 namespace naviguider = sub_serial_drivers::naviguider;
 using sensor_msgs::msg::Imu;
@@ -55,8 +60,7 @@ class NaviGuiderImuTest : public ::testing::Test {
         ASSERT_TRUE(eventually([this]() { return subscription->get_publisher_count() > 0; }));
     }
 
-    // The driver drops everything for SETTLE_TIME after connecting, then the first
-    // line, as the end of one cut off.
+    // The driver drops everything for SETTLE_TIME after connecting, then the first line, as the end of one cut off.
     void connected() {
         std::this_thread::sleep_for(sub_serial_drivers::SETTLE_TIME + 50ms);
         module.send("\n");
@@ -95,8 +99,7 @@ TEST_F(NaviGuiderImuTest, PublishesEachGyroSampleOnceAccelAndOrientationHaveRepo
     EXPECT_DOUBLE_EQ(msg.linear_acceleration.z, 9.8);
     EXPECT_GT(msg.orientation_covariance[0], 0.0);
     EXPECT_GT(msg.linear_acceleration_covariance[0], 0.0);
-    // The second carries no new orientation or acceleration: marked not provided,
-    // so the EKF does not fuse the same sample twice.
+    // The second carries no new orientation or acceleration: marked not provided, so the EKF does not fuse it twice.
     const Imu again = received.items()[1];
     EXPECT_EQ(again.orientation_covariance[0], -1.0);
     EXPECT_EQ(again.linear_acceleration_covariance[0], -1.0);

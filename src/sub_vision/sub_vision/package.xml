@@ -3,15 +3,17 @@
 <package format="3">
   <name>sub_vision</name>
   <version>0.0.0</version>
-  <description>YOLO detection pipeline for the Marlin V3 AUV: ONNX Runtime
-    inference and per-task OpenCV post-processing.</description>
+  <description>Prop poses for the Marlin V3 AUV: YOLO pose keypoints, PnP and a tracker in
+    odom.</description>
   <maintainer email="software@avbotz.com">AVBotz</maintainer>
   <license>MIT</license>
 
   <depend>rclpy</depend>
-  <depend>std_msgs</depend>
-  <depend>sensor_msgs</depend>
+  <depend>ament_index_python</depend>
   <depend>geometry_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>tf2_ros_py</depend>
   <depend>vision_msgs</depend>
   <depend>diagnostic_msgs</depend>
   <depend>diagnostic_updater</depend>

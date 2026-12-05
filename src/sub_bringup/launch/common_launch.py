@@ -1,35 +1,69 @@
-"""
-Common launch arguments and nodes between the simulation and physical vehicle:
-transforms, EKF, sub_control, the mission, the diagnostics aggregator and the
-Foxglove bridge.
-
-An include shares the parent's launch configurations, so the parent's
-arguments (entities.common_launch_arguments) reach the nodes below, and the
-use_sim_time set here reaches every node the parent starts after including it.
-"""
-
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription, OpaqueFunction
+from launch.actions import OpaqueFunction
 from launch.conditions import IfCondition
+from launch.launch_context import LaunchContext
 from launch.substitutions import (
-    AndSubstitution,
+    IfElseSubstitution,
     LaunchConfiguration,
     NotEqualsSubstitution,
-    NotSubstitution,
-    PathJoinSubstitution,
 )
-from launch_ros.actions import Node, SetParameter
+from launch_ros.actions import ComposableNodeContainer, Node, SetParameter
+from launch_ros.descriptions import ComposableNode
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
-from sub_bringup.entities import common_launch_arguments, package_config
-from sub_bringup.vehicle import load_vehicle
+from sub_bringup.entities import common_launch_arguments
+from sub_description.urdf import urdf
+from sub_description.vehicle import load_vehicle
 
 
-def _sub_control(context, *_, **__):
-    """The controller, which needs the thruster layout from the vehicle description."""
-    robot_name = LaunchConfiguration("robot_name")
-    vehicle = load_vehicle(robot_name.perform(context))
+def _description(context: LaunchContext):
+    vehicle = load_vehicle(LaunchConfiguration("robot_name").perform(context))
+    return [
+        ComposableNodeContainer(
+            package="rclcpp_components",
+            executable="component_container",
+            name="description_container",
+            namespace=vehicle.name,
+            output="both",
+            composable_node_descriptions=[
+                ComposableNode(
+                    package="robot_state_publisher",
+                    plugin="robot_state_publisher::RobotStatePublisher",
+                    name="robot_state_publisher",
+                    namespace=vehicle.name,
+                    parameters=[
+                        {
+                            "robot_description": urdf(vehicle),
+                            "frame_prefix": f"{vehicle.name}/",
+                            "use_sim_time": False,
+                        }
+                    ],
+                ),
+                ComposableNode(
+                    package="tf2_ros",
+                    plugin="tf2_ros::StaticTransformBroadcasterNode",
+                    name="odom_static_transform",
+                    namespace=vehicle.name,
+                    parameters=[
+                        {
+                            "frame_id": "map",
+                            "child_frame_id": vehicle.frame("odom"),
+                            "use_sim_time": False,
+                        }
+                    ],
+                ),
+            ],
+            ros_arguments=["--disable-stdout-logs"],
+        )
+    ]
+
+
+def _sub_control(context: LaunchContext):
+    robot_name = LaunchConfiguration("robot_name").perform(context)
+    vehicle = load_vehicle(robot_name)
+    control_dir = FindPackageShare("sub_bringup") / "config" / "control"
+
     return [
         Node(
             package="sub_control",
@@ -38,43 +72,42 @@ def _sub_control(context, *_, **__):
             namespace=robot_name,
             output="both",
             parameters=[
-                package_config("sub_bringup", LaunchConfiguration("gains")),
-                {"robot_name": robot_name, **vehicle.thruster_layout()},
+                IfElseSubstitution(
+                    LaunchConfiguration("use_sim_time"),
+                    if_value=control_dir / "gains_sim.yaml",
+                    else_value=control_dir / "gains.yaml",
+                ),
+                vehicle.thruster_layout(),
             ],
         )
     ]
 
 
-def _diagnostic_aggregator(context, *_, **__):
-    """Groups every node's /diagnostics into /diagnostics_agg (config/diagnostics.yaml).
-
-    Marks an item that stops reporting as stale. Not namespaced: the diagnostics
-    topics are global. On the vehicle (not on simulation time) it groups the
-    hardware drivers too; in the simulator that group would be empty, which
-    reads as stale.
-    """
-    configs = ["diagnostics.yaml"]
-    if not IfCondition(LaunchConfiguration("use_sim_time")).evaluate(context):
-        configs.append("diagnostics_vehicle.yaml")
-    return [
-        Node(
-            package="diagnostic_aggregator",
-            executable="aggregator_node",
-            name="diagnostic_aggregator",
-            output="log",
-            parameters=[package_config("sub_bringup", c) for c in configs],
-        )
-    ]
+def _vision() -> Node:
+    return Node(
+        package="sub_vision",
+        executable="sub_vision",
+        name="sub_vision",
+        namespace=LaunchConfiguration("robot_name"),
+        output="screen",
+        parameters=[
+            FindPackageShare("sub_bringup") / "config" / "sub_vision.yaml",
+            {"device": LaunchConfiguration("vision_device")},
+        ],
+        remappings=[
+            ("image_raw", "front_camera/image_raw"),
+            ("camera_info", "front_camera/camera_info"),
+            ("detections", "vision/detections"),
+            ("props", "vision/props"),
+        ],
+    )
 
 
 def generate_launch_description():
     robot_name = LaunchConfiguration("robot_name")
     mission = LaunchConfiguration("mission")
-
-    # The vehicle's static transforms, from config/vehicles/<robot_name>.yaml.
-    description = IncludeLaunchDescription(
-        PathJoinSubstitution([FindPackageShare("sub_bringup"), "launch", "description_launch.py"])
-    )
+    use_sim_time = LaunchConfiguration("use_sim_time")
+    config = FindPackageShare("sub_bringup") / "config"
 
     ekf_node = Node(
         package="robot_localization",
@@ -83,47 +116,41 @@ def generate_launch_description():
         namespace=robot_name,
         output="both",
         parameters=[
-            package_config("sub_bringup", "ekf.yaml"),
-            # No absolute reference (like GPS), so keep world_frame as odom instead of map
+            config / "ekf.yaml",
+            # No absolute reference (e.g. GPS), so world_frame is odom, not map
             {
                 "odom_frame": [robot_name, "/odom"],
                 "base_link_frame": [robot_name, "/base_link"],
                 "world_frame": [robot_name, "/odom"],
             },
         ],
-        # Its INFO logs are noise: every set_pose (sub_control's pose reset on
-        # kill release) dumps the whole request, covariance included.
+        # INFO logs every set_pose request in full
         ros_arguments=["--log-level", "warn"],
     )
 
-    # Run only when mission is passed. Under restart, sub_mission's supervisor
-    # runs it in a child process instead (https://sw.avbotz.com/thalassic/mission/#restart-supervisor).
-    has_mission = NotEqualsSubstitution(mission, "")
     restart = LaunchConfiguration("restart")
-    mission_parameters = [
-        {
-            "mission": mission,
-            "role": LaunchConfiguration("role"),
-            "groot_port": ParameterValue(LaunchConfiguration("groot_port"), value_type=int),
-        }
-    ]
     mission_node = Node(
         package="sub_mission",
-        executable="mission",
-        name="sub_mission",
+        executable=IfElseSubstitution(restart, if_value="restart", else_value="mission"),
+        name=IfElseSubstitution(restart, if_value="sub_mission_restart", else_value="sub_mission"),
         namespace=robot_name,
         output="screen",
-        parameters=mission_parameters,
-        condition=IfCondition(AndSubstitution(has_mission, NotSubstitution(restart))),
+        parameters=[
+            {
+                "mission": mission,
+                "role": LaunchConfiguration("role"),
+                "groot_port": ParameterValue(LaunchConfiguration("groot_port"), value_type=int),
+            }
+        ],
+        condition=IfCondition(NotEqualsSubstitution(mission, "")),
     )
-    mission_restart_node = Node(
-        package="sub_mission",
-        executable="restart",
-        name="sub_mission_restart",
-        namespace=robot_name,
-        output="screen",
-        parameters=mission_parameters,
-        condition=IfCondition(AndSubstitution(has_mission, restart)),
+
+    diagnostic_aggregator = Node(
+        package="diagnostic_aggregator",
+        executable="aggregator_node",
+        name="diagnostic_aggregator",
+        output="log",
+        parameters=[config / "diagnostics.yaml"],
     )
 
     foxglove_bridge = Node(
@@ -136,13 +163,11 @@ def generate_launch_description():
                 "use_compression": ParameterValue(
                     LaunchConfiguration("foxglove_compression"), value_type=bool
                 ),
-                # Its defaults, a ROS executor thread per core and system stats polled every
-                # 0.5 s (which no layout shows), took 11% of a core with no client connected.
+                # The defaults take 11% of a core while idle.
                 "num_threads": 2,
-                "sysinfo": False,
             }
         ],
-        # Its websocket runtime, likewise a thread per core by default.
+        # Defaults to a thread per core.
         additional_env={"TOKIO_WORKER_THREADS": "2"},
         ros_arguments=["--disable-stdout-logs"],
     )
@@ -150,17 +175,14 @@ def generate_launch_description():
     return LaunchDescription(
         [
             *common_launch_arguments(),
-            # Every node from here on runs on the simulator's /clock, or not, as the
-            # use_sim_time argument says, unless its own parameters say otherwise.
-            SetParameter(
-                "use_sim_time", ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool)
-            ),
-            description,
+            # Applies to every node launched after this.
+            SetParameter("use_sim_time", ParameterValue(use_sim_time, value_type=bool)),
+            OpaqueFunction(function=_description),
             ekf_node,
             OpaqueFunction(function=_sub_control),
+            _vision(),
             mission_node,
-            mission_restart_node,
-            OpaqueFunction(function=_diagnostic_aggregator),
+            diagnostic_aggregator,
             foxglove_bridge,
         ]
     )
