@@ -18,7 +18,6 @@ from sub_description.vehicle import load_vehicle
 
 
 def _description(context: LaunchContext):
-    """The vehicle's static transforms. Off sim time, as they are published once."""
     vehicle = load_vehicle(LaunchConfiguration("robot_name").perform(context))
     return [
         ComposableNodeContainer(
@@ -85,7 +84,6 @@ def _sub_control(context: LaunchContext):
 
 
 def vision_node(camera: str, suffix: str = "", **parameters) -> Node:
-    """sub_mission expects these node and topic names."""
     return Node(
         package="sub_vision",
         executable="sub_vision",
@@ -127,7 +125,7 @@ def generate_launch_description():
                 "world_frame": [robot_name, "/odom"],
             },
         ],
-        # INFO logs every set_pose request in full.
+        # INFO logs every set_pose request in full
         ros_arguments=["--log-level", "warn"],
     )
 
@@ -168,7 +166,6 @@ def generate_launch_description():
                 ),
                 # The defaults take 11% of a core while idle.
                 "num_threads": 2,
-                "sysinfo": False,
             }
         ],
         # Defaults to a thread per core.

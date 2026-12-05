@@ -105,7 +105,6 @@ _RUN_ARGUMENTS = (
     "gains",
     "seed",
     "course",
-    "sensor_noise",
     "DX",
     "DY",
     "DZ",

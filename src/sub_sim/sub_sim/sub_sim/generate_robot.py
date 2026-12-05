@@ -42,13 +42,11 @@ def render_robot_scenario(
     roll: float = 0.0,
     pitch: float = 0.0,
     yaw: float = 0.0,
-    sensor_noise: bool = True,
     segmentation_camera: bool = False,
     depth_camera: bool = False,
     cameras: bool = True,
     thrust: dict[str, str] | None = None,
     battery_voltage: float = 16.0,
-    camera_effects: bool = True,
     camera_look: Mapping | None = None,
 ) -> Path:
     """Render the vehicle's Stonefish model at a pose (in the world, NED).
@@ -110,13 +108,11 @@ def render_robot_scenario(
         frames=vehicle.poses("base_link_ned"),
         meshes=(vehicle.directory / "meshes").as_posix(),
         world_pose=world_pose,
-        sensor_noise=sensor_noise,
         segmentation_camera=segmentation_camera and cameras,
         depth_camera=depth_camera and cameras,
         cameras=cameras,
         thrust=thrust or thrust_curve(),
         battery_voltage=battery_voltage,
-        camera_effects=camera_effects,
         camera_look={**DEFAULT_CAMERA_LOOK, **(camera_look or {})},
     )
 

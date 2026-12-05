@@ -4,7 +4,7 @@
 
 Feeds the bag's control/thrusters to the simulated vehicle, open loop, and compares its velocity
 with the bag's odometry/filtered. The two drift apart, so the run is cut into short windows. Prints
-the RMS velocity error per axis and writes <out>.csv and <out>.png.
+the RMS velocity error per axis and writes the velocities to <out>.csv.
 """
 
 import argparse
@@ -18,8 +18,6 @@ import tempfile
 import time
 from pathlib import Path
 
-import matplotlib
-import matplotlib.pyplot as plt
 import numpy as np
 import rclpy
 import rosbag2_py
@@ -36,8 +34,6 @@ from stonefish_ros2.srv import Step
 from sub_control_interfaces.msg import ThrusterCommand
 from sub_description.vehicle import Transform, load_vehicle
 from sub_sim.generate_robot import render_robot_scenario
-
-matplotlib.use("Agg")
 
 AXES = ["surge", "sway", "heave", "roll rate", "pitch rate", "yaw rate"]
 SIMULATION_RATE = 500.0  # [Hz], as in sim_launch.py
@@ -243,7 +239,6 @@ def main():
                 roll=roll,
                 pitch=pitch,
                 yaw=yaw,
-                sensor_noise=False,
                 cameras=False,
                 battery_voltage=args.battery_voltage,
             )
@@ -308,19 +303,6 @@ def main():
         )
         writer.writerows(data.tolist())
     print(f"\nvelocities: {csv_path}")
-
-    figure, plots = plt.subplots(6, 1, figsize=(11, 13), sharex=True)
-    for k, (axis, plot) in enumerate(zip(AXES, plots, strict=True)):
-        plot.plot(data[:, 0], data[:, 2 + k], label="recorded", linewidth=1.0)
-        plot.plot(data[:, 0], data[:, 8 + k], label="simulated", linewidth=1.0)
-        plot.set_ylabel(f"{axis} [{'m/s' if k < 3 else 'rad/s'}]")
-        plot.grid(True, alpha=0.3)
-    plots[0].legend(loc="upper right", ncol=2)
-    plots[-1].set_xlabel("time [s]")
-    figure.suptitle(f"{args.bag.name}: recorded and simulated velocity (base_link)")
-    figure.tight_layout()
-    figure.savefig(args.out.with_suffix(".png"), dpi=110)
-    print(f"plot: {args.out.with_suffix('.png')}")
 
 
 if __name__ == "__main__":

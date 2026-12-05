@@ -104,7 +104,7 @@ def test_both_droppers_have_a_ball():
     assert {f"/marlin_v3/sim/dropper_ball_{i}/glue" for i in range(2)} <= glues
 
 
-@pytest.mark.parametrize("option", ["sensor_noise", "segmentation_camera", "depth_camera"])
+@pytest.mark.parametrize("option", ["segmentation_camera", "depth_camera"])
 @pytest.mark.parametrize("value", [False, True])
 def test_every_robot_option_renders(option, value):
     _, [(_, robot)] = render(**{option: value})

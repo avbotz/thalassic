@@ -11,11 +11,6 @@
     <!-- For parts that only collide and weigh -->
     <look name="invisible" gray="0.0" roughness="1.0" opacity="0.0" />
 
-    <!-- The vehicle model's materials, named as in the model (meshes/{{ vehicle.name }}.glb), with
-         its colours (linear RGB, as Stonefish takes them), roughness, metalness and opacity. A
-         Stonefish body has one look and its meshes carry no materials, so the model is
-         drawn as one mesh per material. -->
-    <!-- clearer than the model's 0.17: under water acrylic all but disappears -->
     <look name="acrylic_clear" rgb="0.86 0.94 0.98" roughness="0.03" opacity="0.1" />
     <look name="aluminum_anodized_black" rgb="0.02 0.02 0.024" roughness="0.55" metalness="0.35" />
     <look name="aluminum_anodized_blue" rgb="0.0685 0.1441 0.4287" roughness="0.33" metalness="0.8" />
@@ -403,10 +398,9 @@
            off it. It needs three of the four on the bottom, 5 cm to 50 m away, for a
            velocity. With sensor_noise a beam that only grazes what it hits is lost, as
            beside a wall (65 degrees is an estimate, not a measurement of the A50). -->
-      <specs beam_angle="22.5" beam_positive_z="true" max_incidence_angle="{{ 65.0 if sensor_noise else 90.0 }}" />
+      <specs beam_angle="22.5" beam_positive_z="true" max_incidence_angle="65.0" />
       <range velocity="3.75 3.75 3.75" altitude_min="0.05" altitude_max="50.0" />
       <water_layer minimum_layer_thickness="10.0" boundary_near="10.0" boundary_far="30.0" />
-      {% if sensor_noise %}
       <!-- A50: a few mm/s of noise in a pool, plus 1% of speed -->
       <noise velocity_percent="1.0" velocity="0.005" altitude="0.01" water_velocity_percent="0.0" water_velocity="0.00" />
       <!-- Its reports are stamped with their time of validity and arrive 0.1 to 0.2 s
@@ -414,9 +408,6 @@
            bottom for a few reports (once in 20 s here; in a pool it can be worse). -->
       <latency value="0.15" jitter="0.02" />
       <dropouts rate="0.05" duration="0.3" />
-      {% else %}
-      <noise velocity_percent="0.00" velocity="0.00" altitude="0.00" water_velocity_percent="0.0" water_velocity="0.00" />
-      {% endif %}
       <history samples="1" />
 
       <origin xyz="{{ frames.dvl_link.xyz | join(' ') }}" rpy="{{ frames.dvl_link.rpy | join(' ') }}" />
@@ -429,7 +420,6 @@
       <link name="base_link_ned"/>
 
       <range angular_velocity="100.0 100.0 50.0" linear_acceleration="30.0 30.0 30.0"/>
-      {% if sensor_noise %}
       <!-- NaviGuider class: ~0.1 deg attitude noise, ~0.2 deg/s gyro noise and
            ~10 deg/hr yaw drift (it has no magnetometer to correct it) -->
       <noise angle="0.002 0.002 0.002" angular_velocity="0.003 0.003 0.003" yaw_drift="0.00005" linear_acceleration="0.02 0.02 0.02"/>
@@ -440,9 +430,6 @@
       <bias channel="2" random_walk="0.0005" />
       <bias quantity="angular_velocity" initial="0.002" random_walk="0.0002" correlation_time="300.0" />
       <latency value="0.01" />
-      {% else %}
-      <noise angle="0.0 0.0 0.0" angular_velocity="0.0 0.0 0.0" yaw_drift="0.0" linear_acceleration="0.00 0.00 0.00"/>
-      {% endif %}
       <history samples="1"/>
 
       <!-- In base_link_ned's axes, which sim_imu_remapper turns into imu_link's -->
@@ -457,12 +444,10 @@
 
       <range pressure="10000000.0" />
       <!-- Bar30: ~3 mm of water -->
-      <noise pressure="{{ 30.0 if sensor_noise else 0.0 }}" />
-      {% if sensor_noise %}
+      <noise pressure="30.0" />
       <!-- It resolves 0.2 mbar (2 mm), and its zero is off by a centimetre or so -->
       <resolution quantity="pressure" value="20.0" />
       <bias quantity="pressure" initial="100.0" />
-      {% endif %}
       <origin xyz="{{ frames.pressure_link.xyz | join(' ') }}" rpy="{{ frames.pressure_link.rpy | join(' ') }}" />
 
       <ros_publisher topic="/{{ vehicle.name }}/sim/pressure" />
@@ -494,15 +479,14 @@
            exposure, its sensor is noisy, and it sends MJPEG, whose artifacts the
            decoded frames keep. The values are typical of such a camera, not measured
            on ours. -->
-      <rendering exposure_compensation="{{ camera_look.exposure_compensation }}"{% if camera_effects %} exposure_time="0.01"{% endif %} />
-      {% if camera_effects %}
+      <rendering exposure_compensation="{{ camera_look.exposure_compensation }}" exposure_time="0.01" />
       <noise read="0.004" shot="0.02" />
-      {% endif %}
+
       {% if camera_look.white_balance %}
       <white_balance gains="{{ camera_look.white_balance | join(' ') }}" />
       {% endif %}
       <origin xyz="{{ front.xyz | join(' ') }}" rpy="{{ front.rpy | join(' ') }}" />
-      <ros_publisher topic="/{{ vehicle.name }}/front_camera"{% if camera_effects %} jpeg_quality="80"{% endif %} />
+      <ros_publisher topic="/{{ vehicle.name }}/front_camera" jpeg_quality="80" />
     </sensor>
 
     {% set down = frames.down_camera %}
@@ -511,12 +495,8 @@
       <link name="base_link_ned" />
 
       <specs resolution_x="{{ down_camera.width }}" resolution_y="{{ down_camera.height }}" horizontal_fov="{{ down_camera.horizontal_fov }}" />
-      {% if camera_effects %}
-      <!-- A fixed 2 ms exposure with automatic gain (config/devices/flir_blackfly_s.yaml):
-           little motion blur, more noise; its frames are not compressed -->
       <rendering exposure_time="0.002" />
       <noise read="0.006" shot="0.03" />
-      {% endif %}
       <origin xyz="{{ down.xyz | join(' ') }}" rpy="{{ down.rpy | join(' ') }}" />
       <ros_publisher topic="/{{ vehicle.name }}/down_camera" />
     </sensor>

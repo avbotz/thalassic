@@ -64,12 +64,10 @@ def _render_scn(context: LaunchContext):
             render_robot_scenario(
                 vehicle,
                 **pose,
-                sensor_noise=flag("sensor_noise"),
                 segmentation_camera=flag("segmentation_camera"),
                 depth_camera=flag("depth_camera"),
                 cameras=not headless,
                 battery_voltage=float(config["battery_voltage"]),
-                camera_effects=flag("camera_effects"),
                 camera_look=camera_look,
             )
         )
@@ -224,21 +222,6 @@ def sim_launch_arguments() -> list[DeclareLaunchArgument]:
             description=(
                 "Make the simulation wait for the cameras' frames, so a slow computer "
                 "slows the simulation instead of dropping frames"
-            ),
-        ),
-        DeclareLaunchArgument(
-            "sensor_noise",
-            default_value="true",
-            description=(
-                "Give the simulated DVL, IMU and pressure sensor the errors of the real ones"
-            ),
-        ),
-        DeclareLaunchArgument(
-            "camera_effects",
-            default_value="true",
-            description=(
-                "Give the cameras' images motion blur, sensor noise and, for the front "
-                "camera, MJPEG artifacts"
             ),
         ),
         DeclareLaunchArgument(

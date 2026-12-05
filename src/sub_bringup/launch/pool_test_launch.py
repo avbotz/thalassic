@@ -18,7 +18,7 @@ def camera_entities(vehicle: Vehicle) -> list[Node]:
         Node(
             package="spinnaker_camera_driver",
             executable="camera_driver_node",
-            # Publishes ~/image_raw.
+            # Publishes ~/image_raw
             name="down_camera",
             namespace=vehicle.name,
             output="both",
@@ -36,7 +36,7 @@ def camera_entities(vehicle: Vehicle) -> list[Node]:
             package="usb_cam",
             executable="usb_cam_node_exe",
             name="logitech_c922_driver",
-            # Publishes image_raw in its namespace.
+            # Publishes image_raw in its namespace
             namespace=f"{vehicle.name}/front_camera",
             output="log",
             parameters=[
