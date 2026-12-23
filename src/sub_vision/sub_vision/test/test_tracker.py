@@ -104,6 +104,18 @@ def test_what_is_not_confirmed_is_forgotten(poles):
     assert not poles.tracks
 
 
+def test_what_comes_by_once_a_turn_is_confirmed(poles):
+    """In a turn at 1 rad/s a picture of the octagon is found two or three times, and then not for
+    six seconds."""
+    for start in (0.0, 6.3, 12.6):
+        see(poles, start, box(POLE))
+        see(poles, start + 0.1, box(POLE))
+        for i in range(1, 7):
+            see(poles, start + i, yaw=0.9 * i, period=1.0)
+    [pole] = poles.tracks
+    assert pole.confirmed
+
+
 def test_an_outlier_moves_nothing(poles):
     stamp, camera = approach(poles, POLE)
     before = poles.tracks[0].mean.copy()

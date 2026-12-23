@@ -594,6 +594,7 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
         }
         // Counted from the heading the vehicle was meant to have, so a series of spins doesn't drift.
         final_yaw = vehicle.target(YAW) + turn;
+        handoff = std::min(HANDOFF + rate * rate / (2.0 * BRAKING), M_PI_2);
         last_yaw = vehicle.measured()[YAW];
         turned = 0.0;
         furthest = 0.0;
@@ -615,7 +616,7 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
             progressed = now;
         }
 
-        if (!settling && turned >= std::fabs(turn) - HANDOFF) {
+        if (!settling && turned >= std::fabs(turn) - handoff) {
             settling = true;
             id = vehicle.moveTo({UNSET, UNSET, UNSET, UNSET, UNSET, final_yaw});
         }
@@ -640,9 +641,10 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
     void onHalted() override { vehicle.hold(YAW_ONLY); }
 
    private:
-    // Under pi, so the short way to the final heading is the spin's direction; over the braking distance at
-    // sub_control's yaw limits, so it brakes rather than stops.
-    static constexpr double HANDOFF = M_PI_2;
+    // The final heading takes over as late as it can and still brake: it is turned to at sub_control's full rate, which
+    // is no look around. At most a quarter turn before, so that the short way there is the spin's direction.
+    static constexpr double HANDOFF = 0.2;  // rad, at the slowest
+    static constexpr double BRAKING = 0.8;  // rad/s^2, a little under sub_control's
     static constexpr Axes YAW_ONLY = {false, false, false, false, false, true};
 
     BT::NodeStatus fail(const char *why) {
@@ -654,6 +656,7 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
     double turn = 0.0;
     double rate = 0.0;
     double final_yaw = 0.0;
+    double handoff = 0.0;  // rad before it
     double last_yaw = 0.0;
     double turned = 0.0;  // in the spin's direction
     double furthest = 0.0;

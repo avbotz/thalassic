@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -1128,6 +1129,23 @@ TEST_F(MissionTest, SpinHandsOverToTheFinalHeading) {
     EXPECT_NEAR(sent().position[YAW], 0.3, 1e-6);
 }
 
+TEST_F(MissionTest, SpinKeepsItsRateUntilItHasToBrake) {
+    // At sub_control's full rate nothing that comes into view would be recognized.
+    for (const auto &[rate, before] : {std::pair{0.5, 0.36}, {1.0, 0.83}}) {
+        auto t = tree(std::format(R"(<Spin yaw="3.0" rate="{}"/>)", rate));
+        const double start = vehicle().pose[YAW];
+        double turned = 0.0;
+        const auto step = [&] {
+            const bool at_its_rate = sent().mode[YAW] == SetpointMsg::VELOCITY;
+            turn();
+            arrive();
+            turned = at_its_rate ? normalizeAngle(vehicle().pose[YAW] - start) : turned;
+        };
+        EXPECT_EQ(run(t, step), Status::SUCCESS);
+        EXPECT_NEAR(3.0 - turned, before, 0.051) << rate;
+    }
+}
+
 TEST_F(MissionTest, SpinThatCannotTurnFailsHolding) {
     auto t = tree(R"(<Spin/>)");
     const double started = clock->seconds();
@@ -1795,7 +1813,7 @@ class ExecuteTest : public ::testing::Test {
    protected:
     // A mission file holding just `body`, loaded the way `mission` loads one.
     void load(const std::string &body) {
-        const auto path = std::filesystem::path(::testing::TempDir()) / "execute_test_mission.xml";
+        const std::filesystem::path path = scratch("execute_test_mission.xml");
         std::ofstream(path) << R"(<root BTCPP_format="4" main_tree_to_execute="Run"><BehaviorTree ID="Run">)" << body
                             << "</BehaviorTree></root>";
         node = std::make_shared<MissionNode>();
@@ -2093,7 +2111,7 @@ TEST_F(ExecuteTest, AProcessThatDiedIsReplaced) {
           <ForceSuccess><Task name="bins"><Task name="search"><Wait msec="60000"/></Task></Task></ForceSuccess>
           <Task name="home"><Script code="done := @role .. @side .. @home_x"/></Task>
         </Sequence>)";
-    const std::string file = (std::filesystem::path(::testing::TempDir()) / "checkpoint.json").string();
+    const std::string file = scratch("checkpoint.json");
     std::filesystem::remove(file);
     load(body);
     node->checkpoint = file;
@@ -2126,7 +2144,7 @@ TEST_F(ExecuteTest, AProcessThatDiedIsReplaced) {
 
 TEST_F(ExecuteTest, TheCheckpointIsNoOlderThanASecond) {
     load(R"(<Sequence><Script code="@objects += 1"/><Wait msec="60000"/></Sequence>)");
-    node->checkpoint = (std::filesystem::path(::testing::TempDir()) / "checkpoint.json").string();
+    node->checkpoint = scratch("checkpoint.json");
     const auto objects = [this] {
         return std::get<double>(Checkpoint::load(node->checkpoint)->blackboard.at("objects"));
     };
@@ -2142,7 +2160,7 @@ TEST_F(ExecuteTest, TheCheckpointIsNoOlderThanASecond) {
 }
 
 TEST_F(ExecuteTest, ACheckpointOfAnotherRunIsNotCarriedOnWith) {
-    const std::string file = (std::filesystem::path(::testing::TempDir()) / "checkpoint.json").string();
+    const std::string file = scratch("checkpoint.json");
     Checkpoint old;
     old.run = 42;
     old.tasks.push_back({"gate", TaskMsg::SUCCEEDED, 60.0, 0});
@@ -2158,7 +2176,7 @@ TEST_F(ExecuteTest, ACheckpointOfAnotherRunIsNotCarriedOnWith) {
 
 TEST_F(ExecuteTest, ACheckpointFollowsThePose) {
     load(R"(<Wait msec="60000"/>)");
-    node->checkpoint = (std::filesystem::path(::testing::TempDir()) / "checkpoint.json").string();
+    node->checkpoint = scratch("checkpoint.json");
     node->begin();
     reset(false, 2.0);
     const auto saved = Checkpoint::load(node->checkpoint);
@@ -2168,7 +2186,7 @@ TEST_F(ExecuteTest, ACheckpointFollowsThePose) {
 }
 
 TEST(Checkpoints, SurviveTheDisk) {
-    const std::string file = (std::filesystem::path(::testing::TempDir()) / "roundtrip.json").string();
+    const std::string file = scratch("roundtrip.json");
     Checkpoint saved;
     saved.run = 1'797'969'600'123'456'789;
     saved.started = saved.run + 5;

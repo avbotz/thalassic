@@ -1,6 +1,7 @@
 #pragma once
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <chrono>
 #include <filesystem>
@@ -17,10 +18,21 @@
 
 inline const std::filesystem::path RESOURCES = SUB_MISSION_RESOURCES;
 
+// A file of this process's own: two runs of the tests at a time would take up each other's missions.
+inline std::string scratch(const std::string &name) {
+    static const std::filesystem::path directory =
+        std::filesystem::path(::testing::TempDir()) / ("sub_mission_test_" + std::to_string(::getpid()));
+    std::filesystem::create_directories(directory);
+    return (directory / name).string();
+}
+
 class RosEnvironment : public ::testing::Environment {
    public:
     void SetUp() override { rclcpp::init(0, nullptr); }
-    void TearDown() override { rclcpp::shutdown(); }
+    void TearDown() override {
+        rclcpp::shutdown();
+        std::filesystem::remove_all(std::filesystem::path(scratch("")).parent_path());
+    }
 };
 
 // Time as MissionClock sees it, moved by the test: minutes of a mission take milliseconds.

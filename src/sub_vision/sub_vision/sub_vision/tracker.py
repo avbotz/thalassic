@@ -48,13 +48,14 @@ CONFIRM_APART = (0.2, math.radians(3.0))
 LOST_AFTER, FOUND_FASTER = 1.0, 3.0
 # How many of the places that it was seen from a track remembers, and how far apart they are [m]
 VIEWS, VIEWS_APART = 8, 0.25
-# A track nobody confirmed is forgotten when it was not seen for this long [s]
-FORGET_AFTER = 5.0
+# A track nobody confirmed is forgotten when it was not seen for this long [s]: longer than a turn
+# takes to bring the camera back to it. One that is missing where it should be is LOST_AFTER sooner
+FORGET_AFTER = 15.0
 # What a frame says of what a prop shows is one vote, in full only this long [s] after the last
 VOTE_EVERY = 0.25
 # Sightings near a track that do not fit it are errors, until for this long [s] so many of them, none
-# longer apart than FORGET_AFTER, are at one place and show more than those that fit meanwhile
-DISPUTE_AFTER, DISPUTES = 0.5, 4
+# longer apart than so long [s], are at one place and show more than those that fit meanwhile
+DISPUTE_AFTER, DISPUTES, DISPUTE_GAP = 0.5, 4, 5.0
 # Frames that show so many things of a flat prop say by themselves how it is turned, or one of two
 # ways. A look at that every so many seconds, and it starts again once so many more were against it
 # than for it, off by more than so much [rad]
@@ -437,7 +438,7 @@ class Track:
         by now those are right, and the track is wrong."""
         if self.disputes:
             last, at, _ = self.disputes[-1]
-            if stamp - last > FORGET_AFTER or apart(state, at) > near:
+            if stamp - last > DISPUTE_GAP or apart(state, at) > near:
                 self.disputes.clear()
         if not self.disputes:
             self.supported = 0

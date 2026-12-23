@@ -2,12 +2,14 @@
 
 #include <gtest/gtest.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <csignal>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -38,8 +40,9 @@ const auto *const ros_environment = ::testing::AddGlobalTestEnvironment(new RosE
 class RestartTest : public ::testing::Test {
    protected:
     void SetUp() override {
-        directory = std::filesystem::path(::testing::TempDir()) /
-                    ("restart_" + std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()));
+        directory =
+            std::filesystem::path(::testing::TempDir()) /
+            std::format("restart_{}_{}", ::getpid(), ::testing::UnitTest::GetInstance()->current_test_info()->name());
         std::filesystem::remove_all(directory);
         std::filesystem::create_directories(directory);
         std::ofstream(directory / "mission") << R"sh(#!/bin/bash
@@ -65,7 +68,10 @@ while :; do sleep 0.02; done
         start();
     }
 
-    void TearDown() override { supervisor->stop(); }
+    void TearDown() override {
+        supervisor->stop();
+        std::filesystem::remove_all(directory);
+    }
 
     void start() { supervisor = std::make_shared<Supervisor>((directory / "mission").string(), directory); }
 

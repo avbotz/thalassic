@@ -70,7 +70,7 @@ class CourseTest : public ::testing::Test {
         if (scenario.heading_known) {
             node->parameters.start_heading = scenario.turned;
         }
-        node->checkpoint = (std::filesystem::path(::testing::TempDir()) / "course.json").string();
+        node->checkpoint = scratch("course.json");
 
         BT::BehaviorTreeFactory factory;
         node->registerNodes(factory);

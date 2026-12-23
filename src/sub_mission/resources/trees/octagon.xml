@@ -138,7 +138,10 @@
           <ReactiveFallback name="until_seen">
             <PropSeen prop="{image}"/>
             <ForceFailure>
-              <Spin name="look_around"/>
+              <Sequence name="look_around">
+                <Spin name="once"/>
+                <Spin name="slowly" rate="0.25"/>
+              </Sequence>
             </ForceFailure>
           </ReactiveFallback>
           <Move name="face_it" frame="{image}" yaw="0.0"/>
