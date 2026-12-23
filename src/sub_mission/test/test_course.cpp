@@ -650,6 +650,17 @@ TEST_F(CourseTest, AnObjectOverlookedAtFirstIsFetchedLater) {
     EXPECT_POINTS(flown, "turns", 1000);
 }
 
+TEST_F(CourseTest, WhatIsInABasketIsLeftThere) {
+    // One is nowhere to be found, so it looks over the table again and again.
+    Scenario scenario;
+    scenario.capabilities = {"torpedoes", "droppers", "grabber"};
+    scenario.unseen = {"object_SEARCH_2"};
+    const Course &flown = fly(scenario);
+    EXPECT_POINTS(flown, "basket", 2100);
+    EXPECT_POINTS(flown, "turns", 1000);
+    EXPECT_EQ(flown.let_go, 3) << flown.report();
+}
+
 TEST_F(CourseTest, AnObjectThatWasOnlyPushedIsTriedAgain) {
     Scenario scenario;
     scenario.capabilities = {"torpedoes", "droppers", "grabber"};

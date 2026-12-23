@@ -277,22 +277,26 @@ class Course {
                 const double off = std::hypot(object[X] - grasp[X], object[Y] - grasp[Y], object[Z] - 0.02 - grasp[Z]);
                 if (was_open && name.starts_with("object_") && off < 0.05) {
                     held = name;
+                    in_baskets.erase(name);
                     tracks.erase(name);
                 }
             }
         } else if (!held.empty()) {
             const std::string object = std::exchange(held, "");
+            ++let_go;
             award("drop " + object, "let go", 200.0);
+            props.at(object)[Z] = -2.0;  // off the table, sub_vision has nothing to say of it
             for (const auto &[name, basket] : props) {
                 const Pose off = into(basket, grasp);
                 if (name.starts_with("basket_") && std::fabs(off[X]) < 0.12 && std::fabs(off[Y]) < 0.17) {
                     const bool own = object.substr(7, 6) == name.substr(7, 6);
                     award("basket " + object, name, own ? 700.0 : 500.0);
-                    ++in_baskets;
+                    in_baskets.insert(object);
                     turned_since = 0.0;
+                    // Where it is still to be seen, and could be taken out again.
+                    props.at(object) = {grasp[X], grasp[Y], basket[Z] - 0.1, 0.0, 0.0, 0.0};
                 }
             }
-            props.at(object)[Z] = -2.0;  // off the table, sub_vision has nothing to say of it
         }
     }
 
@@ -344,6 +348,7 @@ class Course {
     std::set<std::string> overlooked;  // prefixes of what it does not see now
     double time = 0.0;
     double nearest_pole = 100.0;  // on the way home, m from the middle of the vehicle
+    int let_go = 0;               // how often the grabber opened with an object in it
 
    private:
     static const Layout &find(const std::string &name) {
@@ -936,10 +941,11 @@ class Course {
         const double from_middle = std::hypot(octagon[X], octagon[Y]);
         const bool inside = from_middle < 1.386;
         turned_since += turn;
-        if (inside && std::fabs(v[YAW]) < 0.1 && in_baskets > 0) {
+        const int objects = static_cast<int>(in_baskets.size());
+        if (inside && std::fabs(v[YAW]) < 0.1 && objects > 0) {
             const int turns = static_cast<int>((std::fabs(turned_since) + 0.5) / (2.0 * M_PI));
-            if (turns > 0 && std::abs(turns - in_baskets) <= 1) {
-                award("turns", std::to_string(turns), turns == in_baskets ? 1000.0 : 500.0);
+            if (turns > 0 && std::abs(turns - objects) <= 1) {
+                award("turns", std::to_string(turns), turns == objects ? 1000.0 : 500.0);
             }
         }
         if (!under && inside) {
@@ -952,9 +958,9 @@ class Course {
                 if (name.starts_with("image_") && std::fabs(normalizeAngle(bearing - pose[YAW])) < M_PI / 8.0) {
                     faced_for[name] += DT;
                     if (faced_for[name] > 1.5) {
-                        const std::string right = "image_" + role_taken + (in_baskets > 1 ? "_2" : "_1");
+                        const std::string right = "image_" + role_taken + (objects > 1 ? "_2" : "_1");
                         const bool ours = name.starts_with("image_" + role_taken);
-                        award("image", name, name == right && in_baskets > 0 ? 700.0 : ours ? 400.0 : 200.0);
+                        award("image", name, name == right && objects > 0 ? 700.0 : ours ? 400.0 : 200.0);
                     }
                 }
             }
@@ -1006,7 +1012,7 @@ class Course {
     std::vector<std::string> shots;
     bool jaws_open = true;
     std::string held;
-    int in_baskets = 0;
+    std::set<std::string> in_baskets;
     double turned_since = 0.0;
     std::map<std::string, double> faced_for;
 };

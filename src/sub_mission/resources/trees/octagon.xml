@@ -224,8 +224,14 @@
   <!-- One object: grabbed, shown at the surface, dropped into {basket}. Each is worth 1300, as much as 13 minutes. -->
   <BehaviorTree ID="Deliver">
     <Sequence name="deliver" _failureIf="@time_left &lt; 280">
-      <!-- One that is in a basket already is nowhere to be seen. -->
       <PropSeen prop="{object}"/>
+      <!-- From above, one in a basket is still to be seen: the baskets take up both ends of the table. -->
+      <Inverter>
+        <Sequence name="in_a_basket_already">
+          <Locate prop="{object}" frame="table" x="{along}" y="{across}"/>
+          <ScriptCondition code="along * along &gt; 0.113 &amp;&amp; across * across &lt; 0.03"/>
+        </Sequence>
+      </Inverter>
       <RetryUntilSuccessful name="twice" num_attempts="2">
         <SubTree ID="Grab" object="{object}" _failureIf="@time_left &lt; 280"/>
       </RetryUntilSuccessful>
