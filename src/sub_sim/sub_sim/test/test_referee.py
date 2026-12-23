@@ -32,10 +32,10 @@ class Pilot:
     """Moves the vehicle, and what it carries, and gives the referee the samples the simulator
     would: 50 Hz of the vehicle and the markers, 100 Hz of the torpedoes, 10 Hz of the objects."""
 
-    def __init__(self, course="D1", role="SURVEY", random_role=False, **truth):
+    def __init__(self, course="D1", role="SURVEY", random_role=False, gate_passed=False, **truth):
         self.truth = replace(nominal_truth(course), **truth)
         self.props = self.truth.named(GAME)
-        self.referee = Referee(self.truth, GAME, VEHICLE, role, random_role)
+        self.referee = Referee(self.truth, GAME, VEHICLE, role, random_role, gate_passed)
         self.step = 0
         self.pose = self.truth.start_frame @ at(0.0, 0.0, -0.25)
         self.torpedoes = [None, None]  # where they are once launched
@@ -269,6 +269,22 @@ def test_nothing_scores_before_the_gate():
     pilot.wait(3)
     assert pilot.tasks == {}
     assert pilot.score["ended"] == "surfaced outside the octagon"  # which is no task yet
+
+
+@pytest.mark.parametrize("role", ["SURVEY", "SEARCH"])
+def test_one_task_alone_scores_as_past_the_gate(role):
+    pilot = Pilot(role=role, gate_passed=True)
+    lane = 0.7 if pilot.truth.gate[1]["left"] == role else -0.7  # its side of the red pole counts
+    pilot.go(pilot.pose @ at(0, 0, -1), pilot.pose @ at(0, 3, -1))
+    pilot.go(pilot.props["slalom_1"] @ at(-0.8, lane), pilot.props["slalom_1"] @ at(0.8, lane))
+    pilot.drop(0, f"bin_{role}_1")
+    pilot.surface()
+    pilot.wait(3)
+    assert pilot.tasks["slalom"] == 600
+    assert pilot.tasks["bins"] == 800
+    assert pilot.tasks["octagon"] >= 800
+    assert pilot.score["role"] == role
+    assert not pilot.score["ended"]
 
 
 # Style

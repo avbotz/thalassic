@@ -115,7 +115,8 @@ class SimReferee(Node):
             raise ValueError(f"role must be one of {', '.join(game.roles)}, not {role!r}")
         # Whether the role was drawn by lot, as a team may ask
         random_role = self.declare_parameter("random_role", False).value
-        self._referee = Referee(truth, game, self._vehicle, role, random_role)
+        gate_passed = self.declare_parameter("gate_passed", False).value
+        self._referee = Referee(truth, game, self._vehicle, role, random_role, gate_passed)
         output = self.declare_parameter("output_dir", "").value  # empty: no score.json
         self._file = Path(output).expanduser() / "score.json" if output else None
         # Which one is on: the team lead may have it switched at any time

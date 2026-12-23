@@ -37,6 +37,8 @@ from sub_sim.truth import Truth
 # which have no board and no octagon, and the courses of the event as Ohio State measured them
 COURSES = [f"{area}{dock}" for area in "ABCD" for dock in "12"]
 COURSES += ["semi_A", "practice_B1", "practice_B2", "M1", "M2", "M3", "M4"]
+# The missions of one task, which start at the dock but leave the gate out
+AFTER_THE_GATE = ("slalom", "bins", "torpedoes", "octagon", "home")
 
 
 def _render_scn(context: LaunchContext):
@@ -172,6 +174,7 @@ def _ground_truth(context: LaunchContext):
         "output": "both",
     }
     truth = {"truth_file": config["truth_file"], "robot_name": config["robot_name"]}
+    alone = config["mission"] in AFTER_THE_GATE
     nodes = [
         Node(
             executable="sim_referee",
@@ -183,6 +186,7 @@ def _ground_truth(context: LaunchContext):
                     "random_role": ParameterValue(
                         LaunchConfiguration("random_role"), value_type=bool
                     ),
+                    "gate_passed": {"true": True, "false": False}.get(config["gate_passed"], alone),
                     "output_dir": config["score_dir"],
                 },
             ],
@@ -306,6 +310,15 @@ def sim_launch_arguments() -> list[DeclareLaunchArgument]:
             "random_role",
             default_value="false",
             description="The role was drawn by lot before the run, which scores",
+        ),
+        DeclareLaunchArgument(
+            "gate_passed",
+            default_value="auto",
+            choices=["auto", "true", "false"],
+            description=(
+                "The referee takes the gate as passed on the role's side, as nothing scores before "
+                "it; auto does for the missions of one later task"
+            ),
         ),
         DeclareLaunchArgument(
             "pinger",

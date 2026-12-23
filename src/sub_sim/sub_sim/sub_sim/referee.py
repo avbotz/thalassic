@@ -235,14 +235,22 @@ class Referee:
     """Feed it the ground truth as it comes: the kill switch, and samples of the vehicle, torpedoes,
     markers and objects, each in the order of its own time. A run lasts from a release to its end,
     and any kill is one; the next release starts another. Whoever feeds it logs and clears
-    `events`."""
+    `events`. With `gate_passed` every run counts as through the gate on the role's side from its
+    start, to score one task alone: nothing scores before the gate (4.2.1)."""
 
     def __init__(
-        self, truth: Truth, game: Game, vehicle: Vehicle, role: str, random_role: bool = False
+        self,
+        truth: Truth,
+        game: Game,
+        vehicle: Vehicle,
+        role: str,
+        random_role: bool = False,
+        gate_passed: bool = False,
     ):
         self.truth, self.game = truth, game
         self.role = role
         self.random_role = random_role
+        self.gate_passed = gate_passed
         self.pinger = truth.pinger  # the one that is on
         self.run: Run | None = None
         self.runs = 0
@@ -716,6 +724,9 @@ class Referee:
         self.run = Run(t, self._torpedoes, self._markers, first)
         self.runs += 1
         self._before = None
+        if self.gate_passed:
+            self.run.taken = self.role
+            self.run.left_lane = self.truth.gate[1]["left"] == self.role
 
     def _finish(self, t: float, why: str) -> None:
         run = self.run
