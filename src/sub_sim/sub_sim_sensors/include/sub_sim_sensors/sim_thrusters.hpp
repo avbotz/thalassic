@@ -16,7 +16,7 @@ class SimThrusters : public rclcpp::Node {
    public:
     static constexpr int NUM_THRUSTERS = 8;
     // sub_low's cap on |normalized command|.
-    static constexpr double MAX_COMMAND = 0.6;
+    static constexpr double MAX_COMMAND = 1.0;
 
     explicit SimThrusters(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
 

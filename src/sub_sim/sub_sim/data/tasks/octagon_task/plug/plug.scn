@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<scenario>
+  <looks>
+    <look name="plug" gray="1.0" roughness="0.4" texture="tasks/octagon_task/plug/plug.png" />
+  </looks>
+
+  <dynamic name="plug" type="model" physics="submerged" buoyant="true">
+    <physical>
+      <mesh filename="tasks/octagon_task/plug/plug_collision.obj" scale="1.0" convex="true" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+    </physical>
+    <visual>
+      <mesh filename="tasks/octagon_task/plug/plug.obj" scale="1.0" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+    </visual>
+
+    <material name="plastic" />
+    <!-- 20 g more than it displaces -->
+    <mass value="0.2317" />
+    <look name="plug" />
+
+    <!-- Its middle, for sim_grabber, sim_perception and sim_referee -->
+    <sensor name="odometry" rate="10.0" type="odometry">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <ros_publisher topic="/sim/objects/plug/odometry" />
+    </sensor>
+
+    <world_transform xyz="$(arg x) $(arg y) $(arg z)" rpy="$(arg roll) $(arg pitch) $(arg yaw)" />
+  </dynamic>
+</scenario>

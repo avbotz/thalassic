@@ -3,18 +3,35 @@
 <package format="3">
   <name>sub_sim</name>
   <version>0.0.0</version>
-  <description>Files and scripts relating to simulator</description>
+  <description>The simulated pool: the course and its props, their ground truth, the referee that
+    scores a run by it, and stand-ins for the cameras' networks and the hydrophones.</description>
   <maintainer email="software@avbotz.com">AVBotz</maintainer>
   <license>MIT</license>
 
+  <depend>ament_index_python</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
   <depend>python3-jinja2</depend>
-  <exec_depend>ament_index_python</exec_depend>
-  <!-- The vehicles' Stonefish models and their descriptions -->
-  <exec_depend>sub_description</exec_depend>
+  <depend>python3-numpy</depend>
+  <depend>rcl_interfaces</depend>
+  <depend>rclpy</depend>
+  <depend>std_msgs</depend>
+  <depend>sub_acoustics</depend>
+  <depend>sub_acoustics_interfaces</depend>
+  <depend>sub_control_interfaces</depend>
+  <!-- The game, and the vehicles' Stonefish models and their descriptions -->
+  <depend>sub_description</depend>
+  <depend>sub_mission_interfaces</depend>
+  <!-- What it does with what the networks find -->
+  <depend>sub_vision</depend>
+  <depend>sub_vision_interfaces</depend>
+  <depend>tf2_ros_py</depend>
   <!-- The thrusters' thrust curve (data/t200_thrust.csv) -->
   <exec_depend>sub_control</exec_depend>
+  <!-- `score` also launches sub_bringup, which depends on this package -->
 
   <test_depend>python3-pytest</test_depend>
+  <test_depend>tf_transformations</test_depend>
 
   <export>
     <build_type>ament_python</build_type>

@@ -3,38 +3,37 @@
 
 #include <array>
 #include <memory>
-#include <string>
 
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <std_srvs/srv/set_bool.hpp>
 #include <sub_driver_interfaces/srv/launch_torpedo.hpp>
 
+#include "sub_sim_sensors/servo.hpp"
+
+// launch_torpedo as sub_low serves it. Each torpedo (layout.scn.j2) is glued in its tube; opening the tube lets go of
+// it and pushes it out in place of the spring. The simulator cannot reload.
 class SimTorpedoLauncher : public rclcpp::Node {
    public:
     explicit SimTorpedoLauncher(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
 
    private:
     using LaunchTorpedo = sub_driver_interfaces::srv::LaunchTorpedo;
+    using SetBool = std_srvs::srv::SetBool;
 
-    static constexpr size_t NUM_TORPEDOES = 2;
-
-    struct Torpedo {
-        rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr force_pub;
-        rclcpp::Client<std_srvs::srv::SetBool>::SharedPtr glue_client;
-        rclcpp::TimerBase::SharedPtr burst_timer;
-        bool releasing = false;
-        bool launched = false;
+    struct Tube {
+        rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr force;
+        rclcpp::Client<SetBool>::SharedPtr glue;
+        bool loaded = true;
     };
 
-    void launch_callback(const std::shared_ptr<rmw_request_id_t>& header,
-                         const std::shared_ptr<LaunchTorpedo::Request>& request);
-    // Pushes a released torpedo out of its tube.
-    void push(size_t id);
-    void respond(rmw_request_id_t header, bool success, const std::string& message);
+    void launch_callback(const rmw_request_id_t& header, const LaunchTorpedo::Request& request);
+    void release(size_t id, const rmw_request_id_t& header);
 
+    Servo servo_{*this};
+    std::array<Tube, 2> tubes_;
+    double launch_force_{0.0};
     rclcpp::Service<LaunchTorpedo>::SharedPtr launch_srv_;
-    std::array<Torpedo, NUM_TORPEDOES> torpedoes_;
 };
 
 #endif  // SIM_TORPEDO_LAUNCHER_HPP_

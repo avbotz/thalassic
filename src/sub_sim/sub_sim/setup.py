@@ -31,9 +31,15 @@ setup(
     zip_safe=True,
     maintainer="AVBotz",
     maintainer_email="software@avbotz.com",
-    description="Files and scripts relating to simulator",
+    description="The pool, its props, their truth, the referee and stand-ins for the sensors",
     license="MIT",
     entry_points={
-        "console_scripts": [],
+        "console_scripts": [
+            "course_map = sub_sim.course_map:main",
+            "score = sub_sim.score:main",
+            "sim_hydrophones = sub_sim.hydrophones_node:main",
+            "sim_perception = sub_sim.perception_node:main",
+            "sim_referee = sub_sim.referee_node:main",
+        ],
     },
 )

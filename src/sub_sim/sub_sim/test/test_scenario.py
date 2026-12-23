@@ -11,7 +11,8 @@ from sub_sim.randomize_locs import randomize_scenario_locations
 
 PACKAGE = Path(__file__).parents[1]
 DATA = PACKAGE / "data"
-COURSES = ["A1", "A2", "B1", "B2", "C1", "C2", "D1", "D2"]
+COURSES = [f"{area}{dock}" for area in "ABCD" for dock in "12"]
+COURSES += ["semi_A", "practice_B1", "practice_B2", "M1", "M2", "M3", "M4"]
 VEHICLE = load_vehicle("marlin_v3")
 
 
@@ -73,10 +74,10 @@ def test_robot_starts_at_its_dock_facing_away_from_the_wall(course):
     _, robots = render(course)
     assert len(robots) == 1
     pose, _ = robots[0]
-    if course.endswith("1"):
-        assert (pose["y"], pose["yaw"]) == (-10.25, math.pi)
-    else:
+    if course.endswith("2") and course != "M2":
         assert (pose["y"], pose["yaw"]) == (10.25, 0.0)
+    else:
+        assert (pose["y"], pose["yaw"]) == (-10.25, math.pi)
 
 
 @pytest.mark.parametrize("course", COURSES)
@@ -95,7 +96,7 @@ def test_each_glue_has_its_object_on_the_table(course):
     root = ET.fromstring(scenario.read_text())
     glued = [glue.find("first_body").get("name") for glue in root.iter("glue")]
     included = [include.get("file") for include in root.iter("include")]
-    assert glued
+    assert len(glued) == (0 if course.startswith("practice") else 4)  # which have no table
     for name in glued:
         assert sum(f"/{name}/{name}.scn" in str(file) for file in included) == 1, name
 

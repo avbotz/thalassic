@@ -2,6 +2,7 @@
 <scenario>
   <looks>
     <look name="table" gray="1.0" roughness="0.7" texture="tasks/octagon_task/table/table.png" />
+    <look name="basket_pictures" gray="1.0" roughness="0.7" texture="tasks/octagon_task/table/basket_pictures.png" />
   </looks>
 
   <static name="table" type="model">
@@ -16,6 +17,22 @@
 
     <material name="plastic" />
     <look name="table" />
+    <world_transform xyz="$(arg x) $(arg y) $(arg z)" rpy="$(arg roll) $(arg pitch) $(arg yaw)" />
+  </static>
+
+  <!-- On the floors of the baskets: the warning at +x, the helmet at -x -->
+  <static name="basket_pictures" type="model">
+    <physical>
+      <mesh filename="empty.obj" scale="1.0" convex="true" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+    </physical>
+    <visual>
+      <mesh filename="tasks/octagon_task/table/basket_pictures.obj" scale="1.0" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+    </visual>
+
+    <material name="plastic" />
+    <look name="basket_pictures" />
     <world_transform xyz="$(arg x) $(arg y) $(arg z)" rpy="$(arg roll) $(arg pitch) $(arg yaw)" />
   </static>
 </scenario>

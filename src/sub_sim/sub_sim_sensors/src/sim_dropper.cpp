@@ -3,115 +3,86 @@
 #include <cmath>
 #include <format>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 #include "rclcpp_components/register_node_macro.hpp"
 
-// Each dropper's ball (dropper_ball_<id> in layout.scn.j2) is glued in place. One servo turns the gate under both;
-// the opened dropper's ball is released once the gate passes release_angle. One ball each: the sim cannot reload.
 SimDropper::SimDropper(const rclcpp::NodeOptions& options) : Node("sim_dropper", options) {
-    this->declare_parameter<std::string>("joint_name", "dropper_joint");
-    this->declare_parameter<double>("open_position", 1.5);  // rad
-    this->declare_parameter<double>("release_angle", 1.0);  // rad
-
-    for (size_t i = 0; i < NUM_DROPPERS; ++i) {
-        balls_[i].glue_client = this->create_client<std_srvs::srv::SetBool>(std::format("sim/dropper_ball_{}/glue", i));
+    joint_name_ = this->declare_parameter<std::string>("joint_name", "dropper_joint");
+    open_position_ = this->declare_parameter<double>("open_position", 1.5);
+    release_angle_ = this->declare_parameter<double>("release_angle", 1.0);
+    if (!(release_angle_ > 0.0) || !(std::abs(open_position_) > release_angle_)) {
+        throw std::invalid_argument("open_position must be further than release_angle, which must be positive");
     }
 
+    for (size_t i = 0; i < balls_.size(); ++i) {
+        balls_[i].glue = this->create_client<SetBool>(std::format("sim/dropper_ball_{}/glue", i));
+    }
     joint_setpoint_pub_ = this->create_publisher<sensor_msgs::msg::JointState>("sim/joint_setpoints", 10);
-
     joint_state_sub_ = this->create_subscription<sensor_msgs::msg::JointState>(
-        "sim/joint_states", 10, [this](const sensor_msgs::msg::JointState& msg) { this->joint_state_callback(msg); });
-
-    set_dropper_srv_ = this->create_service<sub_driver_interfaces::srv::SetDropper>(
-        "set_dropper", [this](const std::shared_ptr<sub_driver_interfaces::srv::SetDropper::Request> request,
-                              std::shared_ptr<sub_driver_interfaces::srv::SetDropper::Response> response) {
-            this->set_dropper_callback(request, response);
+        "sim/joint_states", 10, [this](const sensor_msgs::msg::JointState& msg) { joint_state_callback(msg); });
+    set_dropper_srv_ = this->create_service<SetDropper>(
+        "set_dropper",
+        [this](const std::shared_ptr<rmw_request_id_t> header, const std::shared_ptr<SetDropper::Request> request) {
+            set_dropper_callback(*header, *request);
         });
 }
 
-void SimDropper::set_dropper_callback(const std::shared_ptr<sub_driver_interfaces::srv::SetDropper::Request> request,
-                                      std::shared_ptr<sub_driver_interfaces::srv::SetDropper::Response> response) {
-    const size_t id = request->dropper_id;
-    if (id >= NUM_DROPPERS) {
-        response->success = false;
-        response->message = std::format("Invalid dropper id {}.", id);
+void SimDropper::set_dropper_callback(const rmw_request_id_t& header, const SetDropper::Request& request) {
+    const size_t id = request.dropper_id;
+    if (id >= balls_.size()) {
+        Servo::respond(set_dropper_srv_, header, false, std::format("no dropper {}", id));
         return;
     }
-    if (request->open) {
-        if (balls_[id].released) {
-            response->success = false;
-            response->message = std::format("Dropper {} already dropped its ball.", id);
-            return;
-        }
-        if (dropping_ && *dropping_ != id) {
-            response->success = false;
-            response->message = std::format("Dropper {} is still dropping.", *dropping_);
-            return;
-        }
-        dropping_ = id;
-    } else {
-        // Closing before the gate has turned far enough keeps the ball.
-        dropping_.reset();
+    // Closing before the gate has turned far enough keeps the ball.
+    opening_.reset();
+    if (request.open) {
+        opening_ = id;
     }
-
-    const double position = request->open ? this->get_parameter("open_position").as_double() : 0.0;
-
     sensor_msgs::msg::JointState setpoint;
-    setpoint.header.stamp = this->get_clock()->now();
-    setpoint.name.push_back(this->get_parameter("joint_name").as_string());
-    setpoint.position.push_back(position);
+    setpoint.header.stamp = this->now();
+    setpoint.name = {joint_name_};
+    setpoint.position = {request.open ? open_position_ : 0.0};
     joint_setpoint_pub_->publish(setpoint);
-
-    RCLCPP_INFO(this->get_logger(), "Dropper %zu: servo commanded to %g rad.", id, position);
-    response->success = true;
-    response->message = request->open ? "Dropper opening." : "Dropper closing.";
+    servo_.after(Servo::SERVO_TIME, [this, id, header, open = request.open]() {
+        Servo::respond(set_dropper_srv_, header, true, std::format("dropper {} {}", id, open ? "opened" : "closed"));
+    });
 }
 
 void SimDropper::joint_state_callback(const sensor_msgs::msg::JointState& msg) {
-    if (!dropping_ || request_in_flight_) {
+    if (!opening_) {
         return;
     }
-
-    const std::string joint_name = this->get_parameter("joint_name").as_string();
-    const double release_angle = this->get_parameter("release_angle").as_double();
-
     for (size_t i = 0; i < msg.name.size() && i < msg.position.size(); ++i) {
-        if (msg.name[i] != joint_name) {
-            continue;
-        }
-
-        if (std::abs(msg.position[i]) < release_angle) {
+        if (msg.name[i] == joint_name_ && std::abs(msg.position[i]) >= release_angle_) {
+            const size_t id = *opening_;
+            opening_.reset();
+            if (balls_[id].held) {
+                release(id);
+            }
             return;
         }
+    }
+}
 
-        const size_t id = *dropping_;
-        if (!balls_[id].glue_client->service_is_ready()) {
-            RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000,
-                                 "Dropper servo turned but glue service is unavailable.");
-            return;
-        }
-
-        auto request = std::make_shared<std_srvs::srv::SetBool::Request>();
-        request->data = false;
-        request_in_flight_ = true;
-
-        balls_[id].glue_client->async_send_request(
-            request, [this, id](rclcpp::Client<std_srvs::srv::SetBool>::SharedFuture future) {
-                request_in_flight_ = false;
-                const auto result = future.get();
-                if (result->success) {
-                    balls_[id].released = true;
-                    if (dropping_ == id) {
-                        dropping_.reset();
-                    }
-                    RCLCPP_INFO(this->get_logger(), "Dropper %zu: ball released.", id);
-                } else {
-                    RCLCPP_ERROR(this->get_logger(), "Glue release failed: %s", result->message.c_str());
-                }
-            });
+void SimDropper::release(size_t id) {
+    Ball& ball = balls_[id];
+    if (!ball.glue->service_is_ready()) {
+        RCLCPP_ERROR(this->get_logger(), "dropper %zu: the simulator does not offer the ball's glue", id);
         return;
     }
+    ball.held = false;
+    auto let_go = std::make_shared<SetBool::Request>();
+    let_go->data = false;
+    ball.glue->async_send_request(let_go, [this, id](rclcpp::Client<SetBool>::SharedFuture future) {
+        const auto result = future.get();
+        if (result->success) {
+            RCLCPP_INFO(this->get_logger(), "dropper %zu let go of its ball", id);
+        } else {
+            RCLCPP_ERROR(this->get_logger(), "dropper %zu: the ball's glue holds: %s", id, result->message.c_str());
+        }
+    });
 }
 
 RCLCPP_COMPONENTS_REGISTER_NODE(SimDropper)

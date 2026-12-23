@@ -1,93 +1,81 @@
 #include "sub_sim_sensors/sim_torpedo_launcher.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <format>
+#include <stdexcept>
 
 #include "rclcpp_components/register_node_macro.hpp"
 
-// Each torpedo (layout.scn.j2) is glued in its tube. Launching releases the glue, then pushes the torpedo along its
-// axis for a short burst in place of the spring. Answers once the glue lets go; one launch each: the sim cannot reload.
+using namespace std::chrono_literals;
+
+namespace {
+constexpr auto OPENING_TIME = 200ms;  // for the servo to turn as far as the tube
+}  // anonymous namespace
+
 SimTorpedoLauncher::SimTorpedoLauncher(const rclcpp::NodeOptions& options) : Node("sim_torpedo_launcher", options) {
-    // 0.25 N s: drag stops the 16 g torpedo after about 1.7 m, and range grows only with the log of the impulse.
-    this->declare_parameter<double>("launch_force", 2.5);    // N
-    this->declare_parameter<double>("burst_duration", 0.1);  // s, on the sim clock
-
-    for (size_t i = 0; i < NUM_TORPEDOES; ++i) {
-        torpedoes_[i].force_pub =
-            this->create_publisher<std_msgs::msg::Float64>(std::format("sim/torpedo_{}/force", i), 10);
-        torpedoes_[i].glue_client = this->create_client<std_srvs::srv::SetBool>(std::format("sim/torpedo_{}/glue", i));
+    // [N], for the 0.1 s after which the actuator's watchdog in layout.scn.j2 ends it. Drag stops the 16 g torpedo
+    // after about 1.7 m, and range grows only with the log of the impulse.
+    launch_force_ = this->declare_parameter("launch_force", 2.5);
+    if (!std::isfinite(launch_force_) || launch_force_ <= 0.0) {
+        throw std::invalid_argument("launch_force must be positive");
     }
-
-    // Deferred responses: the answer goes out from the glue service's callback.
+    for (size_t i = 0; i < tubes_.size(); ++i) {
+        tubes_[i].force = this->create_publisher<std_msgs::msg::Float64>(std::format("sim/torpedo_{}/force", i), 10);
+        tubes_[i].glue = this->create_client<SetBool>(std::format("sim/torpedo_{}/glue", i));
+    }
     launch_srv_ = this->create_service<LaunchTorpedo>(
         "launch_torpedo",
         [this](const std::shared_ptr<rmw_request_id_t> header, const std::shared_ptr<LaunchTorpedo::Request> request) {
-            launch_callback(header, request);
+            launch_callback(*header, *request);
         });
 }
 
-void SimTorpedoLauncher::launch_callback(const std::shared_ptr<rmw_request_id_t>& header,
-                                         const std::shared_ptr<LaunchTorpedo::Request>& request) {
-    if (request->torpedo_id >= NUM_TORPEDOES) {
-        respond(*header, false, std::format("Invalid torpedo id {}.", request->torpedo_id));
+void SimTorpedoLauncher::launch_callback(const rmw_request_id_t& header, const LaunchTorpedo::Request& request) {
+    const size_t id = request.torpedo_id;
+    if (id >= tubes_.size()) {
+        Servo::respond(launch_srv_, header, false, std::format("no torpedo {}", id));
         return;
     }
-    if (!request->open) {
-        respond(*header, true, "Close ignored in sim.");
+    if (request.open && id == 1 && tubes_[0].loaded) {
+        // sub_low refuses it too: the one shooter servo passes tube 0 on its way to tube 1.
+        Servo::respond(launch_srv_, header, false,
+                       "torpedo 0 is still loaded, and opening tube 1 would release both: fire 0 first");
         return;
     }
-
-    Torpedo& torpedo = torpedoes_[request->torpedo_id];
-    if (torpedo.launched || torpedo.releasing) {
-        respond(*header, false, std::format("Torpedo {} already launched.", request->torpedo_id));
+    if (request.open && tubes_[id].loaded) {
+        if (!tubes_[id].glue->service_is_ready()) {
+            Servo::respond(launch_srv_, header, false,
+                           "the simulator does not offer the torpedo's glue: is it running?");
+            return;
+        }
+        tubes_[id].loaded = false;
+        servo_.after(OPENING_TIME, [this, id, header]() { release(id, header); });
         return;
     }
-    if (!torpedo.glue_client->service_is_ready()) {
-        respond(*header, false, "Glue service unavailable. Is the sim running?");
-        return;
-    }
-
-    torpedo.releasing = true;
-    auto release = std::make_shared<std_srvs::srv::SetBool::Request>();
-    release->data = false;
-    torpedo.glue_client->async_send_request(
-        release, [this, header, id = request->torpedo_id](rclcpp::Client<std_srvs::srv::SetBool>::SharedFuture future) {
-            Torpedo& torpedo = torpedoes_[id];
-            torpedo.releasing = false;
-            const auto result = future.get();
-            if (!result->success) {
-                respond(*header, false, "Glue release failed: " + result->message);
-                return;
-            }
-            torpedo.launched = true;
-            push(id);
-            respond(*header, true, "Torpedo launched.");
-        });
-}
-
-void SimTorpedoLauncher::push(size_t id) {
-    Torpedo& torpedo = torpedoes_[id];
-    const double force = this->get_parameter("launch_force").as_double();
-    const double burst = this->get_parameter("burst_duration").as_double();
-
-    std_msgs::msg::Float64 msg;
-    msg.data = force;
-    torpedo.force_pub->publish(msg);
-
-    torpedo.burst_timer = this->create_timer(std::chrono::duration<double>(burst), [this, id]() {
-        Torpedo& torpedo = torpedoes_[id];
-        torpedo.burst_timer->cancel();
-        torpedo.force_pub->publish(std_msgs::msg::Float64());
+    // Closing a tube or opening an empty one moves the servo and nothing else.
+    servo_.after(Servo::SERVO_TIME, [this, id, header, open = request.open]() {
+        Servo::respond(launch_srv_, header, true, std::format("torpedo {} {}", id, open ? "opened" : "closed"));
     });
-
-    RCLCPP_INFO(this->get_logger(), "Torpedo %zu launched (%g N for %g s).", id, force, burst);
 }
 
-void SimTorpedoLauncher::respond(rmw_request_id_t header, bool success, const std::string& message) {
-    LaunchTorpedo::Response response;
-    response.success = success;
-    response.message = message;
-    launch_srv_->send_response(header, response);
+void SimTorpedoLauncher::release(size_t id, const rmw_request_id_t& header) {
+    auto let_go = std::make_shared<SetBool::Request>();
+    let_go->data = false;
+    tubes_[id].glue->async_send_request(let_go, [this, id, header](rclcpp::Client<SetBool>::SharedFuture future) {
+        const auto result = future.get();
+        if (!result->success) {
+            Servo::respond(launch_srv_, header, false, "the torpedo's glue holds: " + result->message);
+            return;
+        }
+        std_msgs::msg::Float64 force;
+        force.data = launch_force_;
+        tubes_[id].force->publish(force);
+        RCLCPP_INFO(this->get_logger(), "torpedo %zu launched", id);
+        servo_.after(Servo::SERVO_TIME - OPENING_TIME, [this, id, header]() {
+            Servo::respond(launch_srv_, header, true, std::format("torpedo {} opened", id));
+        });
+    });
 }
 
 RCLCPP_COMPONENTS_REGISTER_NODE(SimTorpedoLauncher)

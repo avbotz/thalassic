@@ -1,11 +1,15 @@
-"""The game file's geometry against the meshes the simulator draws, whose frames are NED: x, right, down."""
+"""The game file's geometry against the meshes the simulator draws, whose frames are NED: x, right,
+down."""
 
+import math
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from sub_description.game import load_game
+from sub_sim.truth import BOARD_HEIGHT
 
 TASKS = Path(__file__).parents[1] / "data" / "tasks"
 GAME = load_game()
@@ -56,6 +60,31 @@ def test_gate_panels_and_legs():
     assert GAME.props["gate"]["half_width"] <= inner
 
 
+@pytest.mark.parametrize("mesh", ["gate.obj", "gate_swapped.obj"])
+def test_the_gates_panels_are_blank_from_behind(mesh):
+    """As the real ones: what is learned from the simulator must not count on pictures there."""
+    lines = [line.split() for line in (TASKS / "gate_task/gate" / mesh).read_text().splitlines()]
+    points, textures, normals = (
+        np.array([line[1:] for line in lines if line and line[0] == kind], dtype=float)
+        for kind in ("v", "vt", "vn")
+    )
+    behind, in_front = [], []
+    for line in lines:
+        if line and line[0] == "f":
+            p, t, n = (
+                np.array(column, dtype=int) - 1
+                for column in zip(*(c.split("/") for c in line[1:]), strict=True)
+            )
+            if (
+                np.ptp(points[p, 1]) > 0.3
+                and np.ptp(points[p, 2]) > 0.3
+                and abs(points[p, 0]).max() < 0.01
+            ):
+                (behind if normals[n[0], 0] > 0 else in_front).append(np.ptp(textures[t], axis=0))
+    assert len(behind) == len(in_front) == 4  # two triangles for each panel
+    assert np.max(behind) == 0.0 and np.min(in_front) > 0.4
+
+
 def test_slalom_poles():
     slalom = GAME.props["slalom"]
     size = (slalom["pole_diameter"], slalom["pole_diameter"], slalom["pole_height"])
@@ -66,7 +95,48 @@ def test_slalom_poles():
 
 def test_path():
     path = GAME.props["path"]
-    assert len(sized("path/path.obj", (path["length"], path["width"], 0.015), 0.002)) == 1
+    [middle] = sized("path/path.obj", (path["length"], path["width"], 0.015), 0.002)
+    assert middle[2] == pytest.approx(path["height"], abs=0.005)
+
+
+@pytest.mark.parametrize(
+    "prop, mesh, origin, below",
+    [
+        # Its bar and panels are above the vehicle
+        ("gate", "gate_task/gate/gate_collision.obj", 0.0, -0.35),
+        ("slalom_*", "slalom_task/slalom/slalom_collision.obj", 0.0, 1.0),
+        (
+            "torpedo_board",
+            "torpedoes_task/torpboard_v1/torpboard_v1_collision.obj",
+            BOARD_HEIGHT,
+            1.0,
+        ),
+        (
+            "table",
+            "octagon_task/table/table_collision.obj",
+            GAME.props["table"]["height"],
+            GAME.obstacles["table"][0][2] + 0.005,
+        ),
+    ],
+)
+def test_missions_go_around_all_of_it(prop, mesh, origin, below):
+    """Every corner that the hull could touch is within one of the circles the game file has."""
+    points = np.concatenate(parts(mesh)) - (0.0, 0.0, origin)
+    if prop == "table":
+        assert points[:, 2].max() < below  # nor is it higher than what they pass over
+    points = points[points[:, 2] < below]
+    assert len(points)
+    outside = [
+        np.hypot(points[:, 0], points[:, 1] - left) - radius
+        for left, radius, *_ in GAME.obstacles[prop]
+    ]
+    assert np.min(outside, axis=0).max() < 0.01
+
+
+def test_missions_go_around_the_crates():
+    [[left, radius, top]] = GAME.obstacles["bin_*"]
+    assert (left, top) == (0.0, 0.0)  # from the middle of the crate's rim
+    assert radius == pytest.approx(math.hypot(1, 1) * GAME.props["bins"]["opening"] / 2, abs=0.01)
 
 
 def test_crates():
@@ -122,3 +192,42 @@ def test_table_and_baskets():
     for middle in middles:
         rim = middle[2] + baskets["depth"] / 2 - table["height"]
         assert rim == pytest.approx(baskets["rim"], abs=0.005)
+
+
+@pytest.mark.parametrize("name, shape", GAME.props["table"]["object_shapes"].items())
+def test_objects(name, shape):
+    """Their pictures lie on top, and they are little heavier than the water they displace."""
+    table = GAME.props["table"]
+    size = table["objects"][shape]
+    side = size.get("diameter") or size["side"]
+    folder = f"octagon_task/{name}"
+    for mesh in (f"{folder}/{name}.obj", f"{folder}/{name}_collision.obj"):
+        [(extent, middle)] = boxes(mesh)
+        np.testing.assert_allclose(extent, (side, side, size["height"]), atol=0.001)
+        np.testing.assert_allclose(middle, 0.0, atol=1e-6)
+    body = ET.parse(TASKS / folder / f"{name}.scn").find("dynamic")
+    assert body.get("name") == name
+    assert body.find("sensor/ros_publisher").get("topic") == f"/sim/objects/{name}/odometry"
+    [points] = parts(f"{folder}/{name}_collision.obj")
+    x, y = points[points[:, 2] > 0][:, :2].T
+    order = np.argsort(np.arctan2(y, x))
+    x, y = x[order], y[order]
+    area = abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2
+    in_water = float(body.find("mass").get("value")) - 1000.0 * area * size["height"]
+    assert in_water == pytest.approx(0.02, abs=0.001)
+
+
+def test_a_pinger_is_at_the_top_of_its_post():
+    post = ET.parse(TASKS / "pinger" / "pinger.scn").find("static/dimensions")
+    assert 0.0 <= float(post.get("height")) - GAME.pinger["height"] < 0.1
+
+
+def test_basket_pictures_lie_in_the_baskets():
+    baskets = GAME.props["table"]["baskets"]
+    top = GAME.props["table"]["height"]
+    found = sorted(boxes("octagon_task/table/basket_pictures.obj"), key=lambda box: -box[1][0])
+    for side, (extent, middle) in zip((1, -1), found, strict=True):
+        assert middle[0] == pytest.approx(side * baskets["x"], abs=0.005)
+        assert (extent[:2] < baskets["size"]).all()
+        floor = top + baskets["rim"] - baskets["depth"]
+        assert floor < middle[2] < floor + 0.015
