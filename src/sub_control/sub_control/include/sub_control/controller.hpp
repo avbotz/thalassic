@@ -65,7 +65,8 @@ struct ControlReference {
 //
 // The model part decouples the axes into unit-mass double integrators, so one set of gains gives the same
 // response everywhere. e is the world position error rotated into the body plus the geodesic attitude error; all
-// body FLU. The integrators bleed off what the thrusters could not produce (achieved()), so they never wind up.
+// body FLU. The integrators give up what they add to a command the thrusters cannot produce (achieved()), so they never
+// wind up.
 class MotionController {
    public:
     // Keeps the integrators (accelerations: their force scales with a new mass) and the disturbance estimate.

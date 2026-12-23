@@ -38,8 +38,9 @@
 
     gains:
       anti_windup: 5.0  # 1/s
-      x:     {kp: 1.92, ki: 0.512, kd: 2.4, integral_limit: 1.0}
-      y:     {kp: 1.92, ki: 0.512, kd: 2.4, integral_limit: 1.0}
+      # 0.6 rad/s: at 0.8 a DVL that is 0.2 s late rocks the vehicle as it holds, and throws it 30 cm off in a fast spin.
+      x:     {kp: 1.08, ki: 0.216, kd: 1.8, integral_limit: 1.0}
+      y:     {kp: 1.08, ki: 0.216, kd: 1.8, integral_limit: 1.0}
       z:     {kp: 3.0,  ki: 1.0,   kd: 3.0, integral_limit: 1.0}
       roll:  {kp: 6.75, ki: 3.375, kd: 4.5, integral_limit: 6.0}
       pitch: {kp: 6.75, ki: 3.375, kd: 4.5, integral_limit: 6.0}

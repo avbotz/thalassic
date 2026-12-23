@@ -40,7 +40,7 @@
 
     gains:
       # 3w^2, w^3, 3w with w = 0.6 rad/s in x and y, 0.7 in z, 1.5 in roll and pitch, 1.0 in yaw. Once the model is
-      # identified, raise x and y towards 1.0: past 1.2 they ring on the DVL's latency.
+      # identified z and yaw can go up. Not x and y: at 0.8 a DVL that is 0.2 s late leaves no margin.
       anti_windup: 5.0  # 1/s
       x:     {kp: 1.08, ki: 0.216, kd: 1.8, integral_limit: 1.0}
       y:     {kp: 1.08, ki: 0.216, kd: 1.8, integral_limit: 1.0}

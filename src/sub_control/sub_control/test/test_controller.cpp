@@ -223,6 +223,29 @@ TEST(ClosedLoop, WhatItLearntOfACurrentHoldsItWithoutADvl) {
     EXPECT_NEAR(loop.plant.state.position.y(), 0.0, 0.15);
 }
 
+TEST(ClosedLoop, LosesTheDvlInAFastStartWithoutBeingPushedBack) {
+    // While the thrusters saturate: whatever the integrators then have is held until the DVL is back. It once was
+    // enough to go 12 m the wrong way.
+    ClosedLoop loop;
+    loop.settings.power_limit = 0.3;
+    loop.limits.horizontal = {0.55, 0.3, 1.5};
+    Vector6d goal = Vector6d::Zero();
+    goal[Z] = -1.0;
+    loop.apply(position_command(goal));
+    loop.run(15.0);
+    goal[X] = 5.0;
+    loop.apply(position_command(goal));
+    loop.run(2.5);
+    const AxisRoles roles = axis_roles(false, true, true, {true, true, true, true, true, true});
+    loop.active = roles.feedback;
+    loop.held = roles.holds;
+    loop.limits.translation_leash = 10.0;
+    loop.run(20.0);
+    EXPECT_GT(loop.plant.state.position.x(), 3.5);
+    loop.run(20.0);
+    EXPECT_LT(loop.plant.state.linear_velocity.norm(), 0.01);
+}
+
 TEST(ClosedLoop, UnmodelledDragDoesNotCarryItPastTheTarget) {
     // Twice the drag the controller expects, at transit speed. What the integrator gathered under way took it 15 cm
     // past.
@@ -243,6 +266,37 @@ TEST(ClosedLoop, UnmodelledDragDoesNotCarryItPastTheTarget) {
     }
     EXPECT_LT(furthest, 5.05);
     EXPECT_NEAR(loop.plant.state.position.x(), 5.0, 0.02);
+}
+
+TEST(MotionController, OnlyGivesUpWhatTheIntegratorAddedToACommandOutOfReach) {
+    MotionController controller;
+    controller.set_model(nominal_model());
+    controller.set_gains(nominal_gains());
+    const std::array<bool, NUM_DOF> all{true, true, true, true, true, true};
+    const auto step = [&](const ControlReference& reference, double produced) {
+        const Vector6d command = controller.update(VehicleState{}, reference, all, 0.02);
+        controller.achieved(produced * command, 0.02);
+    };
+    // Half of what a fast start needs: nothing the integrator had a part in.
+    ControlReference start;
+    start.acceleration[X] = 1.0;
+    for (int k = 0; k < 50; ++k) {
+        step(start, 0.5);
+    }
+    EXPECT_NEAR(controller.integral()[X], 0.0, 1e-9);
+    // Held off its place, it learns; and unlearns once the thrusters no longer follow, but no further than that.
+    ControlReference away;
+    away.position[X] = 0.1;
+    for (int k = 0; k < 100; ++k) {
+        step(away, 1.0);
+    }
+    const double learnt = controller.integral()[X];
+    EXPECT_GT(learnt, 0.1);
+    for (int k = 0; k < 400; ++k) {
+        step(away, 0.0);
+        ASSERT_GE(controller.integral()[X], 0.0);
+    }
+    EXPECT_LT(controller.integral()[X], 0.2 * learnt);
 }
 
 TEST(ClosedLoop, SaturationDoesNotWindUp) {

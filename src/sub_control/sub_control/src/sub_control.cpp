@@ -988,6 +988,9 @@ void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
         velocity.z() = asked.z();
     }
     velocity = state_.orientation.conjugate() * velocity;
+    // The EKF keeps velocity in body axes and does not know that a turn moves them: 0.2 s, the DVL's delay, of a spin
+    // at 1.5 rad/s are 17 degrees.
+    velocity -= state_.angular_velocity.cross(state_.linear_velocity) / EKF_ACCELERATION_GAIN;
     geometry_msgs::msg::TwistStamped msg;
     msg.header.stamp = now;
     msg.header.frame_id = base_frame_;

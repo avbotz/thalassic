@@ -1,6 +1,7 @@
 #include "sub_control/controller.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -10,6 +11,14 @@ namespace {
 double integrated_share(double speed, double slow) { return 1.0 / (1.0 + (speed / slow) * (speed / slow)); }
 constexpr double SLOW_SPEED = 0.1;  // [m/s] half of it
 constexpr double SLOW_RATE = 0.3;   // [rad/s]
+
+// `integral` less what it had in a command that was not produced, `step` being that part of it, the other way round.
+// Never past zero: the rest was the reference asking for too much. An integrator that took that up would hold the
+// vehicle back for the whole move, and push it away from where it stopped without a DVL.
+double shed(double integral, double step) {
+    return integral * step >= 0.0 ? integral
+                                  : std::copysign(std::max(std::fabs(integral) - std::fabs(step), 0.0), integral);
+}
 
 }  // namespace
 
@@ -200,7 +209,7 @@ Vector6d MotionController::update(const VehicleState& state, const ControlRefere
 }
 
 void MotionController::achieved(const Vector6d& wrench, double dt) {
-    // Back-calculation: bleed off the part of the command that was not produced.
+    // Anti-windup.
     const Vector6d shortfall = (wrench - command_).cwiseQuotient(model_.inertia_vector());
     Eigen::Vector3d translation = Eigen::Vector3d::Zero();
     for (int axis = 0; axis < NUM_DOF; ++axis) {
@@ -211,11 +220,13 @@ void MotionController::achieved(const Vector6d& wrench, double dt) {
         if (axis < 3) {
             translation[axis] = step;
         } else {
-            integral_body_rotation_[axis - 3] += step;
+            integral_body_rotation_[axis - 3] = shed(integral_body_rotation_[axis - 3], step);
         }
     }
-    integral_world_ += rotation_ * translation;
-    clamp_integrals();
+    translation = rotation_ * translation;
+    for (int axis = 0; axis < 3; ++axis) {
+        integral_world_[axis] = shed(integral_world_[axis], translation[axis]);
+    }
 
     observer_integral_ += (wrench + known_rate_ + disturbance_) * dt;
 }
