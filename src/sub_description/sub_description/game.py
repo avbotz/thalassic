@@ -1,5 +1,6 @@
 """The game: the roles, the props' geometry and the points, from games/<name>.yaml."""
 
+import fnmatch
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -61,6 +62,9 @@ class Game:
     name: str
     roles: dict[str, Role]
     props: dict[str, Any]
+    # What a mission goes around, by prop (slalom_*: each of them): how far to the left of its origin, its radius and, if there
+    # is a way over it, its top above the origin [m]
+    obstacles: dict[str, tuple[tuple[float, ...], ...]]
     # Where each picture's art is on its square, by where the picture is: right, up, width, height, in sides
     art: dict[str, dict[str, tuple[float, float, float, float]]]
     points: dict[str, float]
@@ -134,6 +138,10 @@ class Game:
                     for name, role in data["roles"].items()
                 },
                 props=data["props"],
+                obstacles={
+                    prop: tuple(tuple(map(float, place)) for place in places)
+                    for prop, places in data["obstacles"].items()
+                },
                 art={
                     where: {k: tuple(map(float, v)) for k, v in pictures.items()}
                     for where, pictures in data["art"].items()
@@ -169,6 +177,11 @@ class Game:
         baskets = {role.basket for role in self.roles.values()}
         if set(self.props["table"]["basket_order"]) != baskets:
             raise ValueError(f"basket_order must be {sorted(baskets)}")
+        for prop in self.obstacles:
+            if not fnmatch.filter(self.prop_names(), prop):
+                raise ValueError(f"an obstacle for {prop}, but there is no such prop")
+        if any(len(place) not in (2, 3) for places in self.obstacles.values() for place in places):
+            raise ValueError("an obstacle is [left, radius] or [left, radius, top]")
         for key in ("keypoints", "half_width", "divider", "height"):
             if key not in self.props["gate"]:
                 raise ValueError(f"the gate has no {key}")

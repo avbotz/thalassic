@@ -42,8 +42,8 @@ props:
     divider: 0.63     # how far the red divider hangs below the origin
     height: 1.55      # of the opening, below the origin
 
-  # Origin: middle of the marker.
-  path: {length: 1.217, width: 0.175}
+  # Origin: middle of the marker, `height` above the floor.
+  path: {length: 1.217, width: 0.175, height: 0.433}
 
   # A row. Origin: middle of the red pole.
   slalom:
@@ -102,6 +102,15 @@ props:
     basket_order: [warning, helmet]  # at +x, at -x
     objects: {jar: {diameter: 0.07, height: 0.05}, box: {side: 0.084, height: 0.03}}
     object_shapes: {nut_bolt: jar, plug: box, pill: jar, bandage: box}
+
+# What stands in the way, for missions to go around: how far to the left of the prop's origin, and how wide around that, seen
+# from above. And if the vehicle may pass over it, how far it reaches above the origin.
+obstacles:
+  gate: [[1.475, 0.09], [0.0, 0.04], [-1.475, 0.09]]
+  slalom_*: [[1.524, 0.02], [0.0, 0.02], [-1.524, 0.02]]
+  torpedo_board: [[0.0, 0.46]]  # with its feet, 0.32 m behind it
+  bin_*: [[0.0, 0.24, 0.0]]
+  table: [[0.0, 0.72, 0.11]]    # with the pipes around it
 
 # Where the art is on the white square it is printed on, which is what a model's box fits: its middle to the right and up from the
 # square's, and its width and height, as fractions of the square's side.

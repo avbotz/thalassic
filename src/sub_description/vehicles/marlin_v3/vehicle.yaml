@@ -4,7 +4,11 @@
 transforms:
   - {parent: base_link, child: base_link_ned, roll: 180, yaw: -90}
   - {parent: base_link_ned, child: pressure_link, y: 0.34012, z: -0.19384}
+  # The dropper's gate, on its servo's axis, and where the two markers hang above it.
+  # TODO: Measure the markers' places on the vehicle: they are from the simulator's model.
   - {parent: base_link_ned, child: dropper_link, x: -0.19074, y: 0.40252, z: 0.15565}
+  - {parent: base_link_ned, child: dropper_0_link, x: -0.193, y: 0.3575, z: 0.115}
+  - {parent: base_link_ned, child: dropper_1_link, x: -0.225, y: 0.3575, z: 0.115}
   # The jaws' hinges, and the point 7 cm below the middle between them, where they grasp.
   # TODO: Build the gripper this long before `grabber` below becomes true, or measure the one that is. In the drawings these
   # three are 8 cm higher (z 0.13631, 0.13636 and 0.206335): there the frame lies on the rail of the 2026 table while the jaws

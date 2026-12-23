@@ -54,6 +54,14 @@ def test_prop_names_are_unique_and_name_both_roles(game):
         assert {f"opening_{role}_large", f"bin_{role}_2", f"basket_{role}"} <= set(names)
 
 
+def test_obstacles_are_where_the_props_are(game):
+    legs = {round(y, 3) for _, y, _ in game.gate_keypoints.values() if abs(y) > 1.0}
+    gate = {place[0] for place in game.obstacles["gate"]}
+    assert max(gate) == pytest.approx(max(legs), abs=0.01) and max(gate) == -min(gate)
+    spacing = game.props["slalom"]["spacing"]
+    assert [place[0] for place in game.obstacles["slalom_*"]] == [spacing, 0.0, -spacing]
+
+
 @pytest.mark.parametrize(
     "change, message",
     [
@@ -67,6 +75,8 @@ def test_prop_names_are_unique_and_name_both_roles(game):
         (lambda g: g["props"]["bins"]["crates"][0].pop("rim"), "rim"),
         (lambda g: g["props"]["table"].update(basket_order=["warning"]), "basket_order"),
         (lambda g: g["art"]["bins"].update(flood=[0, 0, 1, 1]), "bins's flood"),
+        (lambda g: g["obstacles"].update(reef=[[0.0, 1.0]]), "no such prop"),
+        (lambda g: g["obstacles"].update(table=[[0.0]]), "left, radius, top"),
     ],
 )
 def test_a_mistake_is_named(tmp_path, change, message):

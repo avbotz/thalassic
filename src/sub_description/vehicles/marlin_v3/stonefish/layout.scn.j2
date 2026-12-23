@@ -256,7 +256,7 @@
       <range velocity="3.75 3.75 3.75" altitude_min="0.05" altitude_max="50.0" />
       <water_layer minimum_layer_thickness="10.0" boundary_near="10.0" boundary_far="30.0" />
       <noise velocity_percent="1.0" velocity="0.005" altitude="0.01" water_velocity_percent="0.0" water_velocity="0.00" />
-      <latency value="0.15" jitter="0.02" />
+      <latency value="0.20" jitter="0.02" />
       <dropouts rate="0.05" duration="0.3" />
       <history samples="1" />
 
@@ -416,7 +416,8 @@
       <look name="white" />
     </base_link>
 
-    <sensor name="{{ name }}_odometry" rate="10.0" type="odometry">
+    <!-- It covers 7 cm between two of these at full speed -->
+    <sensor name="{{ name }}_odometry" rate="100.0" type="odometry">
       <link name="base_link" />
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
       <ros_publisher topic="/{{ vehicle.name }}/sim/{{ name }}/odometry" />
@@ -427,6 +428,8 @@
       <link name="base_link" />
       <specs inverted="false" />
       <limits max_positive_force="5.0" max_negative_force="0.0" />
+      <!-- Ends the burst in physics time, so that its range does not depend on how fast the simulation runs -->
+      <watchdog timeout="0.1" />
       <origin xyz="0.0 -0.053 0.0" rpy="0.0 0.0 {{ -PI / 2 }}" />
       <ros_subscriber topic="/{{ vehicle.name }}/sim/{{ name }}/force" />
     </actuator>
@@ -442,8 +445,8 @@
   </glue>
   {% endfor %}
 
-  <!-- Dropper balls by dropper_id. Ball 1 sits left of ball 0, clear of the open gate. -->
-  {% for left in [0.0, 0.032] %}
+  <!-- The markers, by dropper_id -->
+  {% for frame in [frames.dropper_0_link, frames.dropper_1_link] %}
   {% set name = "dropper_ball_" ~ loop.index0 %}
   <robot name="{{ name }}" fixed="false" self_collisions="false" algorithm="featherstone">
     <base_link name="base_link" type="sphere" physics="submerged" buoyant="true">
@@ -456,14 +459,13 @@
       <look name="ball_red" />
     </base_link>
 
-    <sensor name="{{ name }}_odometry" rate="10.0" type="odometry">
+    <sensor name="{{ name }}_odometry" rate="50.0" type="odometry">
       <link name="base_link" />
       <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
       <ros_publisher topic="/{{ vehicle.name }}/sim/{{ name }}/odometry" />
     </sensor>
 
-    {% set ball = world_pose(frames.dropper_link, offset=[-0.00226 - left, -0.04502, -0.04065]) %}
-    <world_transform {{ at(ball) }} />
+    <world_transform {{ at(world_pose(frame)) }} />
   </robot>
 
   <glue name="{{ name }}_glue" activated="true">
