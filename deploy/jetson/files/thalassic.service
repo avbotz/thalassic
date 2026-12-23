@@ -1,0 +1,43 @@
+# setup.sh installs this with the vehicle's user and checkout filled in, and does not enable it.
+[Unit]
+Description=Thalassic: the vehicle's ROS stack
+Documentation=https://sw.avbotz.com/thalassic/deployment/
+# Not network-online.target: an autonomous run has no router. stack.sh waits for the vehicle's address.
+After=network.target thalassic-clock.service thalassic-power-mode.service thalassic-fan.service
+# Never gives up: when it matters nobody may be able to log in.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+# Not root: shared memory, bags and logs are then the same user's as the command line's.
+User=avbotz
+WorkingDirectory=/home/avbotz/thalassic
+# Its launch arguments are in ~/.config/thalassic/run.env, which run_config writes.
+ExecStart=/home/avbotz/thalassic/scripts/stack.sh run
+
+# SIGINT goes to ros2 launch alone, which ends its nodes in 10 s at most. What is left then is killed.
+KillMode=mixed
+KillSignal=SIGINT
+TimeoutStopSec=20
+# launch crashed, or refused an argument. Nothing drives after that until a kill and a release: not shorter than
+# safety.resume_after_crash in gains.yaml, within which sub_control takes up a run that it was in.
+Restart=on-failure
+RestartSec=3
+# One process killed for its memory must not end the others, which is what systemd does by default.
+OOMPolicy=continue
+# Before the system's own services when the processor or the disk is short
+CPUWeight=1000
+IOWeight=1000
+# Allows real-time priority without root, as `chrt --fifo 20` before a node in the launch file. None has it: the loops run
+# at 50 Hz, the board waits 0.5 s for a command, and a real-time node that hangs takes a core with it. preflight
+# measures the loop under load; use this if it finds more than 25 ms between commands.
+LimitRTPRIO=20
+
+# Read with: pixi run -e jetson logs. The journal's size is limited in thalassic-journald.conf, and a node that floods it
+# is cut short here.
+SyslogIdentifier=thalassic
+LogRateLimitIntervalSec=10s
+LogRateLimitBurst=2000
+
+[Install]
+WantedBy=multi-user.target

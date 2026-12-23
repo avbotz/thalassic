@@ -1,0 +1,11 @@
+[Unit]
+Description=Thalassic: note the time for the next boot
+Documentation=https://sw.avbotz.com/thalassic/networking/#time
+After=thalassic-clock.service
+
+[Service]
+Type=oneshot
+StateDirectory=thalassic
+ExecStart=/usr/bin/touch /var/lib/thalassic/clock
+# Every minute: not a word of it in the journal
+LogLevelMax=notice

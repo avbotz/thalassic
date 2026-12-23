@@ -12,7 +12,12 @@ network:
       routes:
         - to: default
           via: 192.168.5.1
-      # For the FLIR GigE camera; the switch and router must support it.
-      mtu: 9000
+      # The router's, and Cloudflare's if it has none.
+      nameservers:
+        addresses: [192.168.5.1, 1.1.1.1]
+      # Not 9000: the GigE camera is told to send 1500-byte packets (flir_blackfly_s.yaml), so nothing gains from jumbo
+      # frames, and a laptop at the usual 1500 drops them: it would never get a ROS message over 1.5 KB. Raise both
+      # together, and only with a switch and laptops that can do it: ping -M do -s 8972 192.168.5.245
+      mtu: 1500
       # Boot without waiting for the link.
       optional: true

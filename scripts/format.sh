@@ -2,10 +2,18 @@
 # Uses ruff for Python, clang-format for C/C++, and shfmt for shell scripts.
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
-
 CHECK=0
-[ "${1:-}" = "--check" ] && CHECK=1
+case ${1:-} in
+"") ;;
+--check) CHECK=1 ;;
+*)
+  echo "usage: format.sh [--check]     formats every file this repository owns; --check only reports"
+  [[ $1 == -h || $1 == --help ]]
+  exit
+  ;;
+esac
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # --cached still lists a file deleted from the working tree until the deletion is
 # staged, so keep only the files that exist.

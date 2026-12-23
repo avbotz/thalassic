@@ -4,6 +4,12 @@
 
 set -euo pipefail
 
+if [ $# -gt 0 ]; then
+  echo "usage: prune-symlinks.sh     removes the dangling symlinks in build/ and install/"
+  [[ $1 == -h || $1 == --help ]]
+  exit
+fi
+
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 dirs=()

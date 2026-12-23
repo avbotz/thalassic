@@ -1,0 +1,16 @@
+[Unit]
+Description=Thalassic: a path to the GPU's firmware that always resolves
+Documentation=https://forums.developer.nvidia.com/t/intermittent-missing-gpu-devfreq-node-on-cold-boot-jetson-agx-orin-jetpack-7-2-l4t-39-2/384170
+# JetPack 7.2 (and 7.2.1) comes up without a GPU at one cold boot in eight or so: "firmware load failed with error -40",
+# too many symbolic links, because /lib is one. This path has none. Users there report 40 and 67 clean boots with it.
+DefaultDependencies=no
+Before=systemd-udev-trigger.service systemd-modules-load.service nv-load-display-modules.service
+ConditionPathExists=/sys/module/firmware_class/parameters/path
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'printf /usr/lib/firmware >/sys/module/firmware_class/parameters/path'
+
+[Install]
+WantedBy=sysinit.target

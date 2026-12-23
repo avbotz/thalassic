@@ -3,6 +3,18 @@
 
 set -euo pipefail
 
+if [ $# -gt 0 ]; then
+  cat <<'EOF'
+usage: install.sh
+
+Sets up this checkout: installs pixi to ~/.pixi/bin if it is missing, fetches the submodules, installs
+the environment (jetson on a Jetson, else default) and the git hooks, builds, and downloads the model
+weights. Needs the internet and several GB; no root. Safe to run again.
+EOF
+  [[ $1 == -h || $1 == --help ]]
+  exit
+fi
+
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 if ! command -v pixi >/dev/null 2>&1; then
@@ -35,3 +47,8 @@ pixi run --frozen -e "$env" build
 
 echo "Downloading the model weights"
 pixi run --frozen -e "$env" fetch-weights
+
+echo "Done: environment '$env' is installed and built"
+if [ "$env" = jetson ]; then
+  echo "Next, once: sudo deploy/jetson/setup.sh"
+fi

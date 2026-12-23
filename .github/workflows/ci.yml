@@ -11,13 +11,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # What needs no build, first
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.83.0
+          run-install: false
+
+      # The vehicle installs pixi.lock as it is (--frozen), so a pixi.toml that was not locked again does nothing there.
+      - name: pixi.lock matches pixi.toml, for every environment
+        run: pixi lock --check
+
+      - name: Shell scripts
+        run: |
+          mapfile -t scripts < <(git ls-files 'scripts/*.sh' 'deploy/**/*.sh' ':!scripts/setup.sh')
+          scripts+=(deploy/jetson/files/thalassic-clock deploy/jetson/files/thalassic-fan-max)
+          for script in "${scripts[@]}"; do bash -n "$script"; done
+          shellcheck --external-sources "${scripts[@]}"
+
+      - name: systemd units
+        run: |
+          said=$(systemd-analyze verify --man=no deploy/jetson/files/*.{service,timer} 2>&1 || true)
+          # Their programs are only on the vehicle.
+          ! grep thalassic <<<"$said" | grep -v 'is not executable'
+
   build-and-test:
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-26.04, ubuntu-24.04-arm, ubuntu-26.04-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -32,7 +61,7 @@ jobs:
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
           pixi-version: v0.83.0
-          frozen: true
+          locked: true
           cache: true
 
       - name: Lint
@@ -47,6 +76,7 @@ jobs:
 
       - name: Build
         id: build
+        timeout-minutes: 50
         run: |
           pixi run ccache --zero-stats
           pixi run build --event-handlers console_cohesion+
@@ -61,17 +91,94 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-${{ matrix.runner }}-run-${{ github.run_id }}-${{ github.run_attempt }}
 
+      # A test that hangs should not take the logs with it.
       - name: Test
+        timeout-minutes: 30
         run: pixi run test
 
       - name: Test results
         if: always()
         run: pixi run colcon test-result --verbose
 
+      # A whole mission in the headless simulator, scored by the handbook: a run that does not pass the gate has no points.
+      - name: Gate mission
+        if: ${{ matrix.runner == 'ubuntu-24.04' }}
+        timeout-minutes: 20
+        run: >-
+          pixi run ros2 run sub_sim score --mission gate --seeds 2 --courses D1 --coin-flip random
+          --min-score 100 --timeout 600 --out log/score
+
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: colcon-logs-${{ matrix.runner }}
+          path: log/
+          retention-days: 7
+
+  # What the vehicle runs: its own environment, with its own ONNX Runtime and without the simulator. No hosted runner has
+  # an Orin's GPU, so whether the models run on it only shows on the vehicle (preflight).
+  jetson:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    env:
+      # What pixi would find on the Jetson: JetPack 7.2's driver and the Orin's compute capability
+      CONDA_OVERRIDE_CUDA: "13.2"
+      CONDA_OVERRIDE_CUDA_ARCH: "8.7"
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 500M
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.83.0
+          environments: jetson
+          locked: true
+          # Several GB, of which GitHub keeps 10 for all jobs: it would push out the others' caches.
+          cache: false
+
+      - name: The lock file has ONNX Runtime with CUDA
+        run: |
+          df -h .
+          pixi run --locked -e jetson python -c "
+          import onnxruntime
+          providers = onnxruntime.get_available_providers()
+          assert 'CUDAExecutionProvider' in providers, providers"
+
+      # The environment has none: compiling on the vehicle is rare.
+      - name: ccache
+        run: sudo apt-get update && sudo apt-get install -y ccache
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-jetson-run-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-jetson-run-
+
+      - name: Build
+        id: build
+        timeout-minutes: 50
+        run: pixi run --locked -e jetson build --event-handlers console_cohesion+
+
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        with:
+          path: ~/.cache/ccache
+          key: ccache-jetson-run-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Test
+        timeout-minutes: 15
+        run: pixi run --locked -e jetson test
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: colcon-logs-jetson
           path: log/
           retention-days: 7

@@ -1,6 +1,6 @@
 [Unit]
 Description=Thalassic: Jetson power mode for the vehicle
-Documentation=https://sw.avbotz.com/thalassic/jetson-os/
+Documentation=https://sw.avbotz.com/thalassic/deployment/
 After=nvpmodel.service
 ConditionPathExists=/usr/sbin/nvpmodel
 

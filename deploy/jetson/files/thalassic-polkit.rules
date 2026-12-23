@@ -1,0 +1,8 @@
+// The vehicle's user starts and stops the stack without a password. setup.sh fills in the user.
+polkit.addRule(function (action, subject) {
+  if (action.id == "org.freedesktop.systemd1.manage-units" &&
+      action.lookup("unit") == "thalassic.service" &&
+      subject.user == "avbotz") {
+    return polkit.Result.YES;
+  }
+});
