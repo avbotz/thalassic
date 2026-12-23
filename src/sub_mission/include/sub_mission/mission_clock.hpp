@@ -4,8 +4,9 @@
 
 #include "rclcpp/clock.hpp"
 
-// Clock for mission waits (move timeouts, held velocities, detection age): steady on the vehicle, sim time under
-// use_sim_time so a slow or paused sim doesn't use up budgets. Waits on things outside the sim stay on steady_clock.
+// Clock for mission waits (move timeouts, held velocities, task budgets): steady on the vehicle, sim time under
+// use_sim_time so a slow or paused sim doesn't use up budgets. It stands still while the mission is paused, so a
+// sub_control that goes and comes back costs no deadline. Waits on things outside the sim stay on steady_clock.
 class MissionClock {
    public:
     using duration = std::chrono::nanoseconds;
@@ -18,4 +19,8 @@ class MissionClock {
     static void follow(rclcpp::Clock::SharedPtr clock, bool sim_time);
 
     static time_point now();
+    // Pauses or not: for the run's 15 minutes, which go on, and for how old a message is.
+    static time_point unpaused();
+    static void pause();
+    static void resume();
 };

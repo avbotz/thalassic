@@ -1,4 +1,5 @@
-# What the mission is doing: latched, at every change and at 1 Hz.
+# What the mission is doing: latched, at every change and at 1 Hz. And from sub_mission_restart, which waits for the next
+# release also while a mission runs, what that will run: latched, at every change.
 std_msgs/Header header
 
 uint8 WAITING=0      # for the kill-switch release and sub_control to arm
@@ -15,3 +16,4 @@ string task          # the Task running now, or empty
 float32 elapsed      # [s] since the run started
 float32 time_left    # [s] of the run
 TaskStatus[] tasks   # in the order they were first met
+string[] warnings    # what is wrong now, e.g. no vision/props; empty if nothing

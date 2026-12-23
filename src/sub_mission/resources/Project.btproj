@@ -1,24 +1,122 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <root BTCPP_format="4" project_name="Project">
+    <include path="missions/bins.xml"/>
+    <include path="missions/competition.xml"/>
     <include path="missions/gate.xml"/>
+    <include path="missions/home.xml"/>
+    <include path="missions/octagon.xml"/>
     <include path="missions/pid_tuning.xml"/>
+    <include path="missions/prequalification.xml"/>
+    <include path="missions/qualification.xml"/>
+    <include path="missions/slalom.xml"/>
+    <include path="missions/torpedoes.xml"/>
+    <include path="trees/bins.xml"/>
+    <include path="trees/competition.xml"/>
     <include path="trees/find.xml"/>
     <include path="trees/gate.xml"/>
+    <include path="trees/home.xml"/>
+    <include path="trees/octagon.xml"/>
+    <include path="trees/slalom.xml"/>
+    <include path="trees/torpedoes.xml"/>
     <!-- Description of Node Models (used by Groot) -->
     <TreeNodesModel>
+        <SubTree ID="BackTheWayItCame"/>
+        <SubTree ID="BackThroughGate"/>
+        <SubTree ID="Bins"/>
         <Action ID="ChooseGateLane">
             <output_port name="y">The lane's y in the gate's frame (left positive)</output_port>
+            <output_port name="side">+1 for the left lane, -1 for the right</output_port>
             <input_port name="role" default="{@role}">SURVEY or SEARCH</input_port>
             <input_port name="offset" default="0.740000">Meters from the middle to a lane's center</input_port>
-            <input_port name="timeout_msec" default="15000">FAILURE after this long</input_port>
+            <input_port name="timeout_msec" default="8000">FAILURE after this long</input_port>
         </Action>
-        <SubTree ID="Find">
-            <input_port name="prop">Prop name, as sub_vision publishes it</input_port>
-            <input_port name="attempts">Looks before FAILURE</input_port>
-            <input_port name="step">Meters to move ahead between looks</input_port>
+        <SubTree ID="Competition"/>
+        <SubTree ID="Deliver">
+            <input_port name="object">Prop name of the object</input_port>
+            <input_port name="basket">Prop name of the basket</input_port>
         </SubTree>
+        <SubTree ID="DeliverBoth">
+            <input_port name="role">Whose objects, and basket</input_port>
+        </SubTree>
+        <SubTree ID="DropAnywhere">
+            <input_port name="bin">Crate to go by the map to, if none has been seen</input_port>
+        </SubTree>
+        <SubTree ID="DropInto">
+            <input_port name="bin">Crate to drop the next marker into</input_port>
+        </SubTree>
+        <Action ID="DropMarker">
+            <input_port name="id">0 or 1, and 0 first; {@torpedo} and {@marker} are the next</input_port>
+            <input_port name="dwell_msec" default="1000">Keep still this long after it, for the servo and what it lets go</input_port>
+        </Action>
+        <SubTree ID="FillBins"/>
+        <SubTree ID="Find">
+            <input_port name="prop">Prop name, or a prefix ending in *</input_port>
+            <input_port name="view_x" default="-2.5">Meters from it to look at it from, along its x</input_port>
+            <input_port name="view_z" default="-1.1">Depth to look from, odom z</input_port>
+            <input_port name="steps" default="1">Times to go on and look again</input_port>
+            <input_port name="step" default="1.5">Meters to go on each time</input_port>
+        </SubTree>
+        <SubTree ID="FindBelow">
+            <input_port name="prop">Prop name, or a prefix ending in *</input_port>
+            <input_port name="timeout_msec" default="45000">How long to spiral</input_port>
+        </SubTree>
+        <SubTree ID="FindBins"/>
+        <SubTree ID="FindBoard"/>
+        <SubTree ID="FindMarker"/>
+        <SubTree ID="FindSlalom"/>
+        <Action ID="FireTorpedo">
+            <input_port name="id">0 or 1, and 0 first; {@torpedo} and {@marker} are the next</input_port>
+            <input_port name="dwell_msec" default="1000">Keep still this long after it, for the servo and what it lets go</input_port>
+        </Action>
+        <SubTree ID="FireTorpedoes">
+            <input_port name="insist">1 to fire even if the board is out of sight by then</input_port>
+        </SubTree>
+        <SubTree ID="Gate"/>
+        <SubTree ID="GoTo">
+            <input_port name="prop">Prop name</input_port>
+            <input_port name="x">Meters along its frame</input_port>
+            <input_port name="y">Meters left</input_port>
+            <input_port name="speed" default="1.0">Fraction of sub_control's speed limits</input_port>
+            <input_port name="tolerance" default="0.25">Meters off that count as there</input_port>
+        </SubTree>
+        <SubTree ID="Grab">
+            <input_port name="object">Prop name of the object</input_port>
+        </SubTree>
+        <Action ID="Grabber">
+            <input_port name="closed">true grabs, false lets go</input_port>
+            <input_port name="dwell_msec" default="1500">Keep still this long after it, for the servo and what it lets go</input_port>
+        </Action>
+        <Condition ID="Has">
+            <input_port name="device">torpedoes, droppers, grabber or hydrophones</input_port>
+        </Condition>
+        <SubTree ID="Home"/>
+        <Action ID="Locate">
+            <input_port name="prop" default="vehicle">vehicle, or a prop's name</input_port>
+            <input_port name="frame">A prop's name</input_port>
+            <output_port name="x">Meters along the frame</output_port>
+            <output_port name="y">Meters left</output_port>
+        </Action>
+        <SubTree ID="LookAndDrop">
+            <input_port name="bin">Crate to look for, or bin_SURVEY_* for either</input_port>
+        </SubTree>
+        <SubTree ID="LookAtMarker"/>
+        <SubTree ID="LookAtRow">
+            <input_port name="row">Prop name of the row</input_port>
+            <input_port name="gap">Meters left of its red pole to pass at</input_port>
+            <input_port name="rows">Rows passed so far</input_port>
+        </SubTree>
+        <SubTree ID="LookFor">
+            <input_port name="prop">Prop name of something on the table</input_port>
+        </SubTree>
+        <SubTree ID="LookFrom">
+            <input_port name="prop">Prop name, or a prefix ending in *</input_port>
+            <input_port name="from">Name of a prop that is known</input_port>
+            <input_port name="x">Meters along its frame</input_port>
+            <input_port name="y">Meters left</input_port>
+        </SubTree>
+        <SubTree ID="LookOverTable"/>
         <Action ID="Move">
-            <input_port name="frame" default="odom">odom; relative: from the current target, along its heading; or a prop's name</input_port>
+            <input_port name="frame" default="odom">odom; start: where the run began, x towards the gate; relative: from the current target, along its heading; or a prop's name</input_port>
             <input_port name="x" default="nan">Meters forward along the frame</input_port>
             <input_port name="y" default="nan">Meters left</input_port>
             <input_port name="z" default="nan">Meters up; 1 m deep in odom is -1</input_port>
@@ -26,19 +124,94 @@
             <input_port name="roll" default="nan">Radians; positive lowers the right side</input_port>
             <input_port name="pitch" default="nan">Radians; positive lowers the nose</input_port>
             <input_port name="yaw" default="nan">Radians counter-clockwise; 0 in a prop's frame faces through it</input_port>
+            <input_port name="face" default="false">Look where it is going; without yaw</input_port>
+            <input_port name="around" default="false">Go around what stands in the way; without tool</input_port>
+            <input_port name="tool" default="">Frame of the vehicle to bring there in place of base_link: dropper_0_link</input_port>
+            <input_port name="speed" default="1.000000">Fraction of sub_control's speed limits</input_port>
+            <input_port name="tolerance" default="0.250000">Meters off that count as there</input_port>
+            <input_port name="angle_tolerance" default="0.087266">Radians off that count as there</input_port>
+            <input_port name="aim" default="false">There once the tool points within tolerance of y, z on the frame's x = 0 plane</input_port>
+            <input_port name="settle_msec" default="0">Be there, and still, for this long</input_port>
+            <input_port name="loose_tolerance" default="0.000000">If time runs out, SUCCESS within this; 0 is FAILURE</input_port>
+            <input_port name="max_shift" default="0.000000">FAILURE if the prop turns out to be this far from where it was; 0 follows it anywhere</input_port>
+            <input_port name="blind" default="false">Without the DVL, go on by dead reckoning, and let being there by it do</input_port>
             <input_port name="timeout_msec" default="0">FAILURE after this long; 0 scales it with the move</input_port>
         </Action>
+        <Action ID="NearestProp">
+            <input_port name="to">Prop name</input_port>
+            <input_port name="among">Prop names, ; between them</input_port>
+            <output_port name="prop">The one it is by</output_port>
+        </Action>
+        <SubTree ID="Objects"/>
+        <SubTree ID="Octagon"/>
+        <SubTree ID="PassGate">
+            <input_port name="reach">Meters from here that ours is within</input_port>
+        </SubTree>
+        <SubTree ID="PassUnseen">
+            <input_port name="frame">gate, by the course map; or start, by guess</input_port>
+            <input_port name="before">x to line up at, 2 m before the gate</input_port>
+            <input_port name="beyond">x to go on to, past it</input_port>
+            <input_port name="reach">Meters from here that ours is within</input_port>
+        </SubTree>
+        <Condition ID="PropSeen">
+            <input_port name="prop">Prop name, or a prefix ending in * for any of them: bin_*</input_port>
+            <input_port name="min_seen" default="5">Sightings that count as found; 0 takes the course map's word</input_port>
+            <input_port name="within" default="0.000000">Meters from the vehicle, not to take the next course's; 0 is any</input_port>
+            <input_port name="ahead" default="false">Only one the vehicle has yet to pass, along the prop's own x</input_port>
+            <input_port name="max_sigma" default="0.000000">Meters its place may be uncertain by (1 sigma); 0 is any</input_port>
+            <output_port name="found">Name of the nearest that fits</output_port>
+        </Condition>
+        <SubTree ID="ReachOctagon"/>
+        <SubTree ID="ReadBoard"/>
+        <Action ID="ReadLabel">
+            <input_port name="prop">Prop name, as sub_vision publishes it</input_port>
+            <input_port name="label">What to read, e.g. left_panel</input_port>
+            <output_port name="value">What it says</output_port>
+            <input_port name="timeout_msec" default="0">FAILURE after this long</input_port>
+        </Action>
+        <SubTree ID="Row">
+            <inout_port name="rows">Rows passed so far</inout_port>
+        </SubTree>
         <Action ID="SavePose">
             <output_port name="x">Odom x, m</output_port>
             <output_port name="y">Odom y, m</output_port>
             <output_port name="yaw">Odom yaw, rad</output_port>
         </Action>
+        <SubTree ID="SecondChances"/>
+        <SubTree ID="Shoot">
+            <input_port name="opening">Prop name of the opening</input_port>
+            <input_port name="y">Where a hole of that size is on the board, meters left of its middle</input_port>
+            <input_port name="z">and above it</input_port>
+            <input_port name="tolerance">Meters off the opening's middle that will do</input_port>
+        </SubTree>
+        <SubTree ID="Slalom"/>
         <Action ID="Spin">
             <input_port name="yaw" default="6.283185">Radians to turn; positive turns left</input_port>
-            <input_port name="rate" default="0.200000">rad/s</input_port>
+            <input_port name="rate" default="0.500000">rad/s</input_port>
             <input_port name="timeout_msec" default="0">FAILURE after this long; 0 scales it with the turn</input_port>
         </Action>
+        <Action ID="Spiral">
+            <input_port name="spacing" default="0.250000">Meters between its turns</input_port>
+            <input_port name="speed" default="1.000000">Fraction of sub_control's speed limits</input_port>
+            <input_port name="timeout_msec" default="45000">FAILURE after this long</input_port>
+        </Action>
+        <SubTree ID="StandBeforeBoard"/>
         <Action ID="Stop"/>
+        <SubTree ID="Style"/>
+        <Action ID="Surface">
+            <input_port name="anywhere" default="false">Also outside the octagon, which ends the run</input_port>
+            <input_port name="hold_msec" default="5000">Stay up this long</input_port>
+        </Action>
+        <SubTree ID="SurfaceInside">
+            <input_port name="max_sigma">Meters its place may be uncertain by (1 sigma)</input_port>
+        </SubTree>
+        <Decorator ID="Task">
+            <input_port name="budget_sec" default="0.000000">FAILURE after this long; 0 is no limit</input_port>
+            <input_port name="reserve_sec" default="0.000000">Seconds of the run to keep for what comes after: cuts the budget, and skips the task if under a quarter of it is left</input_port>
+            <input_port name="props" default="">Props the models should look for, ; between: bin_*;path_2</input_port>
+            <input_port name="points" default="0">The most it can score, for the log</input_port>
+        </Decorator>
+        <SubTree ID="Torpedoes"/>
         <Action ID="Velocity">
             <input_port name="x" default="nan">Forward, m/s</input_port>
             <input_port name="y" default="nan">Left, m/s</input_port>
@@ -48,9 +221,20 @@
             <input_port name="yaw" default="nan">rad/s; positive turns left</input_port>
             <input_port name="duration_msec" default="0">SUCCESS after this long; 0 runs until halted</input_port>
         </Action>
+        <SubTree ID="VisitOctagon">
+            <input_port name="max_sigma">Meters its place may be uncertain by to surface there (1 sigma)</input_port>
+        </SubTree>
+        <Action ID="Wait">
+            <input_port name="msec">How long</input_port>
+        </Action>
         <Action ID="WaitForProp">
-            <input_port name="prop">Prop name, as sub_vision publishes it</input_port>
-            <input_port name="min_seen" default="5">Sightings that count as found</input_port>
+            <input_port name="prop">Prop name, or a prefix ending in * for any of them: bin_*</input_port>
+            <input_port name="min_seen" default="5">Sightings that count as found; 0 takes the course map's word</input_port>
+            <input_port name="within" default="0.000000">Meters from the vehicle, not to take the next course's; 0 is any</input_port>
+            <input_port name="ahead" default="false">Only one the vehicle has yet to pass, along the prop's own x</input_port>
+            <input_port name="max_sigma" default="0.000000">Meters its place may be uncertain by (1 sigma); 0 is any</input_port>
+            <output_port name="found">Name of the nearest that fits</output_port>
+            <input_port name="fresh" default="0">Sightings to wait for from now on, e.g. from a better place</input_port>
             <input_port name="timeout_msec" default="5000">FAILURE after this long</input_port>
         </Action>
     </TreeNodesModel>

@@ -1,47 +1,46 @@
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <functional>
+#include <limits>
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "nodes.hpp"
 #include "sub_mission/mission_clock.hpp"
+#include "sub_mission/route.hpp"
+#include "tf2/LinearMath/Quaternion.hpp"
+#include "tf2/LinearMath/Transform.hpp"
+
+using namespace std::chrono_literals;
 
 namespace {
 
-constexpr Axes HOLD_ALL = {true, true, true, false, false, true};
+constexpr double FAR = std::numeric_limits<double>::infinity();
+constexpr Axes HORIZONTAL = {true, true, false, false, false, false};
+
+// A vehicle that gets no closer by this much in STUCK_AFTER is up against something. Far from its target it has to do
+// better: one that slides along what it is up against still makes a little way.
+constexpr double PROGRESS = 0.05;         // m
+constexpr double FAR_PROGRESS = 0.4;      // m, at full speed
+constexpr double FAR_OFF = 1.0;           // m
+constexpr double ANGLE_PROGRESS = 0.052;  // rad, 3 deg
+constexpr auto STUCK_AFTER = 8s;
+// Well before a streamed velocity runs out.
+constexpr auto RESEND = std::chrono::milliseconds(static_cast<int>(Vehicle::STREAM_TIMEOUT * 250));
 
 BT::PortsList::value_type timeoutPort(const int default_msec, const char *description) {
     return BT::InputPort<int>("timeout_msec", default_msec, description);
 }
 
-// A frame's origin in odom: position, then roll, pitch and yaw.
-Pose propOrigin(const MissionNode::Prop &prop) {
-    const auto &pose = prop.pose.pose;
-    // Upright: a rotation about z only.
-    return {pose.position.x,
-            pose.position.y,
-            pose.position.z,
-            0.0,
-            0.0,
-            2.0 * std::atan2(pose.orientation.z, pose.orientation.w)};
-}
-
-Pose toOdom(const Pose &origin, const Pose &local) {
-    const double c = std::cos(origin[YAW]);
-    const double s = std::sin(origin[YAW]);
-    Pose odom;
-    odom[X] = origin[X] + c * local[X] - s * local[Y];
-    odom[Y] = origin[Y] + s * local[X] + c * local[Y];
-    for (const std::size_t axis : {Z, ROLL, PITCH, YAW}) {
-        odom[axis] = origin[axis] + local[axis];
-    }
-    return odom;
-}
-
 // Goes to a pose given in a frame and waits until sub_control reaches it. Unset axes keep their targets; x and y go
 // together, so an unset one keeps where the target is along it in the frame. In a prop's frame it follows the prop's
-// estimate as it changes. Holds where it is if it fails or is halted.
+// estimate as it changes. Holds where it is if it fails or is halted; if it is stuck, a little back from where it was
+// going, or else straight astern, and without turning any further, so that what comes next is free to move.
 class Move : public MissionAction<BT::StatefulActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -49,7 +48,8 @@ class Move : public MissionAction<BT::StatefulActionNode> {
     static BT::PortsList providedPorts() {
         return {
             BT::InputPort<std::string>("frame", "odom",
-                                       "odom; relative: from the current target, along its heading; or a prop's name"),
+                                       "odom; start: where the run began, x towards the gate; relative: from the "
+                                       "current target, along its heading; or a prop's name"),
             BT::InputPort<double>("x", UNSET, "Meters forward along the frame"),
             BT::InputPort<double>("y", UNSET, "Meters left"),
             BT::InputPort<double>("z", UNSET, "Meters up; 1 m deep in odom is -1"),
@@ -57,59 +57,103 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             BT::InputPort<double>("roll", UNSET, "Radians; positive lowers the right side"),
             BT::InputPort<double>("pitch", UNSET, "Radians; positive lowers the nose"),
             BT::InputPort<double>("yaw", UNSET, "Radians counter-clockwise; 0 in a prop's frame faces through it"),
+            BT::InputPort<bool>("face", false, "Look where it is going; without yaw"),
+            BT::InputPort<bool>("around", false, "Go around what stands in the way; without tool"),
+            BT::InputPort<std::string>("tool", "",
+                                       "Frame of the vehicle to bring there in place of base_link: dropper_0_link"),
+            BT::InputPort<double>("speed", 1.0, "Fraction of sub_control's speed limits"),
+            BT::InputPort<double>("tolerance", POSITION_TOLERANCE, "Meters off that count as there"),
+            BT::InputPort<double>("angle_tolerance", ANGLE_TOLERANCE, "Radians off that count as there"),
+            BT::InputPort<bool>("aim", false,
+                                "There once the tool points within tolerance of y, z on the frame's x = 0 plane"),
+            BT::InputPort<int>("settle_msec", 0, "Be there, and still, for this long"),
+            BT::InputPort<double>("loose_tolerance", 0.0, "If time runs out, SUCCESS within this; 0 is FAILURE"),
+            BT::InputPort<double>(
+                "max_shift", 0.0,
+                "FAILURE if the prop turns out to be this far from where it was; 0 follows it anywhere"),
+            BT::InputPort<bool>("blind", false,
+                                "Without the DVL, go on by dead reckoning, and let being there by it do"),
             timeoutPort(0, "FAILURE after this long; 0 scales it with the move"),
         };
     }
 
     BT::NodeStatus onStart() override {
-        std::string frame;
+        std::string where, tool;
         int timeout_msec = 0;
+        int settle_msec = 0;
         local = UNSET_POSE;
-        if (!read("frame", frame) || !read("x", local[X]) || !read("y", local[Y]) || !read("z", local[Z]) ||
+        if (!read("frame", where) || !read("x", local[X]) || !read("y", local[Y]) || !read("z", local[Z]) ||
             !read("altitude", altitude) || !read("roll", local[ROLL]) || !read("pitch", local[PITCH]) ||
-            !read("yaw", local[YAW]) || !read("timeout_msec", timeout_msec)) {
+            !read("yaw", local[YAW]) || !read("face", face) || !read("around", around) || !read("tool", tool) ||
+            !read("speed", speed) || !read("tolerance", tolerance) || !read("angle_tolerance", angle_tolerance) ||
+            !read("aim", aim) || !read("settle_msec", settle_msec) || !read("loose_tolerance", loose_tolerance) ||
+            !read("max_shift", max_shift) || !read("blind", blind) || !read("timeout_msec", timeout_msec)) {
             return BT::NodeStatus::FAILURE;
         }
         if (std::isfinite(altitude) && (std::isfinite(local[Z]) || altitude <= 0.0)) {
-            RCLCPP_ERROR(logger(), "%s: altitude must be above the bottom (> 0), and given without z.", name().c_str());
-            return BT::NodeStatus::FAILURE;
+            return refuse("altitude must be above the bottom (> 0), and given without z");
+        }
+        if (!(tolerance > 0.0 && angle_tolerance > 0.0 && speed > 0.0 && speed <= 1.0)) {
+            return refuse("tolerances must be above 0, and speed in (0, 1]");
         }
         const auto set = [this](const std::size_t axis) { return std::isfinite(local[axis]); };
-        axes = {set(X) || set(Y), set(X) || set(Y), set(Z) || std::isfinite(altitude), set(ROLL), set(PITCH), set(YAW)};
+        face = face && !set(YAW) && (set(X) || set(Y));
+        axes = {set(X) || set(Y), set(X) || set(Y), set(Z) || std::isfinite(altitude),
+                set(ROLL),        set(PITCH),       set(YAW) || face};
         if (std::none_of(axes.begin(), axes.end(), [](const bool axis) { return axis; })) {
-            RCLCPP_ERROR(logger(), "%s: no axis to move.", name().c_str());
-            return BT::NodeStatus::FAILURE;
+            return refuse("no axis to move");
         }
+
+        if (around && !tool.empty()) {
+            return refuse("around takes no tool");
+        }
+        around = around && axes[X];
+        way.clear();
 
         prop.clear();
         relative_altitude = false;
-        if (frame == "odom") {
-            origin = {};
-        } else if (frame == "relative") {
-            for (std::size_t axis = 0; axis < origin.size(); ++axis) {
-                origin[axis] = vehicle.target(axis);
+        frame = {};
+        if (where == "start") {
+            const double heading = mission.parameters.start_heading;
+            frame[YAW] = std::isfinite(heading) ? heading : 0.0;
+        } else if (where == "relative") {
+            for (std::size_t axis = 0; axis < frame.size(); ++axis) {
+                frame[axis] = vehicle.target(axis);
             }
             relative_altitude = vehicle.altitudeHeld();
-        } else {
-            const MissionNode::Prop *seen = mission.prop(frame);
-            if (seen == nullptr) {
-                RCLCPP_WARN(logger(), "%s: no %s to move to.", name().c_str(), frame.c_str());
+        } else if (where != "odom") {
+            const Prop *known = mission.prop(where);
+            if (known == nullptr) {
+                RCLCPP_WARN(logger(), "%s: no %s to move to.", name().c_str(), where.c_str());
                 return BT::NodeStatus::FAILURE;
             }
-            prop = frame;
-            origin = propOrigin(*seen);
+            prop = where;
+            prop_id = known->id;
+            frame = first = origin(*known);
+        }
+        mount.setIdentity();
+        if (!tool.empty()) {
+            if (where == "relative") {
+                return refuse("a relative move takes no tool");
+            }
+            const tf2::Transform *found = mission.tool(tool);
+            if (found == nullptr) {
+                return BT::NodeStatus::FAILURE;
+            }
+            mount = *found;
         }
         if (axes[X]) {
-            // Where the target is in the frame.
-            const double dx = vehicle.target(X) - origin[X];
-            const double dy = vehicle.target(Y) - origin[Y];
-            const double c = std::cos(origin[YAW]);
-            const double s = std::sin(origin[YAW]);
-            local[X] = set(X) ? local[X] : c * dx + s * dy;
-            local[Y] = set(Y) ? local[Y] : -s * dx + c * dy;
+            // Where the target, with the tool on it, is in the frame.
+            const Pose held = into(
+                frame, outOf({vehicle.target(X), vehicle.target(Y), 0.0, 0.0, 0.0, vehicle.target(YAW)}, offset()));
+            local[X] = set(X) ? local[X] : held[X];
+            local[Y] = set(Y) ? local[Y] : held[Y];
         }
 
+        heading = vehicle.target(YAW);
         send();
+        RCLCPP_INFO(logger(), "%s: to xyz=(%.2f, %.2f, %.2f) yaw=%.2f in %s", name().c_str(), there[X], there[Y],
+                    std::isfinite(altitude) ? altitude : there[Z], there[YAW], where.c_str());
         const Pose &pose = vehicle.measured();
         double turn = 0.0;
         for (const std::size_t axis : {ROLL, PITCH, YAW}) {
@@ -121,21 +165,67 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         const double vertical = !axes[Z]                                       ? 0.0
                                 : std::isfinite(altitude) || relative_altitude ? 2.1
                                                                                : target[Z] - pose[Z];
-        const double horizontal = axes[X] ? std::hypot(target[X] - pose[X], target[Y] - pose[Y]) : 0.0;
-        deadline = MissionClock::now() + (timeout_msec > 0 ? std::chrono::milliseconds(timeout_msec)
-                                                           : moveTimeout(horizontal, vertical, turn));
+        const double horizontal = around    ? length(here(), way)
+                                  : axes[X] ? std::hypot(target[X] - pose[X], target[Y] - pose[Y])
+                                            : 0.0;
+        settle = std::chrono::milliseconds(settle_msec);
+        checked = MissionClock::now();
+        deadline =
+            checked + (timeout_msec > 0 ? std::chrono::milliseconds(timeout_msec)
+                                        : moveTimeout(horizontal / speed, vertical / speed, turn / speed) + settle);
+        unmeasured = 0s;
+        backing = false;
         return check();
     }
 
     BT::NodeStatus onRunning() override {
-        const MissionNode::Prop *seen = prop.empty() ? nullptr : mission.prop(prop);
-        if (seen != nullptr) {
-            const Pose moved = toOdom(propOrigin(*seen), local);
-            const auto change = [&](const std::size_t axis) { return axes[axis] ? moved[axis] - target[axis] : 0.0; };
-            const double shift = std::hypot(change(X), change(Y), change(Z));
-            if (shift > RETARGET || std::fabs(normalizeAngle(change(YAW))) > ANGLE_TOLERANCE / 2.0) {
-                origin = propOrigin(*seen);
+        if (backing) {
+            const auto progress = vehicle.progress(id, HORIZONTAL);
+            const bool moving = progress == Vehicle::Progress::PENDING || progress == Vehicle::Progress::MOVING;
+            if (moving && MissionClock::now() < deadline) {
+                return BT::NodeStatus::RUNNING;
+            }
+            if (!astern && vehicle.distance(HORIZONTAL) > BACK_OFF / 2.0) {
+                // Caught. A pole between the plates of the frame only comes out the way it went in.
+                return backAstern();
+            }
+            vehicle.hold(axes);
+            return BT::NodeStatus::FAILURE;
+        }
+        const Prop *known = prop.empty() ? nullptr : mission.prop(prop);
+        // Lost from sight, only the course map's word is left of it (id 0): where it was last seen is better.
+        if (known != nullptr && (known->id != 0 || prop_id == 0)) {
+            const Pose now = origin(*known);
+            const auto apart = [&](const Pose &before) {
+                return std::hypot(now[X] - before[X], now[Y] - before[Y], now[Z] - before[Z]);
+            };
+            // Another track under the same name is another object, unless it is where the last one was. From the map
+            // to the first sighting (0 to an id) it is the same one, measured.
+            const bool other = known->id != prop_id && prop_id != 0 && apart(frame) > SAME_PROP;
+            if (other || (max_shift > 0.0 && apart(first) > max_shift)) {
+                return fail("the " + prop + " is not where it was");
+            }
+            prop_id = known->id;
+            frame = now;
+            const Pose moved = outOf(frame, local);
+            // An altitude does not depend on the prop, and is NaN here.
+            const auto change = [&](const std::size_t axis) {
+                return axes[axis] && std::isfinite(moved[axis]) ? moved[axis] - there[axis] : 0.0;
+            };
+            if (std::hypot(change(X), change(Y), change(Z)) > std::min(RETARGET, tolerance / 2.0) ||
+                std::fabs(normalizeAngle(change(YAW))) > std::min(ANGLE_TOLERANCE, angle_tolerance) / 2.0) {
                 send();
+            }
+        }
+        if (around && MissionClock::now() - planned > PLAN_EVERY) {
+            // The next leg may be clear by now, or something may have come into view on this one.
+            planned = MissionClock::now();
+            const std::vector<Point> now = wayWith(room);
+            const bool last_leg = now.size() == 1 && way.size() > 1;
+            if (now.empty() || last_leg || distance(now.front(), {target[X], target[Y]}) > RETARGET) {
+                send();
+            } else {
+                way = now;
             }
         }
         return check();
@@ -144,60 +234,269 @@ class Move : public MissionAction<BT::StatefulActionNode> {
     void onHalted() override { vehicle.hold(axes); }
 
    private:
-    // Below the arrival tolerance, so the vehicle does not settle on an old estimate.
     static constexpr double RETARGET = 0.1;  // m
+    // Room between the middle of the hull, which is 0.36 m to a side and 0.6 m to a corner, and what it goes around:
+    // this does not fit between two poles of the slalom, nor through the gate.
+    static constexpr double NARROW = 0.8;  // m
+    static constexpr double DOUBT = 0.5;   // m
+    static constexpr auto PLAN_EVERY = 250ms;
+    // Closer than this there is no way to look along.
+    static constexpr double FACE_FROM = 1.0;  // m
+    static constexpr double SAME_PROP = 0.5;  // m
+    // An aim may be right from a little off the spot.
+    static constexpr double AIM_POSITION = 0.08;  // m
+    // How long to wait for the DVL to find the bottom again.
+    static constexpr auto DVL_WAIT = 8s;
+    static constexpr double BACK_OFF = 0.5;  // m
+    static constexpr auto BACK_OFF_LIMIT = 5s;
+
+    Pose offset() const {
+        const tf2::Vector3 &tool = mount.getOrigin();
+        return {tool.x(), tool.y(), tool.z(), 0.0, 0.0, 0.0};
+    }
+
+    Point here() const { return {vehicle.measured()[X], vehicle.measured()[Y]}; }
+
+    // The way there past what stands in between, with `beside` for room, or less where it ends. None if there is no
+    // such way.
+    std::vector<Point> wayWith(const double beside) const {
+        const Point end = {there[X], there[Y]};
+        std::vector<Obstacle> obstacles = mission.obstacles(beside, beside > NARROW ? DOUBT : 0.0);
+        for (Obstacle &one : obstacles) {
+            one.berth = std::min(one.berth, std::max(one.radius + NARROW, 0.8 * distance(one.at, end)));
+        }
+        return route(here(), end, obstacles);
+    }
+
+    // The widest berth that costs a small detour at most: by the way home, odometry may be half a meter off.
+    void chooseWay() {
+        room = NARROW;
+        way = wayWith(room);
+        if (way.empty()) {
+            way = {{there[X], there[Y]}};
+            return;
+        }
+        const double enough = 1.25 * length(here(), way) + 1.0;
+        for (const double wider : {3.0, 2.0, 1.4, 1.0}) {
+            const std::vector<Point> found = wayWith(wider);
+            if (!found.empty() && length(here(), found) < enough) {
+                room = wider;
+                way = found;
+                return;
+            }
+        }
+    }
 
     void send() {
-        target = toOdom(origin, local);
+        there = target = outOf(frame, local);
+        if (around) {
+            if (way.empty() || (way = wayWith(room)).empty()) {
+                chooseWay();
+            }
+            target[X] = way.front().x;
+            target[Y] = way.front().y;
+        }
+        if (face) {
+            const double dx = target[X] - vehicle.measured()[X];
+            const double dy = target[Y] - vehicle.measured()[Y];
+            heading = std::hypot(dx, dy) > FACE_FROM ? std::atan2(dy, dx) : heading;
+            local[YAW] = heading - frame[YAW];
+            there[YAW] = target[YAW] = heading;
+        }
         bool as_altitude = relative_altitude;
         if (std::isfinite(altitude)) {
             target[Z] = altitude;
             as_altitude = true;
         }
+        const double yaw = axes[YAW] ? target[YAW] : vehicle.target(YAW);
+        const Pose reach = outOf({0.0, 0.0, 0.0, 0.0, 0.0, yaw}, offset());
         Pose commanded = UNSET_POSE;
         for (std::size_t axis = 0; axis < axes.size(); ++axis) {
             if (axes[axis]) {
+                target[axis] -= axis <= Z ? reach[axis] : 0.0;
                 commanded[axis] = target[axis];
             }
         }
-        id = vehicle.moveTo(commanded, as_altitude);
-        RCLCPP_INFO(logger(), "%s: to xyz=(%.2f, %.2f, %.2f)%s rpy=(%.2f, %.2f, %.2f)", name().c_str(), commanded[X],
-                    commanded[Y], commanded[Z], as_altitude ? " (z above the bottom)" : "", commanded[ROLL],
-                    commanded[PITCH], commanded[YAW]);
+        id = vehicle.moveTo(commanded, as_altitude, speed);
+        still_since.reset();
+        nearest = nearest_angle = FAR;
     }
 
     BT::NodeStatus check() {
-        switch (vehicle.progress(id, axes)) {
-            case Vehicle::Progress::ARRIVED:
+        const auto now = MissionClock::now();
+        const auto elapsed = now - std::exchange(checked, now);
+        const auto progress =
+            vehicle.progress(id, axes, aim ? AIM_POSITION : tolerance, aim ? ANGLE_TOLERANCE : angle_tolerance, blind);
+        if (progress == Vehicle::Progress::REJECTED) {
+            return fail("sub_control rejected the target (its log says why)");
+        }
+        if (progress == Vehicle::Progress::LOST) {
+            return fail("sub_control gave up the target (its log says why)");
+        }
+        if (!blind && !vehicle.measures(axes)) {
+            // Its errors are guesses: neither arrived nor stuck.
+            unmeasured += elapsed;
+            deadline += elapsed;
+            progressed = now;
+            still_since.reset();
+            return unmeasured > DVL_WAIT ? fail("nothing measures where it is (no DVL, or no depth)")
+                                         : BT::NodeStatus::RUNNING;
+        }
+        unmeasured = 0s;
+
+        if (progress == Vehicle::Progress::ARRIVED && way.size() < 2 && (!aim || miss() <= tolerance)) {
+            if (settle == 0ms) {
                 return BT::NodeStatus::SUCCESS;
-            case Vehicle::Progress::REJECTED:
-                RCLCPP_ERROR(logger(), "%s: sub_control rejected the target (its log says why).", name().c_str());
-                vehicle.hold(axes);
-                return BT::NodeStatus::FAILURE;
-            case Vehicle::Progress::MOVING:
-                break;
+            }
+            if (!vehicle.still()) {
+                still_since.reset();
+            } else if (now - still_since.value_or(now) >= settle) {
+                return BT::NodeStatus::SUCCESS;
+            } else {
+                still_since = still_since.value_or(now);
+            }
+        } else {
+            still_since.reset();
         }
-        if (MissionClock::now() < deadline) {
-            return BT::NodeStatus::RUNNING;
+
+        const double distance = vehicle.distance(axes);
+        const double angle = vehicle.angle(axes);
+        // Close by, the last centimeters may take longer: only the deadline ends those.
+        const bool close =
+            distance <= std::max(tolerance, POSITION_TOLERANCE) && angle <= std::max(angle_tolerance, ANGLE_TOLERANCE);
+        const double step = distance > FAR_OFF ? std::max(PROGRESS, FAR_PROGRESS * speed) : PROGRESS;
+        if (progress == Vehicle::Progress::PENDING || close || nearest - distance > step ||
+            nearest_angle - angle > ANGLE_PROGRESS) {
+            const bool taken_up = progress != Vehicle::Progress::PENDING;
+            nearest = taken_up ? std::min(nearest, distance) : FAR;
+            nearest_angle = taken_up ? std::min(nearest_angle, angle) : FAR;
+            progressed = now;
         }
-        const auto &error = vehicle.error;
-        RCLCPP_WARN(logger(), "%s: timed out; error xyz=(%.2f, %.2f, %.2f) rpy=(%.2f, %.2f, %.2f).", name().c_str(),
-                    error ? error->pos_error[0] : UNSET, error ? error->pos_error[1] : UNSET,
-                    error ? error->pos_error[2] : UNSET, error ? error->att_error[0] : UNSET,
-                    error ? error->att_error[1] : UNSET, error ? error->att_error[2] : UNSET);
+        if (now - progressed > STUCK_AFTER) {
+            const BT::NodeStatus result = giveUp("stuck");
+            const bool sideways = axes[X] || (axes[YAW] && !vehicle.surfacing());
+            if (result == BT::NodeStatus::FAILURE && sideways) {
+                remember();
+                return backOff();
+            }
+            return result;
+        }
+        return now < deadline ? BT::NodeStatus::RUNNING : giveUp("timed out");
+    }
+
+    // What it is up against is at the hull's end, the way it was going: moves that go around things will now go around
+    // this.
+    void remember() {
+        constexpr double HULL = 0.5;  // m
+        const auto [x, y] = here();
+        if (const double left = distance(here(), {target[X], target[Y]}); left > POSITION_TOLERANCE) {
+            mission.bumps.push_back({x + HULL / left * (target[X] - x), y + HULL / left * (target[Y] - y)});
+        }
+    }
+
+    BT::NodeStatus backOff() {
+        const Pose &pose = vehicle.measured();
+        const double dx = axes[X] ? target[X] - pose[X] : 0.0;
+        const double dy = axes[X] ? target[Y] - pose[Y] : 0.0;
+        backing = true;
+        astern = false;
+        if (std::hypot(dx, dy) < tolerance) {
+            return backAstern();  // it was the turn that something is in the way of
+        }
+        const double back = BACK_OFF / std::max(std::hypot(dx, dy), BACK_OFF);
+        return backTo(pose[X] - back * dx, pose[Y] - back * dy);
+    }
+
+    BT::NodeStatus backAstern() {
+        astern = true;
+        const Pose &pose = vehicle.measured();
+        return backTo(pose[X] - BACK_OFF * std::cos(pose[YAW]), pose[Y] - BACK_OFF * std::sin(pose[YAW]));
+    }
+
+    BT::NodeStatus backTo(const double x, const double y) {
+        id = vehicle.moveTo({x, y, UNSET, UNSET, UNSET, vehicle.measured()[YAW]});
+        deadline = MissionClock::now() + BACK_OFF_LIMIT;
+        return BT::NodeStatus::RUNNING;
+    }
+
+    // How far from the move's y, z the tool's x axis meets the frame's x = 0 plane, as the vehicle is now.
+    double miss() const {
+        const Pose &pose = vehicle.measured();
+        tf2::Quaternion attitude;
+        attitude.setRPY(pose[ROLL], pose[PITCH], pose[YAW]);
+        const tf2::Transform tool = tf2::Transform(attitude, {pose[X], pose[Y], pose[Z]}) * mount;
+        const Pose from = into(frame, {tool.getOrigin().x(), tool.getOrigin().y(), tool.getOrigin().z(), 0, 0, 0});
+        const tf2::Vector3 axis = tool.getBasis().getColumn(0);
+        const Pose along = into({0, 0, 0, 0, 0, frame[YAW]}, {axis.x(), axis.y(), axis.z(), 0, 0, 0});
+        if (along[X] < 0.5 || from[X] >= 0.0) {
+            return FAR;  // pointing past it, or beyond it
+        }
+        const double range = -from[X] / along[X];
+        const auto off = [&](const std::size_t a) {
+            return from[a] + range * along[a] - (std::isfinite(local[a]) ? local[a] : 0.0);
+        };
+        return std::hypot(off(Y), off(Z));
+    }
+
+    BT::NodeStatus giveUp(const char *why) {
+        const bool near =
+            loose_tolerance > 0.0 && way.size() < 2 &&
+            (aim ? miss() <= loose_tolerance
+                 : vehicle.progress(id, axes, loose_tolerance, M_PI, blind) == Vehicle::Progress::ARRIVED);
+        RCLCPP_WARN(logger(), "%s: %s %.2f m and %.2f rad off%s%s.", name().c_str(), why, vehicle.distance(axes),
+                    vehicle.angle(axes), aim ? std::format(", aiming {:.2f} m off", miss()).c_str() : "",
+                    near ? ": near enough" : "");
+        if (near) {
+            return BT::NodeStatus::SUCCESS;
+        }
         vehicle.hold(axes);
         return BT::NodeStatus::FAILURE;
     }
 
+    BT::NodeStatus fail(const std::string &why) {
+        RCLCPP_ERROR(logger(), "%s: %s.", name().c_str(), why.c_str());
+        vehicle.hold(axes);
+        return BT::NodeStatus::FAILURE;
+    }
+
+    // As the ports give it, in the frame.
     Pose local = UNSET_POSE;
-    Pose origin{};
-    Pose target{};
     double altitude = UNSET;
-    bool relative_altitude = false;
-    std::string prop;
+    double speed = 1.0;
+    double tolerance = 0.0;
+    double angle_tolerance = 0.0;
+    double loose_tolerance = 0.0;
+    double max_shift = 0.0;
+    bool aim = false;
+    bool blind = false;
+    bool face = false;
+    double heading = 0.0;  // to look along
+    bool around = false;
+    std::vector<Point> way;  // if around: the corners, and `there`
+    double room = NARROW;    // beside it
+    MissionClock::time_point planned;
+    MissionClock::duration settle{};
     Axes axes{};
+
+    Pose frame{};
+    std::string prop;  // whose frame it is, if a prop's
+    std::uint32_t prop_id = 0;
+    Pose first{};  // the frame when the move began
+    bool relative_altitude = false;
+    tf2::Transform mount;  // the tool's, in base_link
+
+    Pose there{};   // the tool's target, as last sent
+    Pose target{};  // base_link's
     std::uint64_t id = 0;
     MissionClock::time_point deadline;
+    MissionClock::time_point checked;
+    MissionClock::time_point progressed;
+    std::optional<MissionClock::time_point> still_since;
+    MissionClock::duration unmeasured{};
+    bool backing = false;
+    bool astern = false;
+    double nearest = FAR;
+    double nearest_angle = FAR;
 };
 
 // Drives at a velocity along the heading while it runs: for duration_msec, or until halted. Then holds.
@@ -229,8 +528,7 @@ class Velocity : public MissionAction<BT::StatefulActionNode> {
             axes[axis] = std::isfinite(velocity[axis]);
         }
         if (std::none_of(axes.begin(), axes.end(), [](const bool axis) { return axis; }) || duration_msec < 0) {
-            RCLCPP_ERROR(logger(), "%s: needs a velocity and a duration_msec of 0 or more.", name().c_str());
-            return BT::NodeStatus::FAILURE;
+            return refuse("needs a velocity and a duration_msec of 0 or more");
         }
         const auto now = MissionClock::now();
         end = duration_msec > 0 ? now + std::chrono::milliseconds(duration_msec) : MissionClock::time_point::max();
@@ -257,8 +555,6 @@ class Velocity : public MissionAction<BT::StatefulActionNode> {
     void onHalted() override { vehicle.hold(axes); }
 
    private:
-    static constexpr auto RESEND = std::chrono::milliseconds(static_cast<int>(Vehicle::STREAM_TIMEOUT * 250));
-
     Pose velocity = UNSET_POSE;
     Axes axes{};
     MissionClock::time_point end;
@@ -274,7 +570,7 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
     static BT::PortsList providedPorts() {
         return {
             BT::InputPort<double>("yaw", 2.0 * M_PI, "Radians to turn; positive turns left"),
-            BT::InputPort<double>("rate", 0.2, "rad/s"),
+            BT::InputPort<double>("rate", 0.5, "rad/s"),
             timeoutPort(0, "FAILURE after this long; 0 scales it with the turn"),
         };
     }
@@ -285,8 +581,7 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
             return BT::NodeStatus::FAILURE;
         }
         if (!std::isfinite(turn) || !std::isfinite(rate) || rate == 0.0) {
-            RCLCPP_ERROR(logger(), "%s: needs a finite yaw and a finite, non-zero rate.", name().c_str());
-            return BT::NodeStatus::FAILURE;
+            return refuse("needs a finite yaw and a finite, non-zero rate");
         }
         if (std::fabs(turn) <= ANGLE_TOLERANCE) {
             return BT::NodeStatus::SUCCESS;
@@ -295,67 +590,226 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
         final_yaw = vehicle.target(YAW) + turn;
         last_yaw = vehicle.measured()[YAW];
         turned = 0.0;
+        furthest = 0.0;
         settling = false;
-        deadline = MissionClock::now() +
-                   (timeout_msec > 0 ? std::chrono::milliseconds(timeout_msec) : moveTimeout(0.0, 0.0, turn));
+        progressed = resend = MissionClock::now();
+        deadline =
+            progressed + (timeout_msec > 0 ? std::chrono::milliseconds(timeout_msec) : moveTimeout(0.0, 0.0, turn));
         RCLCPP_INFO(logger(), "%s: %.2f rad at %.2f rad/s", name().c_str(), turn, rate);
-        resend = MissionClock::now();
         return onRunning();
     }
 
     BT::NodeStatus onRunning() override {
+        const auto now = MissionClock::now();
         const double yaw = vehicle.measured()[YAW];
-        turned += normalizeAngle(yaw - last_yaw);
+        turned += std::copysign(1.0, turn) * normalizeAngle(yaw - last_yaw);
         last_yaw = yaw;
+        if (turned > furthest + ANGLE_PROGRESS) {
+            furthest = turned;
+            progressed = now;
+        }
 
-        if (!settling && (turn > 0.0 ? turned : -turned) >= std::fabs(turn) - HANDOFF) {
+        if (!settling && turned >= std::fabs(turn) - HANDOFF) {
             settling = true;
             id = vehicle.moveTo({UNSET, UNSET, UNSET, UNSET, UNSET, final_yaw});
         }
         if (settling) {
-            switch (vehicle.progress(id, {false, false, false, false, false, true})) {
-                case Vehicle::Progress::ARRIVED:
-                    return BT::NodeStatus::SUCCESS;
-                case Vehicle::Progress::REJECTED:
-                    RCLCPP_ERROR(logger(), "%s: sub_control rejected the heading.", name().c_str());
-                    onHalted();
-                    return BT::NodeStatus::FAILURE;
-                case Vehicle::Progress::MOVING:
-                    break;
+            const auto progress = vehicle.progress(id, YAW_ONLY);
+            if (progress == Vehicle::Progress::ARRIVED) {
+                return BT::NodeStatus::SUCCESS;
             }
-        } else if (MissionClock::now() >= resend) {
+            if (progress == Vehicle::Progress::REJECTED || progress == Vehicle::Progress::LOST) {
+                return fail("lost the final heading (sub_control's log says why)");
+            }
+        } else if (now >= resend) {
             vehicle.drive({UNSET, UNSET, UNSET, UNSET, UNSET, std::copysign(std::fabs(rate), turn)});
-            resend = MissionClock::now() + RESEND;
+            resend = now + RESEND;
         }
-
-        if (MissionClock::now() >= deadline) {
-            RCLCPP_WARN(logger(), "%s: timed out after %.2f of %.2f rad.", name().c_str(), turned, turn);
-            onHalted();
-            return BT::NodeStatus::FAILURE;
+        if (now - progressed > STUCK_AFTER) {
+            return fail("stuck");
         }
-        return BT::NodeStatus::RUNNING;
+        return now < deadline ? BT::NodeStatus::RUNNING : fail("timed out");
     }
 
-    void onHalted() override { vehicle.hold({false, false, false, false, false, true}); }
+    void onHalted() override { vehicle.hold(YAW_ONLY); }
 
    private:
     // Under pi, so the short way to the final heading is the spin's direction; over the braking distance at
     // sub_control's yaw limits, so it brakes rather than stops.
     static constexpr double HANDOFF = M_PI_2;
-    static constexpr auto RESEND = std::chrono::milliseconds(static_cast<int>(Vehicle::STREAM_TIMEOUT * 250));
+    static constexpr Axes YAW_ONLY = {false, false, false, false, false, true};
+
+    BT::NodeStatus fail(const char *why) {
+        RCLCPP_WARN(logger(), "%s: %s after %.2f of %.2f rad.", name().c_str(), why, turned, std::fabs(turn));
+        vehicle.hold(YAW_ONLY);
+        return BT::NodeStatus::FAILURE;
+    }
 
     double turn = 0.0;
     double rate = 0.0;
     double final_yaw = 0.0;
     double last_yaw = 0.0;
-    double turned = 0.0;
+    double turned = 0.0;  // in the spin's direction
+    double furthest = 0.0;
     bool settling = false;
     std::uint64_t id = 0;
     MissionClock::time_point deadline;
+    MissionClock::time_point progressed;
     MissionClock::time_point resend;
 };
 
-// Holds x, y, z and yaw where they come to rest.
+// Flies an outward square spiral around where the target is, heading unchanged, to look for something with the down
+// camera. It only ends by failing, after timeout_msec: a reactive parent stops it once the thing is seen.
+class Spiral : public MissionAction<BT::StatefulActionNode> {
+   public:
+    using MissionAction::MissionAction;
+
+    static BT::PortsList providedPorts() {
+        return {
+            BT::InputPort<double>("spacing", 0.25, "Meters between its turns"),
+            BT::InputPort<double>("speed", 1.0, "Fraction of sub_control's speed limits"),
+            timeoutPort(45000, "FAILURE after this long"),
+        };
+    }
+
+    BT::NodeStatus onStart() override {
+        int timeout_msec = 0;
+        if (!read("spacing", spacing) || !read("speed", speed) || !read("timeout_msec", timeout_msec)) {
+            return BT::NodeStatus::FAILURE;
+        }
+        if (!(spacing > 0.0 && speed > 0.0 && speed <= 1.0)) {
+            return refuse("spacing must be above 0 and speed in (0, 1]");
+        }
+        corner = {vehicle.target(X), vehicle.target(Y), 0.0, 0.0, 0.0, vehicle.target(YAW)};
+        side = 0;
+        deadline = MissionClock::now() + std::chrono::milliseconds(timeout_msec);
+        next();
+        return BT::NodeStatus::RUNNING;
+    }
+
+    BT::NodeStatus onRunning() override {
+        const auto progress = vehicle.progress(id, HORIZONTAL, CORNER);
+        if (progress == Vehicle::Progress::REJECTED || progress == Vehicle::Progress::LOST ||
+            MissionClock::now() >= deadline) {
+            vehicle.hold(HORIZONTAL);
+            return BT::NodeStatus::FAILURE;
+        }
+        if (progress == Vehicle::Progress::ARRIVED) {
+            next();
+        }
+        return BT::NodeStatus::RUNNING;
+    }
+
+    void onHalted() override { vehicle.hold(HORIZONTAL); }
+
+   private:
+    // Turned at this distance, without stopping.
+    static constexpr double CORNER = 0.15;  // m
+
+    // Forward, left, back, right, each length twice: 1, 1, 2, 2, 3, 3, ...
+    void next() {
+        const double length = spacing * (side / 2 + 1) * (side % 4 < 2 ? 1.0 : -1.0);
+        corner = side % 2 == 0 ? outOf(corner, {length, 0.0, 0.0, 0.0, 0.0, 0.0})
+                               : outOf(corner, {0.0, length, 0.0, 0.0, 0.0, 0.0});
+        ++side;
+        id = vehicle.moveTo({corner[X], corner[Y], UNSET, UNSET, UNSET, UNSET}, false, speed);
+    }
+
+    double spacing = 0.0;
+    double speed = 1.0;
+    Pose corner{};
+    int side = 0;
+    std::uint64_t id = 0;
+    MissionClock::time_point deadline;
+};
+
+// Rises until the water ends, then keeps pressing up gently so that it is seen to be up. Only here may the vehicle go
+// above Vehicle::ceiling: a breach outside the octagon ends the run, so it must be inside, unless told otherwise.
+class Surface : public MissionAction<BT::StatefulActionNode> {
+   public:
+    using MissionAction::MissionAction;
+
+    static BT::PortsList providedPorts() {
+        return {
+            BT::InputPort<bool>("anywhere", false, "Also outside the octagon, which ends the run"),
+            BT::InputPort<int>("hold_msec", 5000, "Stay up this long"),
+        };
+    }
+
+    BT::NodeStatus onStart() override {
+        int hold_msec = 0;
+        if (!read("anywhere", anywhere) || !read("hold_msec", hold_msec)) {
+            return BT::NodeStatus::FAILURE;
+        }
+        if (!anywhere && fromMiddle() > INSIDE) {
+            return refuse(std::format("not in the octagon, but {:.1f} m from its middle", fromMiddle()));
+        }
+        hold = std::chrono::milliseconds(hold_msec);
+        up.reset();
+        highest = vehicle.measured()[Z];
+        risen = MissionClock::now();
+        vehicle.rise(ABOVE_WATER, SPEED);
+        return BT::NodeStatus::RUNNING;
+    }
+
+    BT::NodeStatus onRunning() override {
+        const auto now = MissionClock::now();
+        const double z = vehicle.measured()[Z];
+        if (up) {
+            return now - *up >= hold ? BT::NodeStatus::SUCCESS : BT::NodeStatus::RUNNING;
+        }
+        if (!anywhere && fromMiddle() > INSIDE + DRIFT) {
+            RCLCPP_ERROR(logger(), "%s: drifted out of the octagon, diving.", name().c_str());
+            vehicle.moveTo({UNSET, UNSET, vehicle.ceiling, UNSET, UNSET, UNSET});
+            return BT::NodeStatus::FAILURE;
+        }
+        if (z > highest + RISE) {
+            highest = z;
+            risen = now;
+        }
+        // Whatever the depth sensor calls it, where it stops rising is the surface. Below the ceiling it is not:
+        // something is above the vehicle.
+        if (z > vehicle.ceiling && now - risen > STOPPED_RISING) {
+            up = now;
+            vehicle.rise(z + PRESS, SPEED);
+        } else if (now - risen > STUCK_AFTER) {
+            RCLCPP_ERROR(logger(), "%s: held down at z = %.2f.", name().c_str(), z);
+            vehicle.hold({false, false, true, false, false, false});
+            return BT::NodeStatus::FAILURE;
+        }
+        return BT::NodeStatus::RUNNING;
+    }
+
+    void onHalted() override { vehicle.hold({false, false, true, false, false, false}); }
+
+   private:
+    // base_link floats at about -0.3, so this is out of reach even if the depth's zero was taken 0.4 m under water.
+    static constexpr double ABOVE_WATER = 0.3;  // m
+    static constexpr double SPEED = 0.6;        // of sub_control's limit
+    static constexpr double PRESS = 0.1;        // m
+    static constexpr double RISE = 0.03;        // m
+    static constexpr auto STOPPED_RISING = 2s;
+    // The octagon is 2.7 m across and the vehicle 0.9 m long.
+    static constexpr double INSIDE = 0.7;  // m
+    static constexpr double DRIFT = 0.3;   // m
+
+    double fromMiddle() const {
+        const Prop *octagon = mission.prop("octagon");
+        if (octagon == nullptr) {
+            return FAR;
+        }
+        const Pose at = into(origin(*octagon), vehicle.measured());
+        return std::hypot(at[X], at[Y]);
+    }
+
+    bool anywhere = false;
+    MissionClock::duration hold{};
+    double highest = 0.0;
+    MissionClock::time_point risen;
+    std::optional<MissionClock::time_point> up;
+};
+
+// Holds x, y, z and yaw where they come to rest, level.
 class Stop : public MissionAction<BT::SyncActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -363,7 +817,7 @@ class Stop : public MissionAction<BT::SyncActionNode> {
     static BT::PortsList providedPorts() { return {}; }
 
     BT::NodeStatus tick() override {
-        vehicle.hold(HOLD_ALL);
+        vehicle.stop();
         return BT::NodeStatus::SUCCESS;
     }
 };
@@ -392,6 +846,8 @@ void registerMotionNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission)
     factory.registerNodeType<Move>("Move", std::ref(mission));
     factory.registerNodeType<Velocity>("Velocity", std::ref(mission));
     factory.registerNodeType<Spin>("Spin", std::ref(mission));
+    factory.registerNodeType<Spiral>("Spiral", std::ref(mission));
+    factory.registerNodeType<Surface>("Surface", std::ref(mission));
     factory.registerNodeType<Stop>("Stop", std::ref(mission));
     factory.registerNodeType<SavePose>("SavePose", std::ref(mission));
 }

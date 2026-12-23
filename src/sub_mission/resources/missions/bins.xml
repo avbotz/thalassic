@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The bins alone, from over or near them. -->
+<root BTCPP_format="4" main_tree_to_execute="BinsRun">
+  <BehaviorTree ID="BinsRun">
+    <SubTree ID="Bins"/>
+  </BehaviorTree>
+</root>

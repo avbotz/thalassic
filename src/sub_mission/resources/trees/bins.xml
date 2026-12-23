@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Four crates on a pipeline, two of each role's, seen from above by the down camera. One marker into each of the role's two
+  scores 1600; two into one of them, or any other, much less, but still more than keeping a marker. The markers fall from
+  dropper_0_link and _1_, behind and to the left of the vehicle's middle. Offsets are in a crate's frame, from its rim up.
+  The highest rim is 1.23 m deep, so the vehicle moves about at 0.65 m and is down among them only to drop. There the DVL
+  loses the bottom for seconds at a time, so every move over them is blind: the camera keeps the crate where it is.
+-->
+<root BTCPP_format="4">
+  <BehaviorTree ID="Bins">
+    <Task name="bins" budget_sec="180" reserve_sec="130" props="bin_*;path_2" points="1600">
+      <SubTree ID="FillBins"/>
+    </Task>
+  </BehaviorTree>
+
+  <!-- With the markers there are left. -->
+  <BehaviorTree ID="FillBins">
+    <Sequence name="fill_bins">
+      <SubTree ID="FindBins"/>
+      <Script code="own := 'bin_' .. @role .. '_*'; one := 'bin_' .. @role .. '_1'; two := 'bin_' .. @role .. '_2'"/>
+      <ForceSuccess _skipIf="@marker &gt; 0">
+        <Fallback name="first_marker">
+          <SubTree ID="LookAndDrop" bin="{own}"/>
+          <SubTree ID="DropAnywhere" bin="{one}"/>
+        </Fallback>
+      </ForceSuccess>
+      <!-- After a restart too, this is the one without a marker. -->
+      <Script code="empty := @filled == two ? one : two"/>
+      <ForceSuccess>
+        <Fallback name="second_marker">
+          <SubTree ID="LookAndDrop" bin="{empty}"/>
+          <SubTree ID="DropAnywhere" bin="{empty}"/>
+        </Fallback>
+      </ForceSuccess>
+      <ForceSuccess>
+        <Move name="up_and_away" z="-0.65" yaw="{@home_yaw}"/>
+      </ForceSuccess>
+      <ScriptCondition name="any_dropped" code="@marker &gt; 0"/>
+    </Sequence>
+  </BehaviorTree>
+
+  <!-- Over the crates: seen, or at least where the course map has them. On the way there the hull is above their rims and
+       below the octagon's pictures; over them it goes up to where the camera sees most. -->
+  <BehaviorTree ID="FindBins">
+    <Sequence name="find_bins">
+      <ForceSuccess>
+        <Move name="depth" z="-0.9" tolerance="0.1"/>
+      </ForceSuccess>
+      <Fallback name="where">
+        <!-- What looked like a crate on the way past may be nothing from right above it. -->
+        <Sequence name="seen">
+          <PropSeen prop="bin_*" found="{near}"/>
+          <ForceSuccess>
+            <SubTree ID="GoTo" prop="{near}" x="0.0" y="0.0"/>
+          </ForceSuccess>
+          <ForceSuccess>
+            <Move name="rise" z="-0.65" tolerance="0.1"/>
+          </ForceSuccess>
+          <WaitForProp prop="bin_*" fresh="3" timeout_msec="3000"/>
+        </Sequence>
+        <Sequence name="on_the_map">
+          <PropSeen prop="bin_*" min_seen="0" found="{mapped}"/>
+          <ReactiveFallback name="until_seen">
+            <PropSeen prop="bin_*"/>
+            <Sequence>
+              <SubTree ID="GoTo" prop="{mapped}" x="0.0" y="0.0"/>
+              <SubTree ID="FindBelow" prop="bin_*"/>
+            </Sequence>
+          </ReactiveFallback>
+        </Sequence>
+        <!-- The second path marker points at them, from up to 10 m away. If it points a little past them, they are to one side
+             of the line, near its end. -->
+        <Sequence name="along_the_path">
+          <Fallback name="marker">
+            <Sequence name="known">
+              <PropSeen prop="path_2"/>
+              <SubTree ID="LookAtMarker"/>
+            </Sequence>
+            <Sequence name="found">
+              <SubTree ID="FindMarker"/>
+              <ForceSuccess>
+                <SubTree ID="LookAtMarker"/>
+              </ForceSuccess>
+            </Sequence>
+          </Fallback>
+          <ReactiveFallback name="until_seen">
+            <PropSeen prop="bin_*"/>
+            <Sequence name="look_along_it">
+              <!-- They may lie back beside the slalom, and then the line runs close by its last poles. -->
+              <ForceSuccess>
+                <Sequence name="clear_of_the_slalom">
+                  <Locate prop="slalom_3" frame="path_2" y="{beside}"/>
+                  <Script code="away := beside &gt; 0 ? -0.5 : 0.5"/>
+                  <Move name="past_its_poles" frame="path_2" x="1.5" y="{away}" yaw="0.0" speed="0.7" blind="true"/>
+                  <Move name="on_the_line" frame="path_2" x="2.3" y="0.0" yaw="0.0" speed="0.7" blind="true"/>
+                </Sequence>
+              </ForceSuccess>
+              <ForceSuccess>
+                <Move name="out" frame="path_2" x="10.5" y="0.0" yaw="0.0" speed="0.7" blind="true"/>
+              </ForceSuccess>
+              <ForceSuccess>
+                <Move name="to_the_left" frame="path_2" x="9.5" y="1.4" yaw="0.0" speed="0.7" blind="true"/>
+              </ForceSuccess>
+              <ForceSuccess>
+                <Move name="back" frame="path_2" x="6.5" y="1.1" yaw="0.0" speed="0.7" blind="true"/>
+              </ForceSuccess>
+              <ForceSuccess>
+                <Move name="across" frame="path_2" x="6.5" y="-1.1" yaw="0.0" speed="0.7" blind="true"/>
+              </ForceSuccess>
+              <ForceSuccess>
+                <Move name="out_on_the_right" frame="path_2" x="9.5" y="-1.4" yaw="0.0" speed="0.7" blind="true"/>
+              </ForceSuccess>
+              <AlwaysFailure name="not_there"/>
+            </Sequence>
+          </ReactiveFallback>
+        </Sequence>
+        <!-- By the map alone, then. -->
+        <PropSeen prop="bin_*" min_seen="0"/>
+      </Fallback>
+      <ForceSuccess>
+        <Move name="rise" z="-0.65" tolerance="0.1"/>
+      </ForceSuccess>
+    </Sequence>
+  </BehaviorTree>
+
+  <!-- The second path marker: in every course of 2026 it lay a meter past the last row of the slalom, at most 1.6 m to its
+       side. Or else further around: flat on the floor, the front camera sees it from 2 to 5 m away. -->
+  <BehaviorTree ID="FindMarker">
+    <ReactiveFallback name="until_seen">
+      <PropSeen prop="path_2"/>
+      <PropSeen name="not_needed" prop="bin_*"/>
+      <Sequence name="look">
+        <ForceSuccess>
+          <Move name="rise" z="-0.65" tolerance="0.1"/>
+        </ForceSuccess>
+        <ForceSuccess>
+          <Sequence name="past_the_slalom">
+            <PropSeen name="last_row" prop="slalom_*" min_seen="0" within="2.5" found="{last}"/>
+            <Move name="behind_it" frame="{last}" tool="down_camera_link" x="1.0" y="0.0" tolerance="0.15" blind="true"/>
+            <Wait msec="1000"/>
+            <Move name="left" frame="{last}" tool="down_camera_link" x="1.0" y="1.6" speed="0.7" blind="true"/>
+            <Move name="right" frame="{last}" tool="down_camera_link" x="1.0" y="-1.6" speed="0.7" blind="true"/>
+          </Sequence>
+        </ForceSuccess>
+        <ForceSuccess>
+          <Move name="depth" z="-1.0"/>
+        </ForceSuccess>
+        <ForceSuccess>
+          <Spin name="around"/>
+        </ForceSuccess>
+        <SubTree ID="FindBelow" prop="path_2"/>
+      </Sequence>
+    </ReactiveFallback>
+  </BehaviorTree>
+
+  <!-- Whether it is one, and which way it points, is only seen from above. -->
+  <BehaviorTree ID="LookAtMarker">
+    <Sequence name="look_at_marker">
+      <ForceSuccess>
+        <Move name="up" z="-0.65" tolerance="0.1"/>
+      </ForceSuccess>
+      <Move name="over_it" frame="path_2" tool="down_camera_link" x="0.0" y="0.0" yaw="0.0" blind="true"/>
+      <WaitForProp prop="path_2" fresh="10" timeout_msec="4000"/>
+    </Sequence>
+  </BehaviorTree>
+
+  <!-- The next marker into {bin}, first with the camera over it. -->
+  <BehaviorTree ID="DropInto">
+    <Sequence name="drop_into">
+      <Script code="dropper := 'dropper_' .. @marker .. '_link'"/>
+      <Move name="up" z="-0.65" tolerance="0.1"/>
+      <Move name="above" frame="{bin}" tool="down_camera_link" x="0.0" y="0.0" tolerance="0.15" blind="true"/>
+      <ForceSuccess>
+        <WaitForProp prop="{bin}" fresh="3" timeout_msec="3000"/>
+      </ForceSuccess>
+      <PropSeen name="not_lost" prop="{bin}"/>
+      <!-- A crate is 0.34 m wide: 12 cm off is still in it. -->
+      <Move name="over" frame="{bin}" tool="{dropper}" x="0.0" y="0.0" z="0.39" speed="0.5" tolerance="0.05"
+            settle_msec="500" timeout_msec="30000" loose_tolerance="0.12" max_shift="0.4" blind="true"/>
+      <DropMarker id="{@marker}"/>
+      <Script code="@filled := bin"/>
+    </Sequence>
+  </BehaviorTree>
+
+  <!-- The next marker into {bin}, or the nearest of them. If it has not been seen yet it is within a meter of the others:
+       so around one of those, and with none of them seen there is no sense in looking. -->
+  <BehaviorTree ID="LookAndDrop">
+    <Sequence name="look_and_drop">
+      <PropSeen prop="bin_*" found="{other}"/>
+      <ReactiveFallback name="until_seen">
+        <PropSeen prop="{bin}"/>
+        <Sequence name="look_around_another">
+          <ForceSuccess>
+            <Move name="over_it" frame="{other}" tool="down_camera_link" x="0.0" y="0.0" tolerance="0.2" blind="true"/>
+          </ForceSuccess>
+          <SubTree ID="FindBelow" prop="{bin}" timeout_msec="25000"/>
+        </Sequence>
+      </ReactiveFallback>
+      <!-- A closer look may show that it was another crate, and among them sub_vision may lose them all for a moment: no
+           reason to go by the map. -->
+      <RetryUntilSuccessful name="three_times" num_attempts="3">
+        <Sequence>
+          <SubTree ID="FindBelow" prop="{bin}" timeout_msec="10000"/>
+          <PropSeen prop="{bin}" found="{crate}"/>
+          <SubTree ID="DropInto" bin="{crate}"/>
+        </Sequence>
+      </RetryUntilSuccessful>
+    </Sequence>
+  </BehaviorTree>
+
+  <!-- Into the nearest crate, whosever it is; or, with none seen, where the course map has {bin}. -->
+  <BehaviorTree ID="DropAnywhere">
+    <Fallback name="drop_anywhere">
+      <Sequence name="seen">
+        <PropSeen prop="bin_*" found="{any}"/>
+        <SubTree ID="DropInto" bin="{any}"/>
+      </Sequence>
+      <Sequence name="unseen">
+        <PropSeen prop="{bin}" min_seen="0"/>
+        <Script code="dropper := 'dropper_' .. @marker .. '_link'"/>
+        <Move name="up" z="-0.65"/>
+        <Move name="above" frame="{bin}" tool="{dropper}" x="0.0" y="0.0" blind="true"/>
+        <Move name="over" frame="{bin}" tool="{dropper}" x="0.0" y="0.0" z="0.39" tolerance="0.1"
+              settle_msec="1000" loose_tolerance="0.3" blind="true"/>
+        <DropMarker id="{@marker}"/>
+      </Sequence>
+    </Fallback>
+  </BehaviorTree>
+
+  <TreeNodesModel>
+    <SubTree ID="DropInto">
+      <input_port name="bin">Crate to drop the next marker into</input_port>
+    </SubTree>
+    <SubTree ID="LookAndDrop">
+      <input_port name="bin">Crate to look for, or bin_SURVEY_* for either</input_port>
+    </SubTree>
+    <SubTree ID="DropAnywhere">
+      <input_port name="bin">Crate to go by the map to, if none has been seen</input_port>
+    </SubTree>
+  </TreeNodesModel>
+</root>

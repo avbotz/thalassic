@@ -1,5 +1,9 @@
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <functional>
+#include <limits>
+#include <map>
 #include <string>
 
 #include "nodes.hpp"
@@ -7,33 +11,116 @@
 
 namespace {
 
-// Waits until sub_vision has seen the prop min_seen times.
-class WaitForProp : public MissionAction<BT::StatefulActionNode> {
+// The ports of a node that asks for a sighting, and the nearest prop that answers them.
+template <class Base>
+class Sighting : public MissionAction<Base> {
    public:
-    using MissionAction::MissionAction;
+    using MissionAction<Base>::MissionAction;
+
+   protected:
+    static BT::PortsList ports() {
+        return {
+            BT::InputPort<std::string>("prop", "Prop name, or a prefix ending in * for any of them: bin_*"),
+            BT::InputPort<unsigned>("min_seen", 5, "Sightings that count as found; 0 takes the course map's word"),
+            BT::InputPort<double>("within", 0.0, "Meters from the vehicle, not to take the next course's; 0 is any"),
+            BT::InputPort<bool>("ahead", false, "Only one the vehicle has yet to pass, along the prop's own x"),
+            BT::InputPort<double>("max_sigma", 0.0, "Meters its place may be uncertain by (1 sigma); 0 is any"),
+            BT::OutputPort<std::string>("found", "Name of the nearest that fits"),
+        };
+    }
+
+    bool readPorts() {
+        return this->read("prop", pattern) && this->read("min_seen", min_seen) && this->read("within", within) &&
+               this->read("ahead", ahead) && this->read("max_sigma", max_sigma);
+    }
+
+    // `accept` says what else it has to be.
+    template <class Accept>
+    const Prop *find(const Accept &accept) {
+        const Prop *nearest = nullptr;
+        double least = within > 0.0 ? within : std::numeric_limits<double>::infinity();
+        for (const std::string &name : this->mission.prop_names()) {
+            const Prop *prop = matches(pattern, name) ? this->mission.prop(name, min_seen) : nullptr;
+            if (prop == nullptr || (max_sigma > 0.0 && sigma(*prop) > max_sigma) || !accept(*prop)) {
+                continue;
+            }
+            const Pose at = into(origin(*prop), this->vehicle.measured());
+            const double distance = std::hypot(at[X], at[Y]);
+            if (distance <= least && (!ahead || at[X] < 0.0)) {
+                least = distance;
+                nearest = prop;
+            }
+        }
+        if (nearest != nullptr) {
+            this->setOutput("found", nearest->name);
+        }
+        return nearest;
+    }
+
+    std::string pattern;
+    unsigned min_seen = 0;
+    double within = 0.0;
+    bool ahead = false;
+    double max_sigma = 0.0;
+};
+
+// Whether a prop is known, for reactive searches and for choosing what to do.
+class PropSeen : public Sighting<BT::ConditionNode> {
+   public:
+    using Sighting::Sighting;
+
+    static BT::PortsList providedPorts() { return ports(); }
+
+    BT::NodeStatus tick() override {
+        return readPorts() && find([](const Prop &) { return true; }) != nullptr ? BT::NodeStatus::SUCCESS
+                                                                                 : BT::NodeStatus::FAILURE;
+    }
+};
+
+// Waits until a prop has been seen min_seen times, `fresh` of them since the wait began.
+class WaitForProp : public Sighting<BT::StatefulActionNode> {
+   public:
+    using Sighting::Sighting;
 
     static BT::PortsList providedPorts() {
-        return {BT::InputPort<std::string>("prop", "Prop name, as sub_vision publishes it"),
-                BT::InputPort<unsigned>("min_seen", 5, "Sightings that count as found"),
-                BT::InputPort<int>("timeout_msec", 5000, "FAILURE after this long")};
+        BT::PortsList list = ports();
+        list.insert(BT::InputPort<unsigned>("fresh", 0, "Sightings to wait for from now on, e.g. from a better place"));
+        list.insert(BT::InputPort<int>("timeout_msec", 5000, "FAILURE after this long"));
+        return list;
     }
 
     BT::NodeStatus onStart() override {
         int timeout_msec = 0;
-        if (!read("prop", prop) || !read("min_seen", min_seen) || !read("timeout_msec", timeout_msec)) {
+        if (!readPorts() || !read("fresh", fresh) || !read("timeout_msec", timeout_msec)) {
             return BT::NodeStatus::FAILURE;
+        }
+        before.clear();
+        for (const std::string &name : mission.prop_names()) {
+            if (const Prop *prop = mission.prop(name)) {
+                before[name] = *prop;
+            }
         }
         deadline = MissionClock::now() + std::chrono::milliseconds(timeout_msec);
         return onRunning();
     }
 
     BT::NodeStatus onRunning() override {
-        if (mission.prop(prop, min_seen) != nullptr) {
-            RCLCPP_INFO(logger(), "%s: found the %s.", name().c_str(), prop.c_str());
+        const Prop *found = find([this](const Prop &prop) {
+            Prop &old = before[prop.name];
+            if (old.id != prop.id) {  // another track, which is all new
+                old = prop;
+                old.times_seen = 0;
+            }
+            // A crate goes by its neighbor's sightings until it has some of its own: then the count falls.
+            old.times_seen = std::min(old.times_seen, prop.times_seen);
+            return prop.times_seen >= old.times_seen + fresh;
+        });
+        if (found != nullptr) {
+            RCLCPP_INFO(logger(), "%s: found the %s, %.2f m sure.", name().c_str(), found->name.c_str(), sigma(*found));
             return BT::NodeStatus::SUCCESS;
         }
         if (MissionClock::now() >= deadline) {
-            RCLCPP_WARN(logger(), "%s: no %s found.", name().c_str(), prop.c_str());
+            RCLCPP_WARN(logger(), "%s: no %s found.", name().c_str(), pattern.c_str());
             return BT::NodeStatus::FAILURE;
         }
         return BT::NodeStatus::RUNNING;
@@ -42,21 +129,61 @@ class WaitForProp : public MissionAction<BT::StatefulActionNode> {
     void onHalted() override {}
 
    private:
-    std::string prop;
-    unsigned min_seen = 0;
+    unsigned fresh = 0;
+    std::map<std::string, Prop> before;
     MissionClock::time_point deadline;
 };
 
-// Waits for sub_vision to read the gate's panels, then gives the y of the lane under the role's.
+// Waits for sub_vision to read something off a prop, e.g. the gate's left_panel.
+class ReadLabel : public MissionAction<BT::StatefulActionNode> {
+   public:
+    using MissionAction::MissionAction;
+
+    static BT::PortsList providedPorts() {
+        return {BT::InputPort<std::string>("prop", "Prop name, as sub_vision publishes it"),
+                BT::InputPort<std::string>("label", "What to read, e.g. left_panel"),
+                BT::OutputPort<std::string>("value", "What it says"),
+                BT::InputPort<int>("timeout_msec", 0, "FAILURE after this long")};
+    }
+
+    BT::NodeStatus onStart() override {
+        int timeout_msec = 0;
+        if (!read("prop", prop) || !read("label", key) || !read("timeout_msec", timeout_msec)) {
+            return BT::NodeStatus::FAILURE;
+        }
+        deadline = MissionClock::now() + std::chrono::milliseconds(timeout_msec);
+        return onRunning();
+    }
+
+    BT::NodeStatus onRunning() override {
+        const Prop *seen = mission.prop(prop);
+        if (const std::string value = seen != nullptr ? label(*seen, key) : ""; !value.empty()) {
+            RCLCPP_INFO(logger(), "%s: the %s's %s is %s.", name().c_str(), prop.c_str(), key.c_str(), value.c_str());
+            setOutput("value", value);
+            return BT::NodeStatus::SUCCESS;
+        }
+        return MissionClock::now() < deadline ? BT::NodeStatus::RUNNING : BT::NodeStatus::FAILURE;
+    }
+
+    void onHalted() override {}
+
+   private:
+    std::string prop;
+    std::string key;
+    MissionClock::time_point deadline;
+};
+
+// Waits for sub_vision to read a panel of the gate, then gives the lane under the role's.
 class ChooseGateLane : public MissionAction<BT::StatefulActionNode> {
    public:
     using MissionAction::MissionAction;
 
     static BT::PortsList providedPorts() {
         return {BT::OutputPort<double>("y", "The lane's y in the gate's frame (left positive)"),
+                BT::OutputPort<double>("side", "+1 for the left lane, -1 for the right"),
                 BT::InputPort<std::string>("role", "{@role}", "SURVEY or SEARCH"),
                 BT::InputPort<double>("offset", 0.74, "Meters from the middle to a lane's center"),
-                BT::InputPort<int>("timeout_msec", 15000, "FAILURE after this long")};
+                BT::InputPort<int>("timeout_msec", 8000, "FAILURE after this long")};
     }
 
     BT::NodeStatus onStart() override {
@@ -69,13 +196,16 @@ class ChooseGateLane : public MissionAction<BT::StatefulActionNode> {
     }
 
     BT::NodeStatus onRunning() override {
-        if (const MissionNode::Prop *gate = mission.prop("gate")) {
+        if (const Prop *gate = mission.prop("gate")) {
             for (const auto &label : gate->labels) {
-                if (label.value == role && (label.key == "left_panel" || label.key == "right_panel")) {
-                    const bool left = label.key == "left_panel";
-                    setOutput("y", left ? offset : -offset);
+                const bool left = label.key == "left_panel";
+                if ((left || label.key == "right_panel") && (label.value == "SURVEY" || label.value == "SEARCH")) {
+                    // One panel is enough: the other role's is on the other side.
+                    const double side = (label.value == role) == left ? 1.0 : -1.0;
+                    setOutput("y", side * offset);
+                    setOutput("side", side);
                     RCLCPP_INFO(logger(), "%s: %s is on the %s.", name().c_str(), role.c_str(),
-                                left ? "left" : "right");
+                                side > 0.0 ? "left" : "right");
                     return BT::NodeStatus::SUCCESS;
                 }
             }
@@ -95,9 +225,89 @@ class ChooseGateLane : public MissionAction<BT::StatefulActionNode> {
     MissionClock::time_point deadline;
 };
 
+// Where a prop, or the vehicle, is in a frame: for a tree to choose a side by.
+class Locate : public MissionAction<BT::SyncActionNode> {
+   public:
+    using MissionAction::MissionAction;
+
+    static BT::PortsList providedPorts() {
+        return {BT::InputPort<std::string>("prop", "vehicle", "vehicle, or a prop's name"),
+                BT::InputPort<std::string>("frame", "A prop's name"),
+                BT::OutputPort<double>("x", "Meters along the frame"), BT::OutputPort<double>("y", "Meters left")};
+    }
+
+    BT::NodeStatus tick() override {
+        std::string wanted, where;
+        if (!read("prop", wanted) || !read("frame", where)) {
+            return BT::NodeStatus::FAILURE;
+        }
+        const Prop *prop = mission.prop(wanted);
+        const Prop *frame = mission.prop(where);
+        if (frame == nullptr || (prop == nullptr && wanted != "vehicle")) {
+            return BT::NodeStatus::FAILURE;
+        }
+        const Pose at = into(origin(*frame), prop != nullptr ? origin(*prop) : vehicle.measured());
+        setOutput("x", at[X]);
+        setOutput("y", at[Y]);
+        return BT::NodeStatus::SUCCESS;
+    }
+};
+
+// Which of several props another one is by: what the pinger marks. What it says of that itself, its label `at`, comes
+// first: its bearings tell the tasks apart long before its place is known. Without it, only one that is next to it.
+class NearestProp : public MissionAction<BT::SyncActionNode> {
+   public:
+    using MissionAction::MissionAction;
+
+    static BT::PortsList providedPorts() {
+        return {BT::InputPort<std::string>("to", "Prop name"),
+                BT::InputPort<std::string>("among", "Prop names, ; between them"),
+                BT::OutputPort<std::string>("prop", "The one it is by")};
+    }
+
+    BT::NodeStatus tick() override {
+        std::string to, among;
+        if (!read("to", to) || !read("among", among)) {
+            return BT::NodeStatus::FAILURE;
+        }
+        std::string by;
+        if (const Prop *marker = mission.prop(to, 1)) {  // heard, not only on a map
+            double least = BESIDE;
+            for (const auto &part : BT::splitString(among, ';')) {
+                const std::string candidate(part);
+                double away = least;
+                if (candidate == label(*marker, "at")) {
+                    away = 0.0;
+                } else if (const Prop *prop = mission.prop(candidate)) {
+                    const Pose off = into(origin(*prop), origin(*marker));
+                    away = std::hypot(off[X], off[Y]);
+                }
+                if (away < least) {
+                    least = away;
+                    by = candidate;
+                }
+            }
+        }
+        if (by.empty()) {
+            RCLCPP_WARN(logger(), "%s: no telling what the %s is by.", name().c_str(), to.c_str());
+            return BT::NodeStatus::FAILURE;
+        }
+        RCLCPP_INFO(logger(), "%s: the %s is by the %s.", name().c_str(), to.c_str(), by.c_str());
+        setOutput("prop", by);
+        return BT::NodeStatus::SUCCESS;
+    }
+
+   private:
+    static constexpr double BESIDE = 3.0;  // m
+};
+
 }  // namespace
 
 void registerPropNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission) {
+    factory.registerNodeType<PropSeen>("PropSeen", std::ref(mission));
     factory.registerNodeType<WaitForProp>("WaitForProp", std::ref(mission));
+    factory.registerNodeType<ReadLabel>("ReadLabel", std::ref(mission));
     factory.registerNodeType<ChooseGateLane>("ChooseGateLane", std::ref(mission));
+    factory.registerNodeType<Locate>("Locate", std::ref(mission));
+    factory.registerNodeType<NearestProp>("NearestProp", std::ref(mission));
 }

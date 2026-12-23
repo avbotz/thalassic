@@ -1,12 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<root BTCPP_format="4"
-      main_tree_to_execute="GateRun">
+<!-- The gate alone, with style. Holds past it. -->
+<root BTCPP_format="4" main_tree_to_execute="GateRun">
   <BehaviorTree ID="GateRun">
-    <SubTree ID="Gate"
-             _autoremap="false"/>
+    <SubTree ID="Gate"/>
   </BehaviorTree>
-
-  <!-- Description of Node Models (used by Groot) -->
-  <TreeNodesModel/>
-
 </root>

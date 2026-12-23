@@ -2,70 +2,169 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "behaviortree_cpp/bt_factory.h"
 #include "behaviortree_cpp/loggers/groot2_publisher.h"
 #include "rclcpp/rclcpp.hpp"
 #include "std_msgs/msg/bool.hpp"
+#include "sub_control_interfaces/msg/controller_status.hpp"
+#include "sub_control_interfaces/msg/pose_reset.hpp"
+#include "sub_driver_interfaces/srv/launch_torpedo.hpp"
+#include "sub_driver_interfaces/srv/set_dropper.hpp"
+#include "sub_driver_interfaces/srv/set_grabber.hpp"
+#include "sub_mission/checkpoint.hpp"
+#include "sub_mission/mission_clock.hpp"
+#include "sub_mission/parameters.hpp"
+#include "sub_mission/props.hpp"
+#include "sub_mission/route.hpp"
 #include "sub_mission/vehicle.hpp"
+#include "sub_mission_interfaces/msg/mission_status.hpp"
+#include "sub_vision_interfaces/msg/focus.hpp"
 #include "sub_vision_interfaces/msg/prop_array.hpp"
+#include "tf2/LinearMath/Transform.hpp"
+#include "tf2/buffer_core.hpp"
+#include "tf2_ros/transform_listener.hpp"
 
 class MissionNode : public rclcpp::Node {
    public:
-    using Prop = sub_vision_interfaces::msg::Prop;
+    using PoseReset = sub_control_interfaces::msg::PoseReset;
+    using PropArray = sub_vision_interfaces::msg::PropArray;
+    using StatusMsg = sub_mission_interfaces::msg::MissionStatus;
+    using TaskMsg = sub_mission_interfaces::msg::TaskStatus;
+    using LaunchTorpedo = sub_driver_interfaces::srv::LaunchTorpedo;
+    using SetDropper = sub_driver_interfaces::srv::SetDropper;
+    using SetGrabber = sub_driver_interfaces::srv::SetGrabber;
 
     MissionNode();
 
-    // Loads the mission, waits for the kill-switch release and sub_control to arm, then runs it. False if the mission
-    // could not be loaded.
+    // Loads the mission, waits for sub_control to begin a run, then runs it. False if the mission could not be loaded.
     bool run();
     bool load_mission();
-    void activate();
+    // Takes up the run in the file `checkpoint`. False if there is none to read.
+    bool restore();
+    // Waits until the vehicle is released, armed and its pose zeroed. False if interrupted before that.
+    bool activate();
     void execute();
+    // The parts of execute(). step() ticks the tree once, or waits while sub_control is gone with every deadline held.
+    // False once the run is over.
+    void begin();
+    bool step();
+    void finish();
     // Ends the run between ticks, stopping the vehicle. Async-signal-safe: mission.cpp's signal handler calls it.
     void interrupt() { interrupted = true; }
 
     // The C++ nodes trees can use.
     void registerNodes(BT::BehaviorTreeFactory &factory);
-    // Entries every tree can read: @role.
+    // Entries every tree can read:
+    //   @role               SURVEY or SEARCH: the parameter's, then that of the side of the gate passed
+    //   @side               +1 after the gate's left lane, -1 after its right
+    //   @objects            in baskets
+    //   @surfaced           1 once it was up in the octagon
+    //   @start_heading      parameter, nan if unknown
+    //   @home_x _y _yaw     the start, then just past the gate, facing down the course
+    //   @torpedo @marker    the next one to let go, 2 when both are gone
+    //   @filled             the crate with a marker in it
+    //   @elapsed @time_left of the run, s, set before every tick
     void initBlackboard(BT::Blackboard &blackboard) const;
 
     void kill_callback(const std_msgs::msg::Bool &msg);
-    void props_callback(const sub_vision_interfaces::msg::PropArray &msg);
+    void reset_callback(const PoseReset &msg);
+    void props_callback(PropSet &props, const PropArray &msg, const PropSet::Publisher &publisher = {});
 
-    // sub_vision's track of a prop, if it has one seen at least `min_seen` times.
-    const Prop *prop(const std::string &name, unsigned min_seen = 1) const;
+    // A prop as sub_vision or else sub_acoustics has it; `min_seen` 0 takes one that is only on the course map.
+    const Prop *prop(const std::string &name, unsigned min_seen = 0) const;
+    // The names either has heard of.
+    std::vector<std::string> prop_names() const;
+    // What is known to stand in the water, and where moves got stuck, with `room` around it, and up to `doubt` more
+    // where its place is uncertain, m.
+    std::vector<Obstacle> obstacles(double room, double doubt) const;
+    // A frame of the vehicle in base_link, e.g. dropper_0_link. Null, with the reason logged, if /tf_static has none.
+    const tf2::Transform *tool(const std::string &name);
 
-    // Name (resources/missions/<name>.xml) or path of the mission to run.
-    std::string mission;
-    // SURVEY or SEARCH.
-    std::string role;
-    // Port of the Groot2 live view, which takes the next one too; 0 turns it off.
-    unsigned groot_port = 0;
+    double elapsed() const;  // s since the run started, pauses included
+    double time_left() const { return parameters.run_time - elapsed(); }
+
+    // A Task's record, added when it is first met.
+    TaskRecord &task(const std::string &name);
+    // Tells the world, and the checkpoint: when a task begins or ends, and every second.
+    void report();
+    // Marks payload as gone, e.g. torpedo_0.
+    void use(const std::string &payload);
+    // A driver was asked to let it go. It is marked as soon as `gone` says so, also if the node that asked was halted
+    // or has given up by then: nothing is let go twice.
+    void expect(const std::string &payload, std::function<std::optional<bool>()> gone);
+    // Takes the answers that have come.
+    void collect();
+    // The props the models should look for: names, or prefixes ending in *.
+    void focus(const std::vector<std::string> &props);
+
+    MissionParameters parameters;
+    bool check = false;      // parameter: main() only loads the mission, to see whether it does
+    std::string checkpoint;  // parameter: file to keep `progress` in; none if empty
+    bool resume = false;     // carrying on with the run in it (parameter resume)
 
     // Callbacks run on the executor thread and execute() ticks the tree on another, so the state below is only touched
-    // under state_mutex, which each tick holds.
+    // under state_mutex, which each tick holds. So nothing in a tick may wait for a callback.
     Vehicle vehicle;
-    std::map<std::string, Prop> props;
-    std::atomic<bool> killed{true};
-    std::atomic<bool> armed{false};
+    PropSet vision, acoustics;
+    // Where moves got stuck.
+    std::vector<Point> bumps;
+    std::map<std::string, tf2::Transform> tools;
+    Checkpoint progress;
+    std::uint8_t state = StatusMsg::WAITING;
+    std::vector<std::string> focused;
+    bool killed = true;
+    // sub_control's, from one message, as only together they say whether this is still the same run.
+    bool armed = false;
+    bool failsafe = false;     // it has cut the thrusters: no state estimate, or no IMU
+    std::uint32_t resets = 0;  // of the pose, so far
+
+    rclcpp::Client<LaunchTorpedo>::SharedPtr launch_torpedo;
+    rclcpp::Client<SetDropper>::SharedPtr set_dropper;
+    rclcpp::Client<SetGrabber>::SharedPtr set_grabber;
 
    private:
-    std::mutex state_mutex;
-    // Released-to-killed transitions, so execute() sees a kill shorter than a tick.
-    std::uint64_t kill_count = 0;
+    // What the mission cannot run without right now, or nothing.
+    std::string missing() const;
+    // Whether there was a pose reset that has not arrived. It may have begun another run.
+    bool reset_to_come() const { return resets > progress.resets; }
+    std::vector<std::string> warnings() const;
+    void refresh_blackboard();
+    void publish_status();
+    void save_progress();
+
+    mutable std::mutex state_mutex;
+    // The last pose reset.
+    std::optional<rclcpp::Time> zeroed;
+    // The rebased pose's props are not to be told from the old ones, so none are taken for a moment.
+    MissionClock::time_point rebased = MissionClock::time_point::min();
+    // What the run is paused for.
+    std::string paused;
+    // Payload and whether it is gone, once its driver has said so.
+    std::vector<std::pair<std::string, std::function<std::optional<bool>()>>> expected;
+    MissionClock::time_point began;
     std::atomic<bool> interrupted{false};
 
-    rclcpp::SubscriptionBase::SharedPtr kill_sub, armed_sub, error_sub, odometry_sub, props_sub;
+    tf2::BufferCore tf_buffer;
+    std::unique_ptr<tf2_ros::TransformListener> tf_listener;
+    std::vector<rclcpp::SubscriptionBase::SharedPtr> subscriptions;
+    rclcpp::Publisher<StatusMsg>::SharedPtr status_publisher;
+    rclcpp::Publisher<sub_vision_interfaces::msg::Focus>::SharedPtr focus_publisher;
+    rclcpp::TimerBase::SharedPtr status_timer;
 
     // Null if groot_port is 0 or taken. Before `tree`, so it still sees the halt ~Tree does.
     std::unique_ptr<BT::Groot2Publisher> groot_publisher;
     std::unique_ptr<BT::StatusChangeLogger> status_logger;
+
+   public:
     // Last, so it is destroyed first: ~Tree halts running nodes, which use the members above.
     std::optional<BT::Tree> tree;
 };

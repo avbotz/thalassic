@@ -1,24 +1,141 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  The coin flip leaves the vehicle facing anywhere: look all the way round, so sub_vision sees every gate nearby and
-  takes the nearest, square up in front of its middle to read both panels, then pass through the lane under the
-  role's. Offsets are in the gate frame: x through it, y left, z up from the middle of its top bar.
+  Nothing scores before the gate is passed, so this tree passes through where the gate should be whatever happens: by
+  sight if it can, else by the course map, else 4 m ahead of the start. start_heading (a parameter) says which way that
+  is after the coin flip. Offsets are in the gate's frame: x through it, y left. A lane is 1.4 m wide, its middle 0.74 m
+  from the divider.
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Gate">
-    <Sequence name="gate">
-      <Move name="dive" z="-1.0"/>
-      <SubTree ID="Find" prop="gate" attempts="3" step="2.0"/>
-      <Fallback name="read_panels">
+    <Task name="gate" budget_sec="300" props="gate" points="1800">
+      <Sequence>
+        <!-- A gate further off than this is another course's, unless the course map has ours there. -->
+        <Script code="reach := 8.0"/>
+        <ForceSuccess>
+          <Sequence name="mapped_far_away">
+            <Inverter>
+              <PropSeen prop="gate"/>
+            </Inverter>
+            <Locate frame="gate" x="{ahead}"/>
+            <Script code="reach := ahead &lt; -5 ? 3 - ahead : 8.0"/>
+          </Sequence>
+        </ForceSuccess>
+        <ForceSuccess>
+          <Move name="dive" z="-1.1" yaw="{@start_heading}"/>
+        </ForceSuccess>
+        <!-- Not a step in the dark: an unknown heading is nan, which equals nothing. -->
+        <Script code="steps := @start_heading == @start_heading ? 1 : 0"/>
+        <ForceSuccess>
+          <Task name="find_gate" budget_sec="45" props="gate">
+            <Fallback>
+              <WaitForProp prop="gate" timeout_msec="4000"/>
+              <SubTree ID="Find" prop="gate" steps="{steps}" step="1.0"/>
+            </Fallback>
+          </Task>
+        </ForceSuccess>
+        <Fallback name="pass">
+          <SubTree ID="PassGate" reach="{reach}"/>
+          <Sequence name="by_the_map">
+            <PropSeen prop="gate" min_seen="0" within="{reach}"/>
+            <SubTree ID="PassUnseen" frame="gate" before="-2.0" beyond="1.5" reach="{reach}"/>
+          </Sequence>
+          <SubTree ID="PassUnseen" frame="start" before="2.0" beyond="6.0" reach="{reach}"/>
+        </Fallback>
+        <!-- The lane passed makes the role, whichever way it was passed: a panel read late tells which one that was. -->
+        <Script code="passed := @side &gt; 0 ? 'left_panel' : 'right_panel'"/>
+        <ForceSuccess>
+          <ReadLabel prop="gate" label="{passed}" value="{@role}"/>
+        </ForceSuccess>
+        <SavePose name="save_home" x="{@home_x}" y="{@home_y}" yaw="{@home_yaw}"/>
+      </Sequence>
+    </Task>
+  </BehaviorTree>
+
+  <!-- By sight: square up, read whose lane is whose, make the turns, then go through the role's lane. -->
+  <BehaviorTree ID="PassGate">
+    <Sequence name="by_sight">
+      <PropSeen prop="gate" within="{reach}"/>
+      <Task name="pass_gate" budget_sec="150" props="gate">
         <Sequence>
-          <Move name="in_front" frame="gate" x="-2.5" y="0.0" z="-0.9" yaw="0.0"/>
-          <ChooseGateLane y="{lane_y}"/>
+          <ForceSuccess>
+            <Move name="in_front" frame="gate" x="-2.0" y="0.0" yaw="0.0" around="true" blind="true"/>
+          </ForceSuccess>
+          <Fallback name="lane">
+            <ChooseGateLane y="{lane}" side="{@side}"/>
+            <!-- Either lane scores. -->
+            <Script name="guess_left" code="lane := 0.74; @side := 1"/>
+          </Fallback>
+          <SubTree ID="Style"/>
+          <RetryUntilSuccessful name="twice" num_attempts="2">
+            <Sequence>
+              <Move name="line_up" frame="gate" x="-1.3" y="{lane}" yaw="0.0" around="true" tolerance="0.1" blind="true"/>
+              <!-- All of the hull, and no further: the slalom may begin 2.4 m behind it. -->
+              <Move name="through" frame="gate" x="1.0" y="{lane}" yaw="0.0" blind="true"/>
+            </Sequence>
+          </RetryUntilSuccessful>
         </Sequence>
-        <!-- Passing through either lane still scores. -->
-        <Script name="guess_lane" code="lane_y := 0.74"/>
-      </Fallback>
-      <Move name="lane" frame="gate" x="-1.5" y="{lane_y}" z="-0.9" yaw="0.0"/>
-      <Move name="through" frame="gate" x="1.5" y="{lane_y}" z="-0.9" yaw="0.0"/>
+      </Task>
     </Sequence>
   </BehaviorTree>
+
+  <!-- Eight changes of heading by 90 degrees, the most that count, within 3 m of the gate, and an eighth of a turn too many
+       to leave no doubt. Then a new look at the gate, as the turns may have shifted the heading. Never fails: the gate is
+       worth more. -->
+  <BehaviorTree ID="Style">
+    <Sequence name="style">
+      <ForceSuccess>
+        <Task name="style" budget_sec="75" props="gate" points="800">
+          <Sequence>
+            <Spin name="two_turns" yaw="13.3518" rate="1.0"/>
+            <Spin name="back" yaw="-0.7854" rate="1.0"/>
+          </Sequence>
+        </Task>
+      </ForceSuccess>
+      <ForceSuccess>
+        <WaitForProp prop="gate" fresh="5" timeout_msec="3000"/>
+      </ForceSuccess>
+    </Sequence>
+  </BehaviorTree>
+
+  <!-- Along {frame}'s x from {before} to {beyond}, deep enough for the hull to clear the divider, which passes a gate that
+       is up to a meter to the side. If it comes into view on the way there, by sight after all. -->
+  <BehaviorTree ID="PassUnseen">
+    <Fallback name="pass_unseen">
+      <Sequence name="seen_late">
+        <ReactiveFallback name="until_seen">
+          <PropSeen prop="gate" within="{reach}"/>
+          <Sequence>
+            <Move name="before_it" frame="{frame}" x="{before}" y="0.0" yaw="0.0" around="true" blind="true"/>
+            <ForceFailure>
+              <Wait msec="3000"/>
+            </ForceFailure>
+          </Sequence>
+        </ReactiveFallback>
+        <SubTree ID="PassGate" reach="{reach}"/>
+      </Sequence>
+      <Sequence name="unseen">
+        <ForceSuccess>
+          <Move name="line_up" frame="{frame}" x="{before}" y="0.3" yaw="0.0" around="true" blind="true"/>
+        </ForceSuccess>
+        <SubTree ID="Style"/>
+        <ForceSuccess>
+          <Move name="under_the_divider" z="-1.35"/>
+        </ForceSuccess>
+        <Move name="through" frame="{frame}" x="{beyond}" y="0.3" yaw="0.0" blind="true"/>
+        <Script code="@side := 1"/>
+      </Sequence>
+    </Fallback>
+  </BehaviorTree>
+
+  <TreeNodesModel>
+    <SubTree ID="PassUnseen">
+      <input_port name="frame">gate, by the course map; or start, by guess</input_port>
+      <input_port name="before">x to line up at, 2 m before the gate</input_port>
+      <input_port name="beyond">x to go on to, past it</input_port>
+      <input_port name="reach">Meters from here that ours is within</input_port>
+    </SubTree>
+    <SubTree ID="PassGate">
+      <input_port name="reach">Meters from here that ours is within</input_port>
+    </SubTree>
+  </TreeNodesModel>
 </root>

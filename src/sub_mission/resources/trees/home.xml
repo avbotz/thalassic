@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Back through the gate from the far side, under water, and around the slalom, which lies between here and there. Offsets are
+  in the gate's frame, whose x is the way out, so home is -x.
+-->
+<root BTCPP_format="4">
+  <BehaviorTree ID="Home">
+    <Task name="home" budget_sec="120" props="gate;slalom_*" points="300">
+      <Sequence>
+        <!-- Under the octagon's pictures and over the bins. -->
+        <ForceSuccess>
+          <Move name="depth" z="-0.9"/>
+        </ForceSuccess>
+        <Fallback name="back">
+          <SubTree ID="BackThroughGate"/>
+          <SubTree ID="BackTheWayItCame"/>
+        </Fallback>
+        <!-- The better of the two attempts counts: this one insures the first. -->
+        <ForceSuccess _skipIf="@time_left &lt; 60">
+          <Task name="style_again" budget_sec="45" points="800">
+            <Spin name="two_turns" yaw="13.3518" rate="1.0"/>
+          </Task>
+        </ForceSuccess>
+      </Sequence>
+    </Task>
+  </BehaviorTree>
+
+  <!-- In the middle and under the divider, where up to a meter off is still through: the gate's back is blank, so it may
+       only be known from the way out. -->
+  <BehaviorTree ID="BackThroughGate">
+    <Sequence name="back_through_gate">
+      <Fallback name="where_to_line_up">
+        <Sequence name="halfway_to_a_slalom_close_by">
+          <Locate prop="slalom_1" frame="gate" x="{behind}"/>
+          <ScriptCondition code="behind &gt; 1 &amp;&amp; behind &lt; 3.6"/>
+          <Script code="room := behind / 2"/>
+        </Sequence>
+        <Script code="room := 1.8"/>
+      </Fallback>
+      <SubTree ID="GoTo" prop="gate" x="{room}" y="0.0"/>
+      <Move name="turn_to_it" frame="gate" yaw="3.1416"/>
+      <ForceSuccess>
+        <Move name="under_the_divider" z="-1.35"/>
+      </ForceSuccess>
+      <ForceSuccess>
+        <WaitForProp prop="gate" fresh="5" timeout_msec="2000"/>
+      </ForceSuccess>
+      <Move name="line_up" frame="gate" x="{room}" y="0.0" yaw="3.1416" tolerance="0.15" blind="true"/>
+      <Move name="through" frame="gate" x="-1.5" y="0.0" yaw="3.1416" blind="true"/>
+    </Sequence>
+  </BehaviorTree>
+
+  <!-- Without a gate to go by: to the pose saved just past it, and 4 m on towards the start. -->
+  <BehaviorTree ID="BackTheWayItCame">
+    <Sequence name="back_the_way_it_came">
+      <Script code="back := @home_yaw + 3.1416"/>
+      <Move name="to_the_gate" x="{@home_x}" y="{@home_y}" yaw="{back}" around="true" blind="true"/>
+      <ForceSuccess>
+        <Move name="under_the_divider" z="-1.35"/>
+      </ForceSuccess>
+      <Move name="through" frame="relative" x="4.0" blind="true"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

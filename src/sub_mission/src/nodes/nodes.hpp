@@ -7,6 +7,8 @@
 
 void registerMotionNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission);
 void registerPropNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission);
+void registerActuatorNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission);
+void registerTaskNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission);
 
 // A node that reads or commands the vehicle. Register with factory.registerNodeType<T>(id, std::ref(mission)).
 template <class Base>
@@ -27,6 +29,12 @@ class MissionAction : public Base {
         }
         value = result.value();
         return true;
+    }
+
+    // Why a node that was asked for something impossible fails.
+    BT::NodeStatus refuse(const std::string &why) const {
+        RCLCPP_ERROR(logger(), "%s: %s.", this->name().c_str(), why.c_str());
+        return BT::NodeStatus::FAILURE;
     }
 
     rclcpp::Logger logger() const { return mission.get_logger(); }

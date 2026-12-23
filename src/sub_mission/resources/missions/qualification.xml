@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What it takes to qualify: under water through the gate. Then up, a little past it. -->
+<root BTCPP_format="4" main_tree_to_execute="QualificationRun">
+  <BehaviorTree ID="QualificationRun">
+    <Sequence name="qualification">
+      <SubTree ID="Gate"/>
+      <Surface anywhere="true"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

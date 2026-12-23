@@ -34,6 +34,12 @@ int main(int argc, char** argv) {
         rclcpp::shutdown();
         return EXIT_FAILURE;
     }
+    if (node->check) {
+        // Nothing of this is anyone else's business: no spinning, so not a word on the topics of a run.
+        const bool loads = node->load_mission();
+        rclcpp::shutdown();
+        return loads ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     interruptible = node.get();
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);

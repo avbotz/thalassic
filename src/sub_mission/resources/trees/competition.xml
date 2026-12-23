@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A whole run: the gate first, as nothing scores before it, then the tasks in the order of the course, home, and up, which
+  stops the clock for the time bonus. Each task has a budget, and those before the octagon leave 130 s for it and the way
+  home. A task that fails, or has no time left, costs the others nothing, and gets a second chance if there is one.
+-->
+<root BTCPP_format="4">
+  <BehaviorTree ID="Competition">
+    <Sequence name="competition">
+      <ForceSuccess>
+        <SubTree ID="Gate"/>
+      </ForceSuccess>
+      <!-- The whole course is ahead: let every model have a look at it. -->
+      <Wait name="look_down_the_course" msec="2000"/>
+      <ForceSuccess>
+        <SubTree ID="Slalom"/>
+      </ForceSuccess>
+      <ForceSuccess _skipIf="@marker &gt; 1">
+        <Sequence name="with_markers">
+          <Has device="droppers"/>
+          <SubTree ID="Bins"/>
+        </Sequence>
+      </ForceSuccess>
+      <!-- A random pinger pays 500 for doing the task it marks first, and 1500 for the other one after. Unheard, the
+           torpedoes are right half the time, and nearer. -->
+      <Fallback name="first">
+        <Sequence name="ask_the_pinger">
+          <Has device="hydrophones"/>
+          <NearestProp to="pinger" among="torpedo_board;octagon" prop="{first}"/>
+        </Sequence>
+        <Script code="first := 'torpedo_board'"/>
+      </Fallback>
+      <ForceSuccess _skipIf="first != 'octagon'">
+        <SubTree ID="Octagon"/>
+      </ForceSuccess>
+      <ForceSuccess _skipIf="@torpedo &gt; 1">
+        <Sequence name="with_torpedoes">
+          <Has device="torpedoes"/>
+          <SubTree ID="Torpedoes"/>
+        </Sequence>
+      </ForceSuccess>
+      <!-- A Task is done once in a run, by its name: this passes at once if it came first. -->
+      <ForceSuccess>
+        <SubTree ID="Octagon"/>
+      </ForceSuccess>
+      <ForceSuccess>
+        <SubTree ID="SecondChances"/>
+      </ForceSuccess>
+      <ForceSuccess>
+        <SubTree ID="Home"/>
+      </ForceSuccess>
+      <Fallback name="finish">
+        <Surface anywhere="true"/>
+        <!-- Something was above it. -->
+        <Sequence name="further_on">
+          <Move name="aside" frame="relative" x="1.0" blind="true"/>
+          <Surface anywhere="true"/>
+        </Sequence>
+      </Fallback>
+    </Sequence>
+  </BehaviorTree>
+
+  <!-- A run takes about half its time. What could not be found, or done, when it was its turn may have come into view
+       since, or the models with it. -->
+  <BehaviorTree ID="SecondChances">
+    <Sequence name="second_chances">
+      <ForceSuccess _skipIf="@torpedo &gt; 1">
+        <Sequence name="torpedoes_left">
+          <Has device="torpedoes"/>
+          <PropSeen prop="torpedo_board" min_seen="0"/>
+          <Task name="torpedoes_again" budget_sec="150" reserve_sec="110" props="torpedo_board;opening_*" points="2200">
+            <SubTree ID="FireTorpedoes" insist="1"/>
+          </Task>
+        </Sequence>
+      </ForceSuccess>
+      <ForceSuccess _skipIf="@marker &gt; 1">
+        <Sequence name="markers_left">
+          <Has device="droppers"/>
+          <PropSeen prop="bin_*" min_seen="0"/>
+          <Task name="bins_again" budget_sec="120" reserve_sec="110" props="bin_*" points="1600">
+            <SubTree ID="FillBins"/>
+          </Task>
+        </Sequence>
+      </ForceSuccess>
+      <!-- Its points and the time bonus are worth a bolder bet once there is little but the way home to lose. -->
+      <ForceSuccess _skipIf="@surfaced &gt; 0">
+        <Sequence name="octagon_left">
+          <PropSeen prop="octagon" min_seen="0" max_sigma="1.5"/>
+          <Task name="octagon_again" budget_sec="240" props="octagon;image_*;table;object_*;basket_*" points="1200">
+            <SubTree ID="VisitOctagon" max_sigma="1.5"/>
+          </Task>
+        </Sequence>
+      </ForceSuccess>
+    </Sequence>
+  </BehaviorTree>
+</root>

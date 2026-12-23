@@ -38,7 +38,8 @@ std::string treesDirectory() { return resourcesDirectory() + "/trees"; }
 
 std::string resolveMissionPath(const std::string &name_or_path) {
     if (name_or_path.find('/') != std::string::npos || std::filesystem::exists(name_or_path)) {
-        return name_or_path;
+        // BehaviorTree.CPP cannot load a bare file name.
+        return std::filesystem::absolute(name_or_path).string();
     }
     std::string file_name = name_or_path;
     const std::string extension = ".xml";

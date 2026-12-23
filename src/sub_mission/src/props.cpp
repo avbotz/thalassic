@@ -1,0 +1,67 @@
+#include "sub_mission/props.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+#include <tuple>
+
+Pose origin(const Prop &prop) {
+    const auto &[position, orientation] = std::tie(prop.pose.pose.position, prop.pose.pose.orientation);
+    return {position.x, position.y, position.z, 0.0, 0.0, 2.0 * std::atan2(orientation.z, orientation.w)};
+}
+
+double sigma(const Prop &prop) {
+    const auto &c = prop.pose.covariance;  // of x, y, z, roll, pitch, yaw, by rows
+    return std::sqrt((c[0] + c[7]) / 2.0 + std::hypot((c[0] - c[7]) / 2.0, c[1]));
+}
+
+std::string label(const Prop &prop, const std::string &key) {
+    const auto found = std::ranges::find_if(prop.labels, [&](const auto &entry) { return entry.key == key; });
+    return found != prop.labels.end() ? found->value : "";
+}
+
+bool matches(const std::string &pattern, const std::string &name) {
+    return pattern.ends_with('*') ? name.starts_with(pattern.substr(0, pattern.size() - 1)) : name == pattern;
+}
+
+void PropSet::update(const std::vector<Prop> &props, const Publisher &from) {
+    if (from != publisher) {
+        for (const auto &[name, prop] : latest) {
+            if (prop.times_seen > 0) {
+                remembered[name] = prop;
+            }
+        }
+        publisher = from;
+    }
+    latest.clear();
+    for (const Prop &prop : props) {
+        latest[prop.name] = prop;
+        if (prop.times_seen > 0) {
+            remembered.erase(prop.name);
+        }
+    }
+    heard = MissionClock::unpaused();
+}
+
+void PropSet::clear() {
+    latest.clear();
+    remembered.clear();
+}
+
+const Prop *PropSet::find(const std::string &name, const unsigned min_seen) const {
+    const auto now = latest.find(name);
+    const auto before = remembered.find(name);
+    // Seen by an earlier process beats only being on the map.
+    const Prop *best = before != remembered.end() ? &before->second : now != latest.end() ? &now->second : nullptr;
+    return best != nullptr && best->times_seen >= min_seen ? best : nullptr;
+}
+
+std::vector<std::string> PropSet::names() const {
+    std::set<std::string> names;
+    for (const auto *props : {&latest, &remembered}) {
+        for (const auto &[name, prop] : *props) {
+            names.insert(name);
+        }
+    }
+    return {names.begin(), names.end()};
+}

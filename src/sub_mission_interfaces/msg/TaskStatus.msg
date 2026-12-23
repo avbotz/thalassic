@@ -4,7 +4,7 @@ uint8 RUNNING=1
 uint8 SUCCEEDED=2
 uint8 FAILED=3
 uint8 TIMED_OUT=4  # went over its budget
-uint8 SKIPPED=5    # already done before a restart, or its condition did not hold
+uint8 SKIPPED=5    # not enough of the run was left for it
 
 string name
 uint8 state

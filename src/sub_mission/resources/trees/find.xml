@@ -1,17 +1,116 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- How to look for a prop, and how to get to one. What is seen from further away than 8 m is the next course's. -->
 <root BTCPP_format="4">
-  <!-- Looks all the way round for {prop}; after each look that misses it, moves {step} m ahead to look again. -->
+  <!-- With the front camera, {view_z} deep, until it is seen: from {view_x} in front of where the course map has it, if that
+       does; and all the way round, here and {steps} times {step} m further on. -->
   <BehaviorTree ID="Find">
-    <RetryUntilSuccessful num_attempts="{attempts}">
-      <Fallback>
-        <Sequence>
-          <Spin/>
-          <WaitForProp prop="{prop}" timeout_msec="3000"/>
+    <Fallback name="find">
+      <PropSeen prop="{prop}" within="8.0"/>
+      <ReactiveFallback name="until_seen">
+        <PropSeen prop="{prop}" within="8.0"/>
+        <Sequence name="look">
+          <ForceSuccess>
+            <Move name="depth" z="{view_z}"/>
+          </ForceSuccess>
+          <ForceSuccess>
+            <Sequence name="on_the_map">
+              <PropSeen name="mapped" prop="{prop}" min_seen="0"/>
+              <ForceSuccess>
+                <Move name="view" frame="{prop}" x="{view_x}" y="0.0" yaw="0.0" around="true"/>
+              </ForceSuccess>
+              <Wait msec="2000"/>
+              <Spin name="left" yaw="0.7854"/>
+              <Spin name="right" yaw="-1.5708"/>
+              <Spin name="back" yaw="0.7854"/>
+            </Sequence>
+          </ForceSuccess>
+          <ForceSuccess>
+            <Spin name="around"/>
+          </ForceSuccess>
+          <Repeat num_cycles="{steps}">
+            <Sequence>
+              <ForceSuccess>
+                <Move name="step" frame="relative" x="{step}"/>
+              </ForceSuccess>
+              <ForceSuccess>
+                <Spin name="around"/>
+              </ForceSuccess>
+            </Sequence>
+          </Repeat>
+          <AlwaysFailure name="not_found"/>
         </Sequence>
-        <ForceFailure>
-          <Move name="step" frame="relative" x="{step}"/>
-        </ForceFailure>
-      </Fallback>
-    </RetryUntilSuccessful>
+      </ReactiveFallback>
+    </Fallback>
   </BehaviorTree>
+
+  <!-- For what no map tells: all the way round at {x}, {y} of {from}'s frame, and on the way there. That is over the crates
+       and the table and under the octagon's pictures, but not clear of the torpedo board or the slalom. -->
+  <BehaviorTree ID="LookFrom">
+    <ReactiveFallback name="until_seen">
+      <PropSeen prop="{prop}" within="8.0"/>
+      <Sequence name="look">
+        <ForceSuccess>
+          <Move name="depth" z="-0.8" tolerance="0.05"/>
+        </ForceSuccess>
+        <SubTree ID="GoTo" prop="{from}" x="{x}" y="{y}"/>
+        <Spin name="around"/>
+        <AlwaysFailure name="not_found"/>
+      </Sequence>
+    </ReactiveFallback>
+  </BehaviorTree>
+
+  <!-- With the down camera, until it is seen: from high up, where it sees most, spiraling outwards from here. -->
+  <BehaviorTree ID="FindBelow">
+    <Fallback name="find_below">
+      <PropSeen prop="{prop}"/>
+      <ReactiveFallback name="until_seen">
+        <PropSeen prop="{prop}"/>
+        <Sequence name="look">
+          <ForceSuccess>
+            <Move name="depth" z="-0.65"/>
+          </ForceSuccess>
+          <Wait msec="2000"/>
+          <Spiral spacing="0.7" timeout_msec="{timeout_msec}"/>
+        </Sequence>
+      </ReactiveFallback>
+    </Fallback>
+  </BehaviorTree>
+
+  <!-- To {x}, {y} of {prop}, looking ahead, if need be by dead reckoning, and around what stands in the way. A move that
+       something unknown is in the way of gets stuck, backs off and remembers it: the next goes around that too. -->
+  <BehaviorTree ID="GoTo">
+    <Sequence name="go_to">
+      <PropSeen name="known" prop="{prop}" min_seen="0"/>
+      <RetryUntilSuccessful name="ways" num_attempts="5">
+        <Move name="there" frame="{prop}" x="{x}" y="{y}" face="true" around="true" speed="{speed}" tolerance="{tolerance}" blind="true"/>
+      </RetryUntilSuccessful>
+    </Sequence>
+  </BehaviorTree>
+
+  <TreeNodesModel>
+    <SubTree ID="GoTo">
+      <input_port name="prop">Prop name</input_port>
+      <input_port name="x">Meters along its frame</input_port>
+      <input_port name="y">Meters left</input_port>
+      <input_port name="speed" default="1.0">Fraction of sub_control's speed limits</input_port>
+      <input_port name="tolerance" default="0.25">Meters off that count as there</input_port>
+    </SubTree>
+    <SubTree ID="Find">
+      <input_port name="prop">Prop name, or a prefix ending in *</input_port>
+      <input_port name="view_x" default="-2.5">Meters from it to look at it from, along its x</input_port>
+      <input_port name="view_z" default="-1.1">Depth to look from, odom z</input_port>
+      <input_port name="steps" default="1">Times to go on and look again</input_port>
+      <input_port name="step" default="1.5">Meters to go on each time</input_port>
+    </SubTree>
+    <SubTree ID="LookFrom">
+      <input_port name="prop">Prop name, or a prefix ending in *</input_port>
+      <input_port name="from">Name of a prop that is known</input_port>
+      <input_port name="x">Meters along its frame</input_port>
+      <input_port name="y">Meters left</input_port>
+    </SubTree>
+    <SubTree ID="FindBelow">
+      <input_port name="prop">Prop name, or a prefix ending in *</input_port>
+      <input_port name="timeout_msec" default="45000">How long to spiral</input_port>
+    </SubTree>
+  </TreeNodesModel>
 </root>
