@@ -100,6 +100,12 @@ jobs:
         if: always()
         run: pixi run colcon test-result --verbose
 
+      # They are scripts, not a package, so colcon does not know them.
+      - name: Test the training scripts
+        if: ${{ matrix.runner == 'ubuntu-24.04' }}
+        timeout-minutes: 10
+        run: pixi run python -m pytest -q src/sub_vision/training/test
+
       # A whole mission in the headless simulator, scored by the handbook: a run that does not pass the gate has no points.
       - name: Gate mission
         if: ${{ matrix.runner == 'ubuntu-24.04' }}
