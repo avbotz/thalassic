@@ -1,0 +1,161 @@
+# RoboSub 2026: the roles, what the props look like and where things are on them, and what they score. All that a new
+# handbook changes is here: missions and the prop map only use the names, so next year's art and sizes need no new trees.
+#
+# Metres. A prop's frame is x the way through (or along) it, y left, z up, from the origin its comment gives. The geometry is
+# the simulator's meshes' (sub_sim's tests check that), which follow the handbook's drawings. Measure the real props at the
+# venue and correct it here.
+name: RoboSub 2026
+
+# The art of each role, by where it is. Vision's models use these names for what they find.
+roles:
+  SURVEY:
+    images: [compass, hammer_and_wrench]  # both on the gate's panel; at the octagon, 1 object faces the first, more the second
+    bin: fire
+    openings: {large: fire, small: fire_truck}
+    objects: [nut_bolt, plug]
+    basket: warning
+  SEARCH:
+    images: [buoy, sos]
+    bin: blood
+    openings: {large: blood, small: ambulance}
+    objects: [pill, bandage]
+    basket: helmet
+
+props:
+  # Origin: middle of the top bar.
+  gate:
+    # The order of gate_pose's keypoints; a panel's corners are upper left, upper right, lower right, lower left as approached.
+    keypoints:
+      upper_left: [0.0, 1.475, 0.025]
+      upper_right: [0.0, -1.475, 0.025]
+      lower_right: [0.0, -1.47, -1.542]
+      lower_left: [0.0, 1.47, -1.542]
+      left_panel_upper_left: [0.0, 0.8733, -0.006]
+      left_panel_upper_right: [0.0, 0.5622, -0.006]
+      left_panel_lower_right: [0.0, 0.5622, -0.317]
+      left_panel_lower_left: [0.0, 0.8733, -0.317]
+      right_panel_upper_left: [0.0, -0.7143, -0.006]
+      right_panel_upper_right: [0.0, -1.0248, -0.006]
+      right_panel_lower_right: [0.0, -1.0248, -0.317]
+      right_panel_lower_left: [0.0, -0.7143, -0.317]
+    half_width: 1.43  # from the middle to a leg's box
+    divider: 0.63     # how far the red divider hangs below the origin
+    height: 1.55      # of the opening, below the origin
+
+  # Origin: middle of the marker.
+  path: {length: 1.217, width: 0.175}
+
+  # A row. Origin: middle of the red pole.
+  slalom:
+    pole_height: 0.9
+    pole_diameter: 0.0334
+    spacing: 1.524  # red to white
+    # Each row's red pole from the first one's, in the direction of travel.
+    rows: [[0.0, 0.0], [2.0, 1.0], [4.0, 0.4]]
+
+  # Origin: middle of the pipeline, at the height its legs stand on.
+  bins:
+    image: 0.335    # side of the picture that fills a crate's bottom
+    opening: 0.335  # side of a crate
+    # x, y of the crate, the heights of its picture and its rim, and which way up the picture is (rad, from x)
+    crates:
+      - {art: fire, at: [-0.228, -0.444], picture: 0.329, rim: 0.596, up: 3.1416}
+      - {art: fire, at: [0.228, 0.464], picture: 0.617, rim: 0.866, up: 1.5708}
+      - {art: blood, at: [0.454, -0.207], picture: 0.379, rim: 0.629, up: -1.5708}
+      - {art: blood, at: [-0.454, 0.248], picture: 0.515, rim: 0.764, up: 3.1416}
+
+  # Origin: middle of the sheet, seen from the printed side. A picture is its art's middle [y, z], width and height; an opening
+  # is its middle [y, z], next to the picture of the same name.
+  torpedo_board:
+    size: 0.6
+    diameters: {large: 0.125, small: 0.099}
+    rings: {large: 0.15, small: 0.125}  # outside of the red ring printed around each opening
+    layouts:
+      v1:
+        pictures:
+          fire: [0.206, 0.210, 0.114, 0.150]
+          fire_truck: [-0.180, 0.190, 0.201, 0.186]
+          blood: [-0.212, -0.057, 0.106, 0.146]
+          ambulance: [0.182, -0.199, 0.212, 0.167]
+        openings: {fire: [0.202, 0.053], fire_truck: [-0.010, 0.188], blood: [-0.214, -0.212], ambulance: [-0.002, -0.187]}
+      v2:
+        pictures:
+          blood: [0.210, 0.218, 0.106, 0.146]
+          ambulance: [-0.173, 0.201, 0.212, 0.167]
+          fire: [-0.207, -0.055, 0.114, 0.150]
+          fire_truck: [0.184, -0.180, 0.201, 0.186]
+        openings: {blood: [0.206, 0.058], ambulance: [0.002, 0.184], fire: [-0.211, -0.217], fire_truck: [0.005, -0.202]}
+
+  # Origin: the middle, at the surface.
+  octagon:
+    radius: 1.386  # from the middle to a side, where the pictures hang facing inwards
+    picture: {size: 0.31, z: -0.209}
+    # Counterclockwise from x, seen from above. The simulator's; the handbook does not fix the order, so vision takes each
+    # picture where it finds it.
+    pictures: [sos, hammer_and_wrench, buoy, compass]
+
+  # Origin: middle of the tabletop.
+  table:
+    size: 0.66
+    height: 0.745  # above the feet
+    baskets: {size: [0.239, 0.349], depth: 0.145, x: 0.456, rim: 0.1}  # one at +x and one at -x; the rim above the top
+    basket_order: [warning, helmet]  # at +x, at -x
+    objects: {jar: {diameter: 0.07, height: 0.05}, box: {side: 0.084, height: 0.03}}
+    object_shapes: {nut_bolt: jar, plug: box, pill: jar, bandage: box}
+
+# Where the art is on the white square it is printed on, which is what a model's box fits: its middle to the right and up from the
+# square's, and its width and height, as fractions of the square's side.
+art:
+  gate:
+    compass: [-0.213, 0.218, 0.499, 0.499]
+    hammer_and_wrench: [0.206, -0.212, 0.498, 0.483]
+    buoy: [0.223, 0.202, 0.495, 0.534]
+    sos: [-0.219, -0.221, 0.499, 0.499]
+  bins:
+    fire: [-0.004, 0.008, 0.612, 0.804]
+    blood: [0.008, 0.005, 0.603, 0.830]
+  octagon:
+    compass: [0.018, -0.111, 0.718, 0.718]
+    hammer_and_wrench: [0.002, -0.099, 0.718, 0.698]
+    buoy: [0.012, -0.074, 0.730, 0.788]
+    sos: [0.005, -0.084, 0.744, 0.744]
+
+# Pool depth to the floor.
+pool: {depth: 2.15}
+
+pinger: {frequencies: [25000, 40000], ping_rate: [0.5, 2.0], at: [torpedo_board, octagon]}
+
+# Handbook section 4.2. Per 90 degrees, row, marker, torpedo, object or minute where the name says so.
+points:
+  gate: 100
+  maintain_control: 150
+  coin_flip: 300
+  random_role: 150
+  style_yaw: 100           # per 90 degrees
+  style_roll_pitch: 200    # per 90 degrees
+  style_max_turns: 8
+  slalom_any: 200          # per row
+  slalom_correct: 400
+  slalom_depth: 200
+  bin_any: 300             # per marker
+  bin_correct: 800
+  light: 500
+  torpedo_any: 600         # per torpedo
+  torpedo_sequence: 1400   # both, the role's large opening and then its small one
+  torpedo_far: 200         # per torpedo, from `far` metres
+  torpedo_farther: 400
+  octagon_surface: 800
+  octagon_image_any: 200
+  octagon_image_role: 400
+  octagon_image_correct: 700
+  octagon_with_object: 400  # per object
+  octagon_drop_object: 200
+  basket_any: 500           # per object
+  basket_correct: 700
+  basket_turns_close: 500   # turns within one of the objects in baskets
+  basket_turns: 1000
+  return_home: 300
+  random_pinger_first: 500
+  random_pinger_second: 1500
+  minute_left: 100
+limits: {run_time: 900.0, far: 0.30, farther: 0.46, markers: 2, torpedoes: 2}

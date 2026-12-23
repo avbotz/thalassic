@@ -58,6 +58,20 @@ thrusters:
     assert layout["allocation.thruster_directions"][:3] == pytest.approx([-1.0, 0.0, 0.0])
 
 
+def test_capabilities_are_what_is_fitted():
+    assert load(MINIMAL).capabilities == ()
+    fitted = load(
+        MINIMAL
+        + """
+actuators: {torpedoes: 2, droppers: 0, grabber: true}
+devices:
+  hydrophones:
+    mount: {parent: base_link, child: hydrophone_link}
+"""
+    )
+    assert fitted.capabilities == ("torpedoes", "grabber", "hydrophones")
+
+
 @pytest.mark.parametrize(
     "extra, message",
     [

@@ -84,6 +84,7 @@ class Device:
 class DepthSensor:
     frame: str  # namespaced
     z_variance: float  # m^2
+    afloat: float = 0.0  # m, its depth with the vehicle afloat
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,13 @@ class Thruster:
 
 
 @dataclass(frozen=True)
+class Actuators:
+    torpedoes: int = 0
+    droppers: int = 0
+    grabber: bool = False
+
+
+@dataclass(frozen=True)
 class Vehicle:
     name: str
     directory: Path
@@ -103,6 +111,7 @@ class Vehicle:
     devices: dict[str, Device]
     depth: DepthSensor
     thrusters: tuple[Thruster, ...] = ()
+    actuators: Actuators = Actuators()
 
     def frame(self, name: str) -> str:
         return f"{self.name}/{name}"
@@ -126,6 +135,12 @@ class Vehicle:
 
     def poses(self, root: str) -> dict[str, Transform]:
         return {mount.child: self.pose(mount.child, root) for mount in self.mounts}
+
+    @property
+    def capabilities(self) -> tuple[str, ...]:
+        """What a mission can count on: the actuators fitted, and hydrophones."""
+        fitted = [name for name, count in vars(self.actuators).items() if count]
+        return (*fitted, *(["hydrophones"] if "hydrophones" in self.devices else []))
 
     def thruster_layout(self) -> dict[str, list]:
         """sub_control's thruster parameters, in base_link."""
@@ -198,7 +213,8 @@ class Vehicle:
             raise ValueError(f"depth frame {depth['frame']!r} is not a frame in the description")
         depth = DepthSensor(**{**depth, "frame": frame(depth["frame"])})
 
-        vehicle = cls(name, directory, mounts, devices, depth, tuple(thrusters))
+        actuators = Actuators(**description.get("actuators", {}))
+        vehicle = cls(name, directory, mounts, devices, depth, tuple(thrusters), actuators)
         # The URDF holds only the frames below base_link.
         if detached := sorted(m.child for m in mounts if vehicle._top(m.child)[0] != "base_link"):
             raise ValueError(f"frames not below base_link: {detached}")

@@ -29,8 +29,14 @@ thrusters:
   - {name: aft_port_horiz, x: -0.2885, y:  0.3190, z: -0.0788, yaw: 225, propeller: left}
   - {name: aft_stbd_horiz, x:  0.2885, y:  0.3190, z: -0.0788, yaw: -45, propeller: right}
 
+# What is fitted and wired up, which missions check with Has. The maritime firmware leaves the grabber's servo out.
+actuators: {torpedoes: 2, droppers: 2, grabber: false}
+
 depth:
   frame: pressure_link
+  # How deep the sensor sits with the vehicle afloat [m]: the board calls that zero, but z = 0 is the surface. From the simulator.
+  # TODO: Measure it on the vehicle.
+  afloat: 0.12
   # TODO: Experimentally determine a more accurate z_variance.
   z_variance: 0.0004
 
