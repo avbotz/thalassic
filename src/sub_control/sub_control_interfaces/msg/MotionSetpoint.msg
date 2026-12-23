@@ -32,6 +32,10 @@ bool altitude
 # earlier or unstamped), so a stopped stream cannot drive the vehicle away. 0 latches them.
 float64 timeout
 
+# Fraction of the trajectory's velocity limits to move the axes of this command at, in (0, 1], until
+# another command sets them; 0 is 1. Slows an approach without changing the limits.
+float64 speed
+
 # Echoed as command_id (with command_rejected) in control/error and control/status, so a sender
 # can tell when they reflect this command. 0: no id.
 uint64 id

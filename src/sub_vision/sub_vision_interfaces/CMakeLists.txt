@@ -15,6 +15,7 @@ find_package(rosidl_default_generators REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/Detection.msg"
   "msg/DetectionArray.msg"
+  "msg/Focus.msg"
   "msg/Prop.msg"
   "msg/PropArray.msg"
   DEPENDENCIES std_msgs geometry_msgs vision_msgs diagnostic_msgs

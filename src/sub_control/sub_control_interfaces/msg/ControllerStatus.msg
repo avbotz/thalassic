@@ -21,6 +21,8 @@ float64[8] thruster_force    # [N] along each thruster's mounted +X
 float64[8] thruster_command  # normalized command sent to each thruster
 bool[8] thruster_saturated   # at its force limit, or held back by the command slew limit
 float64[8] thruster_health   # 1 healthy, 0 failed
+float64 thruster_current     # [A] the commands draw together, counted at max_thruster_voltage
+bool current_limited         # thrust is being given up to stay within current_limit
 bool[6] axis_controllable    # false where the working thrusters cannot move this axis independently
 
 bool killed
