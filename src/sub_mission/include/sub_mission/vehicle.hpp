@@ -69,6 +69,11 @@ class Vehicle {
     std::uint64_t moveTo(const Pose &target, bool altitude = false, double speed = 1.0);
     // z above the ceiling, to surface. The next command that names x or y dives again: sideways is out of the octagon.
     std::uint64_t rise(double z, double speed);
+    // Once up there, a steady push that keeps it up, also with something in the gripper. After a target out of its
+    // reach sub_control would spend all the thrust there is, with none left to steer.
+    std::uint64_t stayUp();
+    // All thrust off. At the surface the vehicle floats, and divers can come near.
+    std::uint64_t goLimp();
     // Velocities on the finite axes, held until STREAM_TIMEOUT: resend to keep going. x and y share a mode: giving
     // one sets the other to zero.
     std::uint64_t drive(const Pose &velocity);
@@ -130,6 +135,7 @@ class Vehicle {
     double yaw_rate = 0.0;             // rad/s
     Pose targets = UNSET_POSE;
     bool altitude = false;
+    bool staying_up = false;
     std::optional<ErrorMsg> error;
     SetpointMsg last_sent;
     std::function<void(const SetpointMsg &)> on_sent;

@@ -133,6 +133,7 @@
             <input_port name="aim" default="false">There once the tool points within tolerance of y, z on the frame's x = 0 plane</input_port>
             <input_port name="settle_msec" default="0">Be there, and still, for this long</input_port>
             <input_port name="loose_tolerance" default="0.000000">If time runs out, SUCCESS within this; 0 is FAILURE</input_port>
+            <input_port name="rests" default="false">Also there once it lies still on something within loose_tolerance: aim below that</input_port>
             <input_port name="max_shift" default="0.000000">FAILURE if the prop turns out to be this far from where it was; 0 follows it anywhere</input_port>
             <input_port name="blind" default="false">Without the DVL, go on by dead reckoning, and let being there by it do</input_port>
             <input_port name="timeout_msec" default="0">FAILURE after this long; 0 scales it with the move</input_port>

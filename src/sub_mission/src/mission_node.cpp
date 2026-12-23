@@ -5,10 +5,12 @@
 #include <cmath>
 #include <exception>
 #include <filesystem>
+#include <map>
 #include <regex>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include "nodes/nodes.hpp"
 #include "sub_mission/resources.hpp"
@@ -37,20 +39,32 @@ class TraceLogger : public BT::StatusChangeLogger {
 
     void callback(BT::Duration, const BT::TreeNode &node, const BT::NodeStatus previous,
                   const BT::NodeStatus status) override {
-        // A reactive parent asks its conditions at every tick: those answers, and what they decide at once, are no
-        // news.
+        // A reactive parent asks its conditions at every tick: those answers are no news.
         const bool news = node.type() == BT::NodeType::ACTION || previous == BT::NodeStatus::RUNNING;
         if (status == BT::NodeStatus::FAILURE && news) {
-            RCLCPP_WARN(logger, "%s failed", path(node).c_str());
+            if (!again(failed, node)) {
+                RCLCPP_WARN(logger, "%s failed", path(node).c_str());
+            }
         } else if (status == BT::NodeStatus::RUNNING && previous == BT::NodeStatus::IDLE &&
                    node.type() == BT::NodeType::SUBTREE) {
-            RCLCPP_INFO(logger, "Starting %s", path(node).c_str());
+            if (!again(started, node)) {
+                RCLCPP_INFO(logger, "Starting %s", path(node).c_str());
+            }
         }
     }
 
     void flush() override {}
 
    private:
+    using Times = std::map<std::uint16_t, MissionClock::time_point>;
+
+    // Whether it did so a few ticks ago too: under a reactive parent a sequence fails at every tick.
+    static bool again(Times &last, const BT::TreeNode &node) {
+        const auto now = MissionClock::now();
+        const auto [entry, first] = last.try_emplace(node.UID(), now);
+        return !first && now - std::exchange(entry->second, now) < 5 * TICK;
+    }
+
     // Gate/in_front rather than Gate::1/in_front.
     static std::string path(const BT::TreeNode &node) {
         static const std::regex uid("::[0-9]+");
@@ -58,6 +72,8 @@ class TraceLogger : public BT::StatusChangeLogger {
     }
 
     rclcpp::Logger logger;
+    Times failed;
+    Times started;
 };
 
 const char *toStr(const std::uint8_t task_state) {
@@ -629,10 +645,13 @@ void MissionNode::finish() {
         RCLCPP_INFO(get_logger(), "The run took %.0f of %.0f s: for another one in the same slot, set run_time.",
                     elapsed(), parameters.run_time);
         report();
-        // Don't leave a velocity running. Hold submerged, as a breach outside the octagon ends a run; but a mission
-        // that ended by surfacing stays up, for the divers to see it and reach the kill switch.
-        const bool up = state == StatusMsg::SUCCEEDED && vehicle.surfacing();
-        vehicle.hold({true, true, !up, true, true, true});
+        if (state == StatusMsg::SUCCEEDED && vehicle.surfacing()) {
+            // It ended by surfacing: for the divers to see it, and to reach the kill switch with no propeller turning.
+            vehicle.goLimp();
+        } else {
+            // Don't leave a velocity running. Submerged, as a breach outside the octagon ends a run.
+            vehicle.stop();
+        }
     }
     // The process exits next, which could drop the stop before sub_control has it.
     vehicle.flush();

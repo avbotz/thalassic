@@ -258,8 +258,9 @@
   </BehaviorTree>
 
   <!-- Down on {object} from above, close, and up again. If it is then still seen on the table it has not come along, but
-       only been pushed, and sub_vision may take seconds to find it again. The vehicle's frame comes to rest on the pipes
-       around the table, 11 cm above its top, so the grabber has to reach 10 cm below the frame. -->
+       only been pushed, and sub_vision may take seconds to find it again. Sight does not tell heights well enough: closed too
+       low the jaws push the vehicle off the table, too high they miss. So it sits down with its frame on the pipes around the
+       table, 11 cm above its top, for which the gripper has the right length. -->
   <BehaviorTree ID="Grab">
     <Sequence name="grab">
       <SubTree ID="LookFor" prop="{object}"/>
@@ -273,11 +274,12 @@
       <ForceSuccess>
         <WaitForProp prop="{object}" fresh="3" timeout_msec="3000"/>
       </ForceSuccess>
-      <!-- Without waiting to be still: the first moment at the spot is a good one to close, and trying costs little. -->
+      <!-- Blind: this low over the table some of the DVL's beams graze the baskets, and waiting would not end that. -->
       <Move name="over" frame="{object}" tool="grasp_link" x="0.0" y="0.0" z="0.12" speed="0.4" tolerance="0.03"
-            timeout_msec="15000" loose_tolerance="0.06" max_shift="0.2"/>
-      <Move name="down" frame="{object}" tool="grasp_link" x="0.0" y="0.0" z="-0.015" speed="0.2" tolerance="0.02"
-            timeout_msec="8000" loose_tolerance="0.12" max_shift="0.2"/>
+            timeout_msec="15000" loose_tolerance="0.06" max_shift="0.2" blind="true"/>
+      <!-- 4 to 6 cm lower than it gets, to sit there firmly. -->
+      <Move name="down" frame="{object}" tool="grasp_link" x="0.0" y="0.0" z="-0.04" speed="0.2" tolerance="0.02"
+            rests="true" timeout_msec="8000" loose_tolerance="0.12" max_shift="0.2" blind="true"/>
       <Grabber name="close" closed="true"/>
       <Move name="lift" frame="relative" z="0.35" speed="0.4" tolerance="0.1"/>
       <Inverter name="gone_from_the_table">

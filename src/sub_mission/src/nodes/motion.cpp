@@ -68,6 +68,8 @@ class Move : public MissionAction<BT::StatefulActionNode> {
                                 "There once the tool points within tolerance of y, z on the frame's x = 0 plane"),
             BT::InputPort<int>("settle_msec", 0, "Be there, and still, for this long"),
             BT::InputPort<double>("loose_tolerance", 0.0, "If time runs out, SUCCESS within this; 0 is FAILURE"),
+            BT::InputPort<bool>("rests", false,
+                                "Also there once it lies still on something within loose_tolerance: aim below that"),
             BT::InputPort<double>(
                 "max_shift", 0.0,
                 "FAILURE if the prop turns out to be this far from where it was; 0 follows it anywhere"),
@@ -87,7 +89,8 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             !read("yaw", local[YAW]) || !read("face", face) || !read("around", around) || !read("tool", tool) ||
             !read("speed", speed) || !read("tolerance", tolerance) || !read("angle_tolerance", angle_tolerance) ||
             !read("aim", aim) || !read("settle_msec", settle_msec) || !read("loose_tolerance", loose_tolerance) ||
-            !read("max_shift", max_shift) || !read("blind", blind) || !read("timeout_msec", timeout_msec)) {
+            !read("rests", rests) || !read("max_shift", max_shift) || !read("blind", blind) ||
+            !read("timeout_msec", timeout_msec)) {
             return BT::NodeStatus::FAILURE;
         }
         if (std::isfinite(altitude) && (std::isfinite(local[Z]) || altitude <= 0.0)) {
@@ -243,6 +246,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
     // Closer than this there is no way to look along.
     static constexpr double FACE_FROM = 1.0;  // m
     static constexpr double SAME_PROP = 0.5;  // m
+    static constexpr auto RESTS_FOR = 500ms;
     // An aim may be right from a little off the spot.
     static constexpr double AIM_POSITION = 0.08;  // m
     // How long to wait for the DVL to find the bottom again.
@@ -344,16 +348,14 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         }
         unmeasured = 0s;
 
-        if (progress == Vehicle::Progress::ARRIVED && way.size() < 2 && (!aim || miss() <= tolerance)) {
-            if (settle == 0ms) {
+        const bool there = progress == Vehicle::Progress::ARRIVED && way.size() < 2 && (!aim || miss() <= tolerance);
+        if (there && settle == 0ms) {
+            return BT::NodeStatus::SUCCESS;
+        }
+        if ((there || (rests && nearEnough())) && vehicle.still()) {
+            still_since = still_since.value_or(now);
+            if (now - *still_since >= (there ? settle : RESTS_FOR)) {
                 return BT::NodeStatus::SUCCESS;
-            }
-            if (!vehicle.still()) {
-                still_since.reset();
-            } else if (now - still_since.value_or(now) >= settle) {
-                return BT::NodeStatus::SUCCESS;
-            } else {
-                still_since = still_since.value_or(now);
             }
         } else {
             still_since.reset();
@@ -438,11 +440,14 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         return std::hypot(off(Y), off(Z));
     }
 
+    bool nearEnough() const {
+        return loose_tolerance > 0.0 && way.size() < 2 &&
+               (aim ? miss() <= loose_tolerance
+                    : vehicle.progress(id, axes, loose_tolerance, M_PI, blind) == Vehicle::Progress::ARRIVED);
+    }
+
     BT::NodeStatus giveUp(const char *why) {
-        const bool near =
-            loose_tolerance > 0.0 && way.size() < 2 &&
-            (aim ? miss() <= loose_tolerance
-                 : vehicle.progress(id, axes, loose_tolerance, M_PI, blind) == Vehicle::Progress::ARRIVED);
+        const bool near = nearEnough();
         RCLCPP_WARN(logger(), "%s: %s %.2f m and %.2f rad off%s%s.", name().c_str(), why, vehicle.distance(axes),
                     vehicle.angle(axes), aim ? std::format(", aiming {:.2f} m off", miss()).c_str() : "",
                     near ? ": near enough" : "");
@@ -467,6 +472,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
     double angle_tolerance = 0.0;
     double loose_tolerance = 0.0;
     double max_shift = 0.0;
+    bool rests = false;
     bool aim = false;
     bool blind = false;
     bool face = false;
@@ -771,7 +777,7 @@ class Surface : public MissionAction<BT::StatefulActionNode> {
         // something is above the vehicle.
         if (z > vehicle.ceiling && now - risen > STOPPED_RISING) {
             up = now;
-            vehicle.rise(z + PRESS, SPEED);
+            vehicle.stayUp();
         } else if (now - risen > STUCK_AFTER) {
             RCLCPP_ERROR(logger(), "%s: held down at z = %.2f.", name().c_str(), z);
             vehicle.hold({false, false, true, false, false, false});
@@ -786,7 +792,6 @@ class Surface : public MissionAction<BT::StatefulActionNode> {
     // base_link floats at about -0.3, so this is out of reach even if the depth's zero was taken 0.4 m under water.
     static constexpr double ABOVE_WATER = 0.3;  // m
     static constexpr double SPEED = 0.6;        // of sub_control's limit
-    static constexpr double PRESS = 0.1;        // m
     static constexpr double RISE = 0.03;        // m
     static constexpr auto STOPPED_RISING = 2s;
     // The octagon is 2.7 m across and the vehicle 0.9 m long.

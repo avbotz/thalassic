@@ -132,6 +132,7 @@ struct Scenario {
     bool next_gate = false;        // another course's gate is in view, and ours is not until close by
     bool next_octagon = false;     // another course's octagon has been seen, and ours not yet
     std::string mistaken;          // a crate that vision puts where bin_SEARCH_2 is, until it looks from there
+    double too_high = 0.0;         // m; that vision takes the objects on the table to be
     double drift = 0.01;           // of the distance travelled
     double speed = 0.55;           // m/s; and the other axes in proportion
     double run_time = 900.0;
@@ -270,9 +271,15 @@ class Course {
     }
 
     void grab(const bool open) {
-        const Pose grasp = outOf(pose, {-0.350735, -0.073819, -0.286335, 0.0, 0.0, 0.0});
+        const Pose grasp = outOf(pose, {-0.350735, -0.073819, -0.241335, 0.0, 0.0, 0.0});
         const bool was_open = std::exchange(jaws_open, open);
+        const Pose on_table = into(props.at("table"), grasp);
         if (!open) {
+            // Closing they reach below the grasp point, and what is there lifts the vehicle: on its way down again it
+            // lands on another object.
+            if (std::max(std::fabs(on_table[X]), std::fabs(on_table[Y])) < 0.33 && on_table[Z] < 0.038) {
+                hits.try_emplace("the tabletop, with the jaws", time);
+            }
             for (auto &[name, object] : props) {
                 const double off = std::hypot(object[X] - grasp[X], object[Y] - grasp[Y], object[Z] - 0.02 - grasp[Z]);
                 if (was_open && name.starts_with("object_") && off < 0.05) {
@@ -500,6 +507,7 @@ class Course {
         const double z = mode[Z] == SetpointMsg::POSITION
                              ? towards(std::min(target[Z], ceiling) - pose[Z], 0.3 * faster * limit[Z])
                          : mode[Z] == SetpointMsg::VELOCITY ? streamed[Z]
+                         : mode[Z] == SetpointMsg::EFFORT   ? 0.1  // it floats
                                                             : 0.0;
         change(v[Z], z, 0.3 * faster * DT);
         const double turn = mode[YAW] == SetpointMsg::POSITION
@@ -590,7 +598,7 @@ class Course {
                     const Pose jaw = into(prop, outOf(pose, {-0.35, -0.074 + side, 0.0, 0.0, 0.0, 0.0}));
                     return std::fabs(jaw[X]) > 0.31 || std::fabs(jaw[Y]) > 0.345;
                 };
-                const double lowest = jaws_open && (on_them(0.14) || on_them(-0.14)) ? 0.236 : FRAME_BOTTOM;
+                const double lowest = jaws_open && (on_them(0.14) || on_them(-0.14)) ? 0.191 : FRAME_BOTTOM;
                 if (pose[Z] - lowest < prop[Z] + 0.11) {
                     return "the pipes around the table";
                 }
@@ -687,7 +695,7 @@ class Course {
         const double angle = 1.7 * static_cast<double>(name.size()) + track.id;
         there[X] += relative * distance * std::cos(angle) + noise();
         there[Y] += relative * distance * std::sin(angle) + noise();
-        there[Z] += 0.3 * relative * distance + noise();
+        there[Z] += 0.3 * relative * distance + noise() + (name.starts_with("object_") ? scenario.too_high : 0.0);
         there[YAW] += turned + 0.02 * std::sin(angle);
         const Pose measured = toOdom(there);
         const double weight = std::max(0.1, 1.0 / track.times_seen);

@@ -624,6 +624,18 @@ TEST_F(CourseTest, AGrabberDeliversObjects) {
     EXPECT_GE(flown.points("home"), 300);
 }
 
+TEST_F(CourseTest, ItSitsDownToGrabAtWhateverHeightItSeesTheObjects) {
+    for (const double too_high : {-0.04, 0.0, 0.03}) {
+        Scenario scenario;
+        scenario.capabilities = {"torpedoes", "droppers", "grabber"};
+        scenario.too_high = too_high;
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(flown.report());
+        EXPECT_GE(flown.points("basket"), 2800) << too_high;
+        EXPECT_FALSE(flown.hits.contains("the tabletop, with the jaws")) << too_high;
+    }
+}
+
 TEST_F(CourseTest, ATableOverlookedAtFirstIsFound) {
     Scenario scenario;
     scenario.capabilities = {"torpedoes", "droppers", "grabber"};
@@ -666,7 +678,7 @@ TEST_F(CourseTest, AnObjectThatWasOnlyPushedIsTriedAgain) {
     scenario.capabilities = {"torpedoes", "droppers", "grabber"};
     bool pushed = false;
     scenario.meanwhile = [&](double) {
-        const Pose grasp = outOf(course->pose, {-0.350735, -0.073819, -0.286335, 0.0, 0.0, 0.0});
+        const Pose grasp = outOf(course->pose, {-0.350735, -0.073819, -0.241335, 0.0, 0.0, 0.0});
         Pose &object = course->props.at("object_SURVEY_1");
         const bool down = std::hypot(object[X] - grasp[X], object[Y] - grasp[Y], object[Z] - grasp[Z]) < 0.03;
         if (down && !std::exchange(pushed, true)) {

@@ -94,7 +94,7 @@ inline void addTools(MissionNode &node) {
     };
     add("dropper_0_link", -0.3575, 0.193, -0.115);
     add("dropper_1_link", -0.3575, 0.225, -0.115);
-    add("grasp_link", -0.350735, -0.073819, -0.286335);
+    add("grasp_link", -0.350735, -0.073819, -0.241335);
     add("torpedo_0_link", 0.35, -0.009676, -0.05146);
     add("torpedo_1_link", 0.35, 0.010095, -0.05146);
     add("front_camera_link", 0.33, 0.0, 0.16631);

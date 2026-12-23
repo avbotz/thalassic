@@ -14,6 +14,8 @@ constexpr double STILL_RATE = 0.03;   // rad/s
 constexpr auto ERROR_FRESH = 500ms;
 constexpr auto ANSWER_WAIT = 500ms;
 constexpr std::size_t MAX_REFUSALS = 16;
+// Half of what there is. Any less and the hull, let go from being pushed up with all of it, bobs until its top is wet.
+constexpr double PUSH_UP = 50.0;  // N
 // Braking from sub_control's vertical speed limit covers about what the vehicle moves in this long.
 constexpr double BRAKING_S = 1.0;
 
@@ -71,6 +73,9 @@ Vehicle::SetpointMsg Vehicle::command() const {
 
 std::uint64_t Vehicle::send(SetpointMsg msg) {
     msg.id = next_id++;
+    if (msg.mode[Z] != SetpointMsg::KEEP) {
+        staying_up = msg.mode[Z] == SetpointMsg::EFFORT && msg.effort[Z] > 0.0;
+    }
     if (silent) {
         return msg.id;
     }
@@ -136,6 +141,24 @@ std::uint64_t Vehicle::rise(const double z, const double speed) {
     return send(msg);
 }
 
+std::uint64_t Vehicle::stayUp() {
+    SetpointMsg msg = command();
+    msg.surfacing = true;
+    msg.mode[Z] = SetpointMsg::EFFORT;
+    msg.effort[Z] = PUSH_UP;
+    targets[Z] = pose[Z];
+    altitude = false;
+    return send(msg);
+}
+
+std::uint64_t Vehicle::goLimp() {
+    SetpointMsg msg = command();
+    msg.mode.fill(SetpointMsg::EFFORT);
+    targets = UNSET_POSE;
+    altitude = false;
+    return send(msg);
+}
+
 std::uint64_t Vehicle::drive(const Pose &velocities) {
     SetpointMsg msg = command();
     msg.velocity_frame = SetpointMsg::HEADING;
@@ -197,6 +220,10 @@ void Vehicle::resend() {
             msg.mode[axis] = SetpointMsg::POSITION;
             msg.position[axis] = targets[axis];
         }
+    }
+    if (staying_up) {
+        msg.mode[Z] = SetpointMsg::EFFORT;
+        msg.effort[Z] = PUSH_UP;
     }
     resent = send(msg);
 }
@@ -297,6 +324,7 @@ void Vehicle::onError(const ErrorMsg &msg) {
 void Vehicle::onNewRun() {
     targets = UNSET_POSE;
     altitude = false;
+    staying_up = false;
     origin = {};
 }
 

@@ -3,9 +3,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -24,6 +27,7 @@
 #include <vector>
 
 #include "fixture.hpp"
+#include "rcutils/logging.h"
 #include "std_msgs/msg/bool.hpp"
 
 using namespace std::chrono_literals;
@@ -1204,7 +1208,21 @@ TEST_F(MissionTest, SurfaceRisesUntilTheWaterEnds) {
                   }),
               Status::SUCCESS);
     EXPECT_NEAR(up_for, 5.0, 0.5);  // two to be sure of it, and the hold
-    EXPECT_NEAR(sent().position[Z], -0.21, 1e-9);
+    // Nothing to reach for up there: that would take the thrust that turns it.
+    EXPECT_EQ(sent().mode[Z], SetpointMsg::EFFORT);
+    EXPECT_GT(sent().effort[Z], 0.0);
+    EXPECT_LT(sent().effort[Z], 60.0);
+    EXPECT_TRUE(vehicle().surfacing());
+    vehicle().moveTo({UNSET, UNSET, UNSET, UNSET, UNSET, 1.0});
+    EXPECT_EQ(sent().mode[Z], SetpointMsg::KEEP);
+    vehicle().resend();  // to a sub_control that has come back
+    EXPECT_EQ(sent().mode[Z], SetpointMsg::EFFORT);
+    EXPECT_GT(sent().effort[Z], 0.0);
+    EXPECT_TRUE(sent().surfacing);
+    vehicle().moveTo({UNSET, UNSET, -0.95, UNSET, UNSET, UNSET});
+    vehicle().resend();
+    EXPECT_EQ(sent().mode[Z], SetpointMsg::POSITION);
+    EXPECT_DOUBLE_EQ(sent().position[Z], -0.95);
 }
 
 TEST_F(MissionTest, SurfaceOnlyInsideTheOctagon) {
@@ -1894,16 +1912,17 @@ TEST_F(ExecuteTest, AKillWhileTheDiverLetsGoStartsTheDelayAgain) {
     EXPECT_EQ(node->progress.run, static_cast<std::int64_t>(1'000'000'000) * (100 + resets));
 }
 
-TEST_F(ExecuteTest, AMissionThatEndsAtTheSurfaceStaysThere) {
+TEST_F(ExecuteTest, AMissionThatEndsAtTheSurfaceFloatsThere) {
     for (const auto &[ending, up] : {std::pair{"<AlwaysSuccess/>", true}, {"<AlwaysFailure/>", false}}) {
         load(std::string(R"(<Sequence><Surface anywhere="true" hold_msec="100"/>)") + ending + "</Sequence>");
         node->vehicle.pose[Z] = -0.31;
         node->begin();
         EXPECT_FALSE(go(10s));
         node->finish();
-        EXPECT_EQ(sent().mode[X], SetpointMsg::HOLD);
-        EXPECT_EQ(sent().mode[Z], up ? SetpointMsg::KEEP : SetpointMsg::HOLD);
-        EXPECT_EQ(node->vehicle.surfacing(), up);
+        for (const Axis axis : {X, Z, YAW}) {
+            EXPECT_EQ(sent().mode[axis], up ? SetpointMsg::EFFORT : SetpointMsg::HOLD);
+            EXPECT_EQ(sent().effort[axis], 0.0) << "no propeller turns while the divers come";
+        }
     }
 }
 
@@ -2029,6 +2048,32 @@ TEST_F(ExecuteTest, InterruptedRunHoldsStill) {
     expectStopped();
     EXPECT_FALSE(node->progress.over);  // for the next process to carry on with
     EXPECT_EQ(node->task("drive").state, TaskMsg::PENDING);
+}
+
+TEST_F(ExecuteTest, WhatFailsAtEveryTickIsLoggedOnce) {
+    static std::vector<std::string> said;
+    said.clear();
+    const auto usual = rcutils_logging_get_output_handler();
+    rcutils_logging_set_output_handler([](const rcutils_log_location_t *, int, const char *, rcutils_time_point_value_t,
+                                          const char *format, va_list *args) {
+        std::array<char, 256> line{};
+        std::vsnprintf(line.data(), line.size(), format, *args);
+        said.emplace_back(line.data());
+    });
+    load(R"(<Repeat num_cycles="2">
+              <Sequence>
+                <ReactiveFallback>
+                  <Sequence name="enough"><PropSeen prop="octagon"/></Sequence>
+                  <Wait msec="5000"/>
+                </ReactiveFallback>
+                <Wait msec="1000"/>
+              </Sequence>
+            </Repeat>)");
+    node->begin();
+    EXPECT_FALSE(go(15s));
+    rcutils_logging_set_output_handler(usual);
+    EXPECT_EQ(std::ranges::count_if(said, [](const std::string &line) { return line.ends_with("enough failed"); }), 2)
+        << "once in each cycle";
 }
 
 TEST_F(ExecuteTest, TimeLeftIsOnTheBlackboard) {
