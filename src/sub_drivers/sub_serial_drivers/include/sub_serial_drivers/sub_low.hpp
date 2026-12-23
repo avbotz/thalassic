@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -34,7 +36,7 @@ namespace sub_serial_drivers {
 //     TORPEDO     u8 id, u8 open (0, 1)
 //     DROPPER     u8 id, u8 open (0, 1)
 //     GRABBER     f32 closed (0 open, 1 closed)
-//   board -> host, at 5 Hz
+//   board -> host, at 10 Hz
 //     STATE       u8 protocol, u8 flags, f32 depth_m, u32 uptime_ms,
 //                 u32 command_timeouts, u32 rx_errors
 namespace maritime {
@@ -42,15 +44,21 @@ namespace maritime {
 // PROTOCOL_VERSION in the firmware. Older firmware speaks text, so sends no frames at all.
 constexpr int PROTOCOL = 3;
 constexpr int NUM_THRUSTERS = 8;
-// Hard ceiling on |normalized thruster command|: the board sends 1500 +/- 400 * command us to the Basic ESCs, so this
-// keeps them within 1260-1740 us. Matches MAX_POWER_LIMIT in sub_control and MAX_POWER in the firmware.
-constexpr double MAX_COMMAND = 0.6;
+// All a Basic ESC has: the board sends it 1500 +/- 400 * command us. What limits the thrusters is the current all eight
+// draw together, which sub_control budgets and the firmware caps.
+constexpr double MAX_COMMAND = 1.0;
 // The board stops every thruster after this long without a command [s] (COMMAND_TIMEOUT_MS in the firmware).
 constexpr double COMMAND_WATCHDOG = 0.5;
 // [Hz] (STATE_PERIOD_MS in the firmware).
-constexpr double STATE_RATE = 5.0;
-// Five missed states [s].
-constexpr double STATE_TIMEOUT = 5.0 / STATE_RATE;
+constexpr double STATE_RATE = 10.0;
+// Ten missed states [s].
+constexpr double STATE_TIMEOUT = 10.0 / STATE_RATE;
+// Firmware that never flags ESC_INIT obeys commands, and reports the release, this long after it [ms]: before the ESCs
+// have armed.
+constexpr std::uint32_t OLD_ESC_INIT_MS = 750;
+// A depth zero the board took deeper than this is not the surface [m]. Afloat the sensor is ~0.12 m under, and a zero
+// taken in air, on a wave or with the vehicle held just under is still one. As in the firmware.
+constexpr double SURFACE_BAND = 0.3;
 
 // Frame types (include/protocol.h in the firmware).
 constexpr std::uint8_t THRUSTERS = 0x01;
@@ -62,7 +70,10 @@ constexpr std::uint8_t STATE = 0x81;
 struct State {
     int protocol;
     bool killed;
-    // [m, positive down]; nothing while the board cannot read its pressure sensor.
+    // The thrusters are held at neutral while the ESCs start. With `killed`, since the release; without it, because the
+    // kill switch opened (for a moment, or it is the start of a kill) or the board reset itself.
+    bool esc_init;
+    // [m, positive down], from the board's zero; nothing while the board cannot read its pressure sensor.
     std::optional<double> depth;
     std::uint32_t uptime_ms;
     // Times the board's watchdog stopped the thrusters because commands stopped.
@@ -93,43 +104,97 @@ std::string grabber_frame(bool open);
 // odometry/depth in; the launch_torpedo, set_dropper and set_grabber services.
 //
 // Thrusters are stopped whenever the port (re)opens and on exit, and a command older than `command_timeout` is not
-// acted on. When commands stop, the board's own watchdog stops the thrusters; a lost link does not fake a kill.
+// acted on. When commands stop, the board's own watchdog stops the thrusters; a lost link does not fake a kill. An ESC
+// that is commanded before it has armed may never arm, so after a release kill_switch stays true until `esc_startup`
+// has passed. While it is true every command is sent on as a stop.
+//
+// Depth is from the surface, whatever the board counts from: `depth_afloat` is added, and so is how deep the board's
+// zero is if it was taken under water. Older firmware takes one at every release, any firmware when it powers up. It is
+// also base_link's, by the attitude in odometry/filtered: robot_localization does not know that the sensor is elsewhere
+// on the vehicle (`depth_sensor_position`).
+//
+// The services answer once the servo has had time to move. A kill closes the tubes and droppers.
 class SubLow : public SerialNode {
    public:
     explicit SubLow(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
     ~SubLow() override;
 
    private:
+    // Sends a service's response.
+    using Answer = std::function<void(bool success, const std::string& message)>;
+
     bool handle_record(std::string_view record) override;
     void on_connect() override;
     void handle_state(const maritime::State& state);
+    // How deep `state` puts the sensor below where it is afloat.
+    double corrected_depth(const maritime::State& state);
+    // Where the sensor was at `uptime_ms` by the board's clock, if there has been a depth lately: the middle one of the
+    // last three until then, as one of them may be wild, or else the first after it.
+    std::optional<double> depth_at(std::uint32_t uptime_ms) const;
+    // The board took a zero where the sensor was `depth` below where it is afloat.
+    void board_zeroed(double depth);
     void publish_depth(double depth);
+    // How far the sensor is above base_link [m]: as if level while there is no recent attitude.
+    double sensor_height() const;
     void thrusters_callback(const sub_control_interfaces::msg::ThrusterCommand& msg);
-    // Opens or closes torpedo or dropper `id` (`type` TORPEDO or DROPPER): (success, message).
-    std::pair<bool, std::string> actuate(std::uint8_t type, const char* name, int id, bool open);
-    // Opens or closes the grabber: (success, message).
-    std::pair<bool, std::string> grab(bool open);
+    // Closes the tubes and droppers on a kill, and notes when a torpedo may have been loaded.
+    void tend_tubes(const maritime::State& state);
+    // Opens or closes torpedo or dropper `id` (`type` TORPEDO or DROPPER).
+    void actuate(std::uint8_t type, const char* name, int id, bool open, const Answer& answer);
+    // Sends a servo's `frame`, and answers `done` once the servo has had time to move. False if it could not be sent.
+    bool move_servo(const std::string& frame, const std::string& done, const Answer& answer);
+    void answer_moved();
+    // Fails every move under way.
+    void answer_failed(const std::string& reason);
     void diagnose_board(diagnostic_updater::DiagnosticStatusWrapper& status);
 
     const sub_low::Params params_;
 
     // What the board last said.
     std::optional<int> board_protocol_;
+    std::optional<maritime::State> state_;
     std::optional<SteadyTime> last_state_;
-    std::optional<std::uint32_t> board_uptime_ms_;
-    // Counted since the board started, so the first state only sets them.
-    std::optional<std::uint32_t> board_stops_;
-    std::optional<std::uint32_t> board_rx_errors_;
+    bool reconnected_{false};  // since then
     int board_restarts_{0};
-    std::optional<bool> killed_;
-    std::optional<double> depth_;
+
+    // The release, if this process saw it.
+    std::optional<SteadyTime> escs_powered_;
+    // As last published: the board says so, or the ESCs are still starting. No thrust meanwhile.
+    bool killed_{false};
+    // For how many states in a row the board has held the thrusters at neutral without a kill.
+    int neutral_states_{0};
+
+    // How deep the board's zero is below where the sensor is afloat [m].
+    double zero_depth_{0.0};
+    // It may have moved: the board restarted, and there has been no depth since.
+    bool zero_unsure_{false};
+    // Corrected depths with the board's uptime [ms], back to the last three before older firmware took its zero, if it
+    // reported a release now.
+    std::deque<std::pair<std::uint32_t, double>> depths_;
+    std::optional<nav_msgs::msg::Odometry> odometry_;
+
+    // On this kill.
+    bool tubes_closed_{false};
+    // The one shooter servo passes tube 0 on its way to tube 1: opening 1 with torpedo 0 in its tube releases both.
+    bool torpedo_0_loaded_{false};
+    // Since when someone could have been loading it while killed [ms, by the board's uptime].
+    std::uint32_t tubes_empty_ms_{0};
+
+    struct Move {
+        SteadyTime done_at;
+        std::string done;
+        Answer answer;
+    };
+    std::deque<Move> moves_;
 
     rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr kill_pub_;
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr depth_pub_;
     rclcpp::Subscription<sub_control_interfaces::msg::ThrusterCommand>::SharedPtr thruster_sub_;
+    rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometry_sub_;
     rclcpp::Service<sub_driver_interfaces::srv::LaunchTorpedo>::SharedPtr launch_torpedo_srv_;
     rclcpp::Service<sub_driver_interfaces::srv::SetDropper>::SharedPtr set_dropper_srv_;
     rclcpp::Service<sub_driver_interfaces::srv::SetGrabber>::SharedPtr set_grabber_srv_;
+    rclcpp::TimerBase::SharedPtr answer_timer_;
     std::unique_ptr<diagnostic_updater::HeaderlessTopicDiagnostic> kill_diagnostic_;
     std::unique_ptr<diagnostic_updater::HeaderlessTopicDiagnostic> depth_diagnostic_;
     std::unique_ptr<diagnostic_updater::TopicDiagnostic> command_diagnostic_;

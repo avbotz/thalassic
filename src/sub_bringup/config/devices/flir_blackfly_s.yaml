@@ -3,6 +3,8 @@
 /**:
   ros__parameters:
     ip_address: "192.168.5.249"
+    # Until it is found: it boots more slowly than the stack starts.
+    retry_attempts: -1
     buffer_queue_size: 1
     stream_buffer_handling_mode: "NewestOnly"
 
@@ -13,5 +15,6 @@
     trigger_mode: "Off"
     frame_rate_enable: true
 
-    # TODO: Try raising to 9000 (MTU set in deploy/jetson/files/60-thalassic-vehicle.yaml).
+    # Fewer, larger packets would spare the CPU: 9000 here and as `mtu` in deploy/jetson/files/60-thalassic-vehicle.yaml.
+    # Not while laptops are on the same network: they drop frames that large, from every node.
     gev_scps_packet_size: 1500

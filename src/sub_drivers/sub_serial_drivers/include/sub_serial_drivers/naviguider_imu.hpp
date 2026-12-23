@@ -45,6 +45,11 @@ constexpr double LINK_BUDGET = 0.9;
 constexpr double ACCURACY_MEDIUM = 2.0;
 // A unit quaternion printed to six decimals has a norm within ~1e-5 of 1; one with digits lost usually does not.
 constexpr double MAX_QUATERNION_NORM_ERROR = 0.01;
+// The gyro's full scale, 2000 deg/s [rad/s]: a larger rate is a number garbled on the link.
+constexpr double MAX_RATE = 35.0;
+// The module's clock, which starts with it: 32 bits, wrapping every 37 hours.
+constexpr double TICKS_PER_SECOND = 32000.0;
+constexpr double WRAP_PERIOD = 4294967296.0 / TICKS_PER_SECOND;  // [s]
 
 // Roll, pitch, yaw [rad^2], measured still on the bench.
 constexpr std::array<double, 9> ORIENTATION_COVARIANCE = {2.071706e-07,  -9.010312e-08, -1.519626e-08,  //
@@ -70,14 +75,17 @@ constexpr std::array<double, 9> NOT_PROVIDED = {-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0
 
 struct Sample {
     int sensor;
+    double ticks;  // when, by the module's clock
     // As many as the sensor sends, the last being its accuracy.
     std::array<double, 5> values;
     double accuracy;
 };
 
-// A line from one of those three sensors; nothing for verbose text, a meta event, another sensor, missing values
-// (bytes lost on the link) or a non-finite value.
+// A line from one of those three sensors; nothing for verbose text, a meta event, another sensor, a missing value or
+// two lines in one (bytes lost on the link), or a non-finite value.
 std::optional<Sample> parse_line(std::string_view line);
+// Whether the module restarted between two samples, given their ticks and the time out of touch in between [s].
+bool restarted(double before, double after, double out_of_touch);
 
 }  // namespace naviguider
 
@@ -89,6 +97,9 @@ std::optional<Sample> parse_line(std::string_view line);
 // (covariance -1), so the EKF fuses each sample once. Nothing published for `data_timeout` (module rebooted, or missed
 // its start commands while booting) reopens the port and restarts the sensors. Below medium accuracy the rate
 // covariance includes a typical uncalibrated gyro offset and the diagnostics warn.
+//
+// The module has no compass: its heading starts from an arbitrary zero each time it does. When it restarts, its heading
+// carries on from the last one, so that only the turn made meanwhile is lost.
 class NaviGuiderImu : public SerialNode {
    public:
     explicit NaviGuiderImu(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
@@ -111,10 +122,24 @@ class NaviGuiderImu : public SerialNode {
     // Publishes unless the acceleration or orientation is stale; whether it did.
     bool publish(SteadyTime now);
     Sensor& sensor(int id);
+    // Takes an orientation, in the heading the module had before it last restarted. False for one that has to wait for
+    // the next, to tell whether that was a restart.
+    bool take_orientation(const naviguider::Sample& sample, SteadyTime now);
     void diagnose(diagnostic_updater::DiagnosticStatusWrapper& status);
 
     const naviguider_imu::Params params_;
     std::array<Sensor, 3> sensors_;
+
+    // The last orientation's, whichever session it came from.
+    std::optional<double> orientation_ticks_;
+    SteadyTime orientation_time_;
+    bool reconnected_{false};  // since then
+    // The first by another clock: the module's own since it restarted if the next one goes by it too, or else a number
+    // that lost digits on the link.
+    std::optional<double> other_ticks_;
+    // Added to the module's heading [rad].
+    double yaw_offset_{0.0};
+    int module_restarts_{0};
 
     sensor_msgs::msg::Imu msg_;
     rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;

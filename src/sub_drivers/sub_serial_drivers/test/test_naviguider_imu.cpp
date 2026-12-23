@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cmath>
+#include <format>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -24,6 +26,7 @@ TEST(NaviGuider, ParseLine) {
     // As the module sends it: ", " between fields, LF CR between lines.
     const auto gyro = naviguider::parse_line("\r246511934, 4, 0.0, 0.002131, 0.0, 3.000000");
     ASSERT_TRUE(gyro.has_value());
+    EXPECT_EQ(gyro->ticks, 246511934.0);
     EXPECT_EQ(gyro->sensor, naviguider::GYROSCOPE);
     EXPECT_EQ(gyro->values[1], 0.002131);
     EXPECT_EQ(gyro->accuracy, 3.0);
@@ -34,6 +37,8 @@ TEST(NaviGuider, ParseLine) {
              "246511934, gyroscope, 0.0, 0.0, 0.0, 3",  // verbose
              "246511934, 254, 7, 1, 0",                 // a meta event
              "246511934, 4, 0.0, 0.0, 3",               // a value lost on the link
+             // Two lines merged by lost bytes: the second's sensor ID would be 4 rad/s of pitch rate.
+             "246511934, 4, 0.022246511950, 4, 0.000000, 0.002131, 0.000000, 3.000000",
              "246511934, 4, nan, 0.0, 0.0, 3",
              "junk",
          }) {
@@ -41,9 +46,30 @@ TEST(NaviGuider, ParseLine) {
     }
 }
 
+TEST(NaviGuider, Restarted) {
+    const double second = naviguider::TICKS_PER_SECOND;
+    EXPECT_FALSE(naviguider::restarted(100 * second, 100.02 * second, 0.0));
+    EXPECT_TRUE(naviguider::restarted(100 * second, 0.5 * second, 0.0));
+    // Its clock wraps.
+    EXPECT_FALSE(naviguider::restarted(4294967000, 344, 0.0));
+    // Its USB port was gone for 5 s, with or without its power.
+    EXPECT_FALSE(naviguider::restarted(100 * second, 105 * second, 5.0));
+    EXPECT_TRUE(naviguider::restarted(100 * second, 3 * second, 5.0));
+    // Out of touch for longer than it had been up.
+    EXPECT_TRUE(naviguider::restarted(10 * second, 28 * second, 30.0));
+}
+
 constexpr std::string_view GYRO = "1.0,4,0.1,0.2,0.3,3\n";
 constexpr std::string_view ORIENTATION = "1.0,15,0.0,0.0,0.0,1.0,3\n";
 constexpr std::string_view ACCEL = "1.0,1,0.0,0.0,9.8,3\n";
+
+// The module's orientation at `ticks` of its clock, pitched 0.2 rad.
+std::string orientation(int ticks, double yaw) {
+    const double c = std::cos(yaw / 2.0);
+    const double s = std::sin(yaw / 2.0);
+    return std::format("{},15,{:.6f},{:.6f},{:.6f},{:.6f},0\n", ticks, -s * std::sin(0.1), c * std::sin(0.1),
+                       s * std::cos(0.1), c * std::cos(0.1));
+}
 
 class NaviGuiderImuTest : public ::testing::Test {
    protected:
@@ -127,6 +153,8 @@ TEST_F(NaviGuiderImuTest, GarbageAndNonFiniteValuesAreIgnored) {
     EXPECT_EQ(received.size(), 0u);
     // A gyro line short of its accuracy is not a gyro sample.
     module.send(std::string(ACCEL) + std::string(ORIENTATION) + "1.0,4,0.1,0.2,0.3\n");
+    // Nor is one the gyro cannot have measured.
+    module.send("1.0,4,0.1,40.0,0.3,3\n");
     std::this_thread::sleep_for(100ms);
     EXPECT_EQ(received.size(), 0u);
     // Nor is a quaternion that is not a rotation (a digit lost on the link) an orientation.
@@ -161,4 +189,40 @@ TEST_F(NaviGuiderImuTest, ASilentModuleIsRestarted) {
     connected();
     module.send(std::string(ACCEL) + std::string(ORIENTATION) + std::string(GYRO));
     EXPECT_TRUE(eventually([this]() { return received.size() == 1; }));
+}
+
+TEST_F(NaviGuiderImuTest, TheHeadingCarriesOnAcrossAModuleRestart) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    // Yaw, and the pitch it should always have.
+    const auto yaw = [this](const std::string& lines, size_t messages) {
+        module.send(lines + std::string(GYRO));
+        EXPECT_TRUE(eventually([&]() { return received.size() == messages; }));
+        const auto q = received.items().back().orientation;
+        EXPECT_NEAR(2.0 * (q.w * q.y - q.z * q.x), std::sin(0.2), 1e-5);
+        return std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+    };
+    EXPECT_NEAR(yaw(orientation(3200000, 2.0), 1), 2.0, 1e-5);
+    // Its port loses power for a moment: the module's clock and heading start again.
+    module.unplug();
+    module.plug();
+    ASSERT_TRUE(module.wait_for(starts_with("s 15,")));
+    connected();
+    EXPECT_NEAR(yaw(orientation(15360, 0.5) + orientation(16000, 0.5), 2), 2.0, 1e-5);
+    EXPECT_NEAR(yaw(orientation(16640, 0.8), 3), 2.3, 1e-5);
+    // Again, without the port noticing.
+    EXPECT_NEAR(yaw(orientation(640, -1.0) + orientation(1280, -1.0), 4), 2.3, 1e-5);
+    EXPECT_NEAR(yaw(orientation(1920, -1.1), 5), 2.2, 1e-5);
+}
+
+TEST_F(NaviGuiderImuTest, ATimestampThatLostDigitsIsNoRestart) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    module.send(orientation(3200000, 1.0) + std::string(GYRO));
+    // 3200640 without a digit, while turning.
+    module.send(orientation(320064, 1.1) + std::string(GYRO));
+    module.send(orientation(3201280, 1.2) + std::string(GYRO));
+    ASSERT_TRUE(eventually([this]() { return received.size() == 3; }));
+    // That one is left out, and the heading stays the module's.
+    EXPECT_EQ(received.items()[1].orientation_covariance[0], -1.0);
+    const auto q = received.items()[2].orientation;
+    EXPECT_NEAR(std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)), 1.2, 1e-5);
 }

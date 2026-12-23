@@ -1,1 +1,30 @@
-SUBSYSTEM=="video4linux", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="08e5", ATTR{index}=="0", SYMLINK+="front_camera", MODE="0660"
+# The front camera as /dev/front_camera: the C922, or a C920, which has the same optics.
+# Its controls are set here, at every plug-in, because usb_cam 0.8 uses names that Linux 6 has dropped.
+# These are Linux 6.8's: v4l2-ctl -d /dev/front_camera -L lists them with their ranges and values.
+ACTION=="remove", GOTO="front_camera_end"
+# Index 0 streams; the camera's other node only carries metadata.
+SUBSYSTEM=="video4linux", ATTR{index}=="0", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="085c|08e5|0892|082d", GOTO="front_camera"
+GOTO="front_camera_end"
+
+LABEL="front_camera"
+SYMLINK+="front_camera", MODE="0660"
+
+# Auto exposure may not slow the camera down for more light: no more than a frame's worth of motion blur.
+RUN+="/usr/bin/v4l2-ctl -d $devnode -c exposure_dynamic_framerate=0"
+
+# TODO: Measure these in the water, at a prop 2 to 3 m away, then run reload.sh. Empty leaves the camera on automatic.
+# Autofocus hunts on particles, but without a measured focus it is the better choice: the dome puts the image of
+# everything far away about 17 cm from the lens, so a focus at infinity is badly blurred.
+# focus_absolute: 0 (far) to 250 (near), in steps of 5
+ENV{.focus}=""
+# exposure_time_absolute, in 0.1 ms: 3 to 400 (a frame at 24 Hz is 417)
+ENV{.exposure}=""
+# white_balance_temperature, in K: 2000 to 6500
+ENV{.white_balance}=""
+
+# Each value only takes once its automatic control is off.
+ENV{.focus}=="?*", RUN+="/usr/bin/v4l2-ctl -d $devnode -c focus_automatic_continuous=0", RUN+="/usr/bin/v4l2-ctl -d $devnode -c focus_absolute=$env{.focus}"
+ENV{.exposure}=="?*", RUN+="/usr/bin/v4l2-ctl -d $devnode -c auto_exposure=1", RUN+="/usr/bin/v4l2-ctl -d $devnode -c exposure_time_absolute=$env{.exposure}"
+ENV{.white_balance}=="?*", RUN+="/usr/bin/v4l2-ctl -d $devnode -c white_balance_automatic=0", RUN+="/usr/bin/v4l2-ctl -d $devnode -c white_balance_temperature=$env{.white_balance}"
+
+LABEL="front_camera_end"

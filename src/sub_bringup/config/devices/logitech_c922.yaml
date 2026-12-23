@@ -1,13 +1,19 @@
 # Logitech C922, the front camera.
-# Its frame_id, image size and frame rate are in sub_description's vehicle.yaml.
+# Its frame_id, image size and frame rate are in sub_description's vehicle.yaml. Its focus, exposure and
+# white balance are in its udev rule, deploy/udev/99-logitech-front-camera.rules: usb_cam sets them by
+# names that Linux 6 has dropped.
 /**:
   ros__parameters:
     video_device: "/dev/front_camera"
     # Decoded to rgb8 (usb_cam has no output encoding parameter).
     pixel_format: "mjpeg2rgb"
+    # A webcam's JPEG uses all 256 levels. The default, YUV422P, takes 16 for black and 235 for white,
+    # and clips what is beyond them.
+    av_device_format: "YUVJ422P"
     io_method: "mmap"
     camera_name: "logitech_c922_webcam"
 
+    # These leave the camera's controls as they are. Autofocus true would turn it on, whatever the rule says.
     brightness: -1
     contrast: -1
     saturation: -1

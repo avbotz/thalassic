@@ -1,1 +1,2 @@
-SUBSYSTEM=="tty", ATTRS{idVendor}=="2fe3", ATTRS{idProduct}=="0004", SYMLINK+="maritime"
+# The thruster board as /dev/maritime. The IDs are Zephyr's for any CDC ACM device; the name is maritime's own.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2fe3", ATTRS{idProduct}=="0004", ATTRS{product}=="Maritime", SYMLINK+="maritime"
