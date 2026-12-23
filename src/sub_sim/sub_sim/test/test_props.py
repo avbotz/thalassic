@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from sub_description.game import load_game
+from sub_description.vehicle import load_vehicle
 from sub_sim.truth import BOARD_HEIGHT
 
 TASKS = Path(__file__).parents[1] / "data" / "tasks"
@@ -215,6 +216,39 @@ def test_objects(name, shape):
     area = abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2
     in_water = float(body.find("mass").get("value")) - 1000.0 * area * size["height"]
     assert in_water == pytest.approx(0.02, abs=0.001)
+
+
+def test_sitting_on_the_tables_rail_the_gripper_is_at_the_right_height():
+    """Missions grab like that (octagon.xml): the closing jaws have to clear the tabletop, reach half
+    way down the lowest object, and pass over all of them while open."""
+    vehicle, table = load_vehicle("marlin_v3"), GAME.props["table"]
+
+    def points(mesh: str) -> np.ndarray:
+        """x right, y back, z down."""
+        text = (vehicle.directory / "meshes" / f"{mesh}_collision.obj").read_text()
+        return np.array(
+            [line.split()[1:4] for line in text.splitlines() if line[:2] == "v "], float
+        )
+
+    sides = ("front", "back", "left", "right")
+    frame = max(points(f"frame/frame_{side}/frame_{side}")[:, 2].max() for side in sides)
+    rail = max(p[:, 2].max() for p in parts("octagon_task/table/table_collision.obj"))
+    base_link = rail - table["height"] + frame  # above the tabletop
+
+    def jaws(angle: float) -> float:
+        """How high above it their lowest point is."""
+        down = []
+        for name, closing in (("left", angle), ("right", -angle)):
+            x, _, z = points(f"grabber/{name}/{name}").T
+            hinge = vehicle.pose(f"{name}_grabber_link", "base_link_ned").xyz[2]
+            down.append((hinge + z * math.cos(closing) - x * math.sin(closing)).max())
+        return base_link - max(down)
+
+    heights = [shape["height"] for shape in table["objects"].values()]
+    closed = 0.8  # [rad] sim_grabber's closed_position
+    lowest = min(jaws(angle) for angle in np.linspace(0.0, closed, 17))
+    assert 0.005 < lowest < min(heights) / 2
+    assert jaws(0.0) > max(heights) + 0.01
 
 
 def test_a_pinger_is_at_the_top_of_its_post():
