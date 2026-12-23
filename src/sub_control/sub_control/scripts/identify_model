@@ -77,12 +77,13 @@ class Identifier(Node):
         # [N], about the weight: turns fitted moments into a CB offset; 0 prints moments only.
         self.declare_parameter("buoyancy", 0.0)
         for axis, efforts, seconds in (
-            ("x", [12.0, 25.0], 6.0),
-            ("y", [12.0, 25.0], 6.0),
+            # Up to transit speed: drag fitted at 0.3 m/s was a quarter too low at 0.55 in simulation.
+            ("x", [12.0, 30.0, 60.0], 6.0),
+            ("y", [12.0, 30.0, 60.0], 6.0),
             ("z", [8.0, 16.0], 4.0),
             ("roll", [1.5, 3.0], 5.0),
             ("pitch", [1.5, 3.0], 5.0),
-            ("yaw", [2.0, 4.0], 5.0),
+            ("yaw", [3.0, 10.0], 5.0),
         ):
             self.declare_parameter(f"{axis}.efforts", efforts)  # [N] or [N m], each tried both ways
             self.declare_parameter(f"{axis}.duration", seconds)  # [s] per step

@@ -18,6 +18,13 @@ ThrusterAllocator::ThrusterAllocator(const ThrusterGeometries& thrusters, const 
         b_.block<3, 1>(0, i) = axis;
         b_.block<3, 1>(3, i) = r.cross(axis);
     }
+    control_b_ = b_;
+    for (int i = 0; i < NUM_THRUSTERS; ++i) {
+        if (std::fabs(b_(Z, i)) < 0.1) {
+            control_b_(ROLL, i) = 0.0;
+            control_b_(PITCH, i) = 0.0;
+        }
+    }
 }
 
 Vector6d ThrusterAllocator::wrench_from_forces(const ThrusterArray& forces) const {
@@ -25,22 +32,30 @@ Vector6d ThrusterAllocator::wrench_from_forces(const ThrusterArray& forces) cons
 }
 
 ThrusterArray ThrusterAllocator::allocate(const Vector6d& wrench, const ThrusterArray& lower,
-                                          const ThrusterArray& upper, const Vector6d& axis_weights) const {
-    using Forces = Eigen::Matrix<double, NUM_THRUSTERS, 1>;
-    using Hessian = Eigen::Matrix<double, NUM_THRUSTERS, NUM_THRUSTERS>;
+                                          const ThrusterArray& upper, const Vector6d& axis_weights,
+                                          double thrust_cost) const {
+    const Forces first = solve(wrench, lower, upper, axis_weights, thrust_cost);
+    // The verticals make up for the roll and pitch that the level thrusters turn out to give.
+    const Forces f = solve(wrench - (b_ - control_b_) * first, lower, upper, axis_weights, thrust_cost);
+    ThrusterArray result{};
+    Eigen::Map<Forces>(result.data()) = f;
+    return result;
+}
 
-    // Small enough to only choose within B's null space, nonzero so the solution is unique (strictly convex).
-    constexpr double POWER_WEIGHT = 1e-6;
+ThrusterAllocator::Forces ThrusterAllocator::solve(const Vector6d& wrench, const ThrusterArray& lower,
+                                                   const ThrusterArray& upper, const Vector6d& axis_weights,
+                                                   double thrust_cost) const {
+    using Hessian = Eigen::Matrix<double, NUM_THRUSTERS, NUM_THRUSTERS>;
 
     Eigen::Matrix<double, NUM_DOF, NUM_THRUSTERS> weighted_b;
     Vector6d weighted_wrench;
     for (int d = 0; d < NUM_DOF; ++d) {
         const double w = std::max(axis_weights[d], 1e-6);
         weighted_wrench(d) = w * wrench[d];
-        weighted_b.row(d) = w * b_.row(d);
+        weighted_b.row(d) = w * control_b_.row(d);
     }
     // Minimize 0.5 f'Hf - g'f subject to lower <= f <= upper.
-    const Hessian H = weighted_b.transpose() * weighted_b + POWER_WEIGHT * Hessian::Identity();
+    const Hessian H = weighted_b.transpose() * weighted_b + thrust_cost * Hessian::Identity();
     const Forces g = weighted_b.transpose() * weighted_wrench;
 
     // Primal active-set method: every iterate is feasible; each pass pins a thruster at the bound it ran into or
@@ -114,12 +129,26 @@ ThrusterArray ThrusterAllocator::allocate(const Vector6d& wrench, const Thruster
         }
         state[release] = Bound::FREE;
     }
+    return f;
+}
 
-    ThrusterArray result{};
+bool ThrusterAllocator::moves_straight(const std::array<bool, NUM_THRUSTERS>& usable) const {
+    ThrusterArray lower{};
+    ThrusterArray upper{};
     for (int t = 0; t < NUM_THRUSTERS; ++t) {
-        result[t] = f(t);
+        lower[t] = usable[t] ? -1.0 : 0.0;
+        upper[t] = -lower[t];
     }
-    return result;
+    // Nothing is given for what an axis loses to its neighbour.
+    for (const int axis : {X, Y}) {
+        Vector6d weights = Vector6d::Ones();
+        weights[axis == X ? Y : X] = 1e-6;
+        const Vector6d push = wrench_from_forces(allocate(0.1 * Vector6d::Unit(axis), lower, upper, weights));
+        if (std::fabs(push[axis]) > 0.05 && std::fabs(push[axis == X ? Y : X]) > 0.5 * std::fabs(push[axis])) {
+            return false;
+        }
+    }
+    return true;
 }
 
 AxisFlags ThrusterAllocator::controllable_axes(const std::array<bool, NUM_THRUSTERS>& usable,
@@ -127,7 +156,7 @@ AxisFlags ThrusterAllocator::controllable_axes(const std::array<bool, NUM_THRUST
     // Gram-Schmidt over the rows of B restricted to the usable thrusters, in priority order.
     constexpr double DEPENDENT = 1e-3;
 
-    Eigen::Matrix<double, NUM_DOF, NUM_THRUSTERS> rows = b_;
+    Eigen::Matrix<double, NUM_DOF, NUM_THRUSTERS> rows = control_b_;
     for (int t = 0; t < NUM_THRUSTERS; ++t) {
         if (!usable[t]) {
             rows.col(t).setZero();
@@ -138,7 +167,7 @@ AxisFlags ThrusterAllocator::controllable_axes(const std::array<bool, NUM_THRUST
     std::array<Eigen::Matrix<double, 1, NUM_THRUSTERS>, NUM_DOF> basis;
     int kept = 0;
     for (const int axis : priority) {
-        const double full = b_.row(axis).norm();
+        const double full = control_b_.row(axis).norm();
         Eigen::Matrix<double, 1, NUM_THRUSTERS> residual = rows.row(axis);
         for (int k = 0; k < kept; ++k) {
             residual -= residual.dot(basis[k]) * basis[k];
@@ -153,7 +182,7 @@ AxisFlags ThrusterAllocator::controllable_axes(const std::array<bool, NUM_THRUST
 
 ThrusterOutput drive_thrusters(const ThrusterAllocator& allocator, const Vector6d& wrench,
                                const ThrusterSettings& settings, const ThrusterArray& previous, double dt) {
-    const double power = std::min(unit_fraction(settings.power_limit), MAX_POWER_LIMIT);
+    const double power = unit_fraction(settings.power_limit);
     // The same range either way round: see thruster_command().
     const double reverse_limit = norm_to_force(-power);
     const double forward_limit = norm_to_force(power);
@@ -166,15 +195,53 @@ ThrusterOutput drive_thrusters(const ThrusterAllocator& allocator, const Vector6
         lower[t] = health[t] * reverse_limit;
         upper[t] = health[t] * forward_limit;
     }
-    const ThrusterArray planned = allocator.allocate(wrench, lower, upper, settings.axis_weights);
+
+    // The forces, their commands and what those draw at a cost of thrust.
+    struct Plan {
+        ThrusterArray force{};
+        ThrusterArray command{};
+        double current{0.0};
+    };
+    const auto plan = [&](double thrust_cost) {
+        Plan p;
+        p.force = allocator.allocate(wrench, lower, upper, settings.axis_weights, thrust_cost);
+        for (int t = 0; t < NUM_THRUSTERS; ++t) {
+            if (health[t] > 0.0) {  // failed: commanded off
+                // A weakened thruster needs a bigger command for the same force.
+                p.command[t] =
+                    std::clamp(thruster_command(p.force[t] / health[t], settings.reversed[t]), -power, power);
+            }
+            p.current += thruster_current(p.command[t], settings.reversed[t]);
+        }
+        return p;
+    };
 
     ThrusterOutput out;
+    Plan planned = plan(ThrusterAllocator::LEAST_THRUST_COST);
+    if (!(planned.current <= settings.current_limit)) {
+        // The least cost of thrust that fits, by its exponent. At the high end nothing is worth any thrust.
+        out.current_limited = true;
+        double over = std::log10(ThrusterAllocator::LEAST_THRUST_COST);
+        double fits = 9.0;
+        planned = Plan{};
+        for (int i = 0; i < 20 && settings.current_limit > 0.0; ++i) {
+            const double middle = 0.5 * (over + fits);
+            const Plan candidate = plan(std::pow(10.0, middle));
+            if (candidate.current <= settings.current_limit) {
+                fits = middle;
+                planned = candidate;
+            } else {
+                over = middle;
+            }
+        }
+    }
+
+    const double margin = 1e-6 * (1.0 + forward_limit);
     for (int t = 0; t < NUM_THRUSTERS; ++t) {
         if (health[t] <= 0.0) {
-            continue;  // failed: commanded off
+            continue;
         }
-        // A weakened thruster needs a bigger command for the same force.
-        double command = std::clamp(thruster_command(planned[t] / health[t], settings.reversed[t]), -power, power);
+        double command = planned.command[t];
         bool limited = false;
         if (settings.max_command_rate > 0.0 && dt > 0.0) {
             const double step = settings.max_command_rate * dt;
@@ -186,8 +253,8 @@ ThrusterOutput drive_thrusters(const ThrusterAllocator& allocator, const Vector6
         }
         out.command[t] = command;
         out.force[t] = health[t] * thruster_force(command, settings.reversed[t]);
-        const double margin = 1e-6 * (1.0 + forward_limit);
-        out.saturated[t] = limited || planned[t] >= upper[t] - margin || planned[t] <= lower[t] + margin;
+        out.current += thruster_current(command, settings.reversed[t]);
+        out.saturated[t] = limited || planned.force[t] >= upper[t] - margin || planned.force[t] <= lower[t] + margin;
     }
     out.achieved = allocator.wrench_from_forces(out.force);
     return out;

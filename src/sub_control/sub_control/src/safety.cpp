@@ -1,7 +1,25 @@
 #include "sub_control/safety.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <format>
+#include <fstream>
 #include <limits>
+#include <system_error>
+
+namespace {
+
+// [s] A vehicle whose thrusters stopped coasts about this long.
+constexpr double COAST = 1.0;
+
+Eigen::Isometry2d planar(const Eigen::Vector3d& position, double yaw) {
+    return Eigen::Translation2d(position.head<2>()) * Eigen::Rotation2Dd(yaw);
+}
+
+double yaw_of(const Eigen::Quaterniond& q) { return rpy_from_quaternion(q).z(); }
+
+}  // namespace
 
 double message_age(const std::optional<double>& stamp, double now, double max_lead) {
     if (!stamp) {
@@ -29,11 +47,85 @@ std::vector<std::string> arming_blockers(const ArmingInputs& inputs, const Armin
     };
     check("state estimate (odometry/filtered)", inputs.state_age, limits.state_timeout);
     check("IMU (imu/data)", inputs.imu_age, limits.attitude_timeout);
-    if (!(inputs.z_variance <= limits.z_variance_max)) {
+    check("depth (odometry/depth)", inputs.depth_age, limits.depth_timeout);
+    if (inputs.depth_age <= limits.depth_timeout && !(inputs.z_variance <= limits.z_variance_max)) {
         blockers.push_back(
-            std::format("depth: the state estimate's z variance is {:.3g} m^2 (limit {:.3g}); is "
-                        "odometry/depth publishing?",
+            std::format("depth: the state estimate does not take it up (z variance {:.3g} m^2, limit {:.3g})",
                         inputs.z_variance, limits.z_variance_max));
     }
     return blockers;
+}
+
+AxisRoles axis_roles(bool xy_measured, bool reckoned, bool z_measured, const std::array<bool, NUM_DOF>& controllable,
+                     bool straight) {
+    AxisRoles roles;
+    for (int axis = 0; axis < NUM_DOF; ++axis) {
+        const bool measured = axis <= Y ? xy_measured : axis != Z || z_measured;
+        const bool goes = axis <= Y ? (xy_measured || reckoned) && straight : measured && controllable[axis];
+        roles.follows[axis] = !goes;
+        roles.feedback[axis] = goes && measured && controllable[axis];
+        roles.holds[axis] = goes && !measured && controllable[axis];
+    }
+    return roles;
+}
+
+std::optional<Eigen::Isometry2d> frame_shift(const VehicleState& last, const VehicleState& next, double elapsed,
+                                             bool restarted, std::optional<double> heading, double distance) {
+    elapsed = std::clamp(elapsed, 0.0, COAST);
+    const Eigen::Vector3d moved = last.orientation * (last.linear_velocity * elapsed);
+    if (!restarted && (next.position - last.position - moved).head<2>().norm() <= distance + moved.head<2>().norm()) {
+        return std::nullopt;
+    }
+    if (!heading) {
+        const Eigen::Vector3d rotated = last.angular_velocity * elapsed;
+        const Eigen::Quaterniond turn(Eigen::AngleAxisd(rotated.norm(), rotated.stableNormalized()));
+        heading = yaw_of(last.orientation * turn);
+    }
+    return planar(last.position + moved, *heading) * planar(next.position, yaw_of(next.orientation)).inverse();
+}
+
+bool RunMarker::refresh(double uptime, const RunState& run) const {
+    // Renamed into place, so a crash cannot leave half of one.
+    std::filesystem::path next = path_;
+    next += ".new";
+    {
+        std::ofstream file(next, std::ios::trunc);
+        file << std::format("{:.3f} {} {:d} {:.4f} {:.4f} {:.4f} {:.5f} {:.5f}", uptime, run.pose_resets, run.commanded,
+                            run.position.x(), run.position.y(), run.position.z(), run.yaw, run.heading_offset);
+        for (const std::uint8_t byte : run.ekf) {
+            file << ' ' << static_cast<int>(byte);
+        }
+        file << '\n';
+        if (!file.flush()) {
+            return false;
+        }
+    }
+    std::error_code error;
+    std::filesystem::rename(next, path_, error);
+    return !error;
+}
+
+void RunMarker::clear() const {
+    std::error_code error;
+    std::filesystem::remove(path_, error);
+}
+
+std::optional<RunState> RunMarker::find(double uptime, double max_age) const {
+    std::ifstream file(path_);
+    double refreshed = 0.0;
+    RunState run;
+    std::string offset;  // which streams do not read as a number if it is NaN
+    file >> refreshed >> run.pose_resets >> run.commanded >> run.position.x() >> run.position.y() >> run.position.z() >>
+        run.yaw >> offset;
+    for (std::uint8_t& byte : run.ekf) {
+        int value = 0;
+        file >> value;
+        byte = static_cast<std::uint8_t>(value);
+    }
+    const double age = uptime - refreshed;
+    if (!file || age < 0.0 || age >= max_age) {
+        return std::nullopt;
+    }
+    run.heading_offset = std::strtod(offset.c_str(), nullptr);
+    return run;
 }

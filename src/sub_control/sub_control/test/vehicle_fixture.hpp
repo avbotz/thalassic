@@ -20,14 +20,14 @@
 inline ThrusterGeometries marlin_thrusters() {
     const double s = std::numbers::sqrt2 / 2.0;
     ThrusterGeometries t;
-    t[0] = {{0.22, 0.23, 0.0}, {0.0, 0.0, -1.0}, false};
-    t[1] = {{0.22, -0.23, 0.0}, {0.0, 0.0, -1.0}, true};
-    t[2] = {{-0.22, 0.23, 0.0}, {0.0, 0.0, -1.0}, true};
-    t[3] = {{-0.22, -0.23, 0.0}, {0.0, 0.0, -1.0}, false};
-    t[4] = {{0.315, 0.285, 0.08}, {s, -s, 0.0}, false};
-    t[5] = {{0.315, -0.285, 0.08}, {s, s, 0.0}, true};
-    t[6] = {{-0.315, 0.285, 0.08}, {s, s, 0.0}, true};
-    t[7] = {{-0.315, -0.285, 0.08}, {s, -s, 0.0}, false};
+    t[0] = {{0.22, 0.2283, -0.012}, {0.0, 0.0, -1.0}, false};
+    t[1] = {{0.22, -0.2283, -0.012}, {0.0, 0.0, -1.0}, true};
+    t[2] = {{-0.22, 0.2283, -0.012}, {0.0, 0.0, -1.0}, true};
+    t[3] = {{-0.22, -0.2283, -0.012}, {0.0, 0.0, -1.0}, false};
+    t[4] = {{0.341, 0.2665, 0.0788}, {s, -s, 0.0}, false};
+    t[5] = {{0.341, -0.2665, 0.0788}, {s, s, 0.0}, true};
+    t[6] = {{-0.319, 0.2885, 0.0788}, {s, s, 0.0}, true};
+    t[7] = {{-0.319, -0.2885, 0.0788}, {s, -s, 0.0}, false};
     return t;
 }
 
@@ -137,6 +137,7 @@ struct ClosedLoop {
     ReferenceLimits limits;
     ThrusterArray command{};
     std::array<bool, NUM_DOF> active{true, true, true, true, true, true};
+    std::array<bool, NUM_DOF> held{};
     double time{0.0};
     double dt{0.02};
     ThrusterOutput last;
@@ -145,7 +146,7 @@ struct ClosedLoop {
         controller.set_model(nominal_model());
         controller.set_gains(nominal_gains());
         settings.reversed = marlin_reversed();
-        settings.axis_weights << 1, 1, 100, 100, 100, 10;
+        settings.axis_weights << 1, 1, 100, 450, 450, 10;
         generator.reset(plant.pose());
     }
 
@@ -156,7 +157,7 @@ struct ClosedLoop {
         for (int k = 0; k < steps; ++k) {
             generator.update(time, dt, plant.pose(), limits);
             ControlReference reference{generator.position(), generator.velocity(), generator.acceleration()};
-            const Vector6d wrench = controller.update(plant.state, reference, active, dt);
+            const Vector6d wrench = controller.update(plant.state, reference, active, dt, held);
             last = drive_thrusters(allocator, wrench, settings, command, dt);
             controller.achieved(last.achieved, dt);
             command = last.command;

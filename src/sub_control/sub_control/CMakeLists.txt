@@ -13,6 +13,7 @@ find_package(ament_cmake REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(diagnostic_updater REQUIRED)
 find_package(generate_parameter_library REQUIRED)
+find_package(geometry_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sub_control_interfaces REQUIRED)
 find_package(nav_msgs REQUIRED)
@@ -23,14 +24,15 @@ find_package(robot_localization REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 
-# Thrust table generated from the CSV the simulator also reads.
+# Thrust and current tables generated from the CSVs, the thrust one the simulator's too.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(THRUST_TABLE_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 add_custom_command(
   OUTPUT ${THRUST_TABLE_DIR}/sub_control/thrust_table.hpp
   COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate_thrust_table
-    ${CMAKE_CURRENT_SOURCE_DIR}/data/t200_thrust.csv ${THRUST_TABLE_DIR}/sub_control/thrust_table.hpp
-  DEPENDS scripts/generate_thrust_table data/t200_thrust.csv
+    ${CMAKE_CURRENT_SOURCE_DIR}/data/t200_thrust.csv ${CMAKE_CURRENT_SOURCE_DIR}/data/t200_current.csv
+    ${THRUST_TABLE_DIR}/sub_control/thrust_table.hpp
+  DEPENDS scripts/generate_thrust_table data/t200_thrust.csv data/t200_current.csv
   VERBATIM)
 
 # Free of ROS so the unit tests can drive it directly.
@@ -54,7 +56,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/sub_control_v
 
 add_executable(${PROJECT_NAME} src/sub_control.cpp)
 target_link_libraries(${PROJECT_NAME} ${PROJECT_NAME}_core ${PROJECT_NAME}_parameters)
-ament_target_dependencies(${PROJECT_NAME} rclcpp sub_control_interfaces nav_msgs sensor_msgs std_msgs
+ament_target_dependencies(${PROJECT_NAME} rclcpp sub_control_interfaces geometry_msgs nav_msgs sensor_msgs std_msgs
   std_srvs robot_localization tf2 tf2_ros diagnostic_updater)
 
 install(TARGETS

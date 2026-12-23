@@ -1,7 +1,11 @@
 #include "sub_control/safety.hpp"
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
+#include <cmath>
+#include <filesystem>
+#include <format>
 #include <limits>
 
 namespace {
@@ -9,7 +13,7 @@ namespace {
 constexpr double MAX_LEAD = 0.25;
 constexpr double INF = std::numeric_limits<double>::infinity();
 
-ArmingInputs fresh() { return {true, 0.02, 0.02, 0.01}; }
+ArmingInputs fresh() { return {true, 0.02, 0.02, 0.01, 0.1}; }
 
 }  // namespace
 
@@ -50,7 +54,8 @@ TEST(ArmingBlockers, AReleaseWithoutAKillSinceStartupBlocksUnlessNotRequired) {
 }
 
 TEST(ArmingBlockers, EachStaleSensorBlocks) {
-    for (double ArmingInputs::*age : {&ArmingInputs::state_age, &ArmingInputs::imu_age, &ArmingInputs::z_variance}) {
+    for (double ArmingInputs::* age :
+         {&ArmingInputs::state_age, &ArmingInputs::imu_age, &ArmingInputs::z_variance, &ArmingInputs::depth_age}) {
         ArmingInputs inputs = fresh();
         inputs.*age = 5.0;
         EXPECT_EQ(arming_blockers(inputs, ArmingLimits{}).size(), 1u);
@@ -59,7 +64,8 @@ TEST(ArmingBlockers, EachStaleSensorBlocks) {
     }
     ArmingInputs inputs = fresh();
     inputs.kill_cycle_seen = false;
-    inputs.state_age = inputs.imu_age = inputs.z_variance = INF;
+    inputs.state_age = inputs.imu_age = inputs.depth_age = inputs.z_variance = INF;
+    // Without depth messages the variance says nothing new.
     EXPECT_EQ(arming_blockers(inputs, ArmingLimits{}).size(), 4u);
 }
 
@@ -70,4 +76,143 @@ TEST(ArmingBlockers, NanAgeBlocks) {
     inputs = fresh();
     inputs.z_variance = std::numeric_limits<double>::quiet_NaN();
     EXPECT_EQ(arming_blockers(inputs, ArmingLimits{}).size(), 1u);
+}
+
+namespace {
+
+VehicleState at(double x, double y, double yaw, double vx = 0.0, double yaw_rate = 0.0) {
+    VehicleState s;
+    s.position = {x, y, -1.0};
+    s.orientation = quaternion_from_rpy({0.05, -0.1, yaw});
+    s.linear_velocity = {vx, 0.0, 0.0};
+    s.angular_velocity = euler_rates_to_body({0.05, -0.1, yaw}, {0.0, 0.0, yaw_rate});
+    return s;
+}
+
+// Where a point given in the new frame lies in the old one.
+Eigen::Vector2d in_old(const Eigen::Isometry2d& shift, double x, double y) { return shift * Eigen::Vector2d(x, y); }
+
+}  // namespace
+
+TEST(FrameShift, MotionIsNotOne) {
+    EXPECT_FALSE(frame_shift(at(1, 2, 3.1), at(1, 2, 3.1), 0.02, false, std::nullopt));
+    // A correction once the DVL is back, and drifting to a stop while there was no estimate.
+    EXPECT_FALSE(frame_shift(at(1, 2, 0), at(1.4, 2, 0), 0.02, false, std::nullopt));
+    EXPECT_FALSE(frame_shift(at(1, 2, 0, 0.6), at(2, 2, 0.1), 3.0, false, std::nullopt));
+}
+
+TEST(FrameShift, AHeadingPutRightAfterAGapIsNotOne) {
+    // Without the IMU the estimate turned on for a second and a half; now that is back.
+    EXPECT_FALSE(frame_shift(at(1, 2, 2.4), at(1, 2, 1.6), 0.02, false, 1.6));
+}
+
+TEST(FrameShift, ARestartedEstimateCountsFromWhereTheVehicleWas) {
+    const auto shift = frame_shift(at(4, -1, 1.5), at(0, 0, 0), 0.6, true, std::nullopt);
+    ASSERT_TRUE(shift);
+    EXPECT_TRUE(in_old(*shift, 0, 0).isApprox(Eigen::Vector2d(4, -1), 1e-6));
+    // Ahead of the vehicle is ahead of it in both.
+    EXPECT_NEAR((in_old(*shift, 1, 0) - Eigen::Vector2d(4 + std::cos(1.5), -1 + std::sin(1.5))).norm(), 0.0, 1e-6);
+    // Too close for anything but the publisher to tell.
+    EXPECT_FALSE(frame_shift(at(0.1, 0, 0.05), at(0, 0, 0), 0.6, false, std::nullopt));
+    EXPECT_TRUE(frame_shift(at(0.1, 0, 0.05), at(0, 0, 0), 0.6, true, std::nullopt));
+}
+
+TEST(FrameShift, TheImuSaysWhatWasTurnedMeanwhile) {
+    // Two seconds without an EKF, in the middle of a turn that was over before it was back.
+    const auto shift = frame_shift(at(4, -1, 0.5, 0.0, 1.0), at(0, 0, 0.1), 2.0, true, 0.8);
+    ASSERT_TRUE(shift);
+    EXPECT_NEAR(Eigen::Rotation2Dd(shift->rotation()).smallestAngle(), 0.7, 1e-6);
+    // Without it, the turning rate has to do, for as long as a vehicle coasts.
+    const auto guess = frame_shift(at(4, -1, 0.5, 0.0, 1.0), at(0, 0, 0.1), 2.0, true, std::nullopt);
+    ASSERT_TRUE(guess);
+    EXPECT_NEAR(Eigen::Rotation2Dd(guess->rotation()).smallestAngle(), 1.4, 0.02);
+}
+
+TEST(FrameShift, AJumpBeyondTheVehiclesSpeedIsOne) {
+    const auto shift = frame_shift(at(3, 1, 0.4), at(8, 1, 0.4), 0.02, false, 0.4);
+    ASSERT_TRUE(shift);
+    EXPECT_NEAR((in_old(*shift, 8, 1) - Eigen::Vector2d(3, 1)).norm(), 0.0, 1e-6);
+    // Unless it was that unsure of where it is.
+    EXPECT_FALSE(frame_shift(at(3, 1, 0.4), at(8, 1, 0.4), 0.02, false, 0.4, 6.0));
+}
+
+TEST(AxisRoles, FollowWhatIsMeasuredAndMoveable) {
+    std::array<bool, NUM_DOF> all;
+    all.fill(true);
+    AxisRoles roles = axis_roles(true, false, true, all);
+    for (int axis = 0; axis < NUM_DOF; ++axis) {
+        EXPECT_TRUE(roles.feedback[axis]);
+        EXPECT_FALSE(roles.follows[axis]);
+    }
+    EXPECT_FALSE(roles.holds[X] || roles.holds[Z]);
+    // No DVL: x and y go on without feedback but with what was learnt, then not at all. Depth and attitude do not care.
+    roles = axis_roles(false, true, true, all);
+    EXPECT_FALSE(roles.feedback[X] || roles.feedback[Y] || roles.follows[X] || roles.follows[Y]);
+    EXPECT_TRUE(roles.holds[X] && roles.holds[Y] && !roles.holds[Z]);
+    EXPECT_TRUE(roles.feedback[Z] && roles.feedback[YAW]);
+    roles = axis_roles(false, false, true, all);
+    EXPECT_TRUE(roles.follows[X] && roles.follows[Y] && !roles.follows[Z] && !roles.holds[X]);
+    // No depth: z is left to the hull.
+    roles = axis_roles(true, false, false, all);
+    EXPECT_TRUE(roles.follows[Z] && !roles.feedback[Z] && !roles.holds[Z] && roles.feedback[X]);
+}
+
+TEST(AxisRoles, LosingSwayDoesNotStopSurge) {
+    std::array<bool, NUM_DOF> controllable;
+    controllable.fill(true);
+    controllable[Y] = false;
+    controllable[PITCH] = false;
+    const AxisRoles roles = axis_roles(true, false, true, controllable);
+    EXPECT_FALSE(roles.follows[X] || roles.follows[Y]);
+    EXPECT_TRUE(roles.feedback[X]);
+    EXPECT_FALSE(roles.feedback[Y]);
+    EXPECT_TRUE(roles.follows[PITCH]);
+    EXPECT_FALSE(roles.feedback[PITCH]);
+}
+
+TEST(AxisRoles, ThrustersThatOnlyPushDiagonallyLeaveItsPlaceAlone) {
+    std::array<bool, NUM_DOF> controllable;
+    controllable.fill(true);
+    controllable[Y] = false;
+    const AxisRoles roles = axis_roles(true, false, true, controllable, false);
+    EXPECT_TRUE(roles.follows[X] && roles.follows[Y]);
+    EXPECT_FALSE(roles.feedback[X] || roles.feedback[Y]);
+    EXPECT_TRUE(roles.feedback[Z] && roles.feedback[YAW]);
+}
+
+TEST(RunMarker, OnlyAFreshOneCounts) {
+    const RunMarker marker(std::filesystem::temp_directory_path() / std::format("sub_control_test.{}", getpid()));
+    marker.clear();
+    EXPECT_FALSE(marker.find(100.0, 5.0));
+    ASSERT_TRUE(marker.refresh(100.0, {.pose_resets = 3}));
+    EXPECT_TRUE(marker.find(102.0, 5.0));
+    EXPECT_FALSE(marker.find(105.1, 5.0));
+    EXPECT_FALSE(marker.find(102.0, 0.0));
+    EXPECT_FALSE(marker.find(50.0, 5.0));  // from before a reboot
+    ASSERT_TRUE(marker.refresh(110.0, {.pose_resets = 4}));
+    EXPECT_EQ(marker.find(110.0, 5.0)->pose_resets, 4u);
+    marker.clear();
+    EXPECT_FALSE(marker.find(110.0, 5.0));
+    EXPECT_FALSE(RunMarker("/nonexistent/marker").refresh(1.0, {}));
+}
+
+TEST(RunMarker, KeepsWhatItsSuccessorNeeds) {
+    const RunMarker marker(std::filesystem::temp_directory_path() / std::format("sub_control_test.{}", getpid()));
+    RunState run{
+        .pose_resets = 7, .commanded = true, .position = {12.3456, -7.5, -1.25}, .yaw = -3.1, .heading_offset = 0.4};
+    run.ekf = {1, 15, 0, 200, 255, 7, 0, 0, 1, 0, 0, 0, 0, 0, 18, 3};
+    ASSERT_TRUE(marker.refresh(20.0, run));
+    const std::optional<RunState> found = marker.find(21.0, 5.0);
+    ASSERT_TRUE(found);
+    EXPECT_EQ(found->pose_resets, 7u);
+    EXPECT_TRUE(found->commanded);
+    EXPECT_EQ(found->ekf, run.ekf);
+    EXPECT_TRUE(found->position.isApprox(run.position, 1e-6));
+    EXPECT_NEAR(found->yaw, -3.1, 1e-6);
+    EXPECT_NEAR(found->heading_offset, 0.4, 1e-6);
+    // Never commanded, and no IMU yet to compare the heading with.
+    ASSERT_TRUE(marker.refresh(22.0, {.pose_resets = 1, .heading_offset = NAN}));
+    EXPECT_FALSE(marker.find(22.0, 5.0)->commanded);
+    EXPECT_TRUE(std::isnan(marker.find(22.0, 5.0)->heading_offset));
+    marker.clear();
 }

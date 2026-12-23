@@ -2,6 +2,17 @@
 
 #include <algorithm>
 
+namespace {
+
+// How much of the error to integrate while the reference moves at `speed`. Under way the error is mostly drag the model
+// has wrong; integrated, that is still pushing when the vehicle brakes, and carries it past its target. It is what
+// remains at rest (a current, buoyancy, trim) that the integrators are for.
+double integrated_share(double speed, double slow) { return 1.0 / (1.0 + (speed / slow) * (speed / slow)); }
+constexpr double SLOW_SPEED = 0.1;  // [m/s] half of it
+constexpr double SLOW_RATE = 0.3;   // [rad/s]
+
+}  // namespace
+
 Vector6d VehicleModel::inertia_vector() const {
     Vector6d m;
     m << mass, inertia;
@@ -86,7 +97,8 @@ Vector6d MotionController::integral() const {
 }
 
 Vector6d MotionController::update(const VehicleState& state, const ControlReference& reference,
-                                  const std::array<bool, NUM_DOF>& active, double dt) {
+                                  const std::array<bool, NUM_DOF>& active, double dt,
+                                  const std::array<bool, NUM_DOF>& held) {
     const Eigen::Quaterniond q = state.orientation.normalized();
     const Eigen::Matrix3d R = q.toRotationMatrix();
     rotation_ = R;
@@ -118,8 +130,10 @@ Vector6d MotionController::update(const VehicleState& state, const ControlRefere
     Vector6d acceleration = gains_.acceleration_feedforward * acceleration_ref;
     for (int axis = 0; axis < NUM_DOF; ++axis) {
         if (active[axis]) {
-            acceleration[axis] +=
-                gains_.kp[axis] * position_error_[axis] + gains_.kd[axis] * velocity_error_[axis] + integral_body[axis];
+            acceleration[axis] += gains_.kp[axis] * position_error_[axis] + gains_.kd[axis] * velocity_error_[axis];
+        }
+        if (active[axis] || held[axis]) {
+            acceleration[axis] += integral_body[axis];
         }
     }
 
@@ -129,7 +143,11 @@ Vector6d MotionController::update(const VehicleState& state, const ControlRefere
         if (!active[axis]) {
             continue;
         }
-        const double step = gains_.ki[axis] * position_error_[axis] * dt;
+        const double share =
+            axis >= ROLL
+                ? integrated_share(angular_velocity_ref[axis - ROLL], SLOW_RATE)
+                : integrated_share(axis == Z ? reference.velocity[Z] : reference.velocity.head<2>().norm(), SLOW_SPEED);
+        const double step = gains_.ki[axis] * position_error_[axis] * share * dt;
         if (axis < 3) {
             translation_step[axis] = step;
         } else {

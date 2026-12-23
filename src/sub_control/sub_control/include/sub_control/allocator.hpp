@@ -24,10 +24,14 @@ class ThrusterAllocator {
     ThrusterAllocator() = default;
     ThrusterAllocator(const ThrusterGeometries& thrusters, const Eigen::Vector3d& center_of_gravity);
 
-    // Forces [N] within [lower, upper] minimizing ||W (B f - wrench)||, then ||f||^2 (power) among those.
-    // Axis weights should differ by orders of magnitude to act as priorities. Failed: lower == upper == 0.
+    // Small enough to only choose within B's null space, nonzero so the solution is unique (strictly convex).
+    static constexpr double LEAST_THRUST_COST = 1e-6;
+
+    // Forces [N] within [lower, upper] minimizing ||W (B f - wrench)||^2 + thrust_cost ||f||^2: at the least cost, the
+    // wrench and then the least power; a higher one gives up wrench, on the lightest axes first. Axis weights should
+    // differ by orders of magnitude to act as priorities. Failed: lower == upper == 0.
     ThrusterArray allocate(const Vector6d& wrench, const ThrusterArray& lower, const ThrusterArray& upper,
-                           const Vector6d& axis_weights) const;
+                           const Vector6d& axis_weights, double thrust_cost = LEAST_THRUST_COST) const;
 
     // B * forces.
     Vector6d wrench_from_forces(const ThrusterArray& forces) const;
@@ -37,17 +41,27 @@ class ThrusterAllocator {
     AxisFlags controllable_axes(const std::array<bool, NUM_THRUSTERS>& usable,
                                 const std::array<int, NUM_DOF>& priority) const;
 
+    // Whether they can push along x or y without pushing across it as well. Two horizontals at opposite corners only
+    // push along one diagonal.
+    bool moves_straight(const std::array<bool, NUM_THRUSTERS>& usable) const;
+
     const Eigen::Matrix<double, NUM_DOF, NUM_THRUSTERS>& matrix() const { return b_; }
 
    private:
+    using Forces = Eigen::Matrix<double, NUM_THRUSTERS, 1>;
+
+    Forces solve(const Vector6d& wrench, const ThrusterArray& lower, const ThrusterArray& upper,
+                 const Vector6d& axis_weights, double thrust_cost) const;
+
     Eigen::Matrix<double, NUM_DOF, NUM_THRUSTERS> b_{Eigen::Matrix<double, NUM_DOF, NUM_THRUSTERS>::Zero()};
+    // b_ without the roll and pitch of thrusters that push level. They pass close to the CG: with the verticals
+    // saturated, the optimum would run them flat out sideways for the little roll there is in it.
+    Eigen::Matrix<double, NUM_DOF, NUM_THRUSTERS> control_b_{Eigen::Matrix<double, NUM_DOF, NUM_THRUSTERS>::Zero()};
 };
 
-// Max |normalized command| (1260-1740 us to the Basic ESCs); sub_low and sim_thrusters clamp to the same value.
-inline constexpr double MAX_POWER_LIMIT = 0.6;
-
 struct ThrusterSettings {
-    double power_limit{MAX_POWER_LIMIT};           // max |normalized command|, in [0, MAX_POWER_LIMIT]
+    double power_limit{1.0};                       // max |normalized command| of any one thruster, in [0, 1]
+    double current_limit{60.0};                    // [A] all eight may draw together; 0 or less stops them
     ThrusterArray health{1, 1, 1, 1, 1, 1, 1, 1};  // fraction of nominal thrust each delivers; 0 failed
     std::array<bool, NUM_THRUSTERS> reversed{};    // left-hand propellers
     Vector6d axis_weights{Vector6d::Ones()};
@@ -59,10 +73,12 @@ struct ThrusterOutput {
     ThrusterArray command{};  // normalized, for the ESCs
     std::array<bool, NUM_THRUSTERS> saturated{};
     Vector6d achieved{Vector6d::Zero()};  // wrench those forces produce
+    double current{0.0};                  // [A] the commands draw together
+    bool current_limited{false};          // thrust was given up to stay within current_limit
 };
 
-// Allocates `wrench` within each thruster's health-scaled range, converts through the T200 curve, slew-limits
-// from `previous`, and reports the wrench the commands really produce (for anti-windup).
+// Allocates `wrench` within each thruster's health-scaled range and the current limit, converts through the T200 curve,
+// slew-limits from `previous`, and reports the wrench the commands really produce (for anti-windup).
 ThrusterOutput drive_thrusters(const ThrusterAllocator& allocator, const Vector6d& wrench,
                                const ThrusterSettings& settings, const ThrusterArray& previous, double dt);
 

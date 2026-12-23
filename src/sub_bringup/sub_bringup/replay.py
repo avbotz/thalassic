@@ -37,7 +37,7 @@ from sub_sim.generate_robot import render_robot_scenario
 
 AXES = ["surge", "sway", "heave", "roll rate", "pitch rate", "yaw rate"]
 SIMULATION_RATE = 500.0  # [Hz], as in sim_launch.py
-MAX_COMMAND = 0.6  # the ESCs' clamp
+MAX_COMMAND = 1.0  # the ESCs' clamp
 # odom is ENU, the simulator's world NED.
 ENU_TO_NED = Transform.from_xyz_rpy((0.0, 0.0, 0.0), (math.pi, 0.0, math.pi / 2))
 

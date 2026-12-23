@@ -1,9 +1,17 @@
 #ifndef SUB_CONTROL_SAFETY_HPP_
 #define SUB_CONTROL_SAFETY_HPP_
 
+#include "sub_control/controller.hpp"
+#include "sub_control/utils.hpp"
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include <Eigen/Geometry>
 
 // Clock seconds. Infinite if no stamp or more than `max_lead` ahead (clock went back, or an unsynced sender clock
 // like the DVL's), zero if slightly ahead.
@@ -13,7 +21,8 @@ struct ArmingInputs {
     bool kill_cycle_seen{false};  // the kill switch has been engaged since startup
     double state_age{0.0};        // [s] odometry/filtered
     double imu_age{0.0};          // [s] attitude and rates
-    double z_variance{0.0};       // [m^2] in odometry/filtered: small while depth is fused
+    double z_variance{0.0};       // [m^2] in odometry/filtered: small while depth is fused, or not long ago
+    double depth_age{0.0};        // [s] odometry/depth
 };
 
 struct ArmingLimits {
@@ -21,10 +30,61 @@ struct ArmingLimits {
     double state_timeout{0.5};
     double attitude_timeout{1.0};
     double z_variance_max{0.07};
+    double depth_timeout{2.0};
 };
 
 // Why sub_control may not arm on a kill-switch release (empty if it may). Needs the switch engaged since startup,
 // so a stack (re)started released does not drive off. No DVL needed: x/y feedback waits for bottom lock.
 std::vector<std::string> arming_blockers(const ArmingInputs& inputs, const ArmingLimits& limits);
+
+// What the loop does with each axis, from what is measured and what the thrusters can still move.
+struct AxisRoles {
+    std::array<bool, NUM_DOF> follows{};   // no reference of its own: it follows the vehicle
+    std::array<bool, NUM_DOF> feedback{};  // the controller acts on its error
+    std::array<bool, NUM_DOF> holds{};  // not on that, but what its integrator has learnt of steady forces still counts
+};
+
+// `reckoned`: x and y are not measured, but go on by the model alone. `controllable` is about body axes, x and y
+// references about odom's: with surge or sway gone, the vehicle still goes with the other. Not if that pushes it
+// sideways as well (`straight` false).
+AxisRoles axis_roles(bool xy_measured, bool reckoned, bool z_measured, const std::array<bool, NUM_DOF>& controllable,
+                     bool straight = true);
+
+// Where the origin of a new odom frame lies in the old one, if `next` cannot be where the vehicle got to in `elapsed`
+// seconds from `last`: the EKF restarted from zero (`restarted`), or it is more than `distance` [m] further than the
+// way it was going, as after a step of the clock. `heading` is the vehicle's in the old frame at `next`, if the IMU can
+// tell; its turning rate is only a guess. A heading that jumps alone is no new frame: after a gap in the IMU's data the
+// estimate is what was off, and is being put right.
+std::optional<Eigen::Isometry2d> frame_shift(const VehicleState& last, const VehicleState& next, double elapsed,
+                                             bool restarted, std::optional<double> heading, double distance = 0.5);
+
+// Which process publishes a topic: the id of its publisher.
+using PublisherId = std::array<std::uint8_t, 16>;
+
+// What a sub_control that takes over a run from one that crashed has to know of it.
+struct RunState {
+    std::uint32_t pose_resets{0};  // so far, which it counts on from
+    bool commanded{false};         // the vehicle has been asked for something; until then the thrusters stay neutral
+    PublisherId ekf{};             // whose frame it was in: another one's is a new frame
+    Eigen::Vector3d position{Eigen::Vector3d::Zero()};  // of the vehicle in it
+    double yaw{0.0};
+    double heading_offset{0.0};  // [rad] yaw less the IMU's own; NaN if not known
+};
+
+// Lets a sub_control that crashed during a run go on with it, instead of waiting for a kill cycle nobody can give it:
+// a file refreshed while armed, and removed by a kill or an orderly exit. For /dev/shm, so a reboot clears it.
+class RunMarker {
+   public:
+    explicit RunMarker(std::filesystem::path path) : path_(std::move(path)) {}
+
+    // At `uptime` [s] since boot. False if it could not be written.
+    bool refresh(double uptime, const RunState& run) const;
+    void clear() const;
+    // The run that was under way less than `max_age` ago, or nothing.
+    std::optional<RunState> find(double uptime, double max_age) const;
+
+   private:
+    std::filesystem::path path_;
+};
 
 #endif  // SUB_CONTROL_SAFETY_HPP_

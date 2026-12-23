@@ -78,10 +78,10 @@ class MotionController {
     // Turns the world-frame integrators by `yaw` about z, for when the frame turns (pose reset) but the forces don't.
     void rotate_world(double yaw);
 
-    // Body wrench for this cycle. Inactive axes get feedforward only, integrators frozen. While z tracks
-    // altitude, state.position.z() is the altitude.
+    // Body wrench for this cycle. Inactive axes get feedforward only, integrators frozen; the `held` ones among them
+    // also what their integrators have. While z tracks altitude, state.position.z() is the altitude.
     Vector6d update(const VehicleState& state, const ControlReference& reference,
-                    const std::array<bool, NUM_DOF>& active, double dt);
+                    const std::array<bool, NUM_DOF>& active, double dt, const std::array<bool, NUM_DOF>& held = {});
 
     // What the thrusters produced of the last update(); feeds anti-windup and the observer.
     void achieved(const Vector6d& wrench, double dt);

@@ -20,6 +20,22 @@ sub_control:
     validation:
       finite: null
       bounds<>: [10.0, 20.0]  # data/t200_thrust.csv's range
+  max_thruster_voltage:
+    type: double
+    default_value: 20.0
+    description: "Highest the battery voltage gets, which the current is counted at [V]; at least thruster_voltage"
+    validation:
+      finite: null
+      bounds<>: [10.0, 20.0]  # data/t200_current.csv's range
+  # The firmware scales every thruster down together past 75 A counted at 18 V, without telling us or knowing the
+  # priorities: 60 A at 20 V stays below that.
+  current_limit:
+    type: double
+    default_value: 60.0
+    description: "Most the eight thrusters may draw together [A]"
+    validation:
+      finite: null
+      gt_eq<>: [0.0]
 
   allocation:
     # From sub_description's vehicle.yaml via launch, base_link FLU; no default.
@@ -45,15 +61,15 @@ sub_control:
         fixed_size<>: 8
     power_limit:
       type: double
-      default_value: 0.6
-      description: "Max |normalized thruster command|, up to MAX_POWER_LIMIT (allocator.hpp)"
+      default_value: 1.0
+      description: "Most any one thruster may be commanded, |normalized|; 1 is all its ESC has"
       validation:
         finite: null
-        bounds<>: [0.0, 0.6]  # MAX_POWER_LIMIT
+        bounds<>: [0.0, 1.0]
     axis_weights:
       type: double_array
-      default_value: [1.0, 1.0, 100.0, 100.0, 100.0, 10.0]
-      description: "Priorities [x, y, z, roll, pitch, yaw] when the wrench is out of reach"
+      default_value: [1.0, 1.0, 100.0, 450.0, 450.0, 10.0]
+      description: "Priorities [x, y, z, roll, pitch, yaw] when the wrench is out of reach, per N and per N m"
       validation:
         fixed_size<>: 6
         finite_elements: null
@@ -296,6 +312,27 @@ sub_control:
       type: bool
       default_value: true
       description: "Arm only after the kill switch has been engaged since startup"
+    # "Upon reactivation, the vehicle must return to a safe state (props do not start spinning)": RoboSub handbook 5.3.1.
+    wait_for_command:
+      type: bool
+      default_value: true
+      description: "Keep the thrusters neutral after a release until the first MotionSetpoint"
+    # What a respawned sub_control may take up again. Its thrusters have been off since it died.
+    resume_after_crash:
+      type: double
+      default_value: 5.0
+      description: "A sub_control that died while armed carries on with the run if it is back within this [s]; 0: never"
+      validation:
+        finite: null
+        gt_eq<>: [0.0]
+    # A breach outside the octagon ends the run.
+    min_depth:
+      type: double
+      default_value: 0.0
+      description: "z targets stop this deep unless they say surfacing [m]; 0 off"
+      validation:
+        finite: null
+        gt_eq<>: [0.0]
     max_stamp_lead:
       type: double
       default_value: 0.25
@@ -327,6 +364,13 @@ sub_control:
           finite: null
           gt<>: [0.0]
     dvl:
+      xy_feedback_off_after:
+        type: double
+        default_value: 1.0
+        description: "No DVL velocity: x/y feedback off [s]; it can be as slow as 4 Hz, and 0.2 s late"
+        validation:
+          finite: null
+          gt<>: [0.0]
       xy_feedback_off_above:
         type: double
         default_value: 0.1
@@ -334,7 +378,21 @@ sub_control:
         validation:
           finite: null
           gt<>: [0.0]
+      dead_reckon_for:
+        type: double
+        default_value: 900.0
+        description: "Without it, x/y go on by the model alone for this long, then stop [s]"
+        validation:
+          finite: null
+          gt_eq<>: [0.0]
     depth:
+      missing_after:
+        type: double
+        default_value: 2.0
+        description: "No depth for this long: no arming, and it is reported; z goes on by the DVL [s]"
+        validation:
+          finite: null
+          gt<>: [0.0]
       z_feedback_off_above:
         type: double
         default_value: 0.07

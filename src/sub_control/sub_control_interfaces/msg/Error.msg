@@ -13,11 +13,12 @@ float64[3] angvel_error
 # How the errors are to be read: zero is arrival only on an axis in POSITION that is measured.
 uint8[6] mode      # MotionSetpoint mode of each axis
 bool altitude      # z is tracking DVL altitude
-bool xy_measured   # the DVL is fused; otherwise x and y are only predicted, and not driven
-bool z_measured    # depth is fused
+bool xy_measured   # the DVL is fused; otherwise x and y are dead reckoned from what the thrusters were asked for
+bool z_measured    # z is known: by the pressure sensor or, for minutes without it, the DVL's vertical velocity
 
 # Id of the last MotionSetpoint taken up (0 if none) and whether it was rejected (sub_control logs
-# why). The errors above reflect that command.
+# why). The errors above reflect that command. Back to 0 when its targets were dropped: a pose reset during a run
+# (control/pose_reset) holds where the vehicle is, and so does a sub_control that crashed and came back. Send it again.
 uint64 command_id
 bool command_rejected
 uint64 rejected_id  # of the last one rejected, which a later command does not overwrite

@@ -8,6 +8,24 @@
     # x, y, z, roll, pitch, yaw, vx, vy, vz, vroll, vpitch, vyaw, ax, ay, az.
     # z and velocity start unknown: sub_control reads their variance as whether they are measured.
     initial_estimate_covariance: [1e-9, 1e-9, 1.0, 1e-9, 1e-9, 1e-9, 1.0, 1.0, 1.0, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9]
+    # Added per second. How fast z and the x/y velocity grow while their sensors' readings are rejected is what
+    # sub_control's safety.depth and safety.dvl limits time.
+    # - z: small, so that the DVL's vertical velocity carries depth for minutes when the pressure sensor is lost.
+    # - yaw: small, so that a jump of the IMU's heading stays outside imu0's gate and the gyro carries on.
+    # - yaw rate: as fast as a turn begins and ends, or the heading after a second without the IMU stays outside as well.
+    # - accelerations: known (control, below), not estimated. Estimated ones ran on through a DVL dropout.
+    process_noise_covariance: [1e-3, 1e-3, 1e-4, 0.03, 0.03, 2e-6, 0.025, 0.025, 0.04, 0.01, 0.01, 0.3, 1e-6, 1e-6, 1e-6]
+
+    # What x, y and z do until the next DVL velocity, or without one: what sub_control is asking of the thrusters, not what
+    # they last did. control/expected_velocity, v' = gain (control - v).
+    use_control: true
+    stamped_control: true
+    control_timeout: 0.2  # s; then it coasts to a stop
+    control_config: [true, true, true, false, false, false]  # vx, vy, vz, vroll, vpitch, vyaw
+    acceleration_gains: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]   # 1/s, as EKF_ACCELERATION_GAIN in sub_control.cpp
+    acceleration_limits: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]  # m/s^2, rad/s^2
+    deceleration_gains: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    deceleration_limits: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
 
     # The DVL's velocity arrives 0.1-0.2 s after its stamp.
     smooth_lagged_data: true
@@ -22,6 +40,7 @@
                   false, false, false]
     imu0_relative: true
     imu0_queue_size: 10
+    imu0_pose_rejection_threshold: 5.0  # Mahalanobis distance
 
     # Use absolute measurements for roll and pitch
     imu1: imu/data
@@ -40,6 +59,14 @@
                     false, false, false]
     twist0_rejection_threshold: 5.0  # Mahalanobis distance
 
+    # While the DVL is silent, what sub_control expects of x and y stands in for it.
+    twist1: control/reckoned_velocity
+    twist1_config: [false, false, false,
+                    false, false, false,
+                    true, true, false,
+                    false, false, false,
+                    false, false, false]
+
     odom0: odometry/depth
     odom0_config: [false, false, true,
                    false, false, false,
@@ -47,4 +74,6 @@
                    false, false, false,
                    false, false, false]
     odom0_queue_size: 10
-    odom0_pose_rejection_threshold: 5.0  # Mahalanobis distance
+    # About 1 m: only nonsense. z is so sure of itself between readings that a tighter gate would lock depth out after a
+    # false vertical velocity.
+    odom0_pose_rejection_threshold: 50.0  # Mahalanobis distance

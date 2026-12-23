@@ -37,3 +37,5 @@ float64 state_age  # [s] since the last odometry, by its stamp
 # As in control/error.
 uint64 command_id
 bool command_rejected
+
+uint32 pose_resets  # count of the last control/pose_reset: whoever knows of fewer has one coming

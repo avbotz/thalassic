@@ -1,3 +1,4 @@
+#include "sub_control/safety.hpp"
 #include "vehicle_fixture.hpp"
 
 #include <gtest/gtest.h>
@@ -153,6 +154,95 @@ TEST(ClosedLoop, KeepsDepthAfterLosingBothFrontVerticals) {
     loop.run(30.0);
     EXPECT_NEAR(loop.plant.state.position.z(), -1.0, 0.1);
     EXPECT_LT(std::fabs(loop.plant.pose()[ROLL]), 3.0 * DEG);
+}
+
+TEST(ClosedLoop, StillGetsThereWithoutTheFrontHorizontals) {
+    ClosedLoop loop;
+    std::array<bool, NUM_THRUSTERS> usable;
+    usable.fill(true);
+    for (const int t : {4, 5}) {
+        loop.plant.effectiveness[t] = 0.0;
+        loop.settings.health[t] = 0.0;
+        usable[t] = false;
+    }
+    const AxisFlags controllable = loop.allocator.controllable_axes(usable, {Z, YAW, PITCH, X, Y, ROLL});
+    ASSERT_FALSE(controllable[Y]);
+    const AxisRoles roles = axis_roles(true, false, true, controllable);
+    for (int axis = 0; axis < NUM_DOF; ++axis) {
+        loop.generator.set_passive(axis, roles.follows[axis]);
+        loop.active[axis] = roles.feedback[axis];
+        if (!controllable[axis]) {
+            loop.settings.axis_weights[axis] = 1e-6;
+        }
+    }
+    Vector6d goal = Vector6d::Zero();
+    goal[Z] = -1.0;
+    goal[X] = 2.0;
+    loop.apply(position_command(goal));
+    loop.run(40.0);
+    EXPECT_NEAR(loop.plant.state.position.x(), 2.0, 0.1);
+    EXPECT_LT(std::fabs(loop.plant.pose()[YAW]), 5.0 * DEG);
+}
+
+TEST(ClosedLoop, DeadReckonsThroughALostDvl) {
+    // Feedforward alone, with a model a pool session would give: it still gets most of the way and stops.
+    ClosedLoop loop;
+    Vector6d goal = Vector6d::Zero();
+    goal[Z] = -1.0;
+    loop.apply(position_command(goal));
+    loop.run(15.0);
+    goal[X] = 4.0;
+    loop.apply(position_command(goal));
+    loop.run(3.0);
+    const AxisRoles roles = axis_roles(false, true, true, {true, true, true, true, true, true});
+    for (int axis = 0; axis < NUM_DOF; ++axis) {
+        loop.generator.set_passive(axis, roles.follows[axis]);
+        loop.active[axis] = roles.feedback[axis];
+    }
+    loop.limits.translation_leash = 10.0;  // the real estimate follows the reference, the fixture's knows the truth
+    loop.run(25.0);
+    EXPECT_GT(loop.plant.state.position.x(), 2.5);
+    EXPECT_LT(loop.plant.state.position.x(), 5.0);
+    EXPECT_LT(loop.plant.state.linear_velocity.norm(), 0.02);
+    EXPECT_NEAR(loop.plant.state.position.z(), -1.0, 0.05);
+}
+
+TEST(ClosedLoop, WhatItLearntOfACurrentHoldsItWithoutADvl) {
+    // The tether pulls sideways, or a current does.
+    ClosedLoop loop;
+    loop.plant.external_force_world = {0.0, 8.0, 0.0};
+    Vector6d goal = Vector6d::Zero();
+    goal[Z] = -1.0;
+    loop.apply(position_command(goal));
+    loop.run(40.0);
+    ASSERT_NEAR(loop.plant.state.position.y(), 0.0, 0.03);
+    const AxisRoles roles = axis_roles(false, true, true, {true, true, true, true, true, true});
+    loop.active = roles.feedback;
+    loop.held = roles.holds;
+    loop.run(12.0);
+    EXPECT_NEAR(loop.plant.state.position.y(), 0.0, 0.15);
+}
+
+TEST(ClosedLoop, UnmodelledDragDoesNotCarryItPastTheTarget) {
+    // Twice the drag the controller expects, at transit speed. What the integrator gathered under way took it 15 cm
+    // past.
+    ClosedLoop loop;
+    loop.limits.horizontal = {0.55, 0.3, 1.5};
+    loop.plant.truth.quadratic_drag = 2.0 * nominal_model().quadratic_drag;
+    loop.plant.truth.linear_drag = 2.0 * nominal_model().linear_drag;
+    Vector6d goal = Vector6d::Zero();
+    goal[Z] = -1.0;
+    loop.apply(position_command(goal));
+    loop.run(15.0);
+    goal[X] = 5.0;
+    loop.apply(position_command(goal));
+    double furthest = 0.0;
+    for (int k = 0; k < 25 * 50; ++k) {
+        loop.run(loop.dt);
+        furthest = std::max(furthest, loop.plant.state.position.x());
+    }
+    EXPECT_LT(furthest, 5.05);
+    EXPECT_NEAR(loop.plant.state.position.x(), 5.0, 0.02);
 }
 
 TEST(ClosedLoop, SaturationDoesNotWindUp) {

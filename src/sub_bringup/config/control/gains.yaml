@@ -2,50 +2,60 @@
   ros__parameters:
     control_rate_hz: 50.0
 
+    # The ESCs are open loop: thrust is the battery's voltage's, taken at this. The current is counted at the highest.
+    thruster_voltage: 16.0      # V
+    max_thruster_voltage: 20.0  # V
+    current_limit: 60.0         # A, all eight together; the board scales every thruster down past 75
+
     # [x, y, z, roll, pitch, yaw], base_link FLU (REP-103).
+    # TODO: Run identify_model in the pool and paste its result here. These are what the hull may be, not measurements:
+    # between its dry mass and the simulator's estimate, with the simulator's drag. The gains below hold still in
+    # simulation from 50/60/70 kg to 88/88/237 kg, so they are safe to start from.
     model:
-      mass: [50.0, 60.0, 70.0]  # kg, rigid body + added, x y z
-      inertia: [1.5, 2.0, 2.0]  # kg m^2, rigid body + added, roll pitch yaw
+      mass: [70.0, 75.0, 110.0]  # kg, rigid body + added, x y z
+      inertia: [6.0, 8.0, 7.0]   # kg m^2, rigid body + added, roll pitch yaw
       restoring:
-        net_buoyancy: 0.0                     # N, buoyancy - weight (+ floats)
+        net_buoyancy: 10.0                    # N, buoyancy - weight (+ floats)
         buoyancy: 0.0                         # N, for the righting moment
         center_of_gravity: [0.0, 0.0, 0.08]   # m
         center_of_buoyancy: [0.0, 0.0, 0.08]  # m, above CG or there's no righting moment
       drag:  # force opposes motion: F = -(linear*v + quadratic*|v|*v)
-        linear: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]     # N/(m/s), N m/(rad/s)
-        quadratic: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]  # N/(m/s)^2, N m/(rad/s)^2
+        linear: [30.0, 21.0, 66.0, 0.0, 0.4, 0.5]       # N/(m/s), N m/(rad/s)
+        quadratic: [154.0, 147.0, 0.0, 0.0, 0.0, 3.5]   # N/(m/s)^2, N m/(rad/s)^2
 
     feedforward:  # fraction of each term applied
       acceleration: 1.0
-      drag: 0.0
-      restoring: 0.0
+      drag: 1.0
+      restoring: 1.0
 
     # [max velocity, max acceleration, max jerk]
     trajectory:
-      horizontal: [0.3, 0.15, 0.3]
-      vertical: [0.25, 0.15, 0.3]
+      horizontal: [0.4, 0.2, 1.0]
+      vertical: [0.3, 0.2, 0.8]
       roll: [0.5, 0.5, 1.0]
       pitch: [0.5, 0.5, 1.0]
-      yaw: [0.6, 0.5, 1.0]
+      yaw: [1.0, 1.0, 3.0]
       translation_leash: 0.5
       rotation_leash: 0.5
 
     gains:
+      # 3w^2, w^3, 3w with w = 0.6 rad/s in x and y, 0.7 in z, 1.5 in roll and pitch, 1.0 in yaw. Once the model is
+      # identified, raise x and y towards 1.0: past 1.2 they ring on the DVL's latency.
       anti_windup: 5.0  # 1/s
-      x:     {kp: 7.14,  ki: 0.612, kd: 10.2,  integral_limit: 1.0}
-      y:     {kp: 5.95,  ki: 0.51,  kd: 8.5,   integral_limit: 1.0}
-      z:     {kp: 8.6,   ki: 1.62,  kd: 10.29, integral_limit: 1.0}
-      roll:  {kp: 9.6,   ki: 0.0,   kd: 8.0,   integral_limit: 6.0}
-      pitch: {kp: 7.2,   ki: 0.0,   kd: 6.0,   integral_limit: 6.0}
-      yaw:   {kp: 28.35, ki: 0.9,   kd: 23.0,  integral_limit: 6.0}
+      x:     {kp: 1.08, ki: 0.216, kd: 1.8, integral_limit: 1.0}
+      y:     {kp: 1.08, ki: 0.216, kd: 1.8, integral_limit: 1.0}
+      z:     {kp: 1.47, ki: 0.343, kd: 2.1, integral_limit: 1.0}
+      roll:  {kp: 6.75, ki: 3.375, kd: 4.5, integral_limit: 6.0}
+      pitch: {kp: 6.75, ki: 3.375, kd: 4.5, integral_limit: 6.0}
+      yaw:   {kp: 3.0,  ki: 1.0,   kd: 3.0, integral_limit: 6.0}
 
     # [rad/s] per axis; 0 is off. https://sw.avbotz.com/thalassic/control/#disturbance-observer
     observer:
       bandwidth: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
     allocation:
-      power_limit: 0.6
-      axis_weights: [1.0, 1.0, 100.0, 100.0, 100.0, 10.0]
+      power_limit: 1.0
+      axis_weights: [1.0, 1.0, 100.0, 450.0, 450.0, 10.0]  # per N and N m: the verticals' lever is 0.22 m
       max_command_rate: 4.0  # 1/s on the normalized command
 
     # Names from sub_description's vehicle.yaml.
@@ -59,12 +69,15 @@
       aft_port_horiz: {health: 1.0}
       aft_stbd_horiz: {health: 1.0}
 
-    # Ages [s]; dvl and depth are odometry/filtered variances, reached after about 1.5 s and 1.0 s.
+    # Ages [s] and odometry/filtered variances, which z's reaches about 1.7 s after the last of both depth and DVL.
     safety:
       require_kill_cycle: true
+      wait_for_command: true    # neutral after a release until the mission's first command
+      resume_after_crash: 3.0   # s; enough for a respawn, too short for a relaunch on the bench
+      min_depth: 0.5            # m, of base_link: the front cradle reaches 0.38 m above it
       max_stamp_lead: 0.05  # stamps further ahead of now are a fault
       odometry: {thrusters_off_after: 0.5}
       imu:      {rate_from_ekf_after: 0.2, thrusters_off_after: 1.0}
-      dvl:      {xy_feedback_off_above: 0.1}   # m^2/s^2, x/y velocity
+      dvl:      {xy_feedback_off_after: 1.0, xy_feedback_off_above: 0.05, dead_reckon_for: 900.0}  # s; m^2/s^2, x/y velocity; s
       depth:    {z_feedback_off_above: 0.07}  # m^2, z; drops z feedforward too, so it floats
       altitude: {depth_hold_after: 1.0}

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Generate sub_control/thrust_table.hpp from the measured thrust curves.
+"""Generate sub_control/thrust_table.hpp from the measured thrust and current curves.
 
-    generate_thrust_table data/t200_thrust.csv thrust_table.hpp
+    generate_thrust_table data/t200_thrust.csv data/t200_current.csv thrust_table.hpp
 
-The CSV has a row per normalised command and a thrust [N] column per supply voltage. The simulator
-reads the same file (sub_sim.generate_robot.thrust_curve()).
+Each CSV has a row per normalised command and a column per supply voltage: thrust [N] or current [A].
+The simulator reads the thrust file too (sub_sim.generate_robot.thrust_curve()).
 """
 
 import csv
@@ -12,8 +12,8 @@ import sys
 from pathlib import Path
 
 
-def read_thrust_table(path: Path) -> tuple[list[float], list[float], list[list[float]]]:
-    """Supply voltages [V], commands, and thrusts [N] per voltage."""
+def read_table(path: Path) -> tuple[list[float], list[float], list[list[float]]]:
+    """Supply voltages [V], commands, and a curve over the commands per voltage."""
     with open(path, newline="") as f:
         rows = list(csv.reader(line for line in f if not line.startswith("#")))
     header, data = rows[0], rows[1:]
@@ -21,21 +21,24 @@ def read_thrust_table(path: Path) -> tuple[list[float], list[float], list[list[f
         raise ValueError(f"{path}: expected a header of 'command' and one '<volts>V' per voltage")
     voltages = [float(name[:-1]) for name in header[1:]]
     commands = [float(row[0]) for row in data]
-    forces = [[float(row[k + 1]) for row in data] for k in range(len(voltages))]
+    curves = [[float(row[k + 1]) for row in data] for k in range(len(voltages))]
     if voltages != sorted(voltages) or commands != sorted(commands):
         raise ValueError(f"{path}: voltages and commands must increase")
-    return voltages, commands, forces
+    return voltages, commands, curves
 
 
 def main() -> None:
-    source, target = Path(sys.argv[1]), Path(sys.argv[2])
-    voltages, commands, forces = read_thrust_table(source)
+    thrust, current, target = map(Path, sys.argv[1:4])
+    voltages, commands, forces = read_table(thrust)
+    if (measured := read_table(current))[:2] != (voltages, commands):
+        raise ValueError(f"{current}: not at the voltages and commands of {thrust}")
+    currents = measured[2]
 
     def array(values: list[float]) -> str:
         return "{" + ", ".join(repr(v) for v in values) + "}"
 
     lines = [
-        f"// Generated from {source.name} by scripts/generate_thrust_table. Do not edit.",
+        f"// Generated from {thrust.name} and {current.name} by scripts/generate_thrust_table. Do not edit.",
         "#ifndef SUB_CONTROL_THRUST_TABLE_HPP_",
         "#define SUB_CONTROL_THRUST_TABLE_HPP_",
         "",
@@ -44,13 +47,17 @@ def main() -> None:
         f"inline constexpr int THRUST_VOLTAGE_COUNT = {len(voltages)};",
         f"inline constexpr int THRUST_COMMAND_COUNT = {len(commands)};",
         "",
-        "// Supply voltages the thrust was measured at [V], increasing.",
+        "// Supply voltages the curves were measured at [V], increasing.",
         f"inline constexpr std::array<double, THRUST_VOLTAGE_COUNT> THRUST_VOLTAGES = {array(voltages)};",
         "// Normalised commands, -1 to 1 (1100 to 1900 us), increasing.",
         f"inline constexpr std::array<double, THRUST_COMMAND_COUNT> THRUST_COMMANDS = {array(commands)};",
         "// Thrust [N] of a right-hand propeller at each voltage and command.",
         "inline constexpr std::array<std::array<double, THRUST_COMMAND_COUNT>, THRUST_VOLTAGE_COUNT> THRUST_FORCES = {{",
         *(f"    {array(curve)}," for curve in forces),
+        "}};",
+        "// Current [A] it draws at each voltage and command.",
+        "inline constexpr std::array<std::array<double, THRUST_COMMAND_COUNT>, THRUST_VOLTAGE_COUNT> THRUST_CURRENTS = {{",
+        *(f"    {array(curve)}," for curve in currents),
         "}};",
         "",
         "#endif  // SUB_CONTROL_THRUST_TABLE_HPP_",

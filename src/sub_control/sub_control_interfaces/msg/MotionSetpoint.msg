@@ -28,6 +28,10 @@ uint8 velocity_frame
 # z tracks DVL altitude above the bottom (positive up) instead of odom z. z POSITION only; >= 0.
 bool altitude
 
+# z may go above safety.min_depth, to surface in the octagon; without it a target up there stops at that depth, since a
+# breach anywhere else ends the run. Lasts until the next command that names z.
+bool surfacing
+
 # [s] VELOCITY and EFFORT axes HOLD unless resent within this long of header.stamp (or arrival, if
 # earlier or unstamped), so a stopped stream cannot drive the vehicle away. 0 latches them.
 float64 timeout
