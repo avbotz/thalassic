@@ -1,4 +1,5 @@
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -78,6 +79,7 @@ class Camera:
 class Device:
     frame: str  # namespaced
     camera: Camera | None = None
+    positions: tuple[Vec3, ...] = ()  # of an array's elements in its frame [m], by channel
 
 
 @dataclass(frozen=True)
@@ -136,6 +138,16 @@ class Vehicle:
     def poses(self, root: str) -> dict[str, Transform]:
         return {mount.child: self.pose(mount.child, root) for mount in self.mounts}
 
+    def calibration(self, device: str) -> Path | None:
+        """What was measured of a device, in `calibration/<device>.yaml` beside the description, if it was."""
+        path = self.directory / "calibration" / f"{device}.yaml"
+        return path if path.is_file() else None
+
+    @property
+    def depth_position(self) -> tuple[float, float, float]:
+        """Of the pressure sensor in base_link [m]: what its drivers take off to give base_link's depth."""
+        return self.pose(self.depth.frame.removeprefix(f"{self.name}/")).xyz
+
     @property
     def capabilities(self) -> tuple[str, ...]:
         """What a mission can count on: the actuators fitted, and hydrophones."""
@@ -170,10 +182,14 @@ class Vehicle:
                 (math.radians(roll), math.radians(pitch), math.radians(yaw)),
             )
 
-        def device(mount: dict, camera: dict | None = None) -> tuple[Mount, Device]:
+        def device(
+            mount: dict, camera: dict | None = None, positions: Sequence = ()
+        ) -> tuple[Mount, Device]:
             device_mount = mount_from(**mount)
             return device_mount, Device(
-                frame(device_mount.child), Camera(**camera) if camera else None
+                frame(device_mount.child),
+                Camera(**camera) if camera else None,
+                tuple((float(x), float(y), float(z)) for x, y, z in positions),
             )
 
         devices, device_mounts = {}, []

@@ -58,6 +58,21 @@ thrusters:
     assert layout["allocation.thruster_directions"][:3] == pytest.approx([-1.0, 0.0, 0.0])
 
 
+def test_where_the_pressure_sensor_is():
+    text = MINIMAL.replace("y: 0.3}", "y: 0.3, z: -0.2}")  # behind and above
+    assert load(text).depth_position == pytest.approx((-0.3, 0.0, 0.2))
+
+
+def test_what_was_measured_is_beside_the_description(tmp_path):
+    description = tmp_path / "vehicle.yaml"
+    description.write_text(MINIMAL)
+    (tmp_path / "calibration").mkdir()
+    (tmp_path / "calibration" / "front_camera.yaml").touch()
+    vehicle = Vehicle.from_file(description)
+    assert vehicle.calibration("front_camera").name == "front_camera.yaml"
+    assert vehicle.calibration("down_camera") is None
+
+
 def test_capabilities_are_what_is_fitted():
     assert load(MINIMAL).capabilities == ()
     fitted = load(
@@ -67,9 +82,11 @@ actuators: {torpedoes: 2, droppers: 0, grabber: true}
 devices:
   hydrophones:
     mount: {parent: base_link, child: hydrophone_link}
+    positions: [[0.01, 0, 0], [0, 0.01, 0], [0, 0, 0]]
 """
     )
     assert fitted.capabilities == ("torpedoes", "grabber", "hydrophones")
+    assert fitted.devices["hydrophones"].positions[0] == (0.01, 0.0, 0.0)
 
 
 @pytest.mark.parametrize(
