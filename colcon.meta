@@ -10,8 +10,7 @@
         },
         "libwaterlinked": {
             "cmake-args": [
-                "-DCMAKE_CXX_FLAGS=-pthread",
-                "-DBUILD_TESTING=OFF"
+                "-DCMAKE_CXX_FLAGS=-pthread"
             ]
         },
         "spinnaker_camera_driver": {
@@ -25,11 +24,6 @@
             "cmake-args": [
                 "-DCMAKE_CXX_FLAGS=-include cstdint",
                 "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined",
-                "-DBUILD_TESTING=OFF"
-            ]
-        },
-        "waterlinked_dvl_driver": {
-            "cmake-args": [
                 "-DBUILD_TESTING=OFF"
             ]
         },
