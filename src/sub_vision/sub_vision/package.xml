@@ -3,24 +3,30 @@
 <package format="3">
   <name>sub_vision</name>
   <version>0.0.0</version>
-  <description>Prop poses for the Marlin V3 AUV: YOLO pose keypoints, PnP and a tracker in
-    odom.</description>
+  <description>Finds the props with the Marlin V3 AUV's cameras: neural networks, and a map of
+    the props in odom.</description>
   <maintainer email="software@avbotz.com">AVBotz</maintainer>
   <license>MIT</license>
 
   <depend>rclpy</depend>
   <depend>ament_index_python</depend>
   <depend>geometry_msgs</depend>
+  <depend>rcl_interfaces</depend>
   <depend>sensor_msgs</depend>
   <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
   <depend>tf2_ros_py</depend>
   <depend>vision_msgs</depend>
   <depend>diagnostic_msgs</depend>
   <depend>diagnostic_updater</depend>
+  <depend>sub_control_interfaces</depend>
+  <depend>sub_description</depend>
+  <depend>sub_mission_interfaces</depend>
   <depend>sub_vision_interfaces</depend>
   <depend>cv_bridge</depend>
   <depend>python3-opencv</depend>
   <depend>python3-numpy</depend>
+  <depend>python3-yaml</depend>
 
   <test_depend>python3-pytest</test_depend>
 
