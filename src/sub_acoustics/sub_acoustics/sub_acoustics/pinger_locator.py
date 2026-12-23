@@ -18,7 +18,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 from sub_acoustics import ros
 from sub_acoustics.detector import MIN_FIT
-from sub_acoustics.locator import MIN_DEPTH, PINGER_HEIGHT, Estimate, Locator, Place, bearing
+from sub_acoustics.locator import MIN_DEPTH, Estimate, Locator, Place, bearing
 from sub_acoustics_interfaces.msg import Ping
 from sub_control_interfaces.msg import PoseReset
 from sub_description.game import DEFAULT_GAME, load_game
@@ -47,6 +47,7 @@ class PingerLocator(Node):
             )
         self._locator = Locator(tasks)
         self._pinger: Estimate | None = None
+        self._height = float(game.pinger["height"])  # [m] above the floor
 
         # z of the pool's floor, its known depth until the DVL measures it
         self._floors: deque[float] = deque([-game.pool_depth], maxlen=FLOOR_SAMPLES)
@@ -158,7 +159,7 @@ class PingerLocator(Node):
         q = pose.rotation
         rotation = tft.quaternion_matrix([q.x, q.y, q.z, q.w])[:3, :3]
         heard = bearing(
-            direction / length, covariance, position, rotation, self._floor + PINGER_HEIGHT
+            direction / length, covariance, position, rotation, self._floor + self._height
         )
         self._locator.hear(heard, message.frequency)
         self._last_ping, self._azimuth = ros.seconds(message.header.stamp), heard.azimuth
@@ -169,7 +170,7 @@ class PingerLocator(Node):
         self._pinger = self._locator.estimate()
         message = PropArray()
         if self._pinger is not None:
-            z = self._floor + PINGER_HEIGHT
+            z = self._floor + self._height
             message.props = [ros.prop_message(self._pinger, z, self._last_ping, self._odom_frame)]
         self._props_pub.publish(message)
 

@@ -43,7 +43,7 @@ MOVED = 0.1  # [m] of a task's place, to think again before the next ping
 
 RETUNED = 1000.0  # [Hz] another pinger, not the same one's drift
 
-PINGER_HEIGHT, PINGER_HEIGHT_SIGMA = 0.25, 0.1  # [m] above the floor
+PINGER_HEIGHT_SIGMA = 0.1  # [m]
 MIN_DEPTH = 0.3  # [m] nearer to the surface its reflection cancels the direct sound
 
 

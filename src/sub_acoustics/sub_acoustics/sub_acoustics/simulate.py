@@ -53,7 +53,7 @@ DRIFT = 80.0  # [Hz] a carrier may be above its nominal frequency
 
 @dataclass
 class Pinger:
-    """``position`` is x, y, z in the pool, locator.PINGER_HEIGHT above its floor. None: off."""
+    """``position`` is x, y, z in the pool. None: off."""
 
     position: Sequence[float] | None
     frequency: float  # [Hz]

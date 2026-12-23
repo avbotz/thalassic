@@ -449,4 +449,4 @@ def test_the_floor_is_where_the_dvl_finds_it(bench):
         stack.altitude(height / np.cos(np.radians(20.0)))
     stack.hear(*pings_from("octagon", now - 5.0, 4))
     assert stack.spin(2.0, lambda: stack.pinger is not None)
-    assert stack.pinger.pose.pose.position.z == pytest.approx(-1.0 - 3.0 + 0.25, abs=0.01)
+    assert stack.pinger.pose.pose.position.z == pytest.approx(-1.0 - 3.0 + 0.65, abs=0.01)

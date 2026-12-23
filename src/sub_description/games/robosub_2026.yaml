@@ -123,7 +123,8 @@ art:
 # Pool depth to the floor.
 pool: {depth: 2.15}
 
-pinger: {frequencies: [25000, 40000], ping_rate: [0.5, 2.0], at: [torpedo_board, octagon]}
+# One stands beside each of `at`, its head this high above the floor, as in the event's footage.
+pinger: {frequencies: [25000, 40000], ping_rate: [0.5, 2.0], at: [torpedo_board, octagon], height: 0.65}
 
 # Handbook section 4.2. Per 90 degrees, row, marker, torpedo, object or minute where the name says so.
 points:

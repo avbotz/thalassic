@@ -6,11 +6,12 @@ import pytest
 
 from sub_acoustics.array import Array
 from sub_acoustics.detector import Detector
-from sub_acoustics.locator import PINGER_HEIGHT, Locator, bearing
+from sub_acoustics.locator import Locator, bearing
 from sub_acoustics.simulate import SECTIONS, SQUARE, Hydrophones, Pinger, Pool
+from sub_description.game import load_game
 
 POOL = Pool()
-PINGER_Z = POOL.depth - PINGER_HEIGHT
+PINGER_Z = POOL.depth - load_game().pinger["height"]
 FREQUENCIES = tuple(frequency for frequency, _ in SECTIONS.values())
 
 

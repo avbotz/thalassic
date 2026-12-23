@@ -4,7 +4,6 @@ import pytest
 from sub_acoustics.locator import (
     DECIDED,
     MIN_PINGS,
-    PINGER_HEIGHT,
     PLACE_SIGMA,
     Bearing,
     Locator,
@@ -13,8 +12,9 @@ from sub_acoustics.locator import (
     task_probabilities,
 )
 from sub_acoustics.simulate import Bearings, Pinger, Pool
+from sub_description.game import load_game
 
-PINGER_Z = Pool().depth - PINGER_HEIGHT
+PINGER_Z = Pool().depth - load_game().pinger["height"]
 ODOM = np.diag([1.0, -1.0, -1.0])  # from the pool, whose z is down
 TASKS = ("torpedo_board", "octagon")
 # Of the course areas of the 2026 map (sub_sim's woollett.scn.j2), x, y in the pool
