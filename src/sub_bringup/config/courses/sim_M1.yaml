@@ -1,0 +1,17 @@
+# The simulator's course M1, before the props' random placement. Made by
+# ros2 run sub_sim course_map M1
+gate: {x: 4.84, y: 0.0, yaw: -0.274}  # from the start, x towards it
+sigma: 0.5  # [m] how far off the map may be
+props:  # from the gate, x the way through it, y left; z below the surface
+  path_1: {x: 1.21, y: 1.33, z: -1.67, yaw: 0.831}
+  path_2: {x: 7.29, y: 6.34, z: -1.67, yaw: 1.695}
+  slalom_1: {x: 3.02, y: 3.31, z: -1.2, yaw: 0.641}
+  slalom_2: {x: 5.14, y: 4.03, z: -1.2, yaw: 0.641}
+  slalom_3: {x: 6.48, y: 5.74, z: -1.2, yaw: 0.641}
+  bin_SURVEY_1: {x: 5.96, y: 16.23, z: -1.5, yaw: -2.368}
+  bin_SURVEY_2: {x: 6.27, y: 15.26, z: -1.23, yaw: -2.368}
+  bin_SEARCH_1: {x: 5.64, y: 15.58, z: -1.47, yaw: -2.368}
+  bin_SEARCH_2: {x: 6.61, y: 15.89, z: -1.34, yaw: -2.368}
+  torpedo_board: {x: 12.59, y: 6.84, z: -1.22, yaw: 0.342}
+  octagon: {x: 12.45, y: 13.43, z: 0.0, yaw: -0.627}
+  table: {x: 12.45, y: 13.43, z: -1.35, yaw: -1.424}

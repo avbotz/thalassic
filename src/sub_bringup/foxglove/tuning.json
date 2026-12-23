@@ -242,8 +242,8 @@
       "showPlotValuesInLegend": true,
       "isSynced": true,
       "sidebarDimension": 240,
-      "minYValue": -0.6,
-      "maxYValue": 0.6
+      "minYValue": -1,
+      "maxYValue": 1
     },
     "DiagnosticSummary!diagnostics": {
       "topicToRender": "/diagnostics_agg",

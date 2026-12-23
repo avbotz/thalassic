@@ -42,6 +42,14 @@
         {
           "title": "Log",
           "layout": "RosOut!log"
+        },
+        {
+          "title": "Simulator",
+          "layout": {
+            "direction": "row",
+            "first": "Publish!kill",
+            "second": "Publish!release"
+          }
         }
       ]
     },
@@ -111,6 +119,12 @@
           "visible": false
         },
         "frame:marlin_v3/dropper_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/dropper_0_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/dropper_1_link": {
           "visible": false
         },
         "frame:marlin_v3/left_grabber_link": {
@@ -200,6 +214,24 @@
           "order": 2
         }
       }
+    },
+    "Publish!kill": {
+      "topicName": "/marlin_v3/sim/kill_switch",
+      "datatype": "std_msgs/msg/Bool",
+      "value": "{\"data\": true}",
+      "buttonText": "KILL (simulator)",
+      "buttonTooltip": "Engage the simulated kill switch, which ends the run. The vehicle does not listen to this.",
+      "buttonColor": "#c62828",
+      "advancedView": false
+    },
+    "Publish!release": {
+      "topicName": "/marlin_v3/sim/kill_switch",
+      "datatype": "std_msgs/msg/Bool",
+      "value": "{\"data\": false}",
+      "buttonText": "RELEASE (simulator)",
+      "buttonTooltip": "Release the simulated kill switch: a new run begins once the ESCs have started (3 s)",
+      "buttonColor": "#2e7d32",
+      "advancedView": false
     }
   },
   "globalVariables": {},

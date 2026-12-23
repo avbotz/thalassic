@@ -184,6 +184,12 @@
         "frame:marlin_v3/dropper_link": {
           "visible": false
         },
+        "frame:marlin_v3/dropper_0_link": {
+          "visible": false
+        },
+        "frame:marlin_v3/dropper_1_link": {
+          "visible": false
+        },
         "frame:marlin_v3/left_grabber_link": {
           "visible": false
         },
@@ -445,6 +451,10 @@
       "activeTabIdx": 0,
       "tabs": [
         {
+          "title": "Mission",
+          "layout": "RawMessages!mission"
+        },
+        {
           "title": "Log",
           "layout": "RosOut!log"
         },
@@ -459,8 +469,139 @@
         {
           "title": "Detections",
           "layout": "RawMessages!detections"
+        },
+        {
+          "title": "Simulator",
+          "layout": {
+            "direction": "column",
+            "first": {
+              "direction": "row",
+              "first": "Publish!kill",
+              "second": "Publish!release"
+            },
+            "second": "RawMessages!score",
+            "splitPercentage": 25
+          }
         }
       ]
+    },
+    "Indicator!mission": {
+      "path": "/marlin_v3/mission/status.state",
+      "style": "background",
+      "rules": [
+        {
+          "operator": "=",
+          "rawValue": "1",
+          "label": "MISSION RUNNING",
+          "color": "#2e7d32"
+        },
+        {
+          "operator": "=",
+          "rawValue": "2",
+          "label": "MISSION DONE",
+          "color": "#1565c0"
+        },
+        {
+          "operator": "=",
+          "rawValue": "3",
+          "label": "MISSION FAILED",
+          "color": "#c62828"
+        },
+        {
+          "operator": "=",
+          "rawValue": "4",
+          "label": "MISSION STOPPED",
+          "color": "#ef6c00"
+        },
+        {
+          "operator": "=",
+          "rawValue": "0",
+          "label": "MISSION WAITING",
+          "color": "#616161"
+        }
+      ],
+      "fallbackLabel": "NO MISSION",
+      "fallbackColor": "#c62828"
+    },
+    "StateTransitions!tasks": {
+      "paths": [
+        {
+          "value": "/marlin_v3/mission/status.task",
+          "label": "task",
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/marlin_v3/mission/status.state",
+          "label": "mission",
+          "timestampMethod": "receiveTime",
+          "customStates": {
+            "type": "discrete",
+            "states": [
+              {
+                "value": "0",
+                "label": "waiting",
+                "color": "#616161"
+              },
+              {
+                "value": "1",
+                "label": "running",
+                "color": "#2e7d32"
+              },
+              {
+                "value": "2",
+                "label": "succeeded",
+                "color": "#1565c0"
+              },
+              {
+                "value": "3",
+                "label": "failed",
+                "color": "#c62828"
+              },
+              {
+                "value": "4",
+                "label": "stopped",
+                "color": "#ef6c00"
+              }
+            ]
+          }
+        }
+      ],
+      "isSynced": true,
+      "showPoints": true
+    },
+    "RawMessages!mission": {
+      "topicPath": "/marlin_v3/mission/status",
+      "diffTopicPath": "",
+      "diffMethod": "custom",
+      "diffEnabled": false,
+      "showFullMessageForDiff": false,
+      "expansion": "all"
+    },
+    "RawMessages!score": {
+      "topicPath": "/marlin_v3/sim/score",
+      "diffTopicPath": "",
+      "diffMethod": "custom",
+      "diffEnabled": false,
+      "showFullMessageForDiff": false,
+      "expansion": "all"
+    },
+    "Publish!kill": {
+      "topicName": "/marlin_v3/sim/kill_switch",
+      "datatype": "std_msgs/msg/Bool",
+      "value": "{\"data\": true}",
+      "buttonText": "KILL (simulator)",
+      "buttonTooltip": "Engage the simulated kill switch, which ends the run. The vehicle does not listen to this.",
+      "buttonColor": "#c62828",
+      "advancedView": false
+    },
+    "Publish!release": {
+      "topicName": "/marlin_v3/sim/kill_switch",
+      "datatype": "std_msgs/msg/Bool",
+      "value": "{\"data\": false}",
+      "buttonText": "RELEASE (simulator)",
+      "buttonTooltip": "Release the simulated kill switch: a new run begins once the ESCs have started (3 s)",
+      "buttonColor": "#2e7d32",
+      "advancedView": false
     }
   },
   "globalVariables": {},
@@ -472,34 +613,39 @@
     "direction": "column",
     "first": {
       "direction": "row",
-      "first": "Indicator!armed",
+      "first": "Indicator!mission",
       "second": {
         "direction": "row",
-        "first": "Indicator!killed",
+        "first": "Indicator!armed",
         "second": {
           "direction": "row",
-          "first": "Indicator!failsafe",
+          "first": "Indicator!killed",
           "second": {
             "direction": "row",
-            "first": "Indicator!imu_ok",
+            "first": "Indicator!failsafe",
             "second": {
               "direction": "row",
-              "first": "Indicator!dvl_ok",
+              "first": "Indicator!imu_ok",
               "second": {
                 "direction": "row",
-                "first": "Indicator!depth_ok",
-                "second": "Indicator!altitude_ok",
-                "splitPercentage": 50.0
+                "first": "Indicator!dvl_ok",
+                "second": {
+                  "direction": "row",
+                  "first": "Indicator!depth_ok",
+                  "second": "Indicator!altitude_ok",
+                  "splitPercentage": 50.0
+                },
+                "splitPercentage": 33.33
               },
-              "splitPercentage": 33.33
+              "splitPercentage": 25.0
             },
-            "splitPercentage": 25.0
+            "splitPercentage": 20.0
           },
-          "splitPercentage": 20.0
+          "splitPercentage": 16.67
         },
-        "splitPercentage": 16.67
+        "splitPercentage": 14.29
       },
-      "splitPercentage": 14.29
+      "splitPercentage": 12.5
     },
     "second": {
       "direction": "column",
@@ -527,7 +673,12 @@
           "first": {
             "direction": "column",
             "first": "Plot!error",
-            "second": "StateTransitions!modes",
+            "second": {
+              "direction": "column",
+              "first": "StateTransitions!tasks",
+              "second": "StateTransitions!modes",
+              "splitPercentage": 45.0
+            },
             "splitPercentage": 50.0
           },
           "second": "Tab!tools",

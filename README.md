@@ -1,6 +1,6 @@
 # Thalassic
 
-High-level ROS 2 software stack for AVBotz's Marlin V3 AUV.
+High-level ROS 2 software stack for AVBotz's Marlin V3 AUV: it finds the props of a RoboSub course with two cameras (and the pinger, given hydrophones), flies a whole run by itself, and does the same in a simulator that scores it by the handbook.
 
 The documentation is located at https://sw.avbotz.com ([source](https://github.com/avbotz/software-docs)).
 
@@ -15,3 +15,36 @@ pixi run up                 # simulation
 pixi shell                  # interactive shell with ROS 2 + workspace
 ```
 
+## A whole run
+
+```bash
+pixi run up -- mission:=competition course:=M1 coin_flip:=heads   # watch it
+pixi run up -- headless:=true mission:=competition                # without a GPU or a window
+ros2 run sub_sim score --courses D1,M1 --seeds 3                  # in a pixi shell: many, with a table of the scores
+```
+
+## On the vehicle
+
+```bash
+pixi run -e jetson start                                          # in the background: it outlives the tether
+pixi run -e jetson run_config competition search tails 15:00      # what the next release of the kill switch runs
+pixi run -e jetson preflight                                      # what is wrong, and what to do about it
+```
+
+[First pool day](https://sw.avbotz.com/thalassic/first-pool-day/) is what the 2027 stack still needs from the vehicle and the water, [Competition day](https://sw.avbotz.com/thalassic/competition-day/) what the crew types at the dock, and [A new season](https://sw.avbotz.com/thalassic/new-season/) what to change when the next handbook comes out.
+
+## Layout
+
+| Folder | |
+| --- | --- |
+| `src/sub_bringup` | Launch files, settings, and the tools for a day at the pool |
+| `src/sub_description` | What the vehicle is, and what this season's game is: every size and position the others use |
+| `src/sub_mission` | The run, as behavior trees |
+| `src/sub_control` | From "go there" to eight thrusters |
+| `src/sub_vision`, `src/sub_acoustics` | From images and sound to where the props are |
+| [`src/sub_vision/training`](src/sub_vision/training/README.md) | From footage of a pool to a network on the vehicle |
+| `src/sub_drivers` | The board, the IMU, the DVL, the cameras |
+| `src/sub_sim` | The pool, the props and the referee |
+| `deploy`, `scripts` | Setting up a Jetson, copying code and recordings, CI's helpers |
+
+CI runs `pixi run lint`, `pixi run build` and `pixi run test`: so should you before a pull request.

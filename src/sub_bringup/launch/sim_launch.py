@@ -10,7 +10,6 @@ from launch.actions import (
     LogInfo,
     OpaqueFunction,
     RegisterEventHandler,
-    SetEnvironmentVariable,
     SetLaunchConfiguration,
 )
 from launch.conditions import IfCondition
@@ -22,10 +21,22 @@ from launch_ros.descriptions import ComposableNode
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
-from sub_bringup.entities import common_launch_arguments, recorder
+from sub_acoustics.simulate import SECTIONS
+from sub_bringup.entities import (
+    common_launch_arguments,
+    find_course_map,
+    known_arguments_only,
+    recorder,
+)
 from sub_description.vehicle import load_vehicle
 from sub_sim.generate_robot import render_robot_scenario
-from sub_sim.randomize_locs import randomize_scenario_locations, vary_limited
+from sub_sim.randomize_locs import randomize_scenario_locations, truth_file, vary_limited
+from sub_sim.truth import Truth
+
+# The scenario's docks: the eight of the finals' map, those of the semifinals' and practice courses,
+# which have no board and no octagon, and the courses of the event as Ohio State measured them
+COURSES = [f"{area}{dock}" for area in "ABCD" for dock in "12"]
+COURSES += ["semi_A", "practice_B1", "practice_B2", "M1", "M2", "M3", "M4"]
 
 
 def _render_scn(context: LaunchContext):
@@ -86,10 +97,14 @@ def _render_scn(context: LaunchContext):
         appearance=appearance,
         course=config["course"],
         start_turn=start_turn,
+        coin_flip=config["coin_flip"],
+        pinger=config["pinger"],
+        game=config["game"],
         robot_name=vehicle.name,
         **{k: float(config[k]) for k in ("DX", "DY", "DZ", "DYAW")},
     )
-    rendered.append(scenario)
+    truth = truth_file(scenario)
+    rendered += [scenario, truth]
 
     def remove_rendered(*_):
         for path in rendered:
@@ -99,8 +114,108 @@ def _render_scn(context: LaunchContext):
         LogInfo(msg=f"Using seed {seed} to render scenario"),
         SetLaunchConfiguration("seed", seed),
         SetLaunchConfiguration("scenario_file", scenario.as_posix()),
+        SetLaunchConfiguration("truth_file", truth.as_posix()),
         RegisterEventHandler(OnShutdown(on_shutdown=remove_rendered)),
     ]
+
+
+def _simulated(context: LaunchContext):
+    """What depends on the other arguments, for common_launch.py."""
+    config = context.launch_configurations
+    headless = IfCondition(LaunchConfiguration("headless")).evaluate(context)
+    vision = config["vision"]
+    if vision == "auto":
+        vision = "simulated" if headless else "models"
+    notes = []
+    try:
+        course_map = find_course_map(
+            f"sim_{config['course']}" if config["course_map"] == "auto" else config["course_map"]
+        )
+    except ValueError as e:
+        if config["course_map"] != "auto":
+            raise
+        course_map = ""
+        notes.append(LogInfo(msg=f"without a course map: {e}"))
+    truth = Truth.load(config["truth_file"])
+    listens = config["pinger"] != "off"
+    frequency, _ = SECTIONS[truth.area[0]]
+    # Not on the vehicle, or not yet
+    devices = {
+        "grabber": IfCondition(LaunchConfiguration("grabber")).evaluate(context),
+        "hydrophones": listens,
+    }
+    # What the team would type in once the coin has fallen
+    heading = config["start_heading"]
+    if heading == "auto":
+        heading = f"{truth.start_heading:.4f}"
+    return [
+        *notes,
+        SetLaunchConfiguration("vision", vision),
+        # sim_perception and sub_vision alike take a path.
+        SetLaunchConfiguration("course_map", course_map),
+        SetLaunchConfiguration("start_heading", heading),
+        SetLaunchConfiguration(
+            "simulated_capabilities", " ".join(name for name, there in devices.items() if there)
+        ),
+        SetLaunchConfiguration("hydrophones", config["hydrophones"] if listens else ""),
+        SetLaunchConfiguration("pinger_frequency", str(frequency if listens else 0.0)),
+    ]
+
+
+def _ground_truth(context: LaunchContext):
+    """What works from the simulator's truth: the props without cameras, the hydrophones and the
+    judges."""
+    config = context.launch_configurations
+    common = {
+        "package": "sub_sim",
+        "namespace": config["robot_name"],
+        "output": "both",
+    }
+    truth = {"truth_file": config["truth_file"], "robot_name": config["robot_name"]}
+    nodes = [
+        Node(
+            executable="sim_referee",
+            name="sim_referee",
+            parameters=[
+                truth,
+                {
+                    "role": config["role"],
+                    "random_role": ParameterValue(
+                        LaunchConfiguration("random_role"), value_type=bool
+                    ),
+                    "output_dir": config["score_dir"],
+                },
+            ],
+            **common,
+        )
+    ]
+    if config["vision"] == "simulated":
+        nodes.append(
+            Node(
+                executable="sim_perception",
+                name="sim_perception",
+                parameters=[
+                    truth,
+                    {
+                        "course_map": config["course_map"],
+                        "start_heading": float(config["start_heading"]),
+                        "quality": config["quality"],
+                        "networks": config["networks"],
+                    },
+                ],
+                **common,
+            )
+        )
+    if config["pinger"] != "off":
+        nodes.append(
+            Node(
+                executable="sim_hydrophones",
+                name="sim_hydrophones",
+                parameters=[truth, {"samples": config["hydrophones"] == "samples"}],
+                **common,
+            )
+        )
+    return nodes
 
 
 def _sim_sensors(context: LaunchContext):
@@ -140,7 +255,8 @@ def _sim_sensors(context: LaunchContext):
                     "sim_pressure_to_depth",
                     "SimPressureToDepth",
                     frame_id=vehicle.frame("odom"),
-                    child_frame_id=vehicle.depth.frame,
+                    child_frame_id=vehicle.frame("base_link"),
+                    sensor_position=list(vehicle.depth_position),
                     z_variance=vehicle.depth.z_variance,
                     use_sim_time=False,
                 ),
@@ -180,11 +296,59 @@ def sim_launch_arguments() -> list[DeclareLaunchArgument]:
         DeclareLaunchArgument(
             "course",
             default_value="D1",
-            choices=["A1", "A2", "B1", "B2", "C1", "C2", "D1", "D2"],
+            choices=COURSES,
             description=(
-                "The dock the robot starts from on the RoboSub 2026 course map; "
-                "2 is across the pool from 1"
+                "The dock the robot starts from on the RoboSub 2026 course map, 2 being across the "
+                "pool from 1; or a course of the event as Ohio State measured it, M1 the finals'"
             ),
+        ),
+        DeclareLaunchArgument(
+            "random_role",
+            default_value="false",
+            description="The role was drawn by lot before the run, which scores",
+        ),
+        DeclareLaunchArgument(
+            "pinger",
+            default_value="off",
+            choices=["off", "torpedo_board", "octagon", "random"],
+            description="The pinger that is on; with one, the vehicle has hydrophones",
+        ),
+        DeclareLaunchArgument(
+            "hydrophones",
+            default_value="samples",
+            choices=["samples", "pings"],
+            description=(
+                "What the simulated ones publish: their raw samples, for ping_detector; or the "
+                "pings it would find in them, which costs next to nothing"
+            ),
+        ),
+        DeclareLaunchArgument(
+            "grabber",
+            default_value="true",
+            description=(
+                "The vehicle has a gripper that works and reaches the table's objects, which it "
+                "has not yet; false leaves the objects out, as it would today"
+            ),
+        ),
+        DeclareLaunchArgument(
+            "quality",
+            default_value="good",
+            choices=["perfect", "good", "poor"],
+            description="How well simulated vision sees",
+        ),
+        DeclareLaunchArgument(
+            "networks",
+            default_value="all",
+            choices=["all", "configured"],
+            description=(
+                "What simulated vision finds: everything, as networks trained for it would, or only "
+                "what those in sub_vision's models.yaml can"
+            ),
+        ),
+        DeclareLaunchArgument(
+            "score_dir",
+            default_value="",
+            description="Folder for the referee's score.json; empty for none",
         ),
         DeclareLaunchArgument(
             "coin_flip",
@@ -229,6 +393,14 @@ def sim_launch_arguments() -> list[DeclareLaunchArgument]:
             description=(
                 "Make the simulation wait for the cameras' frames, so a slow computer "
                 "slows the simulation instead of dropping frames"
+            ),
+        ),
+        DeclareLaunchArgument(
+            "realtime_factor",
+            default_value="1.0",
+            description=(
+                "How many times faster than real time to simulate, if the computer keeps up; "
+                "everything runs on /clock, so only a headless simulation gains from it"
             ),
         ),
         DeclareLaunchArgument(
@@ -277,6 +449,9 @@ def generate_launch_description():
                 "seed": ParameterValue(LaunchConfiguration("seed"), value_type=int),
                 "lock_step": ParameterValue(LaunchConfiguration("lock_step"), value_type=bool),
                 "offscreen": ParameterValue(LaunchConfiguration("offscreen"), value_type=bool),
+                "realtime_factor": ParameterValue(
+                    LaunchConfiguration("realtime_factor"), value_type=float
+                ),
                 # Also the rate of /clock [Hz]: a whole number of physics steps.
                 "state_publish_rate": 100.0,
                 # compressed_image_transport's parameters: the topic, dots for slashes.
@@ -293,31 +468,40 @@ def generate_launch_description():
         },
     )
 
-    return LaunchDescription(
-        [
-            # Stops OpenCV's OpenMP threads busy-waiting between frames.
-            SetEnvironmentVariable("OMP_WAIT_POLICY", "PASSIVE"),
-            *common_launch_arguments(use_sim_time="true", foxglove_compression="false"),
-            IncludeLaunchDescription(
-                FindPackageShare("sub_bringup") / "launch" / "common_launch.py"
-            ),
-            *sim_launch_arguments(),
-            OpaqueFunction(function=_render_scn),
-            stonefish,
-            OpaqueFunction(function=_sim_sensors),
-            # After _render_scn, which sets the seed it records.
-            recorder(
-                exclude=[
-                    # Recorded as image_raw/compressed (JPEG) instead.
-                    "front_camera/image_raw",
-                    "down_camera/image_raw",
-                    "clock",
-                    # JPEG cannot hold 32-bit float depth, so it is recorded raw.
-                    "sim/depth_camera/image_depth/compressed",
-                    # Recorded as image_raw/compressed (PNG) instead.
-                    "sim/segment/image_raw",
-                    "sim/segment/image_color.*",
-                ]
-            ),
-        ]
+    return known_arguments_only(
+        LaunchDescription(
+            [
+                *common_launch_arguments(
+                    use_sim_time="true",
+                    foxglove_compression="false",
+                    gains="control/gains_sim.yaml",
+                    vision="auto",
+                    course_map="auto",
+                    start_heading="auto",
+                ),
+                *sim_launch_arguments(),
+                OpaqueFunction(function=_render_scn),
+                OpaqueFunction(function=_simulated),
+                IncludeLaunchDescription(
+                    FindPackageShare("sub_bringup") / "launch" / "common_launch.py"
+                ),
+                stonefish,
+                OpaqueFunction(function=_sim_sensors),
+                OpaqueFunction(function=_ground_truth),
+                # After _render_scn, which sets the seed it records.
+                recorder(
+                    exclude=[
+                        # Recorded as image_raw/compressed (JPEG) instead.
+                        "front_camera/image_raw",
+                        "down_camera/image_raw",
+                        "clock",
+                        # JPEG cannot hold 32-bit float depth, so it is recorded raw.
+                        "sim/depth_camera/image_depth/compressed",
+                        # Recorded as image_raw/compressed (PNG) instead.
+                        "sim/segment/image_raw",
+                        "sim/segment/image_color.*",
+                    ]
+                ),
+            ]
+        )
     )

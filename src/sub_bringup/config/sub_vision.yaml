@@ -1,5 +1,12 @@
 /**:
   ros__parameters:
-    model_dir: "weights"  # relative to the workspace root
-    conf_threshold: 0.5
-    image_transport: "raw"  # or "compressed", for vision over the network
+    model_dir: "weights"  # like maps_dir, relative to the workspace root
+    maps_dir: "maps"  # where vision/save_map and the end of each run write what was seen
+    # Until the vehicle went through a gate, only one so near its release [m] is ours: others are the next course's. With a course
+    # map that has the gate, one near where that says
+    gate_within: 7.0
+    # "raw", or "compressed" for JPEGs: from a camera that makes them itself, or over the network
+    front_camera:
+      image_transport: "raw"
+    down_camera:
+      image_transport: "raw"  # its Bayer images lose their colour as JPEG

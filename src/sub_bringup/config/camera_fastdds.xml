@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+For the vehicle's camera drivers: the default 512 KB SHM segment holds none of the front camera's 6.2 MB frames, and
+subscribers lost half of them in the simulator, whose own profile (stonefish_fastdds.xml) has the same segment.
+-->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+    <transport_descriptors>
+        <transport_descriptor>
+            <transport_id>shm</transport_id>
+            <type>SHM</type>
+            <!-- 64 MiB: about ten raw front-camera frames -->
+            <segment_size>67108864</segment_size>
+        </transport_descriptor>
+        <transport_descriptor>
+            <transport_id>udp</transport_id>
+            <type>UDPv4</type>
+        </transport_descriptor>
+    </transport_descriptors>
+
+    <participant profile_name="camera" is_default_profile="true">
+        <rtps>
+            <useBuiltinTransports>false</useBuiltinTransports>
+            <userTransports>
+                <transport_id>shm</transport_id>
+                <transport_id>udp</transport_id>
+            </userTransports>
+        </rtps>
+    </participant>
+</profiles>

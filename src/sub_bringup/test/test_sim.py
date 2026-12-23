@@ -42,11 +42,19 @@ class TestSimulatedRun(unittest.TestCase):
             "Mission 'pid_tuning' finished with SUCCESS", timeout=MISSION_TIMEOUT
         )
 
+        # The DVL's vertical velocity carries the depth on; only without both does it float up.
         unload_component("/marlin_v3/sim_sensors_container", "/marlin_v3/sim_pressure_to_depth")
+        proc_output.assertWaitFor("no depth for 2 s: z goes on by the DVL alone", timeout=20)
+        self.assertFalse(said(proc_output, "floating up"))
+        unload_component("/marlin_v3/sim_sensors_container", "/marlin_v3/sim_dvl_remapper")
         proc_output.assertWaitFor("(no depth?): z feedback off, floating up", timeout=20)
 
         unload_component("/marlin_v3/sim_sensors_container", "/marlin_v3/sim_imu_remapper")
         proc_output.assertWaitFor("no IMU for 1.00 s: thrusters off", timeout=20)
+
+
+def said(proc_output, text: str) -> bool:
+    return any(text in event.text.decode() for event in proc_output)
 
 
 def unload_component(container: str, node_name: str) -> None:

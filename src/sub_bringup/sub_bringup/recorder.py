@@ -91,9 +91,11 @@ class Recorder(Node):
         self.exclude = [topic for topic in fixed("exclude", [""]) if topic]
         self.custom_data = [pair for pair in fixed("custom_data", [""]) if pair]
         self.storage_config = fixed("storage_config", "")
-        # 0: one file, whatever happens. A simulator's bag is one run.
-        sim = self.get_parameter("use_sim_time").value
-        self.split_minutes = fixed("split_minutes", 0.0 if sim else 5.0)
+        # Its bag is one run, stamped by /clock. This node itself needs no clock, which at 100 Hz would
+        # be most of its work.
+        self.sim = fixed("sim", False)
+        # 0: one file, whatever happens
+        self.split_minutes = fixed("split_minutes", 0.0 if self.sim else 5.0)
         self.start_free = fixed("start_free_gb", 10.0) * GB
         self.keep_free = fixed("keep_free_gb", 5.0) * GB
         if self.keep_free >= self.start_free:
@@ -232,7 +234,7 @@ class Recorder(Node):
         # fmt: on
         if self.storage_config:
             command += ["--storage-config-file", self.storage_config]
-        if self.get_parameter("use_sim_time").value:
+        if self.sim:
             command.append("--use-sim-time")
         if custom_data:
             command += ["--custom-data", *custom_data]

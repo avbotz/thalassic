@@ -1,20 +1,31 @@
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import OpaqueFunction
+from launch.actions import OpaqueFunction, SetEnvironmentVariable
 from launch.conditions import IfCondition
 from launch.launch_context import LaunchContext
-from launch.substitutions import (
-    IfElseSubstitution,
-    LaunchConfiguration,
-    NotEqualsSubstitution,
-)
+from launch.substitutions import LaunchConfiguration, NotEqualsSubstitution
 from launch_ros.actions import ComposableNodeContainer, Node, SetParameter
 from launch_ros.descriptions import ComposableNode
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
-from sub_bringup.entities import common_launch_arguments
+from sub_acoustics.simulate import SQUARE
+from sub_bringup.entities import (
+    common_launch_arguments,
+    find_course_map,
+    interrupted_in_order,
+)
+from sub_description.game import load_game
 from sub_description.urdf import urdf
 from sub_description.vehicle import load_vehicle
+
+# [s] Without the EKF or sub_control the thrusters are off and the hull floats up: from 1 m deep, out
+# of the water, and so out of the run, in about 5 s.
+RESPAWN_DELAY = 0.5
+# For what can wait when the processors are busy: the estimate and the controller cannot.
+AFTER_CONTROL = "nice -n 5"
 
 
 def _description(context: LaunchContext):
@@ -62,7 +73,11 @@ def _description(context: LaunchContext):
 def _sub_control(context: LaunchContext):
     robot_name = LaunchConfiguration("robot_name").perform(context)
     vehicle = load_vehicle(robot_name)
-    control_dir = FindPackageShare("sub_bringup") / "config" / "control"
+    # In sub_bringup's config, or anywhere by an absolute path.
+    config = Path(get_package_share_directory("sub_bringup")) / "config"
+    gains = config / LaunchConfiguration("gains").perform(context)
+    if not gains.is_file():
+        raise ValueError(f"gains: there is no {gains}")
 
     return [
         Node(
@@ -71,41 +86,152 @@ def _sub_control(context: LaunchContext):
             name="sub_control",
             namespace=robot_name,
             output="both",
+            # Takes the run up again if it is back within safety.resume_after_crash.
+            respawn=True,
+            respawn_delay=RESPAWN_DELAY,
             parameters=[
-                IfElseSubstitution(
-                    LaunchConfiguration("use_sim_time"),
-                    if_value=control_dir / "gains_sim.yaml",
-                    else_value=control_dir / "gains.yaml",
-                ),
+                str(gains),
                 vehicle.thruster_layout(),
             ],
         )
     ]
 
 
-def _vision() -> Node:
-    return Node(
-        package="sub_vision",
-        executable="sub_vision",
-        name="sub_vision",
-        namespace=LaunchConfiguration("robot_name"),
-        output="screen",
-        parameters=[
-            FindPackageShare("sub_bringup") / "config" / "sub_vision.yaml",
-            {"device": LaunchConfiguration("vision_device")},
-        ],
-        remappings=[
-            ("image_raw", "front_camera/image_raw"),
-            ("camera_info", "front_camera/camera_info"),
-            ("detections", "vision/detections"),
-            ("props", "vision/props"),
-        ],
-    )
+def _vision(context: LaunchContext):
+    if LaunchConfiguration("vision").perform(context) != "models":
+        return []  # sim_launch.py's sim_perception publishes the props
+    vehicle = load_vehicle(LaunchConfiguration("robot_name").perform(context))
+    return [
+        Node(
+            package="sub_vision",
+            executable="sub_vision",
+            name="sub_vision",
+            namespace=vehicle.name,
+            output="screen",
+            # It forgets the props it saw, but not the mission, which keeps the last it was told.
+            respawn=True,
+            respawn_delay=1.0,
+            prefix=AFTER_CONTROL,
+            parameters=[
+                FindPackageShare("sub_bringup") / "config" / "sub_vision.yaml",
+                {
+                    "device": LaunchConfiguration("vision_device"),
+                    "game": LaunchConfiguration("game"),
+                    "course_map": find_course_map(
+                        LaunchConfiguration("course_map").perform(context)
+                    ),
+                    # Which gate is ours
+                    "start_heading": ParameterValue(
+                        LaunchConfiguration("start_heading"), value_type=float
+                    ),
+                    # What a camera without a calibration is taken to see [deg]
+                    **{
+                        f"{name}.horizontal_fov": vehicle.devices[name].camera.horizontal_fov
+                        for name in ("front_camera", "down_camera")
+                    },
+                },
+            ],
+        )
+    ]
+
+
+def _acoustics(context: LaunchContext):
+    frequency = float(LaunchConfiguration("pinger_frequency").perform(context))
+    if not frequency:
+        return []
+    vehicle = load_vehicle(LaunchConfiguration("robot_name").perform(context))
+    simulated = LaunchConfiguration("hydrophones", default="").perform(context)
+    calibration = None if simulated else vehicle.calibration("hydrophones")
+    if "hydrophones" in vehicle.devices:
+        positions = vehicle.devices["hydrophones"].positions
+    elif simulated:
+        positions = SQUARE
+    else:
+        raise ValueError(f"pinger_frequency: {vehicle.name}'s description has no hydrophones")
+    common = {
+        "package": "sub_acoustics",
+        "namespace": vehicle.name,
+        "output": "both",
+        "respawn": True,
+        "respawn_delay": 1.0,
+        "prefix": AFTER_CONTROL,
+        # numpy would take every core for matrices of a few numbers.
+        "additional_env": {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"},
+    }
+    nodes = [
+        Node(
+            executable="pinger_locator",
+            name="pinger_locator",
+            parameters=[{"game": LaunchConfiguration("game")}],
+            **common,
+        )
+    ]
+    if simulated != "pings":  # else sim_hydrophones works out the bearings itself
+        nodes.append(
+            Node(
+                executable="ping_detector",
+                name="ping_detector",
+                parameters=[
+                    {
+                        "frequency": frequency,
+                        "period": ParameterValue(
+                            LaunchConfiguration("pinger_period"), value_type=float
+                        ),
+                        "positions": [coordinate for place in positions for coordinate in place],
+                        "calibration": str(calibration or ""),
+                    }
+                ],
+                **common,
+            )
+        )
+    return nodes
+
+
+def _mission(context: LaunchContext):
+    mission = LaunchConfiguration("mission").perform(context)
+    if not mission:
+        return []
+    vehicle = load_vehicle(LaunchConfiguration("robot_name").perform(context))
+    game = load_game(LaunchConfiguration("game").perform(context))
+    supervised = IfCondition(LaunchConfiguration("restart")).evaluate(context)
+    simulated = LaunchConfiguration("simulated_capabilities", default="").perform(context)
+    return [
+        Node(
+            package="sub_mission",
+            executable="restart" if supervised else "mission",
+            name="sub_mission_restart" if supervised else "sub_mission",
+            namespace=vehicle.name,
+            output="screen",
+            respawn=supervised,
+            respawn_delay=1.0,
+            parameters=[
+                {
+                    "mission": mission,
+                    "role": LaunchConfiguration("role"),
+                    "start_heading": ParameterValue(
+                        LaunchConfiguration("start_heading"), value_type=float
+                    ),
+                    "run_time": ParameterValue(LaunchConfiguration("run_time"), value_type=float),
+                    "start_delay": ParameterValue(
+                        LaunchConfiguration("start_delay"), value_type=float
+                    ),
+                    # An empty list has no type, and launch refuses it
+                    "capabilities": [*vehicle.capabilities, *simulated.split()] or [""],
+                    "obstacles": [
+                        " ".join(map(str, (prop, *place)))
+                        for prop, places in game.obstacles.items()
+                        for place in places
+                    ]
+                    or [""],
+                    "groot_port": ParameterValue(LaunchConfiguration("groot_port"), value_type=int),
+                }
+            ],
+        )
+    ]
 
 
 def generate_launch_description():
     robot_name = LaunchConfiguration("robot_name")
-    mission = LaunchConfiguration("mission")
     use_sim_time = LaunchConfiguration("use_sim_time")
     config = FindPackageShare("sub_bringup") / "config"
 
@@ -115,6 +241,9 @@ def generate_launch_description():
         name="ekf_filter_node",
         namespace=robot_name,
         output="both",
+        # It comes back counting from zero, which sub_control notices and announces (control/pose_reset).
+        respawn=True,
+        respawn_delay=RESPAWN_DELAY,
         parameters=[
             config / "ekf.yaml",
             # No absolute reference (e.g. GPS), so world_frame is odom, not map
@@ -124,25 +253,10 @@ def generate_launch_description():
                 "world_frame": [robot_name, "/odom"],
             },
         ],
+        # What it expects of x and y between DVL velocities
+        remappings=[("cmd_vel", "control/expected_velocity")],
         # INFO logs every set_pose request in full
         ros_arguments=["--log-level", "warn"],
-    )
-
-    restart = LaunchConfiguration("restart")
-    mission_node = Node(
-        package="sub_mission",
-        executable=IfElseSubstitution(restart, if_value="restart", else_value="mission"),
-        name=IfElseSubstitution(restart, if_value="sub_mission_restart", else_value="sub_mission"),
-        namespace=robot_name,
-        output="screen",
-        parameters=[
-            {
-                "mission": mission,
-                "role": LaunchConfiguration("role"),
-                "groot_port": ParameterValue(LaunchConfiguration("groot_port"), value_type=int),
-            }
-        ],
-        condition=IfCondition(NotEqualsSubstitution(mission, "")),
     )
 
     diagnostic_aggregator = Node(
@@ -150,6 +264,8 @@ def generate_launch_description():
         executable="aggregator_node",
         name="diagnostic_aggregator",
         output="log",
+        respawn=True,
+        respawn_delay=1.0,
         parameters=[config / "diagnostics.yaml"],
     )
 
@@ -157,6 +273,10 @@ def generate_launch_description():
         package="foxglove_bridge",
         executable="foxglove_bridge",
         name="foxglove_bridge",
+        condition=IfCondition(NotEqualsSubstitution(LaunchConfiguration("foxglove_port"), "0")),
+        respawn=True,
+        respawn_delay=1.0,
+        prefix=AFTER_CONTROL,
         parameters=[
             {
                 "port": ParameterValue(LaunchConfiguration("foxglove_port"), value_type=int),
@@ -175,13 +295,17 @@ def generate_launch_description():
     return LaunchDescription(
         [
             *common_launch_arguments(),
+            interrupted_in_order(),
+            # Stops OpenCV's OpenMP threads busy-waiting between frames, on cores the controller needs.
+            SetEnvironmentVariable("OMP_WAIT_POLICY", "PASSIVE"),
             # Applies to every node launched after this.
             SetParameter("use_sim_time", ParameterValue(use_sim_time, value_type=bool)),
             OpaqueFunction(function=_description),
             ekf_node,
             OpaqueFunction(function=_sub_control),
-            _vision(),
-            mission_node,
+            OpaqueFunction(function=_vision),
+            OpaqueFunction(function=_acoustics),
+            OpaqueFunction(function=_mission),
             diagnostic_aggregator,
             foxglove_bridge,
         ]

@@ -36,8 +36,11 @@ setup(
     license="MIT",
     entry_points={
         "console_scripts": [
+            "calibrate = sub_bringup.calibrate:main",
             "preflight = sub_bringup.preflight:main",
+            "recorder = sub_bringup.recorder:main",
             "replay = sub_bringup.replay:main",
+            "run_config = sub_bringup.run_config:main",
         ],
     },
 )
