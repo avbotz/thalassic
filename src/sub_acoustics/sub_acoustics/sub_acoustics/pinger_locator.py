@@ -1,0 +1,212 @@
+"""Finds the pinger from its bearings: acoustics/ping, /tf and the tasks' places in vision/props in,
+acoustics/props out, which is the prop `pinger` or nothing."""
+
+from __future__ import annotations
+
+import time
+from collections import Counter, deque
+
+import numpy as np
+import tf_transformations as tft
+from diagnostic_msgs.msg import DiagnosticStatus
+from diagnostic_updater import DiagnosticStatusWrapper, Updater
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.time import Time
+from sensor_msgs.msg import Range
+from tf2_ros import Buffer, TransformException, TransformListener
+
+from sub_acoustics import ros
+from sub_acoustics.detector import MIN_FIT
+from sub_acoustics.locator import MIN_DEPTH, PINGER_HEIGHT, Estimate, Locator, Place, bearing
+from sub_acoustics_interfaces.msg import Ping
+from sub_control_interfaces.msg import PoseReset
+from sub_description.game import DEFAULT_GAME, load_game
+from sub_vision_interfaces.msg import PropArray
+
+# [s] a ping's stamp may be away from now for odometry to reach it yet
+MAX_POSE_WAIT = 0.5
+# After a pose reset [s]: odometry around it mixes the two frames, and sub_vision's props are still
+# in the old one until it has heard of it too
+RESET_MARGIN, SETTLE = 0.1, 1.0
+# The pool's floor is what most of these many DVL altitudes say, 2 minutes of them, counting from the
+# deep end: over a bin or the table it measures those
+FLOOR_SAMPLES, FLOOR_PERCENTILE = 1200, 20
+# [s] without a ping before saying so
+SILENCE = 10.0
+
+
+class PingerLocator(Node):
+    def __init__(self):
+        super().__init__("pinger_locator")
+        game = load_game(self.declare_parameter("game", DEFAULT_GAME).value)
+        tasks = game.pinger.get("at", ())
+        if unknown := sorted(set(tasks) - set(game.prop_names())):
+            raise ValueError(
+                f"{game.name}: the pinger is at {', '.join(unknown)}, which is no prop"
+            )
+        self._locator = Locator(tasks)
+        self._pinger: Estimate | None = None
+
+        # z of the pool's floor, its known depth until the DVL measures it
+        self._floors: deque[float] = deque([-game.pool_depth], maxlen=FLOOR_SAMPLES)
+
+        namespace = self.get_namespace().strip("/")
+        self._odom_frame = f"{namespace}/odom" if namespace else "odom"
+        self._tf = Buffer()
+        self._tf_listener = TransformListener(self._tf, self)
+        # Pings and their stamps, until odometry reaches those
+        self._pending: deque[tuple[Time, Ping]] = deque(maxlen=20)
+        self._started, self._reset = self._now(), -np.inf  # [s] this node, and the pose anew
+        self._settled = 0.0  # [s] on time.monotonic(), sub_vision after that
+        self._last_ping: float | None = None  # [s]
+        self._azimuth = np.nan
+        self._ignored: Counter[str] = Counter()
+
+        self._props_pub = self.create_publisher(PropArray, "acoustics/props", 10)
+        self.create_subscription(Ping, "acoustics/ping", self._on_ping, 10)
+        self.create_subscription(PropArray, "vision/props", self._on_props, 1)
+        self.create_subscription(Range, "altitude", self._on_altitude, qos_profile_sensor_data)
+        self.create_subscription(
+            PoseReset,
+            "control/pose_reset",
+            self._on_pose_reset,
+            QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
+        # At the odometry rate, but only while a ping waits for it
+        self._retry = self.create_timer(0.02, self._process_pending)
+        self._retry.cancel()
+        self.create_timer(0.5, self._publish)
+
+        self._diagnostics = Updater(self, period=2.0)
+        self._diagnostics.setHardwareID("hydrophones")
+        self._diagnostics.add("pinger", self._diagnose)
+
+    @property
+    def _floor(self) -> float:
+        return float(np.percentile(self._floors, FLOOR_PERCENTILE))
+
+    def _on_altitude(self, message: Range) -> None:
+        if not message.min_range <= message.range <= message.max_range:
+            return
+        try:
+            dvl = self._tf.lookup_transform(self._odom_frame, message.header.frame_id, Time())
+        except TransformException:
+            return
+        # Along the DVL's own axis
+        q = dvl.transform.rotation
+        upright = abs(1.0 - 2.0 * (q.x**2 + q.y**2))
+        self._floors.append(dvl.transform.translation.z - upright * message.range)
+
+    def _on_props(self, message: PropArray) -> None:
+        if time.monotonic() < self._settled:
+            return
+        places = {}
+        for prop in message.props:
+            if prop.name in self._locator.tasks:
+                at = prop.pose.pose.position
+                place = Place(
+                    np.array([at.x, at.y]), np.reshape(prop.pose.covariance, (6, 6))[:2, :2]
+                )
+                if np.isfinite(place.position).all() and np.isfinite(place.covariance).all():
+                    places[prop.name] = place
+        self._locator.see(places)
+
+    def _on_pose_reset(self, message: PoseReset) -> None:
+        self._reset = ros.seconds(message.header.stamp)
+        self._settled = time.monotonic() + SETTLE
+        if message.new_run:
+            self._locator.reset()
+        elif self._reset > self._started:  # it is latched: nothing here is from before an older one
+            self._locator.rezero(message.x, message.y, message.yaw)
+        self._publish()
+
+    def _on_ping(self, message: Ping) -> None:
+        self._pending.append((Time.from_msg(message.header.stamp), message))
+        self._process_pending()
+
+    def _process_pending(self) -> None:
+        while self._pending:
+            stamp, message = self._pending[0]
+            known = self._tf.can_transform(self._odom_frame, message.header.frame_id, stamp)
+            if not known and abs(self._now() - stamp.nanoseconds * 1e-9) < MAX_POSE_WAIT:
+                if self._retry.is_canceled():
+                    self._retry.reset()
+                return
+            self._pending.popleft()
+            if why_not := self._hear(message, stamp) if known else "no pose":
+                self._ignored[why_not] += 1
+            else:
+                self._publish()
+        self._retry.cancel()
+
+    def _hear(self, message: Ping, stamp: Time) -> str:
+        """Takes in one ping, or says why it is of no use."""
+        if ros.seconds(message.header.stamp) < self._reset + RESET_MARGIN:
+            return "from before the pose reset"
+        if not message.fit >= MIN_FIT:
+            return "not one wave"
+        pose = self._tf.lookup_transform(self._odom_frame, message.header.frame_id, stamp).transform
+        position = np.array([pose.translation.x, pose.translation.y, pose.translation.z])
+        if position[2] > -MIN_DEPTH:
+            return "near the surface"
+        direction = np.array([message.direction.x, message.direction.y, message.direction.z])
+        covariance = np.reshape(message.covariance, (3, 3))
+        length = np.linalg.norm(direction)
+        if not (0.5 < length < 2.0 and np.isfinite(covariance).all()):
+            return "not a direction"
+        q = pose.rotation
+        rotation = tft.quaternion_matrix([q.x, q.y, q.z, q.w])[:3, :3]
+        heard = bearing(
+            direction / length, covariance, position, rotation, self._floor + PINGER_HEIGHT
+        )
+        self._locator.hear(heard, message.frequency)
+        self._last_ping, self._azimuth = ros.seconds(message.header.stamp), heard.azimuth
+        return ""
+
+    def _publish(self) -> None:
+        """The whole set, as vision/props: empty until the pinger is found."""
+        self._pinger = self._locator.estimate()
+        message = PropArray()
+        if self._pinger is not None:
+            z = self._floor + PINGER_HEIGHT
+            message.props = [ros.prop_message(self._pinger, z, self._last_ping, self._odom_frame)]
+        self._props_pub.publish(message)
+
+    def _now(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    def _diagnose(self, stat: DiagnosticStatusWrapper) -> DiagnosticStatusWrapper:
+        pinger, locator = self._pinger, self._locator
+        likely, peak = locator.probabilities(), locator.peak()
+        if pinger is None:
+            stat.summary(DiagnosticStatus.OK, f"not found yet, after {locator.times_heard} pings")
+        elif pinger.at is not None:
+            stat.summary(DiagnosticStatus.OK, f"at {pinger.at}")
+        else:
+            x, y = pinger.place.position
+            stat.summary(DiagnosticStatus.OK, f"at x {x:.1f}, y {y:.1f}, not known at which task")
+        if self._last_ping is None or self._now() - self._last_ping > SILENCE:
+            stat.mergeSummary(DiagnosticStatus.WARN, f"no ping for over {SILENCE:.0f} s")
+
+        stat.add("pings", str(locator.times_heard))
+        if self._last_ping is not None:
+            stat.add("last_ping_age_s", f"{self._now() - self._last_ping:.1f}")
+            stat.add("azimuth_in_odom_deg", f"{np.degrees(self._azimuth):.0f}")
+        stat.add(
+            "tasks", " ".join(f"{task} {p:.2f}" for task, p in likely.items()) or "places unknown"
+        )
+        if peak is not None:
+            place, mass = peak
+            stat.add("grid", "x {:.1f}, y {:.1f}: {:.2f}".format(*place.position, mass))
+        stat.add("floor_z", f"{self._floor:.2f}")
+        stat.add("not_used", "; ".join(f"{n} {why}" for why, n in self._ignored.items()))
+        return stat
+
+
+def main(args=None):
+    ros.run(PingerLocator, args)
+
+
+if __name__ == "__main__":
+    main()
