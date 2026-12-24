@@ -4,7 +4,8 @@
 
 A bag says with which seed and arguments it was made; the course follows from those (or give
 --truth). In the pixi environment after a build, with the checkout that made the bag. The run needs
-its cameras: not `headless:=true`. The simulator's water flatters every network (see the README):
+its cameras, and them where the vehicle has them: `headless:=false conditions:=ideal`. The
+simulator's water flatters every network (see the README):
 these pictures are for finding mistakes in the stack and for more shapes and viewpoints, not for
 judging a model.
 """
@@ -29,6 +30,7 @@ from render import Water
 
 from sub_description.game import load_game
 from sub_description.vehicle import Transform, load_vehicle
+from sub_sim.conditions import CAMERAS, Conditions
 from sub_sim.randomize_locs import randomize_scenario_locations, truth_file
 from sub_sim.ros import transform
 from sub_sim.truth import (
@@ -45,22 +47,28 @@ from sub_vision.detection import View
 ANY = Water(*(np.full(3, 0.1) for _ in range(4)))  # it is only drawn to see what hides what
 CORNER = np.array([POOL[0], POOL[1], 0.0])  # of the pool from its middle: pool.py counts from there
 STILL = 0.01  # [m] an object that moved less did not move
-ARGUMENTS = ("DX", "DY", "DZ", "DYAW", "appearance")
+# What a course follows from, all of which its launch leaves in the bag
+ARGUMENTS = ("seed", "course", "conditions", "DX", "DY", "DZ", "DYAW", "appearance")
 
 
 def regenerated(arguments: dict[str, str]) -> Truth:
     """The course that a launch with these arguments made."""
     from ament_index_python.packages import get_package_share_directory
 
-    if not arguments.get("seed"):
-        raise SystemExit("the bag does not say which seed it was made with: give --truth")
+    if missing := [name for name in ARGUMENTS if not arguments.get(name)]:
+        raise SystemExit(f"the bag does not say with which {', '.join(missing)}: give --truth")
     template = f"scenarios/{arguments.get('scenario', 'woollett')}.scn.j2"
+    # As sim_launch.py does
+    conditions = Conditions.load(arguments["conditions"], arguments)
     scenario = randomize_scenario_locations(
         Path(get_package_share_directory("sub_sim")) / template,
-        **{name: float(arguments[name]) for name in ARGUMENTS},
+        **conditions.props.jitter,
+        appearance=float(arguments["appearance"]),
         render_robot=lambda **_: "",
         seed=int(arguments["seed"]),
         course=arguments["course"],
+        conditions=conditions.name,
+        errors=conditions.draw(f"{arguments['course']} {arguments['seed']}"),
         robot_name=arguments.get("robot_name", "marlin_v3"),
         coin_flip=arguments.get("coin_flip", "none"),
         pinger=arguments.get("pinger", "off"),
@@ -119,6 +127,12 @@ def main(argv=None) -> int:
     about = yaml.load((finished(args.bag) / "metadata.yaml").read_text(), yaml.BaseLoader)
     arguments = about["rosbag2_bagfile_information"].get("custom_data") or {}
     truth = Truth.load(args.truth) if args.truth else regenerated(arguments)
+    off = [f"{camera}_{way}" for camera in CAMERAS for way in ("x", "y", "z", "focal", "late")]
+    if any(getattr(truth.errors, name) for name in off):
+        raise SystemExit(
+            f"in {truth.conditions} conditions the cameras are not where the vehicle has them, so the "
+            "labels would lie beside things: record a run with conditions:=ideal"
+        )
     game, vehicle = load_game(truth.game), load_vehicle(args.robot)
     session, origin, made, lines = args.bag.resolve().name, None, None, []
     moved: dict[str, Transform] = {}

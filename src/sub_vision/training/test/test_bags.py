@@ -31,7 +31,7 @@ from sub_sim.simulated_detector import QUALITIES, Camera, SimulatedDetector, fin
 from sub_sim.truth import FLIP, at
 
 ARGUMENTS = {
-    "seed": "7", "course": "D1", "appearance": "0.5",
+    "seed": "7", "course": "D1", "conditions": "ideal", "appearance": "0.5",
     "DX": "0.25", "DY": "0.25", "DZ": "0.1", "DYAW": "0.2",
     "coin_flip": "none", "pinger": "off", "robot_name": "marlin_v3", "game": "robosub_2026",
 }  # fmt: skip
@@ -160,11 +160,24 @@ def test_the_labels_are_the_simulators(tmp_path):
     assert {"fire", "fire_truck", "crate"} <= compared
 
 
+def test_a_run_whose_cameras_were_off_is_refused(tmp_path):
+    """Its labels would lie beside the things: the vehicle has the cameras elsewhere."""
+    in_a_pool = ARGUMENTS | {"conditions": "pool"}
+    truth = from_sim.regenerated(in_a_pool)
+    assert truth.errors.octagon_x != 0.0 and truth.errors.front_focal != 0.0
+    record(tmp_path / "bag", [(1.0, "sim/odometry", odometry(at(0.0, 0.0, -1.0)))], in_a_pool)
+    with pytest.raises(SystemExit, match="conditions:=ideal"):
+        from_sim.main([str(tmp_path / "bag"), str(tmp_path / "set")])
+    del in_a_pool["seed"]
+    with pytest.raises(SystemExit, match="with which seed"):
+        from_sim.regenerated(in_a_pool)
+
+
 def test_the_vehicles_pictures_wait_for_labels(tmp_path):
     """Two runs, in the second of which odom starts somewhere else."""
 
     def base(t: float) -> Transform:
-        return at(1.0 + 3.0 * (t - 1.0), -2.0, -0.8, 0.5) if t < 2.0 else at(0.0, 0.0, -0.3, 0.0)
+        return at(1.0 + 4.0 * (t - 1.0), -2.0, -0.8, 0.5) if t < 2.0 else at(0.0, 0.0, -0.3, 0.0)
 
     height = 3.0 + (base(1.0) @ VEHICLE.pose("dvl_link")).xyz[2]  # above the floor
     below_it = Range(min_range=0.05, max_range=50.0, range=height)
