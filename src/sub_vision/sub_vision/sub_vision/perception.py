@@ -27,7 +27,11 @@ from sub_vision.pose import apart, relative, rot_z, spread, wrap
 from sub_vision.slalom import Poles, Row, red_ones, row
 from sub_vision.tracker import CONFIRM_SIGHTINGS, Measurement, PropTracker, Track
 
-__all__ = ["Measurement", "Perception", "PropEstimate"]
+__all__ = ["MAYBE_A_BIN", "Measurement", "Perception", "PropEstimate"]
+
+# The name of what may be a crate, as long as none is known: it was seen too seldom to be believed. With
+# networks that find one in 16 looks the mission stays over it, to give them some more
+MAYBE_A_BIN = "maybe_bin"
 
 # The label `recent` counts the sightings of the last seconds
 RECENT = 3.0
@@ -325,8 +329,8 @@ class Perception:
         return self._behind[name].fresh(since) if name in self._behind else 0
 
     def props(self, stamp: float | None = None) -> list[PropEstimate]:
-        """Every prop of our course that was confirmed, and the others as the course map has them.
-        ``stamp`` [s] is now, if that is later than the last frame."""
+        """Every prop of our course that was confirmed, and the others as the course map has them;
+        and MAYBE_A_BIN. ``stamp`` [s] is now, if that is later than the last frame."""
         now = self._now = self._stamp if stamp is None else max(stamp, self._stamp)
         moment = self._moment.later(now)
         seen: dict[str, PropEstimate] = {}
@@ -382,7 +386,15 @@ class Perception:
                 if name not in seen:
                     labels = told if name == "gate" else {}
                     seen[name] = PropEstimate(name, pose, covariance, 0, now, 0, labels)
-        return list(seen.values())
+        found = list(seen.values())
+        if not any(name.startswith("bin_") and p.times_seen for name, p in seen.items()):
+            off = self._off_the_bins(entrance)
+            tracks = (t for t in self._crates.tracks if not t.lost and off(t) < math.inf)
+            best = max(tracks, key=lambda t: (t.times_seen, t.stamp), default=None)
+            if best is not None:
+                at = best.fix().pose, best.covariance(moment)
+                found.append(PropEstimate(MAYBE_A_BIN, *at, best.times_seen, best.stamp, best.id))
+        return found
 
     def course_map(self) -> dict:
         """What this run knows of the course, as a course map's file has it. Raises ValueError if it
@@ -735,17 +747,17 @@ class Perception:
                 pose[3] = wrap(pose[3] + math.pi)
             add(name, track, fix)
 
-    def _add_bins(self, add, entrance: Level) -> None:
+    def _off_the_bins(self, entrance: Level) -> Callable[[Track], float]:
+        """How far a track is from where the four of them should be, as :meth:`_off`."""
         mapped = [name for name in self._placed if name.startswith("bin_")]
-        if mapped:
-            middle = np.mean([self._placed[name][0] for name in mapped], axis=0)
-            sigma = max(map(self._course.sigma_of, mapped))
+        if not mapped:
+            return lambda track: self._off("", track, entrance)
+        middle = np.mean([self._placed[name][0] for name in mapped], axis=0)
+        sigma = max(map(self._course.sigma_of, mapped))
+        return lambda track: self._off_the_map(track, middle, sigma)
 
-        def off(track: Track) -> float:
-            if not mapped:
-                return self._off("", track, entrance)
-            return self._off_the_map(track, middle, sigma)
-
+    def _add_bins(self, add, entrance: Level) -> None:
+        off = self._off_the_bins(entrance)
         nearest = self._pick("bins", self._crates.tracks, off, BINS_ACROSS)
         if nearest is None:
             return

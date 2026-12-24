@@ -85,6 +85,7 @@ def test_the_whole_course_with_others_on_both_sides():
     perception, wrong = Perception(GAME), []
     options = {"rate": 5.0, "turn": 0.7, "cameras": ("front", "down")}
     for props, _ in drive(perception, courses, route, **options):
+        props.pop("maybe_bin", None)
         wrong += [(p.name, off(p, course)) for p in props.values() if off(p, course) > 0.6]
     assert not wrong
     assert set(props) == set(GAME.prop_names())
@@ -447,7 +448,8 @@ def test_nothing_is_surer_than_odometry_lets_it_be():
         for view, detections, truth in Bench([course]).drive(THE_WAY, **cameras):
             odometry.go(view.stamp, truth)
             perception.process(odometry.view(view), detections)
-            for prop in perception.props() if view.camera == "front" else ():
+            named = [p for p in perception.props() if p.name != "maybe_bin"]
+            for prop in named if view.camera == "front" else ():
                 away = error(prop.pose, odometry.pose(course.props[prop.name].pose))
                 sigma = spread(prop.covariance)
                 off_by.append(np.hypot(*away[:2]))
@@ -1530,6 +1532,44 @@ def test_two_pictures_name_their_bins_before_the_others_are_known():
         props["bin_SURVEY_1"].covariance[3, 3] > 1.0
         and abs(props["bin_SURVEY_1"].pose[2] - crate[2]) < 0.1
     )
+
+
+def camera_over(place) -> tuple[float, float, float, float]:
+    """Where the vehicle is then: the down camera is behind its middle."""
+    return place[0] + 0.228, place[1] - 0.079, -0.65, 0.0
+
+
+def test_what_was_seen_once_may_be_a_crate():
+    """The mission stays over it: until it was seen often enough to be one, or it was nothing."""
+    course = Course(seed=12)
+    perception, bench = Perception(GAME, a_map(course)), Bench([course], Noise(miss=0.0, false=0.0))
+    perception.set_start_heading(0.0)
+    crate, start = course.props["bin_SURVEY_1"].pose, 0.0
+
+    def over_it(seconds: float, until: float) -> list[dict]:
+        """A network that finds one picture every second and a half, until then."""
+        nonlocal start
+        above = [(*crate[:2], -0.65, 0.0), (*crate[:2], -0.65, 0.0, seconds)]
+        after, sightings = [], 0
+        for view, found, _ in bench.drive(above, cameras=("down",), rate=5.0, start=start):
+            found = [d for d in found if d.label == "fire"]
+            if found and start + 1.5 * sightings <= view.stamp < start + until:
+                sightings += 1
+            else:
+                found = []
+            perception.process(view, found[:1])
+            after.append({p.name: p for p in perception.props()})
+        start = view.stamp + 60.0
+        return after
+
+    seen = over_it(14.0, 1.0)  # once
+    maybe = [props["maybe_bin"] for props in seen if "maybe_bin" in props]
+    assert len(maybe) > 6.0 * 5.0 and "maybe_bin" not in seen[-1]
+    assert all(p.times_seen == 1 and p.id for p in maybe)
+    assert all(np.hypot(*error(p.pose, crate)[:2]) < 0.15 for p in maybe)
+    seen = over_it(9.0, 9.0)
+    assert {p["maybe_bin"].times_seen for p in seen if "maybe_bin" in p} == {1, 2, 3, 4}
+    assert seen[-1]["bin_SURVEY_1"].times_seen >= 5 and "maybe_bin" not in seen[-1]
 
 
 def test_a_crate_keeps_its_name_though_odometry_slides():
