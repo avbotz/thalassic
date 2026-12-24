@@ -56,8 +56,12 @@ CALLED, MISCALLED = 3.0, 14.0
 CONFIRM_AFTER, CONFIRM_SIGHTINGS, CONFIRM_STILL = 1.0, 5, 3.0
 CONFIRM_APART = (0.2, math.radians(3.0))
 # Not seen for this long where it should be [s]: it is not there. Being seen makes up for it this
-# much faster
+# much faster. Where a course map has such a prop as well it is rather the network that hardly
+# recognizes it: at 8 frames a second one that finds it once in 16 looks is silent for 2 s on average.
+# There each time that it was seen twice as often makes it as long again: a torpedo board that had been
+# seen 282 times was given up between two shots, and the second one went 60 cm beside it, by the map
 LOST_AFTER, FOUND_FASTER = 1.0, 3.0
+PATIENCE = 10.0
 # And that is where the image would show all of it though it were so many sigma to any side. With
 # three nobody would find out any more, a few minutes on, that what looked like a prop is none
 MISSED = 1.0
@@ -315,7 +319,8 @@ class Track:
         # Where it was once it had been seen often enough, and the sigma of that [m]
         self.fixed: tuple[np.ndarray, float] | None = None
         self.kept = False  # it is there whether it is seen or not
-        self.unseen = 0.0  # [s] not found where it should be
+        self.expected = False  # the course map has one here
+        self.unseen = 0.0  # for how much of the time that it takes to lose it, it was not found
         # When and where it was seen elsewhere, and by how many image coordinates; and by how many it
         # was seen where it is since then
         self.disputes: list[tuple[float, np.ndarray, int]] = []
@@ -431,7 +436,7 @@ class Track:
         self.sightings.append(frame.stamp)
         self.times_seen += 1
         self.passed_over = 0
-        self.unseen = max(0.0, self.unseen - FOUND_FASTER * frame.period)
+        self.unseen = max(0.0, self.unseen - FOUND_FASTER * frame.period / LOST_AFTER)
         share = min(1.0, frame.period / VOTE_EVERY) / max(1.0, sum(votes.values()))
         for what, weight in votes.items():
             self.votes[what] += share * weight
@@ -450,8 +455,11 @@ class Track:
     def missed(self, frame: Frame) -> None:
         if self.kept:
             return
-        self.unseen = min(LOST_AFTER, self.unseen + frame.period)
-        self.lost = self.lost or self.unseen >= LOST_AFTER
+        patience = LOST_AFTER
+        if self.expected:
+            patience = PATIENCE * (1.0 + math.log2(max(1.0, self.times_seen / CONFIRM_SIGHTINGS)))
+        self.unseen = min(1.0, self.unseen + frame.period / patience)
+        self.lost = self.lost or self.unseen >= 1.0
 
     def disputed(self, state: np.ndarray, near: float, seen: int, stamp: float) -> bool:
         """Counts a sighting at ``state``, of so many image coordinates, that does not fit. Whether

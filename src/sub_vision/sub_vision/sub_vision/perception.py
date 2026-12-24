@@ -58,6 +58,8 @@ EVIDENCE = 4.0
 # A track this far [m] from where the map puts a prop is another course's; one within two sigma of
 # that and this near [m] is ours
 OFF_THE_MAP, ON_THE_MAP = 6.0, 1.0
+# And what may be one of them hardly farther than this
+ABOUT_THERE = 1.5
 # What is this many sigma from where the map has it speaks against the map. In 77 simulated runs with
 # a right one, 0.5 m off all over, one thing was at times and never two. With another course's two or
 # more were in 42 of 42, after 50 to 180 s
@@ -74,8 +76,10 @@ STRAYED = 2.0
 OFTEN = 40
 # The first marker is nearer the gate than this, the second farther [m]
 PATH_BREAK = 4.5
-# The bins' pictures are at most this far apart [m]
+# The bins' pictures are at most this far apart [m], and a crate's rim is as high as a map has it to
+# about this
 BINS_ACROSS = 1.3
+CRATE_HEIGHT = 0.08
 # The sigma of a yaw that nobody measured [rad]
 ANY_YAW = 2.0
 # How far a camera's mount is off the drawings [rad], one sigma, and how many times that turns what is
@@ -195,6 +199,15 @@ class Perception:
             "torpedo_board": self._boards,
             "table": self._tables,
         }
+        # And what there is on each to be seen, up to how far from its middle [m]
+        slalom, octagon = game.props["slalom"], game.props["octagon"]
+        baskets = game.props["table"]["baskets"]
+        self._expects = (
+            *((start, tracker, 0.0) for start, tracker in self._mapped.items()),
+            ("slalom_", self._poles, slalom["spacing"]),
+            ("octagon", self._images, octagon["radius"]),
+            ("table", self._objects, baskets["x"] + baskets["size"][0] / 2.0),
+        )
         # In the order in which they pick from the detections: what is the gate's is not a pole and
         # not the octagon's
         first = (self._gates, self._boards, self._poles, self._images)
@@ -402,29 +415,47 @@ class Perception:
     # Which track is which prop
 
     def _place(self, known: dict[str, Pose]) -> None:
-        """Puts the map's props around those ``known``. While our gate is not among them it is taken
-        to be where it should be, or nothing is placed: the others may be the next course's. A map
+        """Puts the map's props around those ``known``. While our gate is not among them, by where the
+        vehicle was released as well, or nothing is placed: they may be the next course's. A map
         that most of those speak against, and not only one of them, is another course's."""
-        by_start = {}
-        if "gate" not in known and (expected := self._mapped_gate()) is not None:
-            by_start = {"gate": expected}
+        start = None if "gate" in known else self._mapped_start()
         self._placed = {}
-        if "gate" in known or by_start:
-            placed, off = self._course.place(known | by_start)
+        if "gate" in known or start is not None:
+            self._placed, off = self._course.place(known, start)
             against = sum(sigmas > REFUTED for sigmas in off.values())
             if against >= 2 and 2 * against >= len(off):
-                self._course, placed = self._course.without_props(), {}
-            self._placed = placed | by_start
+                self._course = self._course.without_props()
+                self._placed, _ = self._course.place({}, start)
 
     def _confirm_mapped(self) -> None:
         """The course map is another witness: what is seen where it has such a prop need not be
-        watched for longer."""
+        watched for longer, and is not given up as soon."""
+        for track in itertools.chain(*(t.tracks for t in self._trackers())):
+            track.expected = False
         for name, (pose, covariance) in self._placed.items():
-            near = min(ON_THE_MAP, 2.0 * math.sqrt(covariance[0, 0]))
-            kind = [t for start, t in self._mapped.items() if name.startswith(start)]
-            for track in itertools.chain(*(t.tracks for t in kind)):
-                if track.times_seen >= CONFIRM_SIGHTINGS and apart(track.mean, pose) < near:
-                    track.confirmed = True
+            sigma = math.sqrt(covariance[0, 0])
+            near, about = min(ON_THE_MAP, 2.0 * sigma), min(ABOUT_THERE, max(0.5, 2.0 * sigma))
+            for start, tracker in self._mapped.items():
+                if not name.startswith(start):
+                    continue
+                for track in tracker.tracks:
+                    if track.times_seen >= CONFIRM_SIGHTINGS and apart(track.mean, pose) < near:
+                        track.confirmed = True
+            for start, tracker, around in self._expects:
+                if name.startswith(start):
+                    for track in tracker.tracks:
+                        track.expected |= apart(track.mean, pose) < around + about
+
+    def _mapped_start(self) -> Pose | None:
+        """Where the vehicle was released, and which way the crew said that the gate is from there."""
+        if self._course is None or self._course.gate is None or self._heading is None:
+            return None
+        x, y, yaw = self._start[LEVEL]
+        pose = np.array([x, y, 0.0, wrap(yaw + self._heading)])
+        covariance = np.zeros((4, 4))  # the map's own errors come on top
+        if self._begun is not None:
+            covariance += self._moment.drift(self._begun, pose)
+        return pose, covariance
 
     def _mapped_gate(self) -> Pose | None:
         if self._course is None or self._course.gate is None or self._heading is None:
@@ -722,14 +753,18 @@ class Perception:
                 add(name, track, fix, number)
 
     def _bin_names(self, role: str, some: list[tuple[Track, Fix, int]]) -> tuple[str, ...]:
-        """A name stays with its crate, and else goes to the one that the map means."""
+        """A name stays with its crate, and else goes to the one that the map means: two that show
+        the same are a metre apart, and one stands higher."""
 
         def unlike(names: tuple[str, ...]) -> float:
             total = 0.0
             for name, (_, fix, number) in zip(names, some, strict=False):
-                total += 10.0 * (self._crate_ids.get(name, number) != number)
+                total += 100.0 * (self._crate_ids.get(name, number) != number)
                 if name in self._placed:
-                    total += apart(fix.pose, self._placed[name][0])
+                    pose, _ = self._placed[name]
+                    sigma = self._course.sigma_of(name)
+                    higher = (fix.pose[2] - pose[2]) ** 2 / (fix.covariance[2, 2] + CRATE_HEIGHT**2)
+                    total += (apart(fix.pose, pose) / sigma) ** 2 + higher
             return total
 
         called = {number: name for name, number in self._crate_ids.items()}

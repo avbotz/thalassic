@@ -18,6 +18,9 @@ YAW_SIGMA, HEIGHT_SIGMA = 0.15, 0.1
 # Props this many sigma from where the others put them count for less: one of them may be another
 # course's
 OUTLIER = 2.0
+# What hangs on one frame a map has in its places to each other across the water [m], in height [m]
+# and in yaw [rad]
+ON_ONE_FRAME = {"bin": (0.1, 0.03, 0.05)}
 # Yaws known worse than this [rad] do not turn the map; nor do those farther off, which are the wrong
 # way round: the crates look much the same from the other side
 MAX_YAW_SIGMA = 0.6
@@ -95,14 +98,28 @@ class CourseMap:
             np.diag([spread, spread, HEIGHT_SIGMA**2, 2.0 * YAW_SIGMA**2]),
         )
 
-    def place(self, seen: Mapping[str, Pose]) -> tuple[dict[str, Pose], dict[str, float]]:
+    def from_start(self) -> np.ndarray:
+        """Where the vehicle is released, from the gate, and which way the map has the gate there."""
+        x, y = rot_z(-self.gate[2])[:2, :2] @ -self.gate[:2]
+        return np.array([x, y, 0.0, wrap(-self.gate[2])])
+
+    def place(
+        self, seen: Mapping[str, Pose], start: Pose | None = None
+    ) -> tuple[dict[str, Pose], dict[str, float]]:
         """Every prop of the map in odom, by the turn and shift that best fit those ``seen``, the
         gate among them; none while they do not say how the map is turned. And how many sigmas
-        those seen are off the map's places all the same, by :func:`together`."""
-        names = [name for name in seen if name == "gate" or name in self.props]
-        if not names or not self.props:
+        those seen are off the map's places all the same, by :func:`together`.
+
+        Without the gate they are those seen and the ``start``: where the vehicle was released, and
+        which way the gate was said to be from there. All that is off about the gate then turns
+        around the start, so that one prop that was seen far away puts all the others right. The gate
+        is placed as well."""
+        fixed = {"gate": np.zeros(4)} | ({} if start is None else {"start": self.from_start()})
+        seen = seen if start is None else {**seen, "start": start}
+        names = [name for name in seen if name in fixed or name in self.props]
+        if not names or not (self.props or start is not None):
             return {}, {}
-        there = np.array([np.zeros(4) if n == "gate" else self.props[n] for n in names])
+        there = np.array([fixed[n] if n in fixed else self.props[n] for n in names])
         here = np.array([seen[n][0] for n in names])
         covariances = np.array([seen[n][1] for n in names])
         yaw_known = covariances[:, 3, 3] < MAX_YAW_SIGMA**2
@@ -135,7 +152,7 @@ class CourseMap:
         covariance = np.linalg.inv(normal)
         misses: dict[str, list[float]] = {}
         for name, miss in zip(names, size.tolist(), strict=True):
-            if name != "gate":
+            if name not in fixed:
                 misses.setdefault(together(name), []).append(miss)
         off = {what: math.sqrt(np.mean(np.square(some))) for what, some in misses.items()}
         # If those are so many times farther off than the map says, so are the others. Of three or
@@ -144,10 +161,11 @@ class CourseMap:
         worse = max(1.0, math.sqrt(np.mean(np.square(counted)))) if counted else 1.0
 
         placed = {}
-        for name, pose in self.props.items():
+        gate = {} if start is None else {"gate": np.array([0.0, 0.0, -0.3, 0.0])}
+        for name, pose in {**self.props, **gate}.items():
             x, y = rot_z(turn)[:2, :2] @ pose[:2]
             jacobian = np.array([[1.0, 0.0, -y], [0.0, 1.0, x], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
-            sigma = self.sigma_of(name)
+            sigma = 0.0 if name == "gate" else self.sigma_of(name)
             doubt = jacobian @ covariance @ jacobian.T
             doubt += np.diag([sigma**2, sigma**2, HEIGHT_SIGMA**2, YAW_SIGMA**2])
             doubt[:2, :2] *= worse**2
@@ -155,6 +173,9 @@ class CourseMap:
                 np.array([shift[0] + x, shift[1] + y, pose[2], wrap(turn + pose[3])]),
                 doubt,
             )
+        for what, sigmas in ON_ONE_FRAME.items():
+            frame = {name: pose for name, pose in placed.items() if together(name) == what}
+            placed |= _by_the_others(frame, seen, *sigmas)
         return placed, off
 
     def corrected(self, seen: Mapping[str, Pose], sigma: float) -> CourseMap:
@@ -200,6 +221,47 @@ class CourseMap:
             return None
         (x, y), (u, v) = apart[i, j], (here[i] - here[j])[:2]
         return math.atan2(v, u) - math.atan2(y, x)
+
+
+def _by_the_others(
+    frame: Mapping[str, Pose], seen: Mapping[str, Pose], aside: float, height: float, yaw: float
+) -> dict[str, Pose]:
+    """Those on one frame that nobody saw: they are off their places as those are that were
+    ``seen``, but for ``aside`` and ``height`` [m] and ``yaw`` [rad]. How far it is turned those tell
+    by where they are from each other, and by their own yaws."""
+    known = [name for name in frame if name in seen]
+    if not known or len(known) == len(frame):
+        return {}
+    doubt = frame[known[0]][1]  # much the same for all of them
+    there = np.array([frame[name][0] for name in known])
+    here = np.array([seen[name][0] for name in known])
+    covariances = np.array([seen[name][1] for name in known])
+    off = here - there
+    off[:, 3] = wrap(off[:, 3])
+    weights = 1.0 / (np.trace(covariances[:, :2, :2], axis1=1, axis2=2) / 2.0 + aside**2)
+    up = 1.0 / (covariances[:, 2, 2] + height**2)
+    # From the other side they look much the same
+    right_way = (covariances[:, 3, 3] < MAX_YAW_SIGMA**2) & (np.abs(off[:, 3]) < MAX_YAW_SIGMA)
+    round_ = right_way / (covariances[:, 3, 3] + yaw**2)
+    middle = weights @ there[:, :2] / weights.sum()
+    total = weights.sum() + 1.0 / doubt[0, 0]
+    lifted = up.sum() + 1.0 / doubt[2, 2]
+    shift = weights @ off[:, :2] / total
+    arms = there[:, :2] - middle
+    now = arms + off[:, :2] - weights @ off[:, :2] / weights.sum()
+    stiff = weights @ (arms * now).sum(axis=1) + round_.sum() + 1.0 / YAW_SIGMA**2
+    across = weights @ (arms[:, 0] * now[:, 1] - arms[:, 1] * now[:, 0])
+    turn = float((across + round_ @ off[:, 3]) / stiff)
+    placed = {}
+    for name in frame.keys() - seen.keys():
+        pose, _ = frame[name]
+        x, y = rot_z(turn)[:2, :2] @ (pose[:2] - middle)
+        covariance = np.diag([1.0 / total, 1.0 / total, 1.0 / lifted, 1.0 / stiff])
+        covariance += np.diag([aside**2, aside**2, height**2, yaw**2])
+        covariance[:2, :2] += np.outer((-y, x), (-y, x)) / stiff
+        z = pose[2] + up @ off[:, 2] / lifted
+        placed[name] = np.array([*(middle + shift + (x, y)), z, wrap(pose[3] + turn)]), covariance
+    return placed
 
 
 def together(name: str) -> str:

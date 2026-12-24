@@ -192,6 +192,45 @@ def test_a_map_is_as_sure_of_the_others_as_it_fits_those_seen(tmp_path):
         assert said(course.place(moved | {"slalom_1": seen["slalom_1"]})[0]) >= 0.99 * said(right)
 
 
+CRATES = """
+sigma: 0.5
+props:
+  bin_SURVEY_1: {x: 10.0, y: 1.0, z: -1.5, yaw: 0.4}
+  bin_SURVEY_2: {x: 10.4, y: 1.9, z: -1.2, yaw: 0.4}
+  bin_SEARCH_1: {x: 9.5, y: 1.7, z: -1.3, yaw: 0.4}
+"""
+
+
+@pytest.mark.parametrize("seen", [("bin_SURVEY_1",), ("bin_SURVEY_1", "bin_SEARCH_1")])
+def test_crates_nobody_saw_are_placed_by_those_seen(tmp_path, seen):
+    """They hang on one frame: half a metre beside their places, and turned a little."""
+    course, start = load(tmp_path, CRATES), np.array([2.0, 0.0, 0.3])
+    truth = CourseMap(dict(course.props), 0.5)
+    middle, turned = course.props["bin_SURVEY_1"][:2], 0.1
+    for name, pose in truth.props.items():
+        x, y = rot_z(turned)[:2, :2] @ (pose[:2] - middle) + middle + (0.4, -0.3)
+        truth.props[name] = np.array([x, y, pose[2] + 0.1, pose[3] + turned])
+    there = {name: put(truth, name, start) for name in ("gate", *truth.props)}
+    blind, _ = course.place({"gate": there["gate"]})
+    placed, _ = course.place({name: there[name] for name in ("gate", *seen)})
+    for name in truth.props.keys() - set(seen):
+        pose, covariance = placed[name]
+        off = np.hypot(*(pose - there[name][0])[:2])
+        assert off < 0.1 and off < 2.0 * spread(covariance) < 0.4
+        assert np.hypot(*(blind[name][0] - there[name][0])[:2]) > 0.4
+        assert abs(pose[2] - there[name][0][2]) < 0.05
+        assert abs(wrap(pose[3] - there[name][0][3])) < 0.04
+
+
+def test_a_crate_that_seems_to_be_turned_round_still_places_the_others(tmp_path):
+    course, start = load(tmp_path, CRATES), np.array([2.0, 0.0, 0.3])
+    seen = {name: put(course, name, start) for name in ("gate", "bin_SURVEY_1")}
+    seen["bin_SURVEY_1"][0][3] += np.pi
+    placed, _ = course.place(seen)
+    for name in ("bin_SURVEY_2", "bin_SEARCH_1"):
+        assert np.hypot(*(placed[name][0] - put(course, name, start)[0])[:2]) < 0.1
+
+
 def test_one_false_prop_does_not_make_a_map_doubtful(tmp_path):
     course, at = load(tmp_path), (5.0, -1.0, 0.7)
     seen = {name: put(course, name, at) for name in ("gate", "path_1", "slalom_1")}
