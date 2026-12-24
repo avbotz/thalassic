@@ -113,7 +113,7 @@ std::string join(const std::vector<std::string>& items, std::string_view separat
 
 }  // namespace
 
-SubControl::SubControl() : Node("sub_control") {
+SubControl::SubControl(const rclcpp::NodeOptions& options) : Node("sub_control", options) {
     try {
         param_listener_ =
             std::make_unique<sub_control::ParamListener>(this->get_node_parameters_interface(), this->get_logger());
@@ -121,7 +121,7 @@ SubControl::SubControl() : Node("sub_control") {
         // Only the thrusters have no defaults.
         throw std::invalid_argument(std::string(e.what()) +
                                     ". The thruster layout comes from the vehicle description, and the thrusters' "
-                                    "names and health from the gains file; launch sub_control through sub_bringup.");
+                                    "health from config/control/vehicle.yaml; launch sub_control through sub_bringup.");
     }
     const std::string invalid = invalid_parameters(param_listener_->get_params());
     if (!invalid.empty()) {
@@ -561,7 +561,8 @@ void SubControl::reset_pose_callback(const std::shared_ptr<std_srvs::srv::Trigge
     } else {
         start_rebase(this->now());
         response->success = true;
-        response->message = "zeroing x, y and yaw; holding here once the EKF confirms";
+        response->message = commanded_ ? "zeroing x, y and yaw; holding here once the EKF confirms"
+                                       : "zeroing x, y and yaw; let go, so the thrusters stay off";
         RCLCPP_INFO(this->get_logger(), "reset_pose: zeroing x, y and yaw");
     }
 }
@@ -602,7 +603,7 @@ void SubControl::rebase() {
     acknowledge(0, "");
     rebasing_ = false;
     publish_pose_reset(false);
-    RCLCPP_INFO(this->get_logger(), "pose re-zeroed: holding here");
+    RCLCPP_INFO(this->get_logger(), "pose re-zeroed: %s", commanded_ ? "holding here" : "still let go");
 }
 
 void SubControl::seed() {
@@ -697,6 +698,12 @@ bool SubControl::pose_reset_over(const rclcpp::Time& now) {
 }
 
 void SubControl::apply_command(const MotionCommand& command, const std::string& source, std::uint64_t id) {
+    if (command.lets_go()) {
+        // At any time: it is in no frame, and whoever sent it may not be there to send it again.
+        let_go();
+        acknowledge(id, "");
+        return;
+    }
     if (killed_ || !armed_) {
         RCLCPP_DEBUG(this->get_logger(), "ignoring %s while %s", source.c_str(), killed_ ? "killed" : "not armed");
         acknowledge(id, killed_ ? "killed" : "not armed");
@@ -707,13 +714,30 @@ void SubControl::apply_command(const MotionCommand& command, const std::string& 
         return;
     }
     const std::string rejected = generator_.apply(command, measured_pose(), fresh_altitude(this->now()));
-    if (rejected.empty()) {
+    if (!rejected.empty()) {
+        RCLCPP_WARN(this->get_logger(), "%s rejected: %s", source.c_str(), rejected.c_str());
+    } else if (generator_.limp()) {
+        let_go();
+    } else {
         // The last run's mission may still send its stop.
         commanded_ = commanded_ || command.asks_for_motion();
-    } else {
-        RCLCPP_WARN(this->get_logger(), "%s rejected: %s", source.c_str(), rejected.c_str());
     }
     acknowledge(id, rejected);
+}
+
+void SubControl::let_go() {
+    if (commanded_) {
+        RCLCPP_INFO(this->get_logger(), "let go: no thrust until a command asks for motion");
+    }
+    commanded_ = false;
+    // What it has learnt of the water will be out of date by then.
+    controller_.reset();
+    publish_zero_thrusters(this->now());
+    // At once: if this process dies now, the next one must not take hold of the vehicle.
+    if (auto run = marker_->find(uptime(), params_.safety.resume_after_crash)) {
+        run->commanded = false;
+        marker_->refresh(uptime(), *run);
+    }
 }
 
 void SubControl::acknowledge(std::uint64_t id, const std::string& rejected) {
@@ -883,8 +907,7 @@ void SubControl::run() {
 
     if (frame_shift_ && seeded_ && !rebasing_) {
         const Eigen::Vector2d origin = frame_shift_->translation();
-        RCLCPP_ERROR(this->get_logger(),
-                     "the state estimate jumped: its origin is now where %.2f, %.2f (%.0f deg) was. Holding here",
+        RCLCPP_ERROR(this->get_logger(), "the state estimate jumped: its origin is now where %.2f, %.2f (%.0f deg) was",
                      origin.x(), origin.y(),
                      Eigen::Rotation2Dd(frame_shift_->rotation()).smallestAngle() * 180.0 / std::numbers::pi);
         start_rebase(now);
@@ -911,7 +934,8 @@ void SubControl::run() {
     }
 
     if (!commanded_) {
-        // Nothing has been asked of it since the release, and the propellers must not start by themselves.
+        // Nothing has been asked of it since the release, or since it was let go, and the propellers must not start by
+        // themselves.
         generator_.reset(measured_pose());
         publish_zero_thrusters(now);
         publish_diagnostics(now, last_output_, Vector6d::Zero());
@@ -1070,8 +1094,10 @@ void SubControl::publish_diagnostics(const rclcpp::Time& now, const ThrusterOutp
     const Vector6d reference_acceleration = generator_.acceleration();
     const Vector6d integral = controller_.integral();
     const Vector6d disturbance = controller_.disturbance();
+    status.let_go = armed_ && !commanded_;
     for (int axis = 0; axis < NUM_DOF; ++axis) {
-        status.mode[axis] = static_cast<uint8_t>(generator_.mode(axis));
+        // Whoever watches must not take it for held.
+        status.mode[axis] = static_cast<uint8_t>(status.let_go ? AxisMode::EFFORT : generator_.mode(axis));
         const bool angle = axis >= ROLL;
         status.target[axis] = angle ? wrap_angle(target[axis]) : target[axis];
         status.reference_position[axis] = angle ? wrap_angle(reference_position[axis]) : reference_position[axis];
@@ -1117,13 +1143,14 @@ void SubControl::diagnose_arming(diagnostic_updater::DiagnosticStatusWrapper& st
     } else if (!seeded_ || rebasing_) {
         status.summary(DiagnosticStatus::OK, "armed, waiting for the EKF's pose reset");
     } else if (!commanded_) {
-        status.summary(DiagnosticStatus::OK, "armed, neutral until the first command");
+        status.summary(DiagnosticStatus::OK, "armed, but let go: no thrust until a command asks for motion");
     } else {
         status.summary(DiagnosticStatus::OK, "armed");
     }
     status.add("killed", killed_);
     status.add("kill switch engaged since startup", kill_seen_);
     status.add("armed", armed_);
+    status.add("let go", armed_ && !commanded_);
     status.add("last command id", command_id_);
     status.add("last command rejected", command_rejected_.empty() ? "no" : command_rejected_);
 }
@@ -1194,11 +1221,4 @@ void SubControl::diagnose_thrusters(diagnostic_updater::DiagnosticStatusWrapper&
     } else {
         status.summary(DiagnosticStatus::OK, "ok");
     }
-}
-
-int main(int argc, char* argv[]) {
-    rclcpp::init(argc, argv);
-    rclcpp::spin(std::make_shared<SubControl>());
-    rclcpp::shutdown();
-    return 0;
 }

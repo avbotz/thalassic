@@ -1,7 +1,8 @@
 # A batch with any invalid value is rejected whole. Custom validators: sub_control_validators.hpp;
 # cross-parameter checks: invalid_parameters() in sub_control.cpp. Sizes are NUM_THRUSTERS (8) and
 # NUM_DOF (6) from utils.hpp. Doubles are checked finite first: rsl's bounds let NaN through.
-# Values: sub_bringup's gains*.yaml (https://sw.avbotz.com/thalassic/control/#configuration).
+# Values: in sub_bringup's config/control, vehicle.yaml and, for the model, gains and trajectory,
+# gains*.yaml (https://sw.avbotz.com/thalassic/control/#configuration).
 sub_control:
   # Only read at startup.
   control_rate_hz:
@@ -82,8 +83,8 @@ sub_control:
         finite: null
         gt_eq<>: [0.0]
 
-  # From the vehicle description, like allocation. No health default either, so a thruster the gains
-  # file does not name fails at startup.
+  # From the vehicle description, like allocation. No health default either, so a thruster that
+  # config/control/vehicle.yaml does not name fails at startup.
   thruster_names:
     type: string_array
     description: "A name for each thruster, in allocation order"

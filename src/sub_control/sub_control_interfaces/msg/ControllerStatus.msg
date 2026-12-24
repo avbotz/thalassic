@@ -1,5 +1,5 @@
 # sub_control's state each control cycle, except while awaiting the EKF pose reset after a
-# kill-switch release (https://sw.avbotz.com/thalassic/control/#diagnostics). Axes are [x, y, z,
+# kill-switch release (https://sw.avbotz.com/thalassic/control/#outputs). Axes are [x, y, z,
 # roll, pitch, yaw]: odom ENU translation and ZYX Euler angles unless a field says body (FLU).
 std_msgs/Header header
 
@@ -32,6 +32,8 @@ bool imu_ok        # attitude is measured (IMU within safety.imu.thrusters_off_a
 bool dvl_ok        # x/y feedback active (the state estimate's x/y velocity variance is small)
 bool depth_ok      # z feedback active (the state estimate's z variance is small)
 bool altitude_ok   # DVL altitude available
+bool let_go        # no thrust until a command asks for motion: since the release, or since an EFFORT of 0 on all
+                   # six axes. Nothing is held then, and `mode` says EFFORT
 float64 state_age  # [s] since the last odometry, by its stamp
 
 # As in control/error.

@@ -46,7 +46,7 @@
 // See https://sw.avbotz.com/thalassic/control/.
 class SubControl : public rclcpp::Node {
    public:
-    SubControl();
+    explicit SubControl(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
     ~SubControl() override;
 
    private:
@@ -65,8 +65,11 @@ class SubControl : public rclcpp::Node {
     void set_armed(bool armed);
 
     // `id` is acknowledged in control/error and control/status, but not while the pose is being re-zeroed: such a
-    // command is in a frame that is about to end, and its sender has to give it again.
+    // command is in a frame that is about to end, and its sender has to give it again. Letting go is taken up at any
+    // time.
     void apply_command(const MotionCommand& command, const std::string& source, std::uint64_t id);
+    // No thrust from now on, whatever crashes or re-zeroes the pose, until a command asks for motion.
+    void let_go();
     void acknowledge(std::uint64_t id, const std::string& rejected);
     // Asks the EKF to zero x, y and yaw. Stamped with run()'s cycle time so seconds_since() never sees it ahead.
     void request_pose_reset(const rclcpp::Time& now);
@@ -179,7 +182,8 @@ class SubControl : public rclcpp::Node {
     std::unique_ptr<RunMarker> marker_;
     double marked_{0.0};  // [s] since boot
     bool recovering_{false};
-    // The vehicle has been asked for motion since the run's release; until then the thrusters stay neutral.
+    // The vehicle has been asked for motion since the run's release, and since it was last let go; until then the
+    // thrusters stay neutral.
     bool commanded_{false};
     bool failsafe_{false};
     std::string failsafe_reason_;

@@ -64,7 +64,7 @@ using PublisherId = std::array<std::uint8_t, 16>;
 // What a sub_control that takes over a run from one that crashed has to know of it.
 struct RunState {
     std::uint32_t pose_resets{0};  // so far, which it counts on from
-    bool commanded{false};         // the vehicle has been asked for something; until then the thrusters stay neutral
+    bool commanded{false};         // the vehicle has been asked for motion, and not let go since; if not, no thrust
     PublisherId ekf{};             // whose frame it was in: another one's is a new frame
     Eigen::Vector3d position{Eigen::Vector3d::Zero()};  // of the vehicle in it
     double yaw{0.0};

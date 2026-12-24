@@ -12,7 +12,7 @@ the achieved thrust (control/status) against the motion (odometry/filtered):
     x, y, z, yaw:  tau = m dv/dt + d_l v + d_q v|v| + c
     roll, pitch:   tau = J dw/dt + d_l w + k_s sin(angle) + k_c cos(angle)
 
-Prints a `model:` block for the gains file.
+Prints a `model:` block for the gains file. A kill ends it: start it again.
 """
 
 import math
@@ -26,6 +26,7 @@ from nav_msgs.msg import Odometry
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
+
 from sub_control_interfaces.msg import ControllerStatus, MotionSetpoint
 
 AXES = ["x", "y", "z", "roll", "pitch", "yaw"]
@@ -65,6 +66,10 @@ def least_squares(columns: dict[str, np.ndarray], target: np.ndarray, nonnegativ
     return fit, r_squared, math.sqrt(float(np.mean(residual**2)))
 
 
+class Killed(Exception):
+    """The vehicle was. The next release must not start a propeller for what was left to do here."""
+
+
 class Identifier(Node):
     def __init__(self):
         super().__init__("identify_model")
@@ -94,6 +99,7 @@ class Identifier(Node):
 
         self.status: ControllerStatus | None = None
         self.odom: Odometry | None = None
+        self.driving = False  # from the first command until a kill
         self.recording: list | None = None
         self.lock = threading.Lock()
         self.create_subscription(ControllerStatus, "control/status", self.on_status, 50)
@@ -105,6 +111,8 @@ class Identifier(Node):
 
     def on_status(self, msg: ControllerStatus):
         self.status = msg
+        if msg.killed:
+            self.driving = False
         o = self.odom
         if o is None:
             return
@@ -134,9 +142,13 @@ class Identifier(Node):
     def sleep(self, seconds: float):
         end = self.sim_now() + seconds
         while rclpy.ok() and self.sim_now() < end:
+            if not self.driving:
+                raise Killed
             time.sleep(0.01)
 
     def send(self, modes, position=None, effort=None, timeout=0.0):
+        if not self.driving:
+            raise Killed
         msg = MotionSetpoint()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.mode = list(modes)
@@ -231,6 +243,7 @@ class Identifier(Node):
         depth = self.get_parameter("depth").value
         settle = self.get_parameter("settle").value
         self.get_logger().info(f"going to {depth} m")
+        self.driving = True
         self.hold(depth)
         self.sleep(3.0 * settle)
         hold = self.held_wrench(settle)
@@ -319,8 +332,11 @@ def main():
         node.run()
     except KeyboardInterrupt:
         pass
+    except Killed:
+        node.get_logger().error("killed before it was done: no model. Start it again")
     finally:
-        node.hold(node.get_parameter("depth").value)
+        if node.driving:
+            node.hold(node.get_parameter("depth").value)
         rclpy.shutdown()
         spinner.join()
 

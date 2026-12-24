@@ -55,6 +55,21 @@ TEST(MotionCommand, StandingStillAsksForNothing) {
     EXPECT_TRUE(push.asks_for_motion());
 }
 
+TEST(MotionCommand, OnlyNoEffortOnAnyAxisLetsGo) {
+    MotionCommand limp;
+    limp.mode.fill(AxisMode::EFFORT);
+    EXPECT_TRUE(limp.lets_go());
+    EXPECT_FALSE(limp.asks_for_motion());
+    // Pushed up at the surface, or one axis still held.
+    MotionCommand up = limp;
+    up.effort[Z] = 50.0;
+    EXPECT_FALSE(up.lets_go());
+    MotionCommand turned = limp;
+    turned.mode[YAW] = AxisMode::KEEP;
+    EXPECT_FALSE(turned.lets_go());
+    EXPECT_FALSE(MotionCommand{}.lets_go());
+}
+
 TEST(ReferenceGenerator, ResetHoldsPoseAndLevels) {
     ReferenceGenerator g;
     Vector6d pose;

@@ -15,6 +15,9 @@ uint8 HOLD=3      # come to a smooth stop and hold wherever that is
 uint8 EFFORT=4    # open loop: push with `effort` along the body axis, no feedback
 uint8[6] mode
 
+# An EFFORT of 0 on all six axes lets go of the vehicle: no thrust, as after a release, until a command asks for motion.
+# A HOLD, levelling or a velocity of 0 does not, and neither a timeout, a pose reset nor a crash starts a propeller.
+
 float64[6] position  # POSITION target [m, m, m, rad, rad, rad]
 float64[6] velocity  # VELOCITY target [m/s, m/s, m/s, rad/s, rad/s, rad/s]
 float64[6] effort    # EFFORT [N, N, N, N*m, N*m, N*m] along/about body x, y, z

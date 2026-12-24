@@ -28,6 +28,8 @@ struct MotionCommand {
     // Whether it asks the vehicle to go anywhere, or to push. Holding, levelling and standing still are what it does
     // anyway, and no reason to start the thrusters of one that has just been released.
     bool asks_for_motion() const;
+    // Whether it leaves every axis to the water: an EFFORT of 0 on each.
+    bool lets_go() const;
 };
 
 // Euler angles flip at 90 degrees of pitch. A flip is done in roll, which has no such limit.
@@ -78,6 +80,8 @@ class ReferenceGenerator {
     double velocity_target(int axis) const { return mode_[axis] == AxisMode::VELOCITY ? velocity_target_[axis] : 0.0; }
     // Body [N] or [N m], or 0.
     double effort(int axis) const { return mode_[axis] == AxisMode::EFFORT ? effort_[axis] : 0.0; }
+    // Whether every axis is left to the water, by one command or by several.
+    bool limp() const;
 
     Vector6d position() const;
     Vector6d velocity() const;

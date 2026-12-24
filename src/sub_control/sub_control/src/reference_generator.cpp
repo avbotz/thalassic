@@ -22,6 +22,10 @@ void leash(KinematicShaper<N>& shaper, const Eigen::Matrix<double, N, 1>& measur
 
 Eigen::Matrix<double, 1, 1> scalar(double value) { return Eigen::Matrix<double, 1, 1>(value); }
 
+bool no_push(const std::array<AxisMode, NUM_DOF>& mode, const Vector6d& effort) {
+    return std::ranges::all_of(mode, [](AxisMode m) { return m == AxisMode::EFFORT; }) && effort.isZero(0.0);
+}
+
 }  // namespace
 
 bool MotionCommand::asks_for_motion() const {
@@ -35,6 +39,10 @@ bool MotionCommand::asks_for_motion() const {
     }
     return false;
 }
+
+bool MotionCommand::lets_go() const { return no_push(mode, effort); }
+
+bool ReferenceGenerator::limp() const { return no_push(mode_, effort_); }
 
 void ReferenceGenerator::restart(const Vector6d& pose) {
     horizontal_.reset(pose.head<2>());
