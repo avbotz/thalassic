@@ -2,7 +2,7 @@
 <!-- How to look for a prop, and how to get to one. What is seen from further away than 8 m is the next course's. -->
 <root BTCPP_format="4">
   <!-- With the front camera, {view_z} deep, until it is seen: from {view_x} in front of where the course map has it, if that
-       does; and all the way round, here and {steps} times {step} m further on. -->
+       does, and there {look_z} deep; and all the way round, here and {steps} times {step} m further on. -->
   <BehaviorTree ID="Find">
     <Fallback name="find">
       <PropSeen prop="{prop}" within="8.0"/>
@@ -15,7 +15,7 @@
           <ForceSuccess>
             <Sequence name="on_the_map">
               <PropSeen name="mapped" prop="{prop}" min_seen="0"/>
-              <SubTree ID="LookAt" prop="{prop}" view_x="{view_x}"/>
+              <SubTree ID="LookAt" prop="{prop}" view_x="{view_x}" look_z="{look_z}"/>
             </Sequence>
           </ForceSuccess>
           <ForceSuccess>
@@ -37,11 +37,14 @@
     </Fallback>
   </BehaviorTree>
 
-  <!-- To both sides, from {view_x} in front of where the course map has {prop}. -->
+  <!-- To both sides, from {view_x} in front of where the course map has {prop}, {look_z} deep there. -->
   <BehaviorTree ID="LookAt">
     <Sequence name="look_at">
       <ForceSuccess>
         <Move name="view" frame="{prop}" x="{view_x}" y="0.0" yaw="0.0" around="true"/>
+      </ForceSuccess>
+      <ForceSuccess _skipIf="look_z &gt;= 0">
+        <Move name="down" z="{look_z}"/>
       </ForceSuccess>
       <Wait msec="2000"/>
       <Spin name="left" yaw="0.7854"/>
@@ -125,12 +128,14 @@
       <input_port name="prop">Prop name, or a prefix ending in *</input_port>
       <input_port name="view_x" default="-2.5">Meters from it to look at it from, along its x</input_port>
       <input_port name="view_z" default="-1.1">Depth to look from, odom z</input_port>
+      <input_port name="look_z" default="0.0">Another one to look from in front of where the map has it; 0: the same</input_port>
       <input_port name="steps" default="1">Times to go on and look again</input_port>
       <input_port name="step" default="1.5">Meters to go on each time</input_port>
     </SubTree>
     <SubTree ID="LookAt">
       <input_port name="prop">Prop name</input_port>
       <input_port name="view_x">Meters from it to look from, along its x</input_port>
+      <input_port name="look_z" default="0.0">Depth to look from, odom z; 0: as deep as it is</input_port>
     </SubTree>
     <SubTree ID="LookFrom">
       <input_port name="from">Name of a prop that is known</input_port>

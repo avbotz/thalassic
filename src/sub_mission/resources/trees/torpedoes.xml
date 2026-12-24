@@ -82,7 +82,8 @@
         <IfThenElse name="look">
           <PropSeen name="mapped" prop="torpedo_board" min_seen="0"/>
           <Fallback name="where_the_map_has_it">
-            <SubTree ID="Find" prop="torpedo_board" view_x="-2.8" view_z="-0.9" steps="0"/>
+            <!-- Standing nearer than the map has it, its lower openings would be below the picture from higher up. -->
+            <SubTree ID="Find" prop="torpedo_board" view_x="-2.8" view_z="-0.9" look_z="-1.1" steps="0"/>
             <!-- A map that is turned about the start has it a few meters to one side. Its openings are found best from 1.5 to
                  3 m: so past where its front should be, looking at it all the way. -->
             <Sequence name="anywhere_beside_it">

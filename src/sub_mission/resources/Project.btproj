@@ -55,6 +55,7 @@
             <input_port name="prop">Prop name, or a prefix ending in *</input_port>
             <input_port name="view_x" default="-2.5">Meters from it to look at it from, along its x</input_port>
             <input_port name="view_z" default="-1.1">Depth to look from, odom z</input_port>
+            <input_port name="look_z" default="0.0">Another one to look from in front of where the map has it; 0: the same</input_port>
             <input_port name="steps" default="1">Times to go on and look again</input_port>
             <input_port name="step" default="1.5">Meters to go on each time</input_port>
         </SubTree>
@@ -108,6 +109,7 @@
         <SubTree ID="LookAt">
             <input_port name="prop">Prop name</input_port>
             <input_port name="view_x">Meters from it to look from, along its x</input_port>
+            <input_port name="look_z" default="0.0">Depth to look from, odom z; 0: as deep as it is</input_port>
         </SubTree>
         <SubTree ID="LookAtMarker"/>
         <SubTree ID="LookAtRow">
