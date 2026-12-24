@@ -211,7 +211,8 @@
       </Fallback>
       <ReactiveFallback name="until_seen">
         <PropSeen prop="{bin}"/>
-        <PropSeen name="by_a_neighbour" prop="{bin}" min_seen="0" max_sigma="0.2"/>
+        <!-- In simulated flights 95 of 100 markers would have hit by a sigma of 0.2 to 0.25 m, and by more than that a third. -->
+        <PropSeen name="by_a_neighbour" prop="{bin}" min_seen="0" max_sigma="0.25"/>
         <Sequence name="look_around_another">
           <ForceSuccess>
             <Move name="over_it" frame="{other}" tool="down_camera_link" x="0.0" y="0.0" tolerance="0.2" blind="true"/>
@@ -225,7 +226,7 @@
         <Sequence>
           <Fallback name="which">
             <PropSeen prop="{bin}" found="{crate}"/>
-            <PropSeen name="by_a_neighbour" prop="{bin}" min_seen="0" max_sigma="0.2" found="{crate}"/>
+            <PropSeen name="by_a_neighbour" prop="{bin}" min_seen="0" max_sigma="0.25" found="{crate}"/>
             <Sequence>
               <SubTree ID="FindBelow" prop="{bin}" timeout_msec="10000"/>
               <PropSeen prop="{bin}" found="{crate}"/>
