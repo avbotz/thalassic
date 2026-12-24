@@ -1,6 +1,7 @@
 #include "sub_mission/vehicle.hpp"
 
 #include <algorithm>
+#include <utility>
 
 #include "tf2/LinearMath/Matrix3x3.hpp"
 #include "tf2/LinearMath/Quaternion.hpp"
@@ -298,8 +299,10 @@ void Vehicle::onOdometry(const nav_msgs::msg::Odometry &msg) {
     const auto &p = msg.pose.pose.position;
     Pose odom{p.x, p.y, p.z, 0.0, 0.0, 0.0};
     tf2::Matrix3x3(tf2::Quaternion(q.x, q.y, q.z, q.w)).getRPY(odom[ROLL], odom[PITCH], odom[YAW]);
+    const double before = pose[YAW];
     pose = inRun(odom);
     pose[YAW] = normalizeAngle(pose[YAW]);
+    net_turn += std::exchange(counting, true) ? normalizeAngle(pose[YAW] - before) : 0.0;
     const auto &twist = msg.twist.twist;
     velocity = {twist.linear.x, twist.linear.y, twist.linear.z};
     yaw_rate = twist.angular.z;
@@ -332,6 +335,8 @@ void Vehicle::onNewRun() {
     staying_up = false;
     limp = false;
     origin = {};
+    net_turn = 0.0;
+    counting = false;
 }
 
 void Vehicle::onRebase(const double x, const double y, const double yaw) {

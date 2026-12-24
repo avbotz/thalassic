@@ -118,6 +118,8 @@ class Vehicle {
     // Whether rise() is what last moved z.
     bool surfacing() const { return !altitude && targets[Z] > ceiling; }
     const Pose &measured() const { return pose; }
+    // How far it has turned in all since the run began, rad; positive is to the left.
+    double turned() const { return net_turn; }
 
     void onOdometry(const nav_msgs::msg::Odometry &msg);
     void onError(const ErrorMsg &msg);
@@ -138,6 +140,8 @@ class Vehicle {
     Pose pose{};
     std::array<double, 3> velocity{};  // m/s, body
     double yaw_rate = 0.0;             // rad/s
+    double net_turn = 0.0;             // rad
+    bool counting = false;             // false until the run's first odometry
     Pose targets = UNSET_POSE;
     bool altitude = false;
     bool staying_up = false;

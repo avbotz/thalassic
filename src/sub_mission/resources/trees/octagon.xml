@@ -235,7 +235,8 @@
       <ForceSuccess>
         <Move name="middle" frame="octagon" x="0.0" y="0.0" z="-0.75"/>
       </ForceSuccess>
-      <Script code="turns := @objects * 6.2832"/>
+      <!-- And a little more, so that nobody doubts the last one. -->
+      <Script code="turns := @objects * 6.2832 + 0.2"/>
       <Spin name="a_turn_each" yaw="{turns}" rate="1.0"/>
     </Sequence>
   </BehaviorTree>

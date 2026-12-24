@@ -601,14 +601,18 @@ class Velocity : public MissionAction<BT::StatefulActionNode> {
 };
 
 // Turns through `yaw` at `rate`, counting the measured turn. Within HANDOFF of the end it sets the final heading as a
-// target, which sub_control brakes into; stopping the velocity there would overshoot.
+// target, which sub_control brakes into; stopping the velocity there would overshoot. Whole turns end where they began
+// whichever way they go: that is the way that undoes the turns so far. The gyro's scale error, 0.3 % by its data sheet,
+// adds up with them: always to the left it was 10 degrees by the end of a run.
 class Spin : public MissionAction<BT::StatefulActionNode> {
    public:
     using MissionAction::MissionAction;
 
     static BT::PortsList providedPorts() {
         return {
-            BT::InputPort<double>("yaw", 2.0 * M_PI, "Radians to turn; positive turns left"),
+            BT::InputPort<double>(
+                "yaw", 2.0 * M_PI,
+                "Radians to turn; positive turns left. Whole turns go whichever way undoes earlier ones"),
             BT::InputPort<double>("rate", 0.5, "rad/s"),
             timeoutPort(0, "FAILURE after this long; 0 scales it with the turn"),
         };
@@ -624,6 +628,11 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
         }
         if (std::fabs(turn) <= ANGLE_TOLERANCE) {
             return BT::NodeStatus::SUCCESS;
+        }
+        const double whole = 2.0 * M_PI * std::round(turn / (2.0 * M_PI));
+        const bool is_whole = whole != 0.0 && std::fabs(turn - whole) < 0.001 * std::fabs(whole);
+        if (is_whole && vehicle.turned() * std::copysign(1.0, turn) > M_PI_4) {
+            turn = -turn;
         }
         // Counted from the heading the vehicle was meant to have, so a series of spins doesn't drift.
         final_yaw = vehicle.target(YAW) + turn;

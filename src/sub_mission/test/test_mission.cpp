@@ -1166,6 +1166,45 @@ TEST_F(MissionTest, SpinHandsOverToTheFinalHeading) {
     EXPECT_NEAR(sent().position[YAW], 0.3, 1e-6);
 }
 
+TEST_F(MissionTest, WholeTurnsUndoTheOnesBefore) {
+    double felt = 0.0;
+    const auto feel = [&] {
+        nav_msgs::msg::Odometry odometry;
+        odometry.pose.pose.position.z = -1.0;
+        odometry.pose.pose.orientation.z = std::sin(vehicle().pose[YAW] / 2.0);
+        odometry.pose.pose.orientation.w = std::cos(vehicle().pose[YAW] / 2.0);
+        vehicle().pose[YAW] = felt;
+        vehicle().onOdometry(odometry);
+        felt = vehicle().pose[YAW];
+    };
+    // How far it turns to the left.
+    const auto spin = [&](const std::string &yaw) {
+        const double before = vehicle().turned();
+        auto t = tree("<Spin rate=\"1.0\" yaw=\"" + yaw + "\"/>");
+        const auto step = [&] {
+            turn();
+            feel();
+            arrive();
+        };
+        EXPECT_EQ(run(t, step), Status::SUCCESS) << yaw;
+        return std::round((vehicle().turned() - before) * 100.0) / 100.0;
+    };
+    feel();
+    EXPECT_NEAR(spin("13.3518"), 13.35, 0.02) << "two turns and an eighth go as they are given";
+    EXPECT_NEAR(spin("-0.7854"), -0.79, 0.02);
+    EXPECT_NEAR(spin("6.2831853"), -6.28, 0.02);
+    EXPECT_NEAR(spin("6.2831853"), -6.28, 0.02);
+    EXPECT_NEAR(spin("6.2832"), 6.28, 0.02) << "none is left to undo";
+    EXPECT_NEAR(spin("6.2832"), -6.28, 0.02);
+    EXPECT_NEAR(spin("-12.5664"), -12.57, 0.02);
+    EXPECT_NEAR(spin("-12.5664"), 12.57, 0.02);
+    // A new run counts anew, wherever it is headed then.
+    vehicle().onNewRun();
+    vehicle().pose[YAW] = 1.0;
+    feel();
+    EXPECT_EQ(vehicle().turned(), 0.0);
+}
+
 TEST_F(MissionTest, SpinKeepsItsRateUntilItHasToBrake) {
     // At sub_control's full rate nothing that comes into view would be recognized.
     for (const auto &[rate, before] : {std::pair{0.5, 0.36}, {1.0, 0.83}}) {

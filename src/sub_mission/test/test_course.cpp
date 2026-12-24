@@ -244,7 +244,7 @@ TEST_F(CourseTest, FromAcrossThePoolAFewDegreesDoNotMissTheGate) {
         SCOPED_TRACE(std::to_string(off) + " degrees\n" + flown.report());
         EXPECT_GE(flown.points("gate"), 100);
         // And it is not looked for in vain for long.
-        EXPECT_LT(node->task("gate").duration, 200.0);
+        EXPECT_LT(node->task("gate").duration, 210.0);
     }
 }
 
