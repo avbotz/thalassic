@@ -310,8 +310,7 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
                 bumps.push_back({there, from, outside(course, there)});
             }
         }
-        // Its covariance through it and to its left: how far off it may be that way, and to the side by that and
-        // besides.
+        // Its covariance, through it and to its left. `besides` is what is left to the side once it is known how far on.
         const auto &odom = gate->pose.covariance;  // of x, y, z, roll, pitch, yaw, by rows
         const double cosine = std::cos(at[YAW]), sine = std::sin(at[YAW]);
         const double xx = cosine * cosine * odom[0] + 2.0 * cosine * sine * odom[1] + sine * sine * odom[7] + EXACT;
