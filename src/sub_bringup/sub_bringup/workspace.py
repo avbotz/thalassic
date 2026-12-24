@@ -3,11 +3,14 @@
 import hashlib
 import os
 import re
+import shlex
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from ament_index_python.packages import get_package_prefix
+
+from sub_bringup import host
 
 # As scripts/vehicle.sh has it
 VEHICLE = os.environ.get("THALASSIC_VEHICLE", "avbotz@192.168.5.245")
@@ -31,8 +34,16 @@ def root() -> Path:
 
 def task(name: str) -> str:
     """How to run a pixi task on this computer: the vehicle's environment is not the default one."""
-    vehicle = os.environ.get("PIXI_ENVIRONMENT_NAME") == "jetson"
-    return f"pixi run {'-e jetson ' if vehicle else ''}{name}"
+    return f"pixi run {'-e jetson ' if host.is_vehicle() else ''}{name}"
+
+
+def wrong_environment(name: str, words: Iterable[str]) -> str:
+    """What to type instead, on the vehicle in the laptops' environment: that looks for nodes on
+    another ROS domain than the stack is on. Else empty."""
+    if not host.is_vehicle() or os.environ.get("PIXI_ENVIRONMENT_NAME", "jetson") == "jetson":
+        return ""
+    command = shlex.join([*task(name).split(), *words])
+    return f"this is not the vehicle's environment. Say: {command}"
 
 
 def _output(root: Path, *command: str) -> str | None:

@@ -17,7 +17,7 @@ import rclpy
 from rclpy.qos import QoSDurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool
 
-from sub_bringup import workspace
+from sub_bringup import run_config, workspace
 
 REPO = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location("bags", REPO / "scripts" / "bags.py")
@@ -77,8 +77,10 @@ def test_every_script_has_help_and_refuses_nonsense(tmp_path):
 @pytest.mark.parametrize(
     "environment, given, found",
     [
-        ("dev", {}, ("LOCALHOST", "")),
+        ("dev", {}, ("LOCALHOST", "0")),  # not empty: the ros2 command takes only a number
         ("dev", {"THALASSIC_DISCOVERY": "SUBNET"}, ("SUBNET", "1")),
+        # Typed in a pixi shell, which has set the one above
+        ("dev", {"THALASSIC_DISCOVERY": "SUBNET", "ROS_DOMAIN_ID": "0"}, ("SUBNET", "1")),
         ("dev", {"ROS_DOMAIN_ID": "215"}, ("LOCALHOST", "215")),  # a test's, or a batch's
         ("jetson", {}, ("SUBNET", "1")),
     ],
@@ -252,6 +254,17 @@ def test_start_and_stop_without_the_service(checkout):
     assert checkout.processes() == []
 
 
+def test_run_config_and_the_next_start_read_the_same(checkout):
+    """Also what people wrote in there by hand. What one skips, the other does not promise."""
+    path = checkout.root / ".config/thalassic/run.env"
+    text = "# MISSION=bins\n Role = SEARCH \ngains=control/x.yaml\r\nBAG_DIR=/a disk/b=c\nRECORD=\ntodo: ask"
+    fill(checkout.root, {".config/thalassic/run.env": text})
+    found = {name: value for name, value in run_config.load(path).items() if value}
+    assert found == {"role": "SEARCH", "gains": "control/x.yaml", "bag_dir": "/a disk/b=c"}
+    starts = " ".join(f"{name}:={value}" for name, value in found.items())
+    assert f"runs: sim {starts} \n" in checkout.stack("status").stdout
+
+
 @pytest.mark.parametrize(
     "heading, simulated",
     [
@@ -328,6 +341,21 @@ def test_half_a_deploy_does_not_start(checkout):
     assert not (checkout.root / "launched").exists()
     status = checkout.stack("status")
     assert status.returncode == 3 and "a deploy was cut off" in status.stdout
+
+
+def test_the_vehicles_stack_runs_in_its_own_environment(checkout):
+    """Not in the one that `pixi run start` has there: on another ROS domain nobody would hear it."""
+    checkout.env |= {
+        "TEGRA_RELEASE": str(checkout.root / "log"),  # any file
+        "PIXI_ENVIRONMENT_NAME": "default",
+    }
+    for command in ("start", "restart", "run"):
+        refused = checkout.stack(command)
+        assert refused.returncode == 1 and f"Say: pixi run -e jetson {command}\n" in refused.stdout
+    assert not (checkout.root / "launched").exists()
+    checkout.env["PIXI_ENVIRONMENT_NAME"] = "jetson"
+    assert checkout.stack("start").returncode == 0
+    assert "pool_test_launch.py" in (checkout.root / "launched").read_text()
 
 
 def test_a_service_that_only_tries_again_and_again_is_stopped(checkout):
@@ -724,10 +752,14 @@ def test_deploy_does_not_throw_away_what_was_tuned_on_the_vehicle(laptop):
     assert "tree.xml" not in refused.stdout and "new.cpp" not in refused.stdout
     assert tuned.read_text() == "tuned at the pool\n"
 
+    program(
+        laptop.home / "bin/date",
+        '#!/bin/bash\n[ "$1" != +%Y-%m-%d_%H-%M-%S ] || set -- +once\nexec /bin/date "$@"\n',
+    )
     assert laptop.deploy("--overwrite").returncode == 0
     assert laptop.there("src/a.cpp") == "two\n"
     assert laptop.saved_there("src/a.cpp") == ["tuned at the pool\n"]
-    # Nor does a rollback, which says where it is.
+    # Nor does a rollback, which says where it is, also when its clock has gone back to that second.
     tuned.write_text("tuned again\n")
     back = laptop.deploy("--rollback")
     assert back.returncode == 0 and "thalassic.edited" in back.stdout, back.stdout
@@ -938,7 +970,7 @@ def test_sync_mission_loses_nothing(laptop):
 
 
 @needs_rsync
-def test_a_deploy_does_not_undo_what_another_laptop_synced(laptop):
+def test_a_laptop_does_not_undo_what_another_one_synced(laptop):
     bin = Path(laptop.env["VEHICLE_HOME"]).parent / "bin"
     program(bin / "colcon", "#!/bin/bash\n")  # tests pass
     trees = "src/sub_mission/resources/trees"
@@ -954,6 +986,10 @@ def test_a_deploy_does_not_undo_what_another_laptop_synced(laptop):
     refused = laptop.deploy()
     assert refused.returncode == 1 and f"{trees}/bins.xml, as " in refused.stdout, refused.stdout
     assert "@bob synced it" in refused.stdout and "gate.xml" not in refused.stdout
+    fill(laptop.root, {f"{trees}/gate.xml": "tuned by us"})
+    refused = run(laptop.root / "scripts/sync-mission.sh", env=laptop.env)
+    assert refused.returncode == 1 and "nothing copied" in refused.stdout, refused.stdout
+    assert f"\n  {trees}/bins.xml, as " in refused.stdout and "gate.xml" not in refused.stdout
     assert laptop.there(f"{trees}/bins.xml") == "tuned by bob"
 
     assert laptop.deploy("--overwrite").returncode == 0
@@ -973,6 +1009,14 @@ def test_a_deploy_does_not_undo_what_another_laptop_synced(laptop):
     fill(laptop.root, {f"{trees}/bins.xml": "and mine"})
     deployed = laptop.deploy()
     assert deployed.returncode == 0, deployed.stdout
+    program(bin / "uname", "#!/bin/bash\necho bob\n")
+    fill(laptop.root, {f"{trees}/bins.xml": "for the last run"})
+    assert run(laptop.root / "scripts/sync-mission.sh", env=laptop.env).returncode == 0
+    (bin / "uname").unlink()
+    fill(laptop.root, {f"{trees}/bins.xml": "for this one"})
+    synced = run(laptop.root / "scripts/sync-mission.sh", "--overwrite", env=laptop.env)
+    assert synced.returncode == 0 and laptop.there(f"{trees}/bins.xml") == "for this one"
+    assert "for the last run" in laptop.saved_there(f"{trees}/bins.xml")
 
 
 @needs_rsync

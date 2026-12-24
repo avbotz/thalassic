@@ -82,7 +82,9 @@ def _sub_control(context: LaunchContext):
     ]
     for file in files:
         if not file.is_file():
-            raise ValueError(f"gains: there is no {file}")
+            raise ValueError(f"gains: there is no {file}. If it is new, a build installs it")
+    if files[0] == files[1]:  # sub_control would start, with every gain at 0
+        raise ValueError(f"gains: {files[0].name} has none. It is loaded before each profile")
 
     return [
         Node(

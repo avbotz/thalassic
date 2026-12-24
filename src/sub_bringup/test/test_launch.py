@@ -127,6 +127,15 @@ def test_the_ekf_expects_what_sub_control_means():
     assert ekf["acceleration_gains"][:3] == ekf["deceleration_gains"][:3] == [float(gain)] * 3
 
 
+def test_a_sub_control_that_takes_up_a_run_has_missed_no_kill():
+    """sub_low goes on saying killed for `esc_startup` after a release: one that is back in that time
+    still hears it."""
+    drivers = PACKAGE.parent / "sub_drivers" / "sub_serial_drivers" / "src"
+    parameters = yaml.safe_load((drivers / "sub_low_parameters.yaml").read_text())["sub_low"]
+    back = gains("vehicle.yaml")["safety.resume_after_crash"].value.double_value
+    assert 0.0 < back <= parameters["esc_startup"]["default_value"]
+
+
 @pytest.mark.parametrize(
     "launch_file, profile",
     [("pool_test_launch.py", "gains.yaml"), ("sim_launch.py", "gains_sim.yaml")],
@@ -145,6 +154,9 @@ def test_a_gains_file_that_is_not_there_stops_the_launch():
     assert common._sub_control(context)
     context.launch_configurations["gains"] = "control/gains_nonsense.yaml"
     with pytest.raises(ValueError, match="gains_nonsense"):
+        common._sub_control(context)
+    context.launch_configurations["gains"] = "control/vehicle.yaml"
+    with pytest.raises(ValueError, match="has none"):
         common._sub_control(context)
 
 

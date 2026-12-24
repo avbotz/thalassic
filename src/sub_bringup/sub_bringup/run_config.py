@@ -66,6 +66,13 @@ DEFAULTS = {
 # Those that the launch files take `none` for: the simulator has a course map of its own if it is
 # given nothing
 NONE = ("mission", "course_map")
+# What the words can make of the numbers. In a run.env that was written by hand, degrees would pass
+# for radians
+RANGES = {
+    "start_heading": (-3.15, 3.15),
+    "pinger_frequency": (0.0, 40e3),
+    "run_time": (1.0, 5999.0),
+}
 # The words that take a value, and such words
 KEYS = {
     "mission": "mission=gate, or mission=none",
@@ -105,8 +112,9 @@ NODES = {
     "recorder": {"record": "record"},
     "ping_detector": {"pinger_frequency": "frequency"},
 }
-# Only in the simulator, which turns the vehicle as the coin fell when it starts
-REFEREE = "sim_referee"
+# The simulator's own nodes, of which some are there long before others. It turns the vehicle as the
+# coin fell, and its crew looks whose pictures hang where, when it starts
+SIMULATOR = "sim_"
 # [s]. Nodes are found one by one, and on a busy computer some of them seconds after the others: one
 # that has to take a change is only said to be missing after DISCOVERY, any other SETTLE after the
 # last was found
@@ -242,7 +250,7 @@ def _bearing(text: str) -> float:
     if not abs(degrees) <= 180.0:
         raise ValueError(
             f"gate={text}: a bearing is -180 to 180 degrees, positive to the left. "
-            "For the coin say tails, heads left or heads right."
+            "For the coin say tails, heads left or heads right; if nobody can tell, unknown."
         )
     return math.radians(degrees)
 
@@ -265,9 +273,9 @@ def _pinger(text: str) -> float:
     return frequency
 
 
-def _control_parameter(name: str) -> tuple[str, str] | None:
-    """sub_control's parameter of this name, or of the vehicle's that ends with it, and which file
-    has it."""
+def _control_parameters(name: str) -> tuple[list[str], str] | None:
+    """sub_control's parameter of this name, or those of the vehicle's that have it as a part, and
+    which file they are in."""
 
     def flat(values: dict, above: str = "") -> Iterator[str]:
         for key, value in values.items():
@@ -279,10 +287,13 @@ def _control_parameter(name: str) -> tuple[str, str] | None:
     folder = Path(get_package_share_directory("sub_bringup")) / "config" / "control"
     for file in ("vehicle.yaml", "gains.yaml"):
         values = yaml.safe_load((folder / file).read_text())["/**"]["ros__parameters"]
-        for parameter in flat(values):
-            ends = file == "vehicle.yaml" and parameter.endswith(f".{name}")
-            if parameter == name or ends:
-                return parameter, f"config/control/{file}"
+        found = [
+            parameter
+            for parameter in flat(values)
+            if parameter == name or (file == "vehicle.yaml" and name in parameter.split("."))
+        ]
+        if found:
+            return found, f"config/control/{file}"
     return None
 
 
@@ -293,6 +304,8 @@ def _instead(word: str, missions: Mapping[str, str], maps: Mapping[str, Path]) -
     if given:
         if key in ELSEWISE:
             return f"{word}: here that is {ELSEWISE[key]}."
+        if "left" in key or "right" in key:  # and not the role that the run takes
+            return f"{word}: whose pictures hang on the gate's left is {KEYS['left-role']}."
         # Not at the top, as it takes a moment
         from sub_bringup.entities import common_launch_arguments
 
@@ -302,10 +315,10 @@ def _instead(word: str, missions: Mapping[str, str], maps: Mapping[str, Path]) -
                 f"{word}: that goes into {RUN_ENV} by hand, as {argument.upper()}={value}, and "
                 f"counts after {workspace.task('restart')}"
             )
-        if found := _control_parameter(argument):
+        if found := _control_parameters(argument):
             return (
-                f"{word}: that is sub_control's {found[0]}, in {found[1]}, and counts after "
-                f"{workspace.task('restart')}"
+                f"{word}: that is sub_control's {' or '.join(found[0])}, in {found[1]}, and counts "
+                f"after {workspace.task('restart')}"
             )
         try:
             parse([value], missions.values(), maps)
@@ -441,11 +454,17 @@ def from_text(name: str, text: str):
         return text.lower() in ("true", "1")
     if name in ("role", "left_role") and text not in TITLES:
         raise ValueError(f"{name} is {' or '.join(TITLES)}, not {text}.")
+    if not isinstance(default, float):
+        return text
     try:
         # YAML's not-a-number is .nan
-        return float(text.replace(".nan", "nan")) if isinstance(default, float) else text
+        value = float(text.replace(".nan", "nan"))
     except ValueError:
         raise ValueError(f"{name} is a number, not {text}.") from None
+    low, high = RANGES[name]
+    if not (low <= value <= high or (math.isnan(value) and math.isnan(default))):
+        raise ValueError(f"{name} is {low:g} to {high:g}, not {text}.")
+    return value
 
 
 def load(path: Path) -> dict[str, str]:
@@ -550,7 +569,7 @@ class Stack:
     unrecorded: str = ""  # why no bag is written although recording is on
     running: bool = False  # a mission, now
     launched: bool = False  # a launch of this workspace runs on this computer
-    elsewhere: bool = False  # it is another computer's
+    elsewhere: bool = False  # it may be another computer's
 
     @property
     def runs_once(self) -> bool:
@@ -559,7 +578,7 @@ class Stack:
 
     @property
     def simulated(self) -> bool:
-        return REFEREE in self.nodes
+        return any(name.startswith(SIMULATOR) for name in self.nodes)
 
     @property
     def twice(self) -> list[str]:
@@ -614,7 +633,8 @@ def find_nodes(node, robot: str, changes: Mapping, discovery: float) -> list[str
 def ask_stack(node, robot: str, changes: Mapping, discovery: float = DISCOVERY) -> Stack:
     """Sets the changes in the running stack, and reads back what it then has. `node`: any of ours,
     which has up to `discovery` [s] to find the stack's. One on another computer is only read: its
-    next start would not know of the changes."""
+    next start would not know of the changes. In a shell that hears those, even a simulator here
+    says nothing about whose stack it has found."""
     # Not at the top: a mistyped word is answered at once.
     from rclpy.parameter import Parameter
     from rclpy.parameter_client import AsyncParameterClient
@@ -632,8 +652,7 @@ def ask_stack(node, robot: str, changes: Mapping, discovery: float = DISCOVERY) 
     latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
     status = node.create_subscription(MissionStatus, f"/{robot}/mission/status", on_status, latched)
     stack.nodes = find_nodes(node, robot, changes, discovery)
-    ours = stack.launched or host.is_vehicle() or not host.hears_others()
-    stack.elsewhere = bool(stack.nodes) and not ours
+    stack.elsewhere = bool(stack.nodes) and host.hears_others() and not host.is_vehicle()
     if stack.elsewhere:
         changes = {}
     if stack.simulated:  # nobody has turned the vehicle as the crew says
@@ -691,7 +710,10 @@ def report(
     where = " OF THE SIMULATOR" if stack.simulated else ""
     lines = [f"THE NEXT RELEASE{where} {runs}, as the stack itself says:", *summary(stack.values)]
     if stack.elsewhere:
-        return [*lines, f"It runs on another computer than {platform.node()}."], good
+        note = f"It runs on another computer than {platform.node()}."
+        if stack.simulated:
+            note = "To change a simulator here, open a shell without THALASSIC_DISCOVERY."
+        return [*lines, note], good
     if stack.running:
         lines.append("A run is going on: this is for the release after it.")
     if stack.runs_once:
@@ -711,6 +733,8 @@ def report(
             {n: has if n == "start_heading" and fell_alike(v, has) else v for n, v in some.items()}
             for some in (asked, saved)
         )
+    if stack.simulated and not saved["left_role"]:
+        saved = {name: value for name, value in saved.items() if name != "left_role"}
     refused = {name: why for name, why in stack.refused.items() if name in asked}
     for why in dict.fromkeys(refused.values()):  # once for all that were refused together
         lines.append(f"REFUSED, and not changed: {why}")
@@ -777,6 +801,10 @@ def main(argv=None) -> int:
     parser.add_argument("--robot", default="marlin_v3", help="robot_name (the namespace)")
     parser.add_argument("--file", type=Path, default=RUN_ENV, help=f"instead of {RUN_ENV}")
     args = parser.parse_args(argv)
+    typed = sys.argv[1:] if argv is None else argv
+    if instead := workspace.wrong_environment("run_config", typed):
+        print(f"run_config: {instead}", file=sys.stderr)
+        return 2
 
     words = [*args.words, *([args.role] if args.role else [])]
     if args.mission is not None:
@@ -784,7 +812,6 @@ def main(argv=None) -> int:
     path = args.file.expanduser()
     text = load(path)
     try:
-        saved = DEFAULTS | {name: from_text(name, text[name]) for name in DEFAULTS if name in text}
         asked = parse(words, missions(), course_maps())
         if asked.get("pinger_frequency") and not _has_hydrophones(args.robot):
             raise ValueError(
@@ -793,6 +820,20 @@ def main(argv=None) -> int:
     except ValueError as error:
         print(f"run_config: {error}\nNothing was changed.", file=sys.stderr)
         return 2
+    saved = dict(DEFAULTS)
+    for name in filter(text.get, DEFAULTS):
+        try:
+            saved[name] = from_text(name, text[name])
+        except ValueError as error:
+            if name in asked:  # which takes its place
+                continue
+            say_here = ELSEWISE | {"role": "survey or search", "left-role": KEYS["left-role"]}
+            print(
+                f"run_config: in {path}, {error} To mend it, say here "
+                f"{say_here[name.replace('_', '-')]}.\nNothing was changed.",
+                file=sys.stderr,
+            )
+            return 2
     if args.apply:
         asked = saved | asked
 
@@ -823,7 +864,8 @@ def main(argv=None) -> int:
             unsaved = str(error)
     lines, good = report(asked, saved, stack, path, unsaved)
     print("\n".join(lines))
-    if stack.elsewhere or not (stack.nodes or host.is_vehicle()):
+    is_vehicles = stack.elsewhere and not stack.simulated
+    if is_vehicles or not (stack.nodes or host.is_vehicle()):
         command = shlex.join(["pixi", "run", "-e", "jetson", "run_config", *words])
         there = f"ssh {workspace.VEHICLE}, cd thalassic, {command}"
         print(f"THIS IS NOT THE VEHICLE. Say it there: {there}")

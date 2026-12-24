@@ -587,7 +587,7 @@ class FakeStack:
         self.executor = SingleThreadedExecutor(context=self.context)
         latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
         nodes = ("sub_control", "sub_vision", "sub_mission_restart", "recorder", "sub_low")
-        nodes += ("sim_referee",) if sim else ()
+        nodes += ("sim_kill_switch",) if sim else ()  # the referee may come seconds later
         self.nodes = {name: self._node(name) for name in nodes if name not in without}
         everything = preflight.streams(load_vehicle("marlin_v3"), sim)
         self.sent = [s.topic for s in everything if s.topic not in without]
@@ -779,12 +779,14 @@ def test_run_config_leaves_the_simulators_vehicle_as_it_lies(tmp_path, capsys):
     assert run_config.load(path)["start_heading"] == "3.14159"  # which stack.sh makes a coin of
 
 
+@pytest.mark.parametrize("launches", [[], [host.Launch(13, over_ssh=False)]])
 def test_run_config_on_a_laptop_does_not_change_the_vehicles_next_run(
-    tmp_path, capsys, monkeypatch
+    tmp_path, capsys, monkeypatch, launches
 ):
-    """In a shell that was opened to its network. The vehicle's next start would not know of it."""
+    """In a shell that was opened to its network, also with a simulator in another one. The vehicle's
+    next start would not know of it."""
     monkeypatch.setattr(host, "hears_others", lambda: True)
-    monkeypatch.setattr(host, "launches", lambda _: [])
+    monkeypatch.setattr(host, "launches", lambda _: launches)
     path = tmp_path / "run.env"
     stack = FakeStack()
     try:
@@ -794,6 +796,19 @@ def test_run_config_on_a_laptop_does_not_change_the_vehicles_next_run(
         assert "runs on another computer" in out and "SURVEY & Repair" in out
         assert "ssh avbotz@" in out and "run -e jetson run_config search tails" in out
         assert "nothing was changed" in err and not path.exists()
+    finally:
+        stack.close()
+
+
+def test_run_config_sends_nobody_to_the_vehicle_for_a_simulator(tmp_path, capsys, monkeypatch):
+    """Found from a shell that is open to the vehicle's network."""
+    monkeypatch.setattr(host, "hears_others", lambda: True)
+    stack = FakeStack(sim=True)
+    try:
+        assert run_config.main(["search", "--file", str(tmp_path / "run.env")]) == 2
+        assert stack.nodes["sub_mission_restart"].get_parameter("role").value == "SURVEY"
+        out = capsys.readouterr().out
+        assert "a shell without THALASSIC_DISCOVERY" in out and "ssh" not in out
     finally:
         stack.close()
 

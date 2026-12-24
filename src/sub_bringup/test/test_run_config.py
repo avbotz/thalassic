@@ -11,7 +11,7 @@ from launch.launch_description_sources import get_launch_description_from_python
 from launch_ros.actions import Node
 from launch_ros.utilities import evaluate_parameters
 
-from sub_bringup import entities, run_config
+from sub_bringup import entities, host, preflight, run_config
 from sub_bringup.run_config import DEFAULTS, OLD, Stack, parse, report
 
 VEHICLE_LAUNCH = Path(__file__).resolve().parents[1] / "launch" / "pool_test_launch.py"
@@ -140,6 +140,7 @@ def test_how_old_a_map_is(maps, tmp_path):
         ("gate=200", "-180 to 180"),
         ("gate=nan", "-180 to 180"),
         ("gate=left", "heads left or heads right"),
+        ("gate=unknown", "if nobody can tell, unknown"),
         # With competition chosen, it would turn the run into the gate alone
         ("heads gate left", "mission=gate; for the place say heads left"),
         ("gate right heads", "mission=gate; for the place say heads right"),
@@ -148,6 +149,10 @@ def test_how_old_a_map_is(maps, tmp_path):
         ("left", "heads left.*left-role=survey"),
         ("search right", "heads right.*left-role=survey"),
         ("left-role=left", "left-role=survey, =search"),
+        # "say only survey" would change the role
+        ("leftrole=survey", "is left-role=survey or left-role=search"),
+        ("left=search", "is left-role=survey or left-role=search"),
+        ("right-role=search", "is left-role=survey or left-role=search"),
         ("mission=serach", "no mission serach"),
         ("mission=", "mission=none"),
         ("map=wollett_d1", "Did you mean Woollett_D1"),
@@ -161,6 +166,8 @@ def test_how_old_a_map_is(maps, tmp_path):
         ("gains=control/x.yaml", "as GAINS=control/x.yaml"),
         ("min_depth=0.7", "sub_control's safety.min_depth, in config/control/vehicle.yaml"),
         ("thrusters.aft_stbd_vert.health=0", "vert.health, in config/control/vehicle.yaml"),
+        ("aft_stbd_vert=0", "sub_control's thrusters.aft_stbd_vert.health, in"),
+        ("health=0", "fwd_port_vert.health or .* or thrusters.aft_stbd_horiz.health, in"),
         ("gains.x.kp=1.2", "sub_control's gains.x.kp, in config/control/gains.yaml"),
         ("colour=red", "With a = there is mission="),
         ("yaw=90", "With a = there is mission="),
@@ -260,11 +267,47 @@ def test_the_next_start_takes_what_was_saved(maps, own_domain, monkeypatch, word
 
 
 @pytest.mark.parametrize(
-    "name, text", [("role", "search"), ("run_time", "15:00"), ("record", "yes")]
+    "name, text",
+    [
+        ("role", "search"),
+        ("run_time", "15:00"),
+        ("run_time", "inf"),
+        ("run_time", "nan"),
+        ("start_heading", "-90"),
+        ("record", "yes"),
+    ],
 )
 def test_a_wrong_run_env_is_refused(name, text):
     with pytest.raises(ValueError, match=text):
         run_config.from_text(name, text)
+
+
+@pytest.mark.parametrize(
+    "line, others, mends",
+    [
+        ("ROLE=search", "tails", "search"),
+        ("RUN_TIME=15:00", "search", "15:00"),
+        ("START_HEADING=tails", "search", "tails"),
+        ("START_HEADING=90", "search", "gate=90"),
+        ("LEFT_ROLE=left", "search", "left-role=survey"),
+        ("RECORD=yes", "search", "record"),
+    ],
+)
+def test_a_wrong_run_env_says_that_it_is_and_can_be_mended(
+    tmp_path, capsys, monkeypatch, line, others, mends
+):
+    """Not the word that was typed is wrong."""
+    path = tmp_path / "run.env"
+    path.write_text(f"{line}\nMISSION=gate\nGAINS=control/x.yaml\n")
+    monkeypatch.setattr(run_config, "ask_stack", lambda *_: Stack())
+    assert run_config.main([others, "--file", str(path)]) == 2
+    said = capsys.readouterr().err
+    assert f"in {path}, " in said and "To mend it, say here " in said and "Nothing" in said
+    assert path.read_text().startswith(f"{line}\n")
+    assert run_config.main([mends, "--file", str(path)]) == 0
+    text = run_config.load(path)
+    assert (text["mission"], text["gains"]) == ("gate", "control/x.yaml")
+    assert all(run_config.from_text(name, text[name]) is not None for name in DEFAULTS)
 
 
 def test_an_unknown_heading_survives_the_file():
@@ -361,6 +404,12 @@ def test_the_simulator_turns_the_vehicle_only_when_it_starts():
         assert good and "RESTART" not in text, text
     text, good = told({"role": "SEARCH"}, {"start_heading": math.nan}, **simulator)
     assert good and "The same is saved" in text
+    # What nobody said of the pictures, its crew has seen.
+    looked = {"values": {"left_role": "SURVEY"}}
+    assert "The same is saved" in told({"role": "SEARCH"}, **looked, **simulator)[0]
+    assert "gate's left not said" in told({"role": "SEARCH"}, **looked)[0]
+    text, good = told({"left_role": ""}, **looked, **simulator)
+    assert not good and "NOT TAKEN UP" in text
 
 
 def test_two_stacks_are_not_one():
@@ -428,6 +477,20 @@ def test_a_shortened_run_is_not_overlooked():
     assert run_config.say("run_time", 900.0) == "15:00"
     assert run_config.say("run_time", 510.0) == "8:30 (NOT THE WHOLE 15:00)"
     assert run_config.say("run_time", 1200.0) == "20:00 (MORE THAN A RUN'S 15:00)"
+
+
+@pytest.mark.parametrize("program", [run_config, preflight])
+def test_on_the_vehicle_only_its_own_environment_hears_the_stack(
+    program, tmp_path, capsys, monkeypatch
+):
+    """`pixi run` without -e jetson: it would save the choice, and not tell the stack."""
+    monkeypatch.setattr(run_config, "ask_stack", lambda *_: pytest.fail("the stack was asked"))
+    monkeypatch.setattr(host, "is_vehicle", lambda: True)
+    monkeypatch.setenv("PIXI_ENVIRONMENT_NAME", "default")
+    path = tmp_path / "run.env"
+    assert program.main(["--file", str(path)]) == 2 and not path.exists()
+    name = program.__name__.rpartition(".")[2]
+    assert f"Say: pixi run -e jetson {name} --file {path}\n" in capsys.readouterr().err
 
 
 def test_a_typo_changes_nothing(tmp_path, capsys, monkeypatch):

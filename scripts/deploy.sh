@@ -104,7 +104,7 @@ restart_if() { # it was running
 }
 
 deploy() {
-  local missing facts key value theirs="" by="" commit="" missions_by="" pixi="" lock="" work=() running="" with=""
+  local missing facts key value theirs="" by="" commit="" pixi="" lock="" work=() running="" with=""
   missing=$(git submodule status --recursive | sed -n 's/^-[^ ]* //p')
   [ -z "$missing" ] || die "submodules are missing (git submodule update --init --recursive): ${missing//$'\n'/, }"
   # After a fetch that failed, git has a submodule without its files, and calls it up to date. The copying would delete
@@ -126,6 +126,7 @@ deploy() {
   step "At $VEHICLE"
   require_still
   facts=$(script_there deploy-vehicle.sh look) || die "cannot tell what is there: see above"
+  mapfile -t work < <(others_trees "$facts")
   while read -r key value; do
     case $key in
     version) theirs=$value ;;
@@ -133,12 +134,6 @@ deploy() {
     lock) lock=$value ;;
     by) by=$value ;;
     commit) commit=$value ;;
-    missions_by) missions_by=$value ;;
-    tree)
-      # As it is here, or in a commit that is, it is not lost.
-      [ "$missions_by" = "$ME" ] || [ "$(git hash-object "${value#*  }" 2>/dev/null)" = "${value%%  *}" ] ||
-        git cat-file -e "${value%%  *}" 2>/dev/null || work+=("${value#*  }, as $missions_by synced it")
-      ;;
     # As it is here, it is not lost: sync-mission may have copied it.
     edited) sha256sum --check --status <<<"$value" 2>/dev/null || work+=("${value#*  }") ;;
     esac

@@ -372,6 +372,10 @@ def main(argv=None) -> int:
     parser.add_argument("--root", type=Path, default=workspace.root(), help="the workspace")
     parser.add_argument("--file", type=Path, default=RUN_ENV, help=argparse.SUPPRESS)
     args, ros_args = parser.parse_known_args(argv)
+    typed = sys.argv[1:] if argv is None else argv
+    if instead := workspace.wrong_environment("preflight", typed):
+        print(f"preflight: {instead}", file=sys.stderr)
+        return 2
 
     rclpy.init(args=ros_args)
     node = Listener(args.robot, args.sim, streams(load_vehicle(args.robot), args.sim))

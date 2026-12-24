@@ -85,6 +85,8 @@ save_edited() {
   } | cut -c 67- | sort -u)
   [ -n "$files" ] || return 0
   to="$ROOT.edited/$(date +%Y-%m-%d_%H-%M-%S)"
+  # Not over what was kept before: this computer's clock may go back.
+  while [ -e "$to" ]; do to+=+; done
   mkdir -p "$to"
   xargs --delimiter='\n' cp --parents --target-directory="$to" <<<"$files"
   echo "what was changed here since the last deploy is in $to:"

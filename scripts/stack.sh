@@ -164,9 +164,11 @@ clear_shared_memory() {
 
 saved() { # run.env as launch arguments, one per line; an empty value leaves the launch file's default
   [ -f "$RUN_ENV" ] || return 0
-  local key value
-  while IFS='=' read -r key value || [ -n "$key" ]; do
-    [[ $key =~ ^[A-Z_]+$ && -n $value ]] || continue
+  local line key value
+  while IFS= read -r line || [ -n "$line" ]; do
+    # Blanks and small letters are no matter, as to run_config, which says what this makes of it: people write here too.
+    [[ $line =~ ^[[:space:]]*([A-Za-z_]+)[[:space:]]*=[[:space:]]*(.*[^[:space:]]) ]] || continue
+    key=${BASH_REMATCH[1]^^} value=${BASH_REMATCH[2]}
     if [ "$key" = COURSE_MAP ] && [[ $value == /* && ! -e $value ]]; then
       # A mission does without; launch would not start.
       echo "stack: no course map: $value is gone" >&2
@@ -178,6 +180,12 @@ saved() { # run.env as launch arguments, one per line; an empty value leaves the
     fi
     echo "${key,,}:=$value"
   done <"$RUN_ENV"
+}
+
+# The vehicle's stack in the laptops' environment has no GPU, and is on a ROS domain where nobody looks for it.
+own_environment() {
+  [ "${PIXI_PROJECT_ROOT:-}" != "$ROOT" ] || [ "${PIXI_ENVIRONMENT_NAME:-$environment}" = "$environment" ] ||
+    die "this is not the vehicle's environment. Say: $task $command"
 }
 
 activate() { # the environment, unless this is a pixi task
@@ -219,6 +227,7 @@ split() { # the command line into target and arguments
 
 run() {
   whole
+  own_environment
   split "$@"
   [ "$target" = sim ] || await_address
   activate
@@ -236,6 +245,7 @@ journal() { journalctl "$@" SYSLOG_IDENTIFIER=thalassic + UNIT="$SERVICE"; }
 
 start() {
   whole
+  installed || own_environment
   [ -z "$(launches)" ] || die "a stack is already running. $task restart starts it anew"
   # Two controllers would drive the same thrusters.
   ! orphans >&2 || return 1
@@ -342,6 +352,7 @@ case $command in
 start | run) "$command" "$@" ;;
 stop | reset | status | still) "$command" ;;
 restart)
+  installed || own_environment
   stop
   start "$@"
   ;;
