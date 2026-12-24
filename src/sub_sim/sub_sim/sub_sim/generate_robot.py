@@ -11,10 +11,13 @@ from ament_index_python.packages import get_package_share_directory
 from jinja2 import Environment, StrictUndefined
 
 from sub_description.vehicle import Transform, Vehicle
-from sub_sim.truth import EXACT, Errors, turned
+from sub_sim.truth import EXACT, Errors, at, turned
 
 # Tuned to real Woollett footage
 DEFAULT_CAMERA_LOOK = {"exposure_compensation": -0.7, "white_balance": None}
+
+# [m] from its tail, where a torpedo is the thickest
+TORPEDO_MIDDLE = 0.065
 
 
 def thrust_curve(path: Path | str | None = None) -> dict[str, str]:
@@ -35,13 +38,19 @@ def thrust_curve(path: Path | str | None = None) -> dict[str, str]:
 def true_frames(vehicle: Vehicle, errors: Errors) -> dict[str, Transform]:
     """Each frame's pose in base_link_ned: the cameras' and the torpedoes' as they really are, which
     the vehicle does not know."""
-    left, up = errors.tubes_left, errors.tubes_up
+    middle = at(TORPEDO_MIDDLE, 0.0)
+
+    def shot(left: float, up: float) -> Transform:
+        """x is along the tube, y to its right, z down. Turned about its middle: about their tails the
+        two, which lie 4 mm apart, would push into each other, and one gets stuck."""
+        turn = turned(0.0, errors.tubes_up + up, -errors.tubes_left - left)
+        return middle @ turn @ middle.inverse()
+
     off = {
         "front_camera_optical": turned(errors.front_x, errors.front_y, errors.front_z),
         "down_camera_optical": turned(errors.down_x, errors.down_y, errors.down_z),
-        # x along the tube, y to its right, z down
-        "torpedo_0_link": turned(0.0, up + errors.shot_0_up, -left - errors.shot_0_left),
-        "torpedo_1_link": turned(0.0, up + errors.shot_1_up, -left - errors.shot_1_left),
+        "torpedo_0_link": shot(errors.shot_0_left, errors.shot_0_up),
+        "torpedo_1_link": shot(errors.shot_1_left, errors.shot_1_up),
     }
     return {
         name: pose @ off[name] if name in off else pose

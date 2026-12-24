@@ -23,7 +23,7 @@ from sub_sim.course_map import PROPS
 from sub_sim.generate_robot import render_robot_scenario, true_frames
 from sub_sim.randomize_locs import nominal_truth, randomize_scenario_locations, truth_file
 from sub_sim.simulated_detector import QUALITIES, finds_nothing
-from sub_sim.truth import EXACT, Errors, Truth
+from sub_sim.truth import EXACT, Errors, Truth, at
 
 PACKAGE = Path(__file__).parents[1]
 VISION = PACKAGE.parents[1] / "sub_vision"
@@ -348,6 +348,18 @@ def test_the_torpedoes_go_where_the_errors_say():
         ahead = base.M[:3, :3].T @ Transform.from_xyz_rpy(xyz, rpy).rotate((0.0, -1.0, 0.0))
         went = math.degrees(math.atan2(ahead[1], ahead[0])), math.degrees(math.asin(ahead[2]))
         assert went == pytest.approx((left, up), abs=0.01), name
+
+
+@pytest.mark.parametrize("left", [(2.0, -2.0), (-2.0, 2.0), (0.0, 0.0)])
+def test_the_torpedoes_do_not_push_into_each_other(left):
+    """They are 16.2 mm thick 6.5 cm from their tails, 13 mm 9 cm from there, and have fins on the
+    outside only."""
+    frames = true_frames(VEHICLE, Errors(shot_0_left=left[0], shot_1_left=left[1], shot_1_up=2.0))
+    for ahead, thick in ((0.0, 0.0148), (0.065, 0.0162), (0.09, 0.013)):
+        first, second = (
+            np.array((frames[f"torpedo_{i}_link"] @ at(ahead, 0.0)).xyz) for i in range(2)
+        )
+        assert np.linalg.norm(first - second) > thick + 0.0005
 
 
 def test_only_the_pictures_know_that_a_camera_is_turned():
