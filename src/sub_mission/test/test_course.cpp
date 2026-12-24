@@ -815,6 +815,23 @@ TEST_F(CourseTest, ACrateRecognizedForAMomentGetsAMarker) {
     EXPECT_POINTS(fly(scenario), "marker", 800);
 }
 
+TEST_F(CourseTest, ACrateNobodySeesIsKnownByItsNeighbours) {
+    // They hang on one frame, which is half a meter from where the map has it.
+    for (const std::string overlooked : {"bin_SURVEY_1", "bin_SURVEY_2", "bin_SURVEY_"}) {
+        for (unsigned seed = 1; seed <= 4; ++seed) {
+            Scenario scenario;
+            scenario.seed = seed;
+            scenario.layout = LAYOUTS[seed % LAYOUTS.size()].name;
+            scenario.map_error = 0.0;
+            scenario.moved = 0.5;
+            scenario.unseen = {overlooked};
+            const Course &flown = fly(scenario);
+            SCOPED_TRACE(overlooked + ", seed " + std::to_string(seed) + '\n' + flown.report());
+            EXPECT_POINTS(flown, "marker", 1600);
+        }
+    }
+}
+
 TEST_F(CourseTest, OnlyTheOtherRolesCratesWillDo) {
     Scenario scenario;
     scenario.unseen = {"bin_SURVEY_"};

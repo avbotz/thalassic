@@ -660,8 +660,8 @@ void MissionNode::finish() {
         RCLCPP_INFO(get_logger(), "The run took %.0f of %.0f s: for another one in the same slot, set run_time.",
                     elapsed(), parameters.run_time);
         report();
-        if (state == StatusMsg::SUCCEEDED && vehicle.surfacing()) {
-            // It ended by surfacing: for the divers to see it, and to reach the kill switch with no propeller turning.
+        if (vehicle.surfacing()) {
+            // However it ended: the divers see it, and reach for the kill switch.
             vehicle.goLimp();
         } else {
             // Don't leave a velocity running. Submerged, as a breach outside the octagon ends a run.

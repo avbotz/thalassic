@@ -170,7 +170,8 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- The next marker into {bin}, first with the camera over it. -->
+  <!-- The next marker into {bin}, first with the camera over it. It need not be seen: all four hang on one frame, and
+       sub_vision knows by any of them where the others are. -->
   <BehaviorTree ID="DropInto">
     <Sequence name="drop_into">
       <Script code="dropper := 'dropper_' .. @marker .. '_link'"/>
@@ -187,7 +188,7 @@
           </ForceSuccess>
         </Sequence>
       </Fallback>
-      <PropSeen name="not_lost" prop="{bin}"/>
+      <PropSeen name="not_lost" prop="{bin}" min_seen="0" max_sigma="0.25"/>
       <!-- A crate is 0.34 m wide: 12 cm off is still in it. -->
       <Move name="over" frame="{bin}" tool="{dropper}" x="0.0" y="0.0" z="0.39" speed="0.5" tolerance="0.05"
             settle_msec="500" timeout_msec="30000" loose_tolerance="0.12" max_shift="0.4" blind="true"/>
@@ -210,6 +211,7 @@
       </Fallback>
       <ReactiveFallback name="until_seen">
         <PropSeen prop="{bin}"/>
+        <PropSeen name="by_a_neighbour" prop="{bin}" min_seen="0" max_sigma="0.2"/>
         <Sequence name="look_around_another">
           <ForceSuccess>
             <Move name="over_it" frame="{other}" tool="down_camera_link" x="0.0" y="0.0" tolerance="0.2" blind="true"/>
@@ -221,8 +223,14 @@
            reason to go by the map. -->
       <RetryUntilSuccessful name="three_times" num_attempts="3">
         <Sequence>
-          <SubTree ID="FindBelow" prop="{bin}" timeout_msec="10000"/>
-          <PropSeen prop="{bin}" found="{crate}"/>
+          <Fallback name="which">
+            <PropSeen prop="{bin}" found="{crate}"/>
+            <PropSeen name="by_a_neighbour" prop="{bin}" min_seen="0" max_sigma="0.2" found="{crate}"/>
+            <Sequence>
+              <SubTree ID="FindBelow" prop="{bin}" timeout_msec="10000"/>
+              <PropSeen prop="{bin}" found="{crate}"/>
+            </Sequence>
+          </Fallback>
           <SubTree ID="DropInto" bin="{crate}"/>
         </Sequence>
       </RetryUntilSuccessful>

@@ -2042,14 +2042,14 @@ TEST_F(ExecuteTest, AKillWhileTheDiverLetsGoStartsTheDelayAgain) {
 }
 
 TEST_F(ExecuteTest, AMissionThatEndsAtTheSurfaceFloatsThere) {
-    for (const auto &[ending, up] : {std::pair{"<AlwaysSuccess/>", true}, {"<AlwaysFailure/>", false}}) {
-        load(std::string(R"(<Sequence><Surface anywhere="true" hold_msec="100"/>)") + ending + "</Sequence>");
+    for (const std::string ending : {"<AlwaysSuccess/>", "<AlwaysFailure/>"}) {
+        load(R"(<Sequence><Surface anywhere="true" hold_msec="100"/>)" + ending + "</Sequence>");
         node->vehicle.pose[Z] = -0.31;
         node->begin();
         EXPECT_FALSE(go(10s));
         node->finish();
         for (const Axis axis : {X, Z, YAW}) {
-            EXPECT_EQ(sent().mode[axis], up ? SetpointMsg::EFFORT : SetpointMsg::HOLD);
+            EXPECT_EQ(sent().mode[axis], SetpointMsg::EFFORT) << ending;
             EXPECT_EQ(sent().effort[axis], 0.0) << "no propeller turns while the divers come";
         }
     }

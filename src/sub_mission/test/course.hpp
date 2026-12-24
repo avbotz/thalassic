@@ -234,6 +234,7 @@ class Course {
     static constexpr int LOOK = 4;             // ticks from one look of the networks to the next
     static constexpr unsigned CONFIRMED = 5;   // sightings, before which sub_vision says nothing of a thing
     static constexpr double LOST_AFTER = 1.0;  // s
+    static constexpr double PATIENCE = 10.0;   // s, where the course map has such a prop
     static constexpr double AFLOAT = -0.31;    // m, base_link's z
     static constexpr double FRAME_BOTTOM = 0.181;
     static constexpr double HULL_FRONT = 0.49, HULL_REAR = 0.46, HULL_SIDE = 0.36, HULL_TOP = 0.38, HULL_BOTTOM = 0.21;
@@ -427,6 +428,7 @@ class Course {
     Pose pose{};           // the vehicle's, in truth
     double bearing = 0.0;  // rad; the gate's from its heading at the release, as the crew sees it and types it in
     std::map<std::string, Pose> props, mapped;
+    std::map<std::string, Pose> placed;  // as mapped, in odom
     std::map<std::string, Award> awards;
     std::map<std::string, double> hits;     // what it ran into, and when first
     std::map<std::string, double> touched;  // for how long in all, s
@@ -779,7 +781,7 @@ class Course {
         double sigma = 0.5;
         unsigned id = 0;
         double last = 0.0;    // s, when it was seen
-        double unseen = 0.0;  // s that it was in view and not recognized, less what being seen makes up for
+        double unseen = 0.0;  // of the time that takes to lose it, how much it was in view and not recognized
         bool lost = false;    // and then sub_vision takes it to be gone
     };
 
@@ -802,10 +804,24 @@ class Course {
         const bool found = visible(name) && chance(recall);
         // Of the gate there is hardly ever all in the picture, and only then it would have to be found.
         if (const auto track = tracks.find(name); !found && track != tracks.end() && name != "gate") {
-            track->second.unseen = std::min(LOST_AFTER, track->second.unseen + LOOK * DT);
-            track->second.lost = track->second.lost || track->second.unseen >= LOST_AFTER;
+            const double patience = expected(name, track->second) ? PATIENCE : LOST_AFTER;
+            track->second.unseen = std::min(1.0, track->second.unseen + LOOK * DT / patience);
+            track->second.lost = track->second.lost || track->second.unseen >= 1.0;
         }
         return found;
+    }
+
+    // Whether the course map has it, or what it is on, about where it is seen.
+    bool expected(const std::string &name, const Track &track) const {
+        const auto is = [&](const char *kind) { return name.starts_with(kind); };
+        const bool on_table = is("object_") || is("basket_");
+        const auto place = placed.find(is("image_")     ? "octagon"
+                                       : is("opening_") ? "torpedo_board"
+                                       : on_table       ? "table"
+                                                        : name);
+        const double around = is("image_") ? 1.4 : on_table ? 0.6 : 0.0;
+        return place != placed.end() &&
+               std::hypot(track.odom[X] - place->second[X], track.odom[Y] - place->second[Y]) < 1.5 + around;
     }
 
     bool known(const std::string &name) const {
@@ -861,7 +877,7 @@ class Course {
         Track &track = tracks[name];
         ++track.times_seen;
         track.last = time;
-        track.unseen = std::max(0.0, track.unseen - 3.0 * LOOK * DT);
+        track.unseen = std::max(0.0, track.unseen - 3.0 * LOOK * DT / LOST_AFTER);
         track.lost = track.lost && track.unseen > 0.0;
         track.id = track.id != 0 ? track.id : ++last_id;
         // Off by a constant part of the distance, plus a little noise, which the track averages out.
@@ -953,7 +969,7 @@ class Course {
 
     // The map's props that were not seen, as sub_vision places them: turned and shifted to fit those that were best.
     // The gate, until it is seen itself, goes by the start and the bearing typed in.
-    void layMap(std::vector<Prop> &message) const {
+    void layMap(std::vector<Prop> &message) {
         constexpr double YAW_SIGMA = 0.15;  // rad; of the map's yaws, and of a vehicle that was pointed by hand
         if (mapped.empty() || !(known("gate") || scenario.heading_known)) {
             return;  // nothing to place, or nowhere
@@ -1012,14 +1028,27 @@ class Course {
             }
         }
         const double worse = std::max(1.0, misses / std::max(1, seen));
+        // The crates hang on one frame: one that is seen tells where the others are.
+        const std::string *crate = nullptr;
         for (const auto &[name, map] : mapped) {
+            if (name.starts_with("bin_") && known(name) &&
+                (crate == nullptr || tracks.at(name).sigma < tracks.at(*crate).sigma)) {
+                crate = &name;
+            }
+        }
+        for (const auto &[name, map] : mapped) {
+            const Pose from = into(there, map);
+            Pose odom = placed[name] = outOf(here, from);
             if (!known(name)) {
-                const Pose from = into(there, map);
-                const Pose odom = outOf(here, from);
-                Prop prop = makeProp(name, odom[X], odom[Y], odom[Z], odom[YAW], 0);
                 const double arm = from[X] * from[X] + from[Y] * from[Y];
-                prop.pose.covariance[0] = prop.pose.covariance[7] =
-                    worse * (scenario.map_sigma * scenario.map_sigma + 1.0 / weight + arm / stiff);
+                double variance = worse * (scenario.map_sigma * scenario.map_sigma + 1.0 / weight + arm / stiff);
+                if (crate != nullptr && name.starts_with("bin_")) {
+                    const Track &seen = tracks.at(*crate);
+                    odom = outOf(seen.odom, into(mapped.at(*crate), map));
+                    variance = seen.sigma * seen.sigma + 0.1 * 0.1;
+                }
+                Prop prop = makeProp(name, odom[X], odom[Y], odom[Z], odom[YAW], 0);
+                prop.pose.covariance[0] = prop.pose.covariance[7] = variance;
                 message.push_back(prop);
             }
         }
