@@ -62,7 +62,9 @@
                     false, false, false]
     twist0_rejection_threshold: 5.0  # Mahalanobis distance
 
-    # While the DVL is silent, what sub_control expects of x and y stands in for it.
+    # While the DVL is silent, what sub_control expects of x and y stands in for it. And when it says that the vehicle ran
+    # into something, which is too sudden for the threshold above, sub_control passes it on here: until the threshold let
+    # it through on its own, half a second later, x and y were wrong by up to 0.3 m, and in a gap that began then by 1.7 m.
     twist1: control/reckoned_velocity
     twist1_config: [false, false, false,
                     false, false, false,

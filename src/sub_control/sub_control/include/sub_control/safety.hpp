@@ -50,22 +50,30 @@ struct AxisRoles {
 AxisRoles axis_roles(bool xy_measured, bool reckoned, bool z_measured, const std::array<bool, NUM_DOF>& controllable,
                      bool straight = true);
 
-// Whether something holds the vehicle: it has been pulled somewhere for a while, and has not gone there. All that
-// predicts its motion goes by the reference, and in a gap of the DVL's would walk away from where it is.
+// Whether something holds the vehicle: it ran into it, or it has been pulled somewhere for a while and has not gone
+// there. All that predicts its motion goes by the reference, and in a gap of the DVL's would walk away from where it
+// is.
 class Hindrance {
    public:
-    // At each reading of the DVL: when [s], how fast it goes over ground, and the pull on it in x and y of odom [m/s]:
-    // how fast its reference goes, and how far that is ahead of it, to be made up in a second. The reference may have
-    // come to rest there.
-    void measured(double time, double speed, const Eigen::Vector2d& pull);
+    // At each reading of the DVL: when [s], how fast it goes over ground, in the DVL's own axes, how fast the EKF has
+    // it go, and the pull on it in x and y of odom [m/s]: how fast its reference goes, and how far that is ahead of it,
+    // to be made up in a second. The reference may have come to rest there. True if it has been stopped by something:
+    // this reading and the one before agree on that. The EKF, which does not expect it of a vehicle that cannot brake
+    // like that, takes both for nonsense.
+    bool measured(double time, const Eigen::Vector2d& velocity, double estimated, const Eigen::Vector2d& pull);
     // Whether it holds a vehicle that is pulled that way. Without readings the last ones stand, but only for the way it
     // was held: the way back may be free.
     bool holds(const Eigen::Vector2d& pull) const;
-    void reset() { since_.reset(); }
+    void reset() { *this = Hindrance{}; }
 
    private:
+    struct Reading {
+        double time{0.0};
+        Eigen::Vector2d velocity{Eigen::Vector2d::Zero()};
+        bool slower{false};  // than the EKF had it
+    };
+    std::optional<Reading> last_;
     std::optional<double> since_;
-    double last_{0.0};
     Eigen::Vector2d way_{Eigen::Vector2d::Zero()};
 };
 

@@ -19,6 +19,12 @@ constexpr double HELD_ABOVE = 0.2;
 constexpr double HELD_AFTER = 1.0;
 constexpr double HELD_SHARE = 0.25;
 
+// One that the DVL has go this much slower [m/s] than the EKF, in two readings no further apart than this in time [s]
+// and speed [m/s], was stopped by something. The DVL's delay alone, while it brakes or sets off, is half of it.
+constexpr double STOPPED_BY = 0.2;
+constexpr double STOPPED_WITHIN = 0.6;
+constexpr double AGREE = 0.1;
+
 Eigen::Isometry2d planar(const Eigen::Vector3d& position, double yaw) {
     return Eigen::Translation2d(position.head<2>()) * Eigen::Rotation2Dd(yaw);
 }
@@ -75,18 +81,23 @@ AxisRoles axis_roles(bool xy_measured, bool reckoned, bool z_measured, const std
     return roles;
 }
 
-void Hindrance::measured(double time, double speed, const Eigen::Vector2d& pull) {
+bool Hindrance::measured(double time, const Eigen::Vector2d& velocity, double estimated, const Eigen::Vector2d& pull) {
+    const double speed = velocity.norm();
+    const Reading reading{.time = time, .velocity = velocity, .slower = estimated - speed > STOPPED_BY};
+    const bool stopped = reading.slower && last_ && last_->slower && time - last_->time <= STOPPED_WITHIN &&
+                         (velocity - last_->velocity).norm() <= AGREE;
+    last_ = reading;
     if (pull.norm() < HELD_ABOVE || speed > HELD_SHARE * pull.norm()) {
         since_.reset();
-        return;
+        return stopped;
     }
-    since_ = since_.value_or(time);
-    last_ = time;
+    since_ = std::min(since_.value_or(time), stopped ? time - HELD_AFTER : time);
     way_ = pull;
+    return stopped;
 }
 
 bool Hindrance::holds(const Eigen::Vector2d& pull) const {
-    return since_ && last_ - *since_ >= HELD_AFTER && pull.dot(way_) > 0.0;
+    return since_ && last_->time - *since_ >= HELD_AFTER && pull.dot(way_) > 0.0;
 }
 
 std::optional<Eigen::Isometry2d> frame_shift(const VehicleState& last, const VehicleState& next, double elapsed,

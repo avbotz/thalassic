@@ -161,6 +161,7 @@ class SubControlTest : public ::testing::Test {
         pose.pose.pose.position.z = -1.0;
         pose.pose.pose.orientation.w = 1.0;
         pose.pose.covariance[14] = pose.twist.covariance[0] = pose.twist.covariance[7] = 0.01;
+        pose.twist.twist.linear.x = believed;
         odometry->publish(pose);
         depth->publish(pose);
         sensor_msgs::msg::Imu attitude;
@@ -267,8 +268,9 @@ class SubControlTest : public ::testing::Test {
     std::vector<rclcpp::SubscriptionBase::SharedPtr> subscriptions;
 
     bool sensing = true;
-    bool bottom = true;  // under the DVL
-    double speed = 0.0;  // [m/s] over it
+    bool bottom = true;     // under the DVL
+    double speed = 0.0;     // [m/s] over it
+    double believed = 0.0;  // by the EKF
     std::chrono::steady_clock::time_point sensed;
     std::uint64_t id = 0;
 
@@ -423,6 +425,22 @@ TEST_F(SubControlTest, DeadReckoningStaysWhereSomethingHoldsTheVehicle) {
     // Back is another way.
     ASSERT_TRUE(ahead(-10.0));
     EXPECT_TRUE(until([this] { return *reckoned < -0.1; }));
+}
+
+TEST_F(SubControlTest, AStopThatTheEkfDoesNotBelieveGoesPastItsGate) {
+    ASSERT_TRUE(control->set_parameter({"safety.dvl.dead_reckon_for", 60.0}).successful);
+    speed = believed = 0.5;
+    ASSERT_TRUE(ahead(10.0));
+    ASSERT_TRUE(until([this] { return status->reference_velocity[X] > 0.3; }));
+    EXPECT_FALSE(reckoned.has_value());
+    speed = 0.0;
+    ASSERT_TRUE(until([this] { return reckoned.has_value(); }, 500ms));
+    EXPECT_EQ(*reckoned, 0.0);
+    // The DVL falls silent before anybody could have waited to see whether it goes on.
+    bottom = false;
+    ASSERT_TRUE(until([this] { return expected == 0.0; }, 200ms));
+    until([] { return false; }, 600ms);
+    EXPECT_EQ(*reckoned, 0.0);
 }
 
 TEST_F(SubControlTest, DeadReckoningStaysAlsoOnceTheReferenceHasComeToRest) {

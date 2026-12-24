@@ -52,6 +52,7 @@ class SubControl : public rclcpp::Node {
    private:
     void odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, const rclcpp::MessageInfo& info);
     void imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg);
+    void dvl_callback(const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr msg);
     void altitude_callback(const sensor_msgs::msg::Range::SharedPtr msg);
     void kill_callback(const std_msgs::msg::Bool::SharedPtr msg);
 
@@ -147,6 +148,7 @@ class SubControl : public rclcpp::Node {
     std::optional<rclcpp::Time> imu_time_;       // any IMU message: attitude is measured
     std::optional<rclcpp::Time> imu_rate_time_;  // the gyro rate in state_ came from the IMU
     std::optional<rclcpp::Time> dvl_time_;
+    geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr last_dvl_;
     std::optional<rclcpp::Time> depth_time_;
     double altitude_{NAN};
     std::optional<rclcpp::Time> altitude_time_;

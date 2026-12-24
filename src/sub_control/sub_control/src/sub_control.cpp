@@ -155,11 +155,7 @@ SubControl::SubControl(const rclcpp::NodeOptions& options) : Node("sub_control",
         "imu/data", rclcpp::SensorDataQoS(), [this](const sensor_msgs::msg::Imu::SharedPtr msg) { imu_callback(msg); });
     dvl_sub_ = this->create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
         "dvl/velocity", rclcpp::SensorDataQoS(),
-        [this](const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr msg) {
-            dvl_time_ = stamp_of(msg->header);
-            hindrance_.measured(dvl_time_->seconds(), std::hypot(msg->twist.twist.linear.x, msg->twist.twist.linear.y),
-                                pull());
-        });
+        [this](const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr msg) { dvl_callback(msg); });
     depth_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
         "odometry/depth", rclcpp::SensorDataQoS(),
         [this](const nav_msgs::msg::Odometry::SharedPtr msg) { depth_time_ = stamp_of(msg->header); });
@@ -435,6 +431,20 @@ void SubControl::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg) {
     state_.angular_velocity = *imu_to_base_ * Eigen::Vector3d(w.x, w.y, w.z);
     imu_yaw_ = rpy_from_quaternion(Eigen::Quaterniond(q.w, q.x, q.y, q.z).normalized() * imu_to_base_->conjugate()).z();
     imu_rate_time_ = imu_time_;
+}
+
+void SubControl::dvl_callback(const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr msg) {
+    dvl_time_ = stamp_of(msg->header);
+    const auto& velocity = msg->twist.twist.linear;
+    if (hindrance_.measured(dvl_time_->seconds(), {velocity.x, velocity.y}, state_.linear_velocity.head<2>().norm(),
+                            pull())) {
+        // Past the gate that the EKF has for the DVL. They have the stamps they came with, so it goes back to the
+        // moment of the collision and is right about the way since, too.
+        for (const auto& reading : {last_dvl_, msg}) {
+            reckoned_velocity_pub_->publish(*reading);
+        }
+    }
+    last_dvl_ = msg;
 }
 
 void SubControl::altitude_callback(const sensor_msgs::msg::Range::SharedPtr msg) {
