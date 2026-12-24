@@ -1,5 +1,5 @@
-// The simulated torpedoes, droppers, grabber and depth against a pretend Stonefish: what lets go when, and that they
-// answer as sub_low does on the vehicle.
+// The simulated torpedoes, droppers, grabber and sensors against a pretend Stonefish: what lets go when, that they
+// answer as sub_low does on the vehicle, and that the gyro and the DVL are off by what they are told.
 
 #include <gtest/gtest.h>
 
@@ -16,6 +16,7 @@
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/fluid_pressure.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <sensor_msgs/msg/range.hpp>
 #include <std_msgs/msg/float64.hpp>
@@ -28,6 +29,7 @@
 #include "sub_sim_sensors/sim_dropper.hpp"
 #include "sub_sim_sensors/sim_dvl_remapper.hpp"
 #include "sub_sim_sensors/sim_grabber.hpp"
+#include "sub_sim_sensors/sim_imu_remapper.hpp"
 #include "sub_sim_sensors/sim_pressure_to_depth.hpp"
 #include "sub_sim_sensors/sim_torpedo_launcher.hpp"
 
@@ -222,6 +224,100 @@ TEST_F(SimSensors, TheDvlIsPassedOnWithItsStampWhileItSeesTheBottom) {
     EXPECT_NEAR(heard[0].first, 0.0, 1e-9);
     EXPECT_NEAR(heard[1].first, 0.2, 1e-9);
     EXPECT_EQ(heard[1].second, 2.0);
+}
+
+TEST_F(SimSensors, ADvlIsOffByWhatItIsTold) {
+    std::vector<geometry_msgs::msg::Vector3> heard;
+    auto velocity = stonefish->create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
+        "dvl/velocity", 10,
+        [&](const geometry_msgs::msg::TwistWithCovarianceStamped& msg) { heard.push_back(msg.twist.twist.linear); });
+    start<SimDVLRemapper>({{"scale", 0.01}, {"turn", 0.1}});
+    auto msg = std::make_shared<stonefish_ros2::msg::DVL>();
+    msg->velocity.x = 1.0;
+    msg->velocity.z = 0.5;
+    ASSERT_TRUE(spin_until([&]() { return velocity->get_publisher_count() == 1; }));
+    std::dynamic_pointer_cast<SimDVLRemapper>(node)->dvl_callback(msg);
+    ASSERT_TRUE(spin_until([&]() { return !heard.empty(); }));
+    EXPECT_NEAR(heard[0].x, 1.01 * std::cos(0.1), 1e-9);
+    EXPECT_NEAR(heard[0].y, -1.01 * std::sin(0.1), 1e-9);  // to the left of a sensor turned to the right
+    EXPECT_NEAR(heard[0].z, 0.505, 1e-9);
+    EXPECT_THROW(SimDVLRemapper(rclcpp::NodeOptions().parameter_overrides({{"gaps", 20.0}, {"gap", 3.0}})),
+                 std::invalid_argument);
+}
+
+TEST_F(SimSensors, TheDvlLosesTheBottomNowAndThen) {
+    // The times at which a reading is missing, of ten minutes at 5 Hz.
+    const auto missing = [&](const int seed) {
+        std::vector<double> times;
+        double last = -0.2;
+        auto altitude = stonefish->create_subscription<sensor_msgs::msg::Range>(
+            "altitude", 10, [&](const sensor_msgs::msg::Range& msg) {
+                const double t = rclcpp::Time(msg.header.stamp).seconds();
+                for (double gone = last + 0.2; gone < t - 0.1; gone += 0.2) {
+                    times.push_back(gone);
+                }
+                last = t;
+            });
+        const auto dvl = std::make_shared<SimDVLRemapper>(
+            rclcpp::NodeOptions().parameter_overrides({{"gaps", 2.0}, {"gap", 3.0}, {"seed", seed}}));
+        EXPECT_TRUE(spin_until([&]() { return altitude->get_publisher_count() == 1; }));
+        auto msg = std::make_shared<stonefish_ros2::msg::DVL>();
+        for (int i = 0; i <= 3000; ++i) {
+            msg->header.stamp = rclcpp::Time(static_cast<int64_t>(i) * 200'000'000);
+            dvl->dvl_callback(msg);
+            if (i % 5 == 0) {
+                executor.spin_all(1s);  // before the queue is full
+            }
+        }
+        spin_for(50ms);
+        return times;
+    };
+    int gaps = 0;
+    size_t readings = 0;
+    for (int seed = 1; seed <= 5; ++seed) {
+        const std::vector<double> times = missing(seed);
+        for (size_t i = 0; i < times.size(); ++i) {
+            gaps += i == 0 || times[i] - times[i - 1] > 0.3;
+        }
+        readings += times.size();
+    }
+    EXPECT_NEAR(gaps, 2 * 50, 25);  // twice a minute
+    EXPECT_NEAR(readings * 0.2 / gaps, 3.0, 0.2);
+    EXPECT_EQ(missing(1), missing(1));
+    EXPECT_NE(missing(1), missing(2));
+}
+
+TEST_F(SimSensors, WhatTheGyroGetsWrongAddsUpInTheHeading) {
+    std::optional<sensor_msgs::msg::Imu> last;
+    auto imu = stonefish->create_subscription<sensor_msgs::msg::Imu>(
+        "imu/data", 10, [&](const sensor_msgs::msg::Imu& msg) { last = msg; });
+    // Ten turns to the left in 100 s, and what is then between the heading and the true one.
+    const auto off_after_ten_turns = [&](const double scale, const double drift) {
+        const auto remapper = std::make_shared<SimIMURemapper>(
+            rclcpp::NodeOptions().parameter_overrides({{"gyro_scale", scale}, {"gyro_drift", drift}}));
+        EXPECT_TRUE(spin_until([&]() { return imu->get_publisher_count() == 1; }));
+        const double rate = 2.0 * M_PI * 10.0 / 100.0;
+        double yaw = 0.0;
+        for (int i = 0; i <= 1000; ++i) {
+            // base_link_ned points right, back and down, and turning to the left is negative about down.
+            yaw = 0.4 + rate * i * 0.1;
+            auto msg = std::make_shared<sensor_msgs::msg::Imu>();
+            msg->header.stamp = rclcpp::Time(static_cast<int64_t>(i) * 100'000'000 + 5'000'000'000);
+            msg->orientation.z = std::sin((M_PI - yaw) / 2.0);
+            msg->orientation.w = std::cos((M_PI - yaw) / 2.0);
+            msg->angular_velocity.z = -rate;
+            remapper->imu_callback(msg);
+        }
+        last.reset();
+        spin_for(100ms);
+        EXPECT_TRUE(last);
+        EXPECT_NEAR(last->angular_velocity.z, (1.0 + scale) * rate + drift, 1e-9);
+        EXPECT_NEAR(std::hypot(last->orientation.x, last->orientation.y), 0.0, 1e-9);
+        return std::remainder(2.0 * std::atan2(last->orientation.z, last->orientation.w) - yaw, 2.0 * M_PI);
+    };
+    EXPECT_NEAR(off_after_ten_turns(0.0, 0.0), 0.0, 1e-9);
+    EXPECT_NEAR(off_after_ten_turns(0.003, 0.0), 0.003 * 20.0 * M_PI, 1e-6);
+    EXPECT_NEAR(off_after_ten_turns(-0.003, 0.002), -0.003 * 20.0 * M_PI + 0.002 * 100.0, 1e-6);
 }
 
 TEST_F(SimSensors, DepthIsBaseLinksWhateverTheAttitude) {

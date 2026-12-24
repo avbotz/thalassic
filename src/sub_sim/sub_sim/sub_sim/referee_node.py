@@ -23,13 +23,15 @@ from sub_control_interfaces.msg import PoseReset
 from sub_description.game import load_game
 from sub_description.vehicle import Transform, load_vehicle
 from sub_mission_interfaces.msg import MissionStatus
+from sub_sim.contacts import Contacts
 from sub_sim.referee import Event, Referee
 from sub_sim.ros import LATCHED, seconds, spin, transform
 from sub_sim.truth import FLIP, PINGER_TASKS, Truth, at, vehicle_pose
 from sub_vision_interfaces.msg import Prop, PropArray
 
 LAUNCH_AXIS = at(0.0, 0.0, yaw=-math.pi / 2)  # a torpedo's mesh points along -y
-SILENCE = 15.0  # [s] without mission/status: the mission died and nothing brought it back
+# [s] without mission/status: the mission died and nothing brought it back. One that hangs is only replaced after 10 s
+SILENCE = 30.0
 ENDS = {MissionStatus.SUCCEEDED: "mission finished", MissionStatus.FAILED: "mission failed"}
 RESET_MARGIN = 0.1  # [s] the odometry around a pose reset means nothing
 # [s], on the wall: whoever waits for score.json sees by its clock that the simulator still runs
@@ -116,7 +118,10 @@ class SimReferee(Node):
         # Whether the role was drawn by lot, as a team may ask
         random_role = self.declare_parameter("random_role", False).value
         gate_passed = self.declare_parameter("gate_passed", False).value
-        self._referee = Referee(truth, game, self._vehicle, role, random_role, gate_passed)
+        contacts = Contacts(truth, self._vehicle)
+        self._referee = Referee(
+            truth, game, self._vehicle, role, random_role, gate_passed, contacts
+        )
         output = self.declare_parameter("output_dir", "").value  # empty: no score.json
         self._file = Path(output).expanduser() / "score.json" if output else None
         # Which one is on: the team lead may have it switched at any time
@@ -127,6 +132,7 @@ class SimReferee(Node):
         self._estimates = Estimates()
         self._now = 0.0
         self._kills: list[bool] = []  # what kill_switch said since the last sample of the vehicle
+        self._role = role  # what the next release is flown as
         self._status_at: float | None = None  # while a mission runs
         self._task = ""  # the mission's, until the run ended
         self._events: list[dict] = []  # of this run, with the vehicle's errors
@@ -183,7 +189,8 @@ class SimReferee(Node):
                 return SetParametersResult(successful=False, reason=reason)
         if "pinger" in told:
             self._referee.switch_pinger(self._now, told["pinger"])
-        self._referee.role = told.get("role", self._referee.role)
+        if "role" in told:
+            self._referee.role = self._role = told["role"]
         return SetParametersResult(successful=True)
 
     def _publish_pinger(self) -> None:
@@ -199,6 +206,8 @@ class SimReferee(Node):
     def _on_vehicle(self, msg: Odometry) -> None:
         self._now = seconds(msg.header.stamp)
         for killed in self._kills:
+            if not killed:
+                self._referee.role = self._role
             self._referee.kill_switch(self._now, killed)
             self._report()
         self._kills.clear()
@@ -226,6 +235,8 @@ class SimReferee(Node):
             self._task = msg.task
         if msg.state == MissionStatus.RUNNING:
             self._status_at = self._now
+        elif msg.state == MissionStatus.WAITING and msg.role in self._referee.game.roles:
+            self._role = msg.role  # run_config may have changed it since the launch
         elif msg.state in ENDS and self._status_at is not None:
             self._status_at = None
             self._referee.mission_over(self._now, ENDS[msg.state])
@@ -277,10 +288,13 @@ class SimReferee(Node):
                 f" where it is, seen {errors['seen']} times"
             )
         points = f"+{event.points:g} " if event.points else ""
-        self.get_logger().info(
-            f"{clock(event.time)} {points}{event.text}"
-            + (f" ({'; '.join(about)})" if about else "")
-        )
+        said = f"{clock(event.time)} {points}{event.text}"
+        said += f" ({'; '.join(about)})" if about else ""
+        # On two lines: rclpy raises if one line logs at two levels
+        if event.loud:
+            self.get_logger().warning(said)
+        else:
+            self.get_logger().info(said)
         found = {"time": round(event.time, 2), "what": event.text, "points": event.points}
         return found | ({"prop": event.prop} if event.prop else {}) | {"off": errors}
 
@@ -303,6 +317,12 @@ def table(report: dict) -> str:
     ]
     for award in report["awards"]:
         lines.append(f"{clock(award['time']):>6} {award['points']:>7g}  {award['what']}")
+    if touched := report["touched"]:
+        lines.append("touched " + ", ".join(f"{name} {s:g} s" for name, s in touched.items()))
+    for name, longest in report["held"].items():
+        lines.append(f"HELD by {name} for {longest:g} s")
+    if off := {name: error for name, error in report["errors"].items() if error}:
+        lines.append(f"{report['conditions']}: {', '.join(f'{k} {v:g}' for k, v in off.items())}")
     return "\n".join(lines)
 
 

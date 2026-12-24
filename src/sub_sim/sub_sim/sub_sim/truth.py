@@ -1,4 +1,5 @@
-"""What the scenario generator placed: the simulator's ground truth for everything that stays put.
+"""What the scenario generator placed: the simulator's ground truth for everything that stays put, and
+what is off in the run.
 
 The file, JSON beside the scenario, is in the simulator's world: x along the pool, y to its right, z
 down (NED). In the code everything is in the pool frame instead, the same x with y to the left and z
@@ -42,6 +43,11 @@ def at(x: float, y: float, z: float = 0.0, yaw: float = 0.0) -> Transform:
     return Transform.from_xyz_rpy((x, y, z), (0.0, 0.0, yaw))
 
 
+def turned(x: float, y: float, z: float) -> Transform:
+    """[deg] about the axes of the frame it is applied to."""
+    return Transform.from_xyz_rpy((0.0, 0.0, 0.0), tuple(map(math.radians, (x, y, z))))
+
+
 @dataclass(frozen=True)
 class Placed:
     """A prop as the scenario includes it, in the simulator's world."""
@@ -67,6 +73,46 @@ class Placed:
 
 
 @dataclass(frozen=True)
+class Errors:
+    """What is off in a run (conditions.py draws it), by nothing unless somebody says so. Angles in
+    degrees."""
+
+    # The vehicle at the release, in the simulator's world [m], and clockwise: Truth.start includes it
+    start_x: float = 0.0
+    start_y: float = 0.0
+    start_turn: float = 0.0
+    bearing: float = 0.0  # what the crew types in, counter-clockwise from the gate's
+    gyro_scale: float = 0.0  # share of every turn
+    gyro_drift: float = 0.0  # counter-clockwise, in a minute
+    dvl_scale: float = 0.0  # share of the velocity
+    dvl_turn: float = 0.0  # its mount, clockwise
+    dvl_gaps: float = 0.0  # times without bottom lock in a minute,
+    dvl_gap: float = 0.0  # of so many seconds each
+    # Each camera against the vehicle's description: turned about its optical frame's axes, its
+    # focal length by a share, and how long before its stamp a picture was taken [s]
+    front_x: float = 0.0
+    front_y: float = 0.0
+    front_z: float = 0.0
+    front_focal: float = 0.0
+    front_late: float = 0.0
+    down_x: float = 0.0
+    down_y: float = 0.0
+    down_z: float = 0.0
+    down_focal: float = 0.0
+    down_late: float = 0.0
+    # The torpedo tubes against the description, and where each torpedo goes against its tube
+    tubes_left: float = 0.0
+    tubes_up: float = 0.0
+    shot_0_left: float = 0.0
+    shot_0_up: float = 0.0
+    shot_1_left: float = 0.0
+    shot_1_up: float = 0.0
+
+
+EXACT = Errors()
+
+
+@dataclass(frozen=True)
 class Truth:
     game: str
     seed: int | None
@@ -77,11 +123,14 @@ class Truth:
     random_pinger: bool
     start: dict[str, float]  # base_link_ned's x, y, z, yaw, and the `turn` the coin flip put in yaw
     props: list[Placed]
+    conditions: str = "ideal"  # the name of those that the errors were drawn from
+    errors: Errors = EXACT
 
     @classmethod
     def load(cls, path: Path | str) -> Truth:
         data = json.loads(Path(path).read_text())
-        return cls(**{**data, "props": [Placed(**p) for p in data["props"]]})
+        data["props"] = [Placed(**p) for p in data["props"]]
+        return cls(**{**data, "errors": Errors(**data.get("errors", {}))})
 
     def save(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self), indent=1))
@@ -93,8 +142,8 @@ class Truth:
 
     @cached_property
     def start_frame(self) -> Transform:
-        """Where the run starts, at the surface, facing away from the dock's wall whatever the coin
-        flip."""
+        """Where the vehicle was put down, at the surface, as it would face without the coin flip: away
+        from the dock's wall."""
         # base_link_ned's y points back
         heading = math.pi / 2 - (self.start["yaw"] - self.start["turn"])
         return at(self.start["x"], -self.start["y"], 0.0, heading)
@@ -111,11 +160,15 @@ class Truth:
 
     @cached_property
     def start_heading(self) -> float:
-        """Where the gate is from the vehicle's nose at the release [rad], counter-clockwise: what
-        the team tells the mission once the coin has fallen."""
+        """Where the gate is from the vehicle's nose at the release [rad], counter-clockwise."""
         nose = self.start_frame @ at(0.0, 0.0, yaw=-self.start["turn"])
         x, y, _ = (nose.inverse() @ self.gate[0]).xyz
         return math.atan2(y, x)
+
+    @property
+    def told_heading(self) -> float:
+        """What the crew takes that for, and tells the mission once the coin has fallen."""
+        return self.start_heading + math.radians(self.errors.bearing)
 
     @cached_property
     def layout(self) -> str | None:

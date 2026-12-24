@@ -2,6 +2,11 @@
 
     ros2 run sub_sim score --seeds 5 --courses D1,A1 --roles SURVEY,SEARCH --coin-flip random
 
+In `pool` conditions, unless told otherwise: with all that is off on a pool day, and the networks as
+they are (config/conditions). That is the score to believe, over at least 24 runs on several courses;
+its worst and whether a run got stuck say more than the mean. `--conditions ideal` is for comparing
+two versions, and says nothing about a pool.
+
 Each run is a sim_launch.py on a ROS domain of its own, and ends when sim_referee says so. One that
 fails for another reason than the mission (the simulator does not come up or stops, a node dies) is
 tried once more, and then listed apart instead of counting as zero; the exit status is 2. The same
@@ -21,7 +26,6 @@ import os
 import random
 import shutil
 import signal
-import socket
 import statistics
 import subprocess
 import sys
@@ -34,15 +38,17 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
+from sub_description.domain import NoDomain, own_domain
+from sub_description.vehicle import load_vehicle
+from sub_sim.conditions import Conditions, pretended
+from sub_sim.simulated_detector import QUALITIES
+
 START_TIMEOUT = 90.0  # [s] for the simulator's first odometry
 STALL_TIMEOUT = 30.0  # [s] without simulated progress
 DIED = "process has died"  # what ros2 launch says of a node that did
 MARK = "SUB_SIM_SCORE_RUN"  # in the environment of all that a run starts
 TASKS = ("gate", "slalom", "bins", "torpedoes", "octagon", "home", "pinger", "time")
 LIBC = ctypes.CDLL(None)  # loaded before any fork
-# ROS domains whose ports are above Linux's ephemeral ones, and above those that people and the tests
-# of this repository use: a second stack on a run's domain spoils it
-DOMAINS = range(215, 233)
 
 
 @dataclass(frozen=True)
@@ -71,27 +77,6 @@ def runs_of(args: argparse.Namespace) -> list[Run]:
                     flip = random.Random(f"{course} {role} {seed}").choice(("heads", "tails"))
                 runs.append(Run(course, role, seed, flip))
     return runs
-
-
-@contextlib.contextmanager
-def own_domain() -> Iterator[int]:
-    """A ROS domain that nobody on this machine uses. Another run of ours or of another batch keeps
-    off it from now on, when no node of this one can be seen there yet."""
-    for domain in random.sample(DOMAINS, len(DOMAINS)):
-        with socket.socket(socket.AF_UNIX) as ours:
-            base = 7400 + 250 * domain
-            try:
-                ours.bind(f"\0sub_sim_score_{domain}")
-                # The multicast port, which nodes limited to localhost do without, and each
-                # participant's: the first may be gone
-                for port in (base, *range(base + 10, base + 80, 2)):
-                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-                        probe.bind(("0.0.0.0", port))
-            except OSError:
-                continue
-            yield domain
-            return
-    raise Broken("no ROS domain is free")
 
 
 def interrupted_with_us() -> None:
@@ -222,7 +207,8 @@ class Batch:
             "coin_flip": run.coin_flip,
             "pinger": args.pinger,
             "hydrophones": "pings",  # finding them in samples takes as much CPU as the mission
-            "quality": args.quality,
+            "conditions": args.conditions,
+            **({"quality": args.quality} if args.quality else {}),
             "realtime_factor": args.realtime_factor,
             "score_dir": folder,
             # Nobody watches
@@ -253,11 +239,12 @@ class Batch:
             folder = self.out / (run.name if attempt == 1 else f"{run.name}_again")
             try:
                 report = self.attempt(run, folder)
-            except Broken as why:
+            except (Broken, NoDomain) as why:
                 broken.append(str(why))
                 self.say(f"{run.name}: {why}" + (", trying again" if attempt == 1 else ""))
                 continue
-            kept = ("score", "tasks", "time", "ended", "role", "real_time_factor", "events")
+            kept = ("score", "tasks", "time", "ended", "touched", "held", "role")
+            kept += ("real_time_factor", "events", "start", "errors")
             result = {k: report[k] for k in kept} | {"took": report["role"]}
             break
         else:
@@ -294,15 +281,17 @@ def clock(seconds: float) -> str:
 
 def header() -> str:
     tasks = " ".join(f"{task[:7]:>7}" for task in TASKS)
-    return f"{'run':<26}{'score':>7}  {tasks}  {'time':>5} {'speed':>5}  ended"
+    return f"{'run':<26}{'score':>7}  {tasks}  {'time':>5} {'speed':>5} {'touched':>7}  ended"
 
 
 def row(result: dict) -> str:
     tasks = " ".join(f"{result['tasks'].get(task, 0):>7g}" for task in TASKS)
     speed = f"{result['real_time_factor']:.2f}" if result["real_time_factor"] else "-"
+    touched = f"{sum(result['touched'].values()):.0f} s" if result["touched"] else "-"
+    held = "".join(f", HELD by {name} for {s:.0f} s" for name, s in result["held"].items())
     return (
-        f"{result['name']:<26}{result['score']:>7g}  {tasks}  {clock(result['time']):>5} {speed:>5}  "
-        f"{result['ended']}"
+        f"{result['name']:<26}{result['score']:>7g}  {tasks}  {clock(result['time']):>5} {speed:>5} "
+        f"{touched:>7}  {result['ended']}{held}"
     )
 
 
@@ -317,8 +306,12 @@ def summary(results: list[dict]) -> dict:
         "mean": round(statistics.fmean(scores), 1),
         "median": round(statistics.median(scores), 1),
         "worst": min(scores),
+        "worst_tenth": round(statistics.fmean(sorted(scores)[: max(len(scores) // 10, 1)]), 1),
         "best": max(scores),
         "spread": round(statistics.stdev(scores), 1) if len(scores) > 1 else 0.0,
+        "held": sum(bool(result["held"]) for result in scored),
+        "cut_short": sum(" during " in result["ended"] for result in scored),
+        "touched": sum(bool(result["touched"]) for result in scored),
         "tasks": {
             task: {
                 "scored": sum(task in result["tasks"] for result in scored),
@@ -330,15 +323,20 @@ def summary(results: list[dict]) -> dict:
     }
 
 
-def print_summary(results: list[dict], total: dict) -> None:
-    print(f"\n{header()}")
+def print_summary(results: list[dict], total: dict, assumed: list[str]) -> None:
+    print("", *assumed, "", header(), sep="\n")
     for result in results:
         if "score" in result:
             print(row(result))
     if total["runs"]:
         print(
-            f"\n{total['runs']} runs: mean {total['mean']:g}, median {total['median']:g}, worst "
-            f"{total['worst']:g}, best {total['best']:g}, spread {total['spread']:g}"
+            f"\n{total['runs']} runs: mean {total['mean']:g}, median {total['median']:g}, worst tenth "
+            f"{total['worst_tenth']:g}, worst {total['worst']:g}, best {total['best']:g}, spread "
+            f"{total['spread']:g}"
+        )
+        print(
+            f"  held by something in {total['held']}, cut short during a task in "
+            f"{total['cut_short']}, touched something in {total['touched']}"
         )
         for task, of in total["tasks"].items():
             print(
@@ -349,8 +347,12 @@ def print_summary(results: list[dict], total: dict) -> None:
             print(f"broken, not counted: {result['name']}: {'; '.join(result['broken'])}")
 
 
-def print_comparison(results: list[dict], other: Path) -> None:
+def print_comparison(results: list[dict], other: Path, ours: dict) -> None:
     """Run by run: what the props and the noise make of a score is then mostly the same in both."""
+    about = other.with_name("batch.json")
+    theirs = json.loads(about.read_text()) if about.exists() else {}
+    if changed := [name for name in ours if theirs and theirs.get(name) != ours[name]]:
+        print(f"\n{other} was made with other settings: {', '.join(changed)}")
     lines = map(json.loads, other.read_text().splitlines())
     before = {result["name"]: result["score"] for result in lines if "score" in result}
     pairs = [
@@ -377,7 +379,7 @@ def _seeds(text: str) -> list[int]:
 def parse(argv: list[str]) -> argparse.Namespace:
     paragraphs = __doc__.split("\n\n")
     parser = argparse.ArgumentParser(
-        description=paragraphs[0], epilog=paragraphs[2].replace("\n", " ")
+        description=paragraphs[0], epilog=" ".join(paragraphs[2:4]).replace("\n", " ")
     )
     parser.add_argument("--mission", default="competition", help="as sim_launch.py's argument")
     parser.add_argument("--seeds", type=_seeds, default=[0], help="how many, or which: 3,8,")
@@ -387,7 +389,14 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--pinger", default="off", choices=["off", "torpedo_board", "octagon", "random"]
     )
-    parser.add_argument("--quality", default="good", choices=["perfect", "good", "poor"])
+    parser.add_argument(
+        "--conditions",
+        default="pool",
+        help="what is off: pool, ideal, dark (config/conditions), or a file of your own",
+    )
+    parser.add_argument(
+        "--quality", choices=[*QUALITIES], help="of the networks, if not the conditions'"
+    )
     parser.add_argument(
         "--jobs", type=int, default=1, help="runs at a time: each takes some 3 cores"
     )
@@ -412,25 +421,60 @@ def parse(argv: list[str]) -> argparse.Namespace:
         parser.error("that makes no runs: seed 0 alone is --seeds 1, or --seeds 0,")
     if bad := [argument for argument in args.launch_arguments if ":=" not in argument]:
         parser.error(f"not name:=value: {' '.join(bad)}")
+    # They would be told to the launch, and not to who reads the table
+    for name in ("mission", "pinger", "conditions", "quality"):
+        if any(argument.startswith(f"{name}:=") for argument in args.launch_arguments):
+            parser.error(f"say --{name} instead of {name}:=")
     if args.out is None:
         args.out = Path.home() / ".ros" / "score" / f"{datetime.now():%Y-%m-%d_%H-%M-%S}"
     args.out = args.out.expanduser().absolute()
     return args
 
 
-def settings(args: argparse.Namespace) -> dict:
-    """What makes two results comparable, besides the run itself."""
-    names = ("mission", "pinger", "quality", "launch_arguments")
-    return {name: getattr(args, name) for name in names}
+class Assumed:
+    """What a score is made with, and makes two of them comparable, besides the runs themselves."""
+
+    def __init__(self, args: argparse.Namespace):
+        given = dict(argument.split(":=", 1) for argument in args.launch_arguments)
+        self.conditions = Conditions.load(args.conditions, {**given, "quality": args.quality or ""})
+        self.vehicle = load_vehicle(given.get("robot_name", "marlin_v3"))
+        self.pretended = pretended(self.vehicle, given.get("grabber", "auto"), args.pinger)
+        self.asked = {
+            "mission": args.mission,
+            "pinger": args.pinger,
+            # Recorded or not, a run is the same
+            "launch_arguments": [
+                argument
+                for argument in args.launch_arguments
+                if not argument.startswith(("record:=", "bag_dir:="))
+            ],
+        }
+
+    def settings(self) -> dict:
+        """As JSON gives it back."""
+        fitted = {"vehicle": self.vehicle.name, "fitted": self.vehicle.capabilities}
+        told = {**self.asked, **fitted, "pretended": self.pretended}
+        return json.loads(json.dumps({**told, "conditions": asdict(self.conditions)}))
+
+    def describe(self) -> list[str]:
+        """For people, above the scores."""
+        has = f"vehicle: {self.vehicle.name} with {', '.join(self.vehicle.capabilities)}"
+        if self.pretended:
+            has += f"; and as if it had {', '.join(self.pretended)}, WHICH IS NOT FITTED"
+        return [*self.conditions.describe(), has]
 
 
 def main() -> None:
     args = parse(sys.argv[1:])
+    try:
+        assumed = Assumed(args)
+    except ValueError as wrong:
+        sys.exit(str(wrong))
     args.out.mkdir(parents=True, exist_ok=True)
-    batch, about = Batch(args), args.out / "batch.json"
-    if about.exists() and json.loads(about.read_text()) != settings(args):
+    batch, about, settings = Batch(args), args.out / "batch.json", assumed.settings()
+    if about.exists() and json.loads(about.read_text()) != settings:
         sys.exit(f"{args.out} holds a batch with other settings: {about.read_text()}")
-    about.write_text(json.dumps(settings(args)))
+    about.write_text(json.dumps(settings))
 
     def interrupt(*_):
         raise KeyboardInterrupt
@@ -441,6 +485,7 @@ def main() -> None:
     runs = runs_of(args)
     done = batch.done()
     left = [run for run in runs if "score" not in done.get(run.name, {})]
+    print(*assumed.describe(), sep="\n")
     print(f"{len(left)} runs to go of {len(runs)}, results in {args.out}\n\n{header()}", flush=True)
     try:
         batch.run(left)
@@ -452,9 +497,9 @@ def main() -> None:
     results = [done[run.name] for run in runs]
     total = summary(results)
     (args.out / "summary.json").write_text(json.dumps(total, indent=1))
-    print_summary(results, total)
+    print_summary(results, total, assumed.describe())
     if args.against:
-        print_comparison(results, args.against)
+        print_comparison(results, args.against, settings)
     if total["broken"]:
         sys.exit(2)
     if args.min_score is not None and total["mean"] < args.min_score:

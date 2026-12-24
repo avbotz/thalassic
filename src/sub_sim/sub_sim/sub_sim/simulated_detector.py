@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import math
 import zlib
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 
 import numpy as np
@@ -29,6 +29,7 @@ from sub_sim.truth import (
     crates_by_name,
     object_height,
     octagon_pictures,
+    turned,
 )
 from sub_vision.detection import CORNERS, KEYPOINTS, Detection
 from sub_vision.models import Spec
@@ -51,8 +52,9 @@ EXPOSURE = {"front": 0.010, "down": 0.002}  # [s], as in the vehicle's layout.sc
 NEAREST = 0.15  # [m] from the lens
 EPISODE = 2.0  # [s] a thing stays lost or mistaken
 # Most things that are not there are gone with the frame; one in this many lasts for so long [s],
-# which with `good` networks makes about one in ten minutes
-GHOSTS_PER_LASTING, GHOST_TIME = 200, 2.0
+# which with `good` networks makes about one in ten minutes. However little the networks find of what
+# is there, they find these with this chance
+GHOSTS_PER_LASTING, GHOST_TIME, GHOST_RECALL = 200, 2.0, 0.9
 
 # What the down camera finds. The front one finds everything but the crates' rims
 DOWN = {"path", "table", "crate", "fire", "blood", "nut_bolt", "plug", "pill", "bandage"}
@@ -62,12 +64,16 @@ FINDS = {"front": frozenset(KEYPOINTS) - {"crate"}, "down": frozenset(DOWN)}
 WITH_KEYPOINTS = frozenset(("gate", "path"))
 
 
+# How far away [m] a thing is found with which chance, nearest first: beyond the last not at all
+Recalls = Sequence[tuple[float, float]]
+
+
 @dataclass(frozen=True)
 class Quality:
-    """How well the networks do. `good` is a guess at last season's, to be replaced once real
-    networks were compared with the simulator's cameras."""
+    """How well the networks do. `good` and `poor` are guesses at what networks would do that were
+    trained for these props; `measured` is what the released ones did."""
 
-    recall: float  # chance of finding what is in plain view
+    recall: float  # chance of finding what is in plain view, within RANGES
     lost: float  # chance of losing it for a while
     pixels: float  # sigma of a corner or an edge, half of its variance constant for seconds [px]
     fraction: float  # the same in sizes of the thing, whichever is more
@@ -75,12 +81,46 @@ class Quality:
     ghosts: float  # things found that are not there [1/min], per camera
     clarity: float  # of the water: how much of RANGES it leaves
     latency: float  # [s] from the image to its detections
+    # What is known better than by `recall` and RANGES, by camera and label
+    front: Mapping[str, Recalls] = field(default_factory=dict)
+    down: Mapping[str, Recalls] = field(default_factory=dict)
+
+    def __post_init__(self):
+        chances = [("recall", self.recall), ("lost", self.lost), ("mistaken", self.mistaken)]
+        for camera, known in (("front", self.front), ("down", self.down)):
+            for label, recalls in known.items():
+                if label not in KEYPOINTS:
+                    raise ValueError(f"{camera}: networks have no label {label!r}")
+                distances = [distance for distance, _ in recalls]
+                if not distances or distances[0] <= 0.0 or distances != sorted(set(distances)):
+                    raise ValueError(f"{camera}: {label} takes [metres, chance], nearest first")
+                chances += [(f"{camera}: {label}", chance) for _, chance in recalls]
+        for name, chance in chances:
+            if not 0.0 <= chance <= 1.0:
+                raise ValueError(f"{name} must be a chance from 0 to 1, not {chance}")
+        for name in ("pixels", "fraction", "ghosts", "clarity", "latency"):
+            if not 0.0 <= getattr(self, name) < math.inf:
+                raise ValueError(f"{name} must not be negative")
 
 
 QUALITIES = {
     "perfect": Quality(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0),
     "good": Quality(0.9, 0.03, 4.0, 0.01, 0.01, 8.0, 1.0, 0.08),
     "poor": Quality(0.7, 0.10, 7.0, 0.02, 0.03, 25.0, 0.5, 0.20),
+    # The released networks in pictures of the 2026 finals: the column `real` of the table "What the
+    # released networks find" in sub_vision/training/README.md. It proves two things. Of the board's
+    # openings torp found 28 of 48 from 1.5 to 3 m, 3 of 22 nearer and none of 2 further, and of the
+    # board itself 3 of 19. And the bins' pictures, large and from above, were found once in 16.
+    # Nothing else was found: none of 7 gates, 26 red poles, 10 paths and 54 pictures from the front.
+    # That proves little, as most of those photographs are a sixth as wide as the front camera's, and
+    # drawn on: 2 in 100 is a guess. So are RANGES here, which the renders gave, and the other
+    # numbers, which are `good`'s. evaluate.py there measures all of it on the first footage of a pool:
+    # what it says belongs into a file of one's own like config/conditions/pool.yaml.
+    "measured": Quality(
+        *(0.02, 0.03, 4.0, 0.01, 0.01, 8.0, 1.0, 0.08),
+        front={"opening": ((1.5, 0.14), (3.2, 0.58)), "torpedo_board": ((8.0, 0.16),)},
+        down={"fire": ((2.0, 0.06),), "blood": ((2.0, 0.06),)},
+    ),
 }
 
 
@@ -99,6 +139,11 @@ class Camera:
         spec = vehicle.devices[f"{name}_camera"].camera
         focal = spec.width / 2 / math.tan(math.radians(spec.horizontal_fov) / 2)
         return cls(name, spec.width, spec.height, focal, vehicle.pose(f"{name}_camera_optical"))
+
+    def off_by(self, x: float, y: float, z: float, focal: float) -> Camera:
+        """What takes the pictures, if this is what the vehicle takes it for: turned about its own
+        axes [deg], and its focal length another by a share."""
+        return replace(self, focal=self.focal * (1.0 + focal), pose=self.pose @ turned(x, y, z))
 
     @cached_property
     def matrix(self) -> np.ndarray:
@@ -153,20 +198,35 @@ def lying(
 
 
 def art_on(square: np.ndarray, art: tuple[float, float, float, float]) -> np.ndarray:
-    """The corners of the art on the square it is printed on (Game.art)."""
+    """The outline of the art on the square it is printed on (Game.art)."""
     x, y, width, height = art
     right, up = square[1] - square[0], square[0] - square[3]
     middle = square.mean(axis=0) + x * right + y * up
     w, h = width / 2 * right, height / 2 * up
-    return np.array([middle - w + h, middle + w + h, middle + w - h, middle - w - h])
+    return drawn(np.array([middle - w + h, middle + w + h, middle + w - h, middle - w - h]))
+
+
+def drawn(corners: np.ndarray) -> np.ndarray:
+    """The outline of a picture that reaches the sides of this rectangle: without its corners, as a
+    network's box of a turned drop is much smaller than that of the rectangle around the drop."""
+    along = np.roll(corners, -1, axis=0) - corners
+    return np.concatenate([corners + CUT * along, corners + (1.0 - CUT) * along])
 
 
 # What there is to find on each kind of prop
 
 FRONT, BEHIND, ABOVE = (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)
-# The art's share of what it is printed on, and the baskets' sheets [m], as made by
-# scripts/make_octagon_props.py
-OBJECT_ART = {"jar": 0.62, "box": 0.72}
+# How much of a side a picture does not reach at each end: the boxes are then those that training
+# takes from the pictures themselves (sub_vision/training/props.py), to 15 %
+CUT = 0.35
+# The width and height of the art as a share of the object's side, and the baskets' sheets [m], as made
+# by scripts/make_octagon_props.py
+OBJECT_ART = {
+    "nut_bolt": (0.62, 0.62),
+    "plug": (0.33, 0.72),
+    "pill": (0.62, 0.62),
+    "bandage": (0.72, 0.72),
+}
 SHEET, SHEET_ART = (0.26, 0.178), (0.15, 0.15)
 
 
@@ -241,7 +301,7 @@ def _on_board(prop: Placed, game: Game) -> list[Thing]:
         things.append(Thing(f"{opening.role} {opening.size}", "opening", outline, normal=FRONT))
     for art, picture in game.pictures(layout).items():
         middle = (0.0, picture.at[0], picture.at[1] + BOARD_HEIGHT)
-        things.append(Thing(art, art, hanging(middle, *picture.size), normal=FRONT))
+        things.append(Thing(art, art, drawn(hanging(middle, *picture.size)), normal=FRONT))
     return things
 
 
@@ -265,7 +325,7 @@ def _on_table(prop: Placed, game: Game) -> list[Thing]:
         rim += table["height"]
         floor = (x, y, rim - baskets["depth"])
         window = Window((x, y), half, rim)
-        outline, sheet = lying(floor, *SHEET_ART), lying(floor, *SHEET)
+        outline, sheet = drawn(lying(floor, *SHEET_ART)), lying(floor, *SHEET)
         things.append(Thing(art, art, outline, sheet, ABOVE, window=window))
     return things
 
@@ -277,8 +337,9 @@ def _object(art: str, game: Game) -> Thing:
     size = table["objects"][shape]
     side = size.get("diameter") or size["side"]
     top = (0.0, 0.0, object_height(game, art) / 2)
-    printed = OBJECT_ART[shape] * side
-    return Thing(art, art, lying(top, printed, printed), lying(top, side, side), ABOVE)
+    width, height = OBJECT_ART[art]
+    printed = drawn(lying(top, width * side, height * side))
+    return Thing(art, art, printed, lying(top, side, side), ABOVE)
 
 
 ON = {
@@ -317,7 +378,7 @@ class SimulatedDetector:
         finds: Mapping[str, Mapping[str, bool]] | None = None,
     ):
         self.quality, self.seed = quality, seed
-        self.finds = finds or finds_everything()
+        self.finds = finds_everything() if finds is None else finds
         # What each picture is taken for: the other role's in its place
         ours, theirs = (_pictures(role) for role in game.roles.values())
         self._mistaken = dict(zip((*ours, *theirs), (*theirs, *ours), strict=True))
@@ -342,14 +403,29 @@ class SimulatedDetector:
             [p[:3, :3] @ (t.normal or (0.0, 0.0, 0.0)) for p, t in self._placed()]
         )
         self._limits = np.array([t.limit if t.normal else -1.0 for t in self._things])
-        ranges = [RANGES.get(t.label, PICTURE_RANGE) for t in self._things]
-        self._ranges = quality.clarity * np.array(ranges)
-        # Things that are not there: which, where and until when, by camera
+        # By camera, each thing's: up to how far away it is found with which chance
+        self._recalls = {
+            camera: [self._recall(known.get(t.label), t.label) for t in self._things]
+            for camera, known in (("front", quality.front), ("down", quality.down))
+        }
+        self._ranges = {
+            camera: np.array([recalls[-1][0] for recalls in of_things])
+            for camera, of_things in self._recalls.items()
+        }
+        # Things that are not there: what they may look like, and which, where and until when
+        self._looks = {
+            camera: [thing for thing in self._things if thing.label in labels]
+            for camera, labels in self.finds.items()
+        }
         self._ghosts: dict[str, list[tuple[Thing, np.ndarray, float]]] = {}
         self._last: dict[str, float] = {}
 
     def _placed(self):
         return zip(self._poses, self._things, strict=True)
+
+    def _recall(self, known: Recalls | None, label: str) -> Recalls:
+        away = self.quality.clarity * RANGES.get(label, PICTURE_RANGE)
+        return known or ((away, self.quality.recall),)
 
     def move(self, name: str, pose: Transform) -> None:
         """An object, by its middle, in the pool frame."""
@@ -369,18 +445,19 @@ class SimulatedDetector:
         distance = np.linalg.norm(to, axis=1)
         facing = -(to * self._normals).sum(axis=1) > self._limits * distance
         ahead = to @ optical[:3, 2] > NEAREST
-        for i in np.flatnonzero(facing & ahead & (distance < self._ranges)):
+        ranges, recalls = self._ranges[camera.name], self._recalls[camera.name]
+        for i in np.flatnonzero(facing & ahead & (distance < ranges)):
             thing = self._things[i]
             if thing.label not in self.finds[camera.name]:
                 continue
-            away = distance[i] / self._ranges[i]
-            key = self._keys[i]
-            found = self._find(camera, optical, thing, self._poses[i], t, blur, key, away)
+            away, key = distance[i] / ranges[i], self._keys[i]
+            recall = next(chance for limit, chance in recalls[i] if distance[i] < limit)
+            found = self._find(camera, optical, thing, self._poses[i], t, blur, key, away, recall)
             if found is not None:
                 detections.append(found)
         for thing, pose, until in self._haunt(camera, optical, t):
             key = zlib.crc32(f"{thing.name} {until}".encode())
-            found = self._find(camera, optical, thing, pose, t, 0.0, key, 0.0)
+            found = self._find(camera, optical, thing, pose, t, 0.0, key, 0.0, GHOST_RECALL)
             if found is not None:
                 detections.append(replace(found, score=0.5 + 0.3 * (found.score - 0.5)))
         return detections
@@ -395,6 +472,7 @@ class SimulatedDetector:
         blur: float,
         key: int,
         away: float,
+        recall: float,
     ) -> Detection | None:
         """`away` is the distance as a part of the range."""
         quality = self.quality
@@ -420,7 +498,7 @@ class SimulatedDetector:
         camera_key = zlib.crc32(camera.name.encode())
         rng = np.random.default_rng((self.seed, key, camera_key, round(t * 1000)))
         episode = np.random.default_rng((self.seed, key, camera_key, int(t // EPISODE), 1))
-        clear = quality.recall
+        clear = recall
         if quality.pixels:
             clear /= 1.0 + math.exp((SMALL - math.sqrt(area)) / SMALL_SLOPE)
             clear *= math.exp(-((blur / BLUR) ** 2))
@@ -473,9 +551,9 @@ class SimulatedDetector:
         since = min(max(t - self._last.get(camera.name, t), 0.0), 1.0)
         self._last[camera.name] = t
         rng = np.random.default_rng((self.seed, zlib.crc32(camera.name.encode()), round(t * 1000)))
-        if rng.random() < self.quality.ghosts / 60.0 * since:
-            things = [thing for thing in self._things if thing.label in self.finds[camera.name]]
-            thing = things[rng.integers(len(things))]
+        looks = self._looks[camera.name]
+        if looks and rng.random() < self.quality.ghosts / 60.0 * since:
+            thing = looks[rng.integers(len(looks))]
             away = rng.uniform(1.5, 6.0) if camera.name == "front" else rng.uniform(0.8, 1.6)
             ray = rng.uniform(-0.4, 0.4, 2) * [camera.width, camera.height] / camera.focal
             place = optical[:3, 3] + optical[:3, :3] @ np.array([*ray, 1.0]) * away
@@ -500,6 +578,10 @@ def _part_within(line: np.ndarray, size: np.ndarray) -> np.ndarray | None:
     return start + np.outer((first, last), along) if first < last else None
 
 
+def finds_nothing() -> dict[str, dict[str, bool]]:
+    return {camera: {} for camera in FINDS}
+
+
 def finds_everything(keypoints: bool = False) -> dict[str, dict[str, bool]]:
     """Networks that know every prop, with the keypoints of the released ones or of `keypoints`
     all."""
@@ -511,7 +593,7 @@ def finds_everything(keypoints: bool = False) -> dict[str, dict[str, bool]]:
 
 def finds_configured(networks: Iterable[Spec]) -> dict[str, dict[str, bool]]:
     """What the networks of sub_vision's models.yaml find."""
-    finds = {camera: {} for camera in FINDS}
+    finds = finds_nothing()
     for network in networks:
         for camera in network.cameras:
             for label in network.labels & FINDS[camera]:
@@ -523,7 +605,7 @@ def finds_configured(networks: Iterable[Spec]) -> dict[str, dict[str, bool]]:
 def _through(
     window: Window, outline: np.ndarray, pose: np.ndarray, camera: np.ndarray
 ) -> np.ndarray | None:
-    """What a camera sees of a rectangle that lies below a window; None if less than half."""
+    """What a camera sees of a picture that lies below a window; None if less than half."""
     camera = pose[:3, :3].T @ (camera - pose[:3, 3])
     floor = outline[0, 2]
     if camera[2] < window.height + 0.05:
@@ -538,8 +620,7 @@ def _through(
         return None
     if (seen_high - seen_low).prod() < 0.5 * (high - low).prod():
         return None
-    (x0, y0), (x1, y1) = seen_low, seen_high
-    return np.array([(x1, y1, floor), (x1, y0, floor), (x0, y0, floor), (x0, y1, floor)])
+    return np.column_stack([np.clip(outline[:, :2], seen_low, seen_high), outline[:, 2]])
 
 
 def _wander(seed: int, key: int, t: float, count: int) -> np.ndarray:

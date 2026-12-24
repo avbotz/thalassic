@@ -1,6 +1,7 @@
 """What the simulated networks find from known places, and that their errors are what they say."""
 
 import math
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,13 +13,15 @@ from sub_description.game import load_game
 from sub_description.vehicle import Transform, load_vehicle
 from sub_sim.randomize_locs import nominal_truth
 from sub_sim.simulated_detector import (
+    ON,
     QUALITIES,
     Camera,
     SimulatedDetector,
     finds_configured,
     finds_everything,
+    finds_nothing,
 )
-from sub_sim.truth import at
+from sub_sim.truth import Placed, at
 from sub_vision.detection import KEYPOINTS
 from sub_vision.detector import Class
 from sub_vision.models import Config, Spec
@@ -27,6 +30,7 @@ GAME = load_game()
 VEHICLE = load_vehicle("marlin_v3")
 FRONT, DOWN = (Camera.of(VEHICLE, name) for name in ("front", "down"))
 PERFECT, GOOD = QUALITIES["perfect"], QUALITIES["good"]
+VISION = Path(__file__).parents[3] / "sub_vision"
 
 
 @pytest.fixture(autouse=True)
@@ -326,6 +330,71 @@ def test_only_what_the_configured_networks_find(truth):
     assert {d.label for d in found} <= {"fire", "gate"}
     assert seen(found, "fire")
 
-    package = Path(__file__).parents[3] / "sub_vision" / "sub_vision"
-    finds = finds_configured(Config.load(package / "config" / "models.yaml").networks)
+    finds = finds_configured(Config.load(VISION / "sub_vision/config/models.yaml").networks)
     assert finds["front"]["gate"] and finds["down"]
+
+
+def test_a_label_is_found_as_often_as_is_known_of_it(truth):
+    """By how far away it is, whatever the others do."""
+    sees = replace(PERFECT, recall=0.0, front={"opening": ((1.5, 0.2), (3.0, 0.7))})
+    simulated = detector(truth, sees)
+    board = truth.named(GAME)["torpedo_board"]
+
+    def share(away: float) -> float:
+        vehicle = looking(FRONT, board @ at(-away, 0.0, 0.0))
+        found = [simulated.detect(FRONT, vehicle, t) for t in np.arange(0.0, 60.0, 0.2)]
+        assert {d.label for frame in found for d in frame} <= {"opening"}
+        return sum(map(len, found)) / (4 * len(found))
+
+    assert share(1.0) == pytest.approx(0.2, abs=0.05)
+    assert share(2.0) == pytest.approx(0.7, abs=0.05)
+    assert share(3.3) == 0.0
+
+
+def test_networks_may_find_nothing(truth):
+    simulated = detector(truth, replace(GOOD, ghosts=600.0), finds=finds_nothing())
+    vehicle = looking(FRONT, truth.named(GAME)["gate"] @ at(-3.0, 0.0, -0.8))
+    assert [simulated.detect(FRONT, vehicle, 0.1 * i) for i in range(50)] == [[]] * 50
+
+
+def test_measured_is_what_the_released_networks_found_in_real_pictures():
+    """The table's column `real` in sub_vision/training/README.md: whoever measures again writes it
+    there and into QUALITIES."""
+    readme = (VISION / "training" / "README.md").read_text()
+    networks = Config.load(VISION / "sub_vision/config/models.yaml").networks
+    configured = {spec.file.removesuffix(".onnx") for spec in networks}
+    table = re.findall(r"^\| `(\w+)` \| (`.*?) \| (\d+)/(\d+) \|", readme, re.MULTILINE)
+    most: dict[tuple[str, str], tuple[int, int]] = {}  # how many there were, and were found
+    for network, labels, found, there in table:
+        camera = "down" if labels.endswith(", down") else "front"
+        for label in re.findall(r"`(\w+)`", labels) if network in configured else ():
+            most[camera, label] = max(most.get((camera, label), (0, 0)), (int(there), int(found)))
+    assert {("front", "gate"), ("front", "red_pole"), ("front", "path")} < set(most)
+
+    measured = QUALITIES["measured"]
+    nearer, further = measured.front["opening"]
+    there, found = most.pop(("front", "opening"))
+    [(within, of, start, end)] = re.findall(
+        r"`torp` found (\d+) of (\d+) from ([\d.]+) to ([\d.]+) m", " ".join(readme.split())
+    )
+    assert (nearer[0], further[0]) == (float(start), pytest.approx(float(end), abs=0.25))
+    assert further[1] == pytest.approx(int(within) / int(of), abs=0.01)
+    assert nearer[1] == pytest.approx((found - int(within)) / (there - int(of)), abs=0.02)
+    for (camera, label), (there, found) in most.items():
+        [(_, chance)] = getattr(measured, camera).get(label, [(0.0, measured.recall)])
+        if found:
+            assert chance == pytest.approx(found / there, abs=0.01), (camera, label)
+        else:  # which does not rule out one in as many
+            assert chance < 1 / there, (camera, label)
+
+
+@pytest.mark.parametrize("art", GAME.props["table"]["object_shapes"])
+def test_an_objects_box_is_as_large_as_those_that_the_networks_learn(art, monkeypatch):
+    """Lying straight: turned, a pill has a shape that no outline here comes near. For what does not
+    move sub_vision/training/test/test_boxes.py has the same."""
+    monkeypatch.syspath_prepend(str(VISION / "training"))
+    props = pytest.importorskip("props")
+    [learnt] = [thing for thing in props.table_object(GAME, art).things if thing.label == art]
+    [ours] = ON["object"](Placed("object", "", f"{art}.scn", 0, 0, 0, 0, {}), GAME)
+    width, height, _ = np.ptp(ours.outline, axis=0)
+    assert (width, height) == pytest.approx(tuple(np.ptp(learnt.outline, axis=0)[:2]), rel=0.15)

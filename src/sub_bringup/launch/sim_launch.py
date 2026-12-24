@@ -10,7 +10,9 @@ from launch.actions import (
     LogInfo,
     OpaqueFunction,
     RegisterEventHandler,
+    SetEnvironmentVariable,
     SetLaunchConfiguration,
+    UnsetEnvironmentVariable,
 )
 from launch.conditions import IfCondition
 from launch.event_handlers import OnShutdown
@@ -29,9 +31,11 @@ from sub_bringup.entities import (
     recorder,
 )
 from sub_description.vehicle import load_vehicle
+from sub_sim.conditions import FINDS, Conditions, pretended
 from sub_sim.generate_robot import render_robot_scenario
 from sub_sim.randomize_locs import randomize_scenario_locations, truth_file, vary_limited
-from sub_sim.truth import Truth
+from sub_sim.simulated_detector import QUALITIES
+from sub_sim.truth import EXACT, Truth
 
 # The scenario's docks: the eight of the finals' map, those of the semifinals' and practice courses,
 # which have no board and no octagon, and the courses of the event as Ohio State measured them
@@ -52,6 +56,9 @@ def _render_scn(context: LaunchContext):
         raise ValueError("The segmentation camera needs cameras, which headless:=true has none of")
 
     seed = config["seed"] or str(random.randrange(2**31))
+    conditions = Conditions.load(config["conditions"], config)
+    errors = conditions.draw(f"{config['course']} {seed}")
+    jitter = vars(conditions.props)
     appearance = float(config["appearance"])
     vehicle = load_vehicle(config["robot_name"])
     template = Path(get_package_share_directory("sub_sim")) / "scenarios" / "woollett.scn.j2"
@@ -88,6 +95,7 @@ def _render_scn(context: LaunchContext):
                 cameras=not headless,
                 battery_voltage=float(config["battery_voltage"]),
                 camera_look=camera_look,
+                errors=errors,
             )
         )
         return rendered[-1].as_posix()
@@ -103,7 +111,9 @@ def _render_scn(context: LaunchContext):
         pinger=config["pinger"],
         game=config["game"],
         robot_name=vehicle.name,
-        **{k: float(config[k]) for k in ("DX", "DY", "DZ", "DYAW")},
+        conditions=conditions.name,
+        errors=errors,
+        **jitter,
     )
     truth = truth_file(scenario)
     rendered += [scenario, truth]
@@ -113,8 +123,9 @@ def _render_scn(context: LaunchContext):
             path.unlink(missing_ok=True)
 
     return [
-        LogInfo(msg=f"Using seed {seed} to render scenario"),
+        LogInfo(msg=f"Using seed {seed} to render scenario, in {conditions.name} conditions"),
         SetLaunchConfiguration("seed", seed),
+        *(SetLaunchConfiguration(name, str(limit)) for name, limit in jitter.items()),
         SetLaunchConfiguration("scenario_file", scenario.as_posix()),
         SetLaunchConfiguration("truth_file", truth.as_posix()),
         RegisterEventHandler(OnShutdown(on_shutdown=remove_rendered)),
@@ -129,36 +140,40 @@ def _simulated(context: LaunchContext):
     if vision == "auto":
         vision = "simulated" if headless else "models"
     notes = []
+    conditions = Conditions.load(config["conditions"], config)
+    wanted = conditions.course_map
     try:
-        course_map = find_course_map(
-            f"sim_{config['course']}" if config["course_map"] == "auto" else config["course_map"]
-        )
+        course_map = find_course_map(f"sim_{config['course']}" if wanted == "auto" else wanted)
     except ValueError as e:
-        if config["course_map"] != "auto":
+        if wanted != "auto":
             raise
         course_map = ""
         notes.append(LogInfo(msg=f"without a course map: {e}"))
     truth = Truth.load(config["truth_file"])
+    if vision == "models" and truth.errors != EXACT:
+        notes.append(
+            LogInfo(
+                msg="The cameras are rendered: their mounts are turned as the conditions have it, but "
+                "their focal lengths and stamps are right, and the networks are the real ones"
+            )
+        )
     listens = config["pinger"] != "off"
     frequency, _ = SECTIONS[truth.area[0]]
-    # Not on the vehicle, or not yet
-    devices = {
-        "grabber": IfCondition(LaunchConfiguration("grabber")).evaluate(context),
-        "hydrophones": listens,
-    }
-    # What the team would type in once the coin has fallen
+    simulated = pretended(load_vehicle(config["robot_name"]), config["grabber"], config["pinger"])
     heading = config["start_heading"]
     if heading == "auto":
-        heading = f"{truth.start_heading:.4f}"
+        heading = f"{truth.told_heading:.4f}"
+    left_role = config["left_role"]
+    if left_role == "auto":
+        left_role = truth.gate[1]["left"] if conditions.left_role == "told" else ""
     return [
         *notes,
         SetLaunchConfiguration("vision", vision),
         # sim_perception and sub_vision alike take a path.
         SetLaunchConfiguration("course_map", course_map),
         SetLaunchConfiguration("start_heading", heading),
-        SetLaunchConfiguration(
-            "simulated_capabilities", " ".join(name for name, there in devices.items() if there)
-        ),
+        SetLaunchConfiguration("left_role", left_role),
+        SetLaunchConfiguration("simulated_capabilities", " ".join(simulated)),
         SetLaunchConfiguration("hydrophones", config["hydrophones"] if listens else ""),
         SetLaunchConfiguration("pinger_frequency", str(frequency if listens else 0.0)),
     ]
@@ -203,6 +218,7 @@ def _ground_truth(context: LaunchContext):
                     {
                         "course_map": config["course_map"],
                         "start_heading": float(config["start_heading"]),
+                        "conditions": config["conditions"],
                         "quality": config["quality"],
                         "networks": config["networks"],
                     },
@@ -223,7 +239,11 @@ def _ground_truth(context: LaunchContext):
 
 
 def _sim_sensors(context: LaunchContext):
-    vehicle = load_vehicle(LaunchConfiguration("robot_name").perform(context))
+    config = context.launch_configurations
+    vehicle = load_vehicle(config["robot_name"])
+    errors = Truth.load(config["truth_file"]).errors
+    # By the course and the seed, as all errors are
+    gaps = random.Random(f"conditions {config['course']} {config['seed']} dvl_gaps")
 
     def bridge(name: str, plugin: str, **parameters) -> ComposableNode:
         return ComposableNode(
@@ -247,12 +267,19 @@ def _sim_sensors(context: LaunchContext):
                     "sim_dvl_remapper",
                     "SimDVLRemapper",
                     dvl_link=vehicle.devices["dvl"].frame,
+                    scale=errors.dvl_scale,
+                    turn=math.radians(errors.dvl_turn),
+                    gaps=errors.dvl_gaps,
+                    gap=errors.dvl_gap,
+                    seed=gaps.getrandbits(31),
                     use_sim_time=False,
                 ),
                 bridge(
                     "sim_imu_remapper",
                     "SimIMURemapper",
                     imu_link=vehicle.devices["imu"].frame,
+                    gyro_scale=errors.gyro_scale,
+                    gyro_drift=math.radians(errors.gyro_drift) / 60.0,
                     use_sim_time=False,
                 ),
                 bridge(
@@ -287,15 +314,27 @@ def sim_launch_arguments() -> list[DeclareLaunchArgument]:
             "seed",
             default_value="",
             description=(
-                "Seed for the scenario's random placement and the simulated sensors' noise; "
-                "empty picks one at random"
+                "Seed for the scenario's random placement, the simulated sensors' noise and what "
+                "is off in the conditions; empty picks one at random"
             ),
         ),
-        DeclareLaunchArgument("DX", default_value="0.25", description="Placement jitter in x [m]"),
-        DeclareLaunchArgument("DY", default_value="0.25", description="Placement jitter in y [m]"),
-        DeclareLaunchArgument("DZ", default_value="0.10", description="Placement jitter in z [m]"),
         DeclareLaunchArgument(
-            "DYAW", default_value="0.10", description="Placement jitter in yaw [rad]"
+            "conditions",
+            default_value="ideal",
+            description=(
+                "What is off, and what the networks find: ideal, pool or dark (sub_sim's "
+                "config/conditions), or a file of your own. DX to DYAW, quality, networks and "
+                "course_map go by it unless they are given"
+            ),
+        ),
+        *(
+            DeclareLaunchArgument(name, default_value="", description=f"Placement jitter in {what}")
+            for name, what in (
+                ("DX", "x [m]"),
+                ("DY", "y [m]"),
+                ("DZ", "z [m]"),
+                ("DYAW", "yaw [rad]"),
+            )
         ),
         DeclareLaunchArgument(
             "course",
@@ -337,25 +376,30 @@ def sim_launch_arguments() -> list[DeclareLaunchArgument]:
         ),
         DeclareLaunchArgument(
             "grabber",
-            default_value="true",
+            default_value="auto",
+            choices=["auto", "true", "false"],
             description=(
-                "The vehicle has a gripper that works and reaches the table's objects, which it "
-                "has not yet; false leaves the objects out, as it would today"
+                "The vehicle has a gripper that works and reaches the table's objects: auto if its "
+                "description says that one is fitted, true to see what one would be worth"
             ),
         ),
         DeclareLaunchArgument(
             "quality",
-            default_value="good",
-            choices=["perfect", "good", "poor"],
-            description="How well simulated vision sees",
+            default_value="",
+            choices=["", *QUALITIES],
+            description=(
+                "How well simulated vision sees; measured is how the released networks did on real "
+                "pictures"
+            ),
         ),
         DeclareLaunchArgument(
             "networks",
-            default_value="all",
-            choices=["all", "configured"],
+            default_value="",
+            choices=["", *FINDS],
             description=(
-                "What simulated vision finds: everything, as networks trained for it would, or only "
-                "what those in sub_vision's models.yaml can"
+                "What simulated vision looks for: all, as networks trained for it would, only what "
+                "those configured in sub_vision's models.yaml know, by themselves as well as they "
+                "were measured, or nothing"
             ),
         ),
         DeclareLaunchArgument(
@@ -489,10 +533,14 @@ def generate_launch_description():
                     foxglove_compression="false",
                     gains="control/gains_sim.yaml",
                     vision="auto",
-                    course_map="auto",
+                    course_map="",
                     start_heading="auto",
+                    left_role="auto",
                 ),
                 *sim_launch_arguments(),
+                # Its kill switch would start whatever listens to it on the network: the vehicle too
+                SetEnvironmentVariable("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST"),
+                UnsetEnvironmentVariable("ROS_STATIC_PEERS"),
                 OpaqueFunction(function=_render_scn),
                 OpaqueFunction(function=_simulated),
                 IncludeLaunchDescription(

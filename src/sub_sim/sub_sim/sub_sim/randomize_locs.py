@@ -9,7 +9,7 @@ from ament_index_python.packages import get_package_share_directory
 from jinja2 import StrictUndefined, Template
 
 from sub_description.game import DEFAULT_GAME
-from sub_sim.truth import PINGER_TASKS, Placed, Truth
+from sub_sim.truth import EXACT, PINGER_TASKS, Errors, Placed, Truth
 
 PINGERS = ("off", *PINGER_TASKS, "random")
 
@@ -53,12 +53,20 @@ def from_start(dock: dict, layout: dict) -> dict:
 
 
 def _render(
-    template: Path, course: str, start_turn: float, render_robot: Callable[..., str], **variables
+    template: Path,
+    course: str,
+    start_turn: float,
+    render_robot: Callable[..., str],
+    errors: Errors,
+    **variables,
 ) -> tuple[str, dict]:
     """The scenario, and what it holds as Truth has it: its area, start and props."""
     found = {"area": "", "start": {}, "props": []}
 
     def start(area: str, **pose) -> str:
+        pose["x"] += errors.start_x
+        pose["y"] += errors.start_y
+        pose["yaw"] += math.radians(errors.start_turn)
         found["area"] = area
         found["start"] = {k: pose[k] for k in ("x", "y", "z", "yaw")} | {"turn": start_turn}
         return render_robot(**pose)
@@ -107,8 +115,11 @@ def randomize_scenario_locations(
     coin_flip: str = "none",
     pinger: str = "off",
     game: str = DEFAULT_GAME,
+    conditions: str = "ideal",
+    errors: Errors = EXACT,
 ) -> Path:
-    """Renders the scenario, and its ground truth into truth_file()."""
+    """Renders the scenario, and its ground truth into truth_file(). `errors` are the run's, drawn
+    from the `conditions` of that name; of theirs this needs the start's."""
     scenario_template_file = Path(scenario_template_file)
     if pinger not in PINGERS:
         raise ValueError(f"pinger must be one of {', '.join(PINGERS)}, not {pinger!r}")
@@ -131,6 +142,7 @@ def randomize_scenario_locations(
         course,
         start_turn,
         render_robot,
+        errors,
         fuzz=fuzz,
         fuzz_z=fuzz_z,
         choose=rng.choice,
@@ -155,6 +167,8 @@ def randomize_scenario_locations(
         coin_flip=coin_flip,
         pinger=first,
         random_pinger=pinger == "random",
+        conditions=conditions,
+        errors=errors,
         **found,
     ).save(truth_file(scenario))
     return scenario
@@ -168,6 +182,7 @@ def nominal_truth(course: str, game: str = DEFAULT_GAME) -> Truth:
         course,
         0.0,
         lambda **_: "",
+        EXACT,
         fuzz=lambda base, _: base,
         fuzz_z=lambda base, _: base,
         choose=lambda options: options[0],

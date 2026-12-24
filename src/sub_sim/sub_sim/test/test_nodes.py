@@ -4,6 +4,7 @@ import contextlib
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import textwrap
@@ -24,8 +25,9 @@ from rclpy.time import Time
 from std_msgs.msg import Bool, String
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
+import sub_sim.conditions
+import sub_sim.contacts
 import sub_sim.hydrophones_node
-import sub_sim.perception_node
 import sub_sim.randomize_locs
 import sub_vision.perception
 from sub_acoustics.array import Array
@@ -42,7 +44,7 @@ from sub_sim.perception_node import SimPerception
 from sub_sim.randomize_locs import nominal_truth
 from sub_sim.referee_node import Estimates, SimReferee
 from sub_sim.ros import LATCHED
-from sub_sim.truth import FLIP, at
+from sub_sim.truth import FLIP, Errors, at
 from sub_vision_interfaces.msg import DetectionArray, Prop, PropArray
 
 GAME = load_game()
@@ -54,10 +56,14 @@ os.environ["ROS_AUTOMATIC_DISCOVERY_RANGE"] = "OFF"
 @pytest.fixture(autouse=True)
 def in_the_source_tree(monkeypatch):
     package = Path(__file__).parents[1]
-    vision = package.parents[1] / "sub_vision" / "sub_vision"
-    monkeypatch.setattr(sub_sim.randomize_locs, "get_package_share_directory", lambda _: package)
-    monkeypatch.setattr(sub_vision.perception, "get_package_share_directory", lambda _: vision)
-    monkeypatch.setattr(sub_sim.perception_node, "get_package_share_directory", lambda _: vision)
+    shares = {"sub_sim": package, "sub_vision": package.parents[1] / "sub_vision" / "sub_vision"}
+    for module in (
+        sub_sim.conditions,
+        sub_sim.contacts,
+        sub_sim.randomize_locs,
+        sub_vision.perception,
+    ):
+        monkeypatch.setattr(module, "get_package_share_directory", shares.get)
 
 
 class Executor(SingleThreadedExecutor):
@@ -290,10 +296,58 @@ def test_the_start_heading_says_which_gate_is_ours(world):
     assert told[-1] == 0.5
 
 
-def test_the_networks_may_be_sub_visions(world):
-    sim = world(SimPerception, parameters={"networks": "configured"})
-    assert sim.under_test._looked_for["front"] >= {"gate", "opening"}
-    assert "warning" not in sim.under_test._looked_for["down"]  # none knows the baskets' pictures
+def test_a_file_says_how_well_the_networks_do(world, tmp_path):
+    (tmp_path / "ours.yaml").write_text("like: pool\nnetworks: {recall: 0.1}")
+    sim = world(SimPerception, parameters={"conditions": tmp_path / "ours.yaml"})
+    quality = sim.under_test._detector.quality
+    assert (quality.recall, quality.front["opening"]) == (0.1, ((1.5, 0.14), (3.2, 0.58)))
+    assert sim.under_test._looked_for["front"] >= {"gate", "opening"}  # what models.yaml knows
+    assert "warning" not in sim.under_test._looked_for["down"]
+
+
+def test_what_a_run_is_made_with_cannot_be_set_later(world):
+    """Success would be a lie: nobody looks at it again."""
+    sim = world(SimPerception)
+    told = {"quality": "poor", "conditions": "dark", "course_map": "none", "front_rate": 1.0}
+    for name, value in told.items():
+        [result] = sim.under_test.set_parameters([Parameter(name, value=value)])
+        assert not result.successful and "read-only" in result.reason, name
+
+
+@pytest.mark.parametrize("turned", [0.0, 2.0])
+def test_a_camera_that_is_not_as_described_puts_props_beside_where_they_are(world, turned):
+    """What the vehicle's description says of the cameras is all that perception knows of them."""
+    sim = world(SimPerception, parameters={"quality": "perfect"}, errors=Errors(front_y=turned))
+    heard = sim.listen(PropArray, "vision/props")
+    opening = sim.places["opening_SURVEY_large"]
+    sim.go(opening @ at(-3.0, 0.0), speed=50.0)
+    sim.go(opening @ at(-1.7, 0.0), speed=0.5)
+    sim.wait(1.5)
+    p = props(heard[-1])["opening_SURVEY_large"].pose.pose.position
+    _, left, _ = (sim.estimate.inverse() @ at(p.x, p.y, p.z)).xyz
+    from_lens = 1.7 - VEHICLE.pose("front_camera_link").xyz[0]
+    assert left == pytest.approx(math.tan(math.radians(turned)) * from_lens, abs=0.012)
+
+
+def test_a_late_stamp_puts_props_where_they_were(world):
+    """The vehicle has gone on by the time that a frame says it was taken."""
+    sim = world(SimPerception, parameters={"quality": "perfect"}, errors=Errors(front_late=0.4))
+    heard = sim.listen(PropArray, "vision/props")
+    gate = sim.places["gate"]
+    sim.go(gate @ at(-4.0, 0.0, -0.8), speed=50.0)
+    sim.wait(1.0)
+    seen = []
+    see = sim.under_test._detector.detect
+    sim.under_test._detector.detect = lambda camera, pose, *rest: (
+        seen.append((camera.name, sim.pose.xyz[1] - pose.xyz[1])) or see(camera, pose, *rest)
+    )
+    sim.go(gate @ at(-2.5, 0.0, -0.8), speed=0.5)
+    late = {
+        name: [abs(by) for camera, by in seen[-8:] if camera == name] for name in ("front", "down")
+    }
+    assert late["front"] == pytest.approx([0.2] * len(late["front"]), abs=0.011)
+    assert late["down"] == pytest.approx([0.0] * len(late["down"]), abs=1e-9)
+    assert heard
 
 
 def test_props_keep_coming_with_nothing_in_view(world):
@@ -306,8 +360,9 @@ def test_props_keep_coming_with_nothing_in_view(world):
 @pytest.mark.parametrize(
     "parameters, message",
     [
-        ({"quality": "best"}, "quality must be one of perfect, good, poor"),
-        ({"networks": "some"}, "networks must be all or configured"),
+        ({"quality": "best"}, "quality must be one of perfect, good, poor, measured"),
+        ({"networks": "some"}, "networks must be one of all, configured, nothing"),
+        ({"conditions": "poll"}, "there are no conditions 'poll'"),
         ({"down_rate": 0.0}, "down_rate must be positive"),
     ],
 )
@@ -376,6 +431,27 @@ def test_the_referee_scores_and_explains(world, tmp_path, monkeypatch):
     assert [run["score"] for run in saved["earlier"]] == [550]
 
 
+def test_the_referee_follows_a_change_of_role(world):
+    sim = world(SimReferee, parameters={"role": "SURVEY"})
+    scores = sim.listen(String, "sim/score", LATCHED)
+    kill = sim.publisher(Bool, "kill_switch")
+    status = sim.publisher(MissionStatus, "mission/status")
+
+    def played():
+        kill(Bool(data=False))
+        sim.wait(0.5)
+        return json.loads(scores[-1].data)["role"]
+
+    kill(Bool(data=True))
+    assert played() == "SURVEY"
+    # What run_config says during a run is for the next release
+    status(MissionStatus(state=MissionStatus.WAITING, role="SEARCH"))
+    sim.wait(0.5)
+    assert json.loads(scores[-1].data)["role"] == "SURVEY"
+    kill(Bool(data=True))
+    assert played() == "SEARCH"
+
+
 def running(world, **options):
     """A run with a mission, one second old, and what publishes mission/status."""
     sim = world(SimReferee, **options)
@@ -401,7 +477,9 @@ def test_how_the_mission_ended(world, state, ended):
     if state is not None:
         status(MissionStatus(state=state))
     else:
-        sim.skip(16.0)
+        sim.skip(20.0)  # the supervisor may still replace one that hangs
+        assert score()["state"] == "running"
+        sim.skip(11.0)
     sim.skip(4.0)
     assert score()["state"] == "running"  # a marker may still be falling
     sim.skip(2.0)
@@ -421,6 +499,26 @@ def test_it_says_in_which_task_a_run_was_cut_short(world):
     kill(Bool(data=True))
     sim.wait(0.1)
     assert score()["ended"] == "killed"
+
+
+def test_what_holds_the_vehicle_is_said_loudly(world, capfd):
+    """While it does, for whoever watches, and once more below the score."""
+    sim, status, score = running(world, conditions="pool", errors=Errors(bearing=7.5))
+    row = sim.places["slalom_2"]
+    sim.go(row @ at(-0.51, 0.35), speed=5.0)  # a side of its frame at the red pole
+    sim.wait(11.0)
+    said = capfd.readouterr().err
+    assert re.search(r"\[WARN\].*HELD by slalom_2 for 10 s now", said)
+    sim.go(row @ at(-1.5, 0.35))
+    sim.wait(1.5)
+    status(MissionStatus(state=MissionStatus.SUCCEEDED))
+    sim.wait(6.0)
+    said = capfd.readouterr().err
+    assert re.search(r"^touched (.*, )?slalom_2 11(\.\d)? s$", said, re.MULTILINE)
+    assert re.search(r"^HELD by slalom_2 for 11(\.\d)? s$", said, re.MULTILINE)
+    assert re.search(r"^pool: bearing 7.5$", said, re.MULTILINE)
+    assert score()["held"] == {"slalom_2": pytest.approx(11.0, abs=0.3)}
+    assert (score()["conditions"], score()["errors"]["bearing"]) == ("pool", 7.5)
 
 
 def test_a_mission_that_is_started_again_goes_on(world):
@@ -615,5 +713,6 @@ def test_a_signal_ends_a_node_between_two_messages():
         command = [sys.executable, "-c", textwrap.dedent(code), how]
         ended = subprocess.run(command, capture_output=True, text=True, timeout=60)
         assert (ended.returncode, ended.stderr) == (0, ""), how
-        assert ended.stdout.splitlines()[0] == "done with the message"
+        # Fast DDS may have said something of its own before that, about another process's memory
+        assert "done with the message" in ended.stdout.splitlines()
         assert ended.stdout.splitlines()[-1] == "ended"

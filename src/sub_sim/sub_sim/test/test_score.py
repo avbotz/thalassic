@@ -5,15 +5,16 @@ import contextlib
 import json
 import os
 import signal
-import socket
 import subprocess
 import sys
 import textwrap
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from sub_description.vehicle import Actuators, load_vehicle
 from sub_sim import score
 
 # Plays `ros2 launch`: reports a score after a while, or fails as FAKE_<course> says. It starts a
@@ -37,9 +38,11 @@ FAKE_ROS2 = """
     def report(clock, state):
         seed = int(arguments["seed"])
         new = folder / "score.new"
+        held = {"slalom_2": 12.0} if how == "held" else {}
         new.write_text(json.dumps({"clock": clock, "state": state, "score": 1000.0 + seed, "time": 61.0,
             "tasks": {"gate": 250.0, "slalom": 750.0 + seed}, "ended": "mission finished",
-            "role": arguments["role"], "events": []}))
+            "role": arguments["role"], "events": [], "touched": {**held, "bins": 1.5} if held else {},
+            "held": held, "start": {"x": 1.0}, "errors": {"bearing": seed}}))
         new.replace(folder / "score.json")
 
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -70,6 +73,9 @@ def batch(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
     monkeypatch.setattr(score, "START_TIMEOUT", 3.0)
     monkeypatch.setattr(score, "STALL_TIMEOUT", 3.0)
+    # Whatever is fitted to the real one by now
+    vehicle = replace(load_vehicle("marlin_v3"), devices={}, actuators=Actuators(2, 2, False))
+    monkeypatch.setattr(score, "load_vehicle", lambda _: vehicle)
 
     def run(*arguments) -> int | str | None:
         out = tmp_path / "out"
@@ -100,18 +106,74 @@ def test_a_batch(batch, tmp_path, capsys):
     one = found["A1_SEARCH_1_none"]
     assert (one["score"], one["ended"], one["broken"]) == (1001.0, "mission finished", [])
     assert one["real_time_factor"] == pytest.approx(8 / 1.2, rel=0.6)
+    assert (one["start"], one["errors"]) == ({"x": 1.0}, {"bearing": 1})
     arguments = json.loads((tmp_path / "out" / "A1_SEARCH_1_none" / "arguments.json").read_text())
     assert arguments["headless"] == "true" and arguments["rate"] == "3"
-    assert (arguments["mission"], arguments["quality"], arguments["seed"]) == (
-        "competition",
-        "good",
-        "1",
-    )
+    assert (arguments["mission"], arguments["seed"]) == ("competition", "1")
     total = json.loads((tmp_path / "out" / "summary.json").read_text())
     assert (total["runs"], total["mean"], total["worst"]) == (8, 1000.5, 1000.0)
     assert total["tasks"]["slalom"] == {"scored": 8, "mean": 750.5}
     shown = capsys.readouterr().out
     assert "8 runs: mean 1000.5" in shown and "slalom     scored in   8 of 8" in shown
+
+
+def test_who_asks_for_nothing_gets_a_pool(batch, tmp_path, capsys):
+    """And reads above the scores what they assume, with what the vehicle has not."""
+    assert batch("--pinger", "random") == 0
+    arguments = json.loads((tmp_path / "out" / "D1_SURVEY_0_none" / "arguments.json").read_text())
+    assert arguments["conditions"] == "pool"
+    assert "quality" not in arguments  # which would win over them
+    assumed = json.loads((tmp_path / "out" / "batch.json").read_text())
+    assert assumed["conditions"]["gyro"] == {"scale": 0.003, "drift": 1.0}
+    assert assumed["conditions"]["networks"]["quality"]["front"]["opening"][1] == [3.2, 0.58]
+    assert (assumed["vehicle"], assumed["pretended"]) == ("marlin_v3", ["hydrophones"])
+    assert assumed["fitted"] == ["torpedoes", "droppers"]
+    first, last = capsys.readouterr().out.split("runs to go")
+    for shown in (first, last):  # the table at the end is what people copy
+        assert "conditions: pool" in shown.split("D1_SURVEY_0_none")[0 if shown is first else 1]
+        assert "as if it had hydrophones, WHICH IS NOT FITTED" in shown
+
+
+def test_a_gripper_that_is_not_there_is_said(batch, tmp_path, capsys):
+    assert batch("--conditions", "ideal", "--quality", "poor", "grabber:=true") == 0
+    arguments = json.loads((tmp_path / "out" / "D1_SURVEY_0_none" / "arguments.json").read_text())
+    assert (arguments["conditions"], arguments["quality"]) == ("ideal", "poor")
+    shown = capsys.readouterr().out
+    assert "as if it had grabber, WHICH IS NOT FITTED" in shown
+    assert "find 70% of what is in view" in shown  # poor's
+    assert "say --conditions instead of conditions:=" in refused(capsys, "conditions:=dark")
+    assert "no conditions 'poll'" in batch("--conditions", "poll")
+
+
+def refused(capsys, *arguments) -> str:
+    with pytest.raises(SystemExit) as end:
+        score.parse(["--out", "x", *arguments])
+    assert end.value.code == 2
+    return capsys.readouterr().err
+
+
+def test_what_held_the_vehicle_is_in_the_table(batch, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_A1", "held")
+    assert batch("--courses", "D1,A1", "--jobs", "2") == 0
+    table = capsys.readouterr().out.split("touched  ended")[-1].splitlines()
+    [there] = [line for line in table if line.startswith("A1_")]
+    assert "   14 s  mission finished, HELD by slalom_2 for 12 s" in there
+    [free] = [line for line in table if line.startswith("D1_")]
+    assert "      -  mission finished" in free
+    assert "  held by something in 1, cut short during a task in 0, touched something in 1" in table
+    total = json.loads((tmp_path / "out" / "summary.json").read_text())
+    assert (total["held"], total["cut_short"], total["touched"]) == (1, 0, 1)
+
+
+def test_the_worst_tenth():
+    results = [
+        {"name": str(i), "score": 100.0 * i, "tasks": {}, "ended": ended, "held": {}, "touched": {}}
+        for i, ended in enumerate(
+            ["surfaced outside the octagon during bins"] * 2 + ["killed"] * 18
+        )
+    ]
+    total = score.summary(results)
+    assert (total["worst"], total["worst_tenth"], total["cut_short"]) == (0.0, 50.0, 2)
 
 
 @pytest.mark.parametrize(
@@ -168,7 +230,13 @@ def test_against_another_version(batch, tmp_path, capsys):
     ]
     before.write_text("\n".join(map(json.dumps, old)))
     assert batch("--seeds", "3", "--jobs", "3", "--against", str(before)) == 0
-    assert "+90 +-10 over 2 runs" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "+90 +-10 over 2 runs" in shown and "other settings" not in shown
+    # Made in other conditions, it says nothing about the version
+    (tmp_path / "batch.json").write_text('{"mission": "competition", "quality": "good"}')
+    assert batch("--seeds", "3", "--against", str(before)) == 0
+    shown = capsys.readouterr().out
+    assert "was made with other settings" in shown and "conditions" in shown.split("settings")[1]
 
 
 def test_the_coin_is_the_seeds():
@@ -182,20 +250,6 @@ def test_the_coin_is_the_seeds():
 def test_no_runs_are_no_success(batch, capsys):
     assert batch("--seeds", "0") == 2
     assert "that makes no runs" in capsys.readouterr().err
-
-
-def test_every_run_has_a_domain_of_its_own(monkeypatch):
-    monkeypatch.setattr(score, "DOMAINS", range(20, 23))
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as node:
-        node.bind(
-            ("0.0.0.0", 7400 + 250 * 21 + 14)
-        )  # the third of a stack whose first two are gone
-        with score.own_domain() as one, score.own_domain() as other:
-            assert {one, other} == {20, 22}
-            with pytest.raises(score.Broken, match="no ROS domain is free"), score.own_domain():
-                pass
-    with score.own_domain() as again:
-        assert again in score.DOMAINS
 
 
 @pytest.mark.parametrize(

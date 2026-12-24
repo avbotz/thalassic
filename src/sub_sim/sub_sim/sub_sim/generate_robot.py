@@ -11,6 +11,7 @@ from ament_index_python.packages import get_package_share_directory
 from jinja2 import Environment, StrictUndefined
 
 from sub_description.vehicle import Transform, Vehicle
+from sub_sim.truth import EXACT, Errors, turned
 
 # Tuned to real Woollett footage
 DEFAULT_CAMERA_LOOK = {"exposure_compensation": -0.7, "white_balance": None}
@@ -31,6 +32,23 @@ def thrust_curve(path: Path | str | None = None) -> dict[str, str]:
     }
 
 
+def true_frames(vehicle: Vehicle, errors: Errors) -> dict[str, Transform]:
+    """Each frame's pose in base_link_ned: the cameras' and the torpedoes' as they really are, which
+    the vehicle does not know."""
+    left, up = errors.tubes_left, errors.tubes_up
+    off = {
+        "front_camera_optical": turned(errors.front_x, errors.front_y, errors.front_z),
+        "down_camera_optical": turned(errors.down_x, errors.down_y, errors.down_z),
+        # x along the tube, y to its right, z down
+        "torpedo_0_link": turned(0.0, up + errors.shot_0_up, -left - errors.shot_0_left),
+        "torpedo_1_link": turned(0.0, up + errors.shot_1_up, -left - errors.shot_1_left),
+    }
+    return {
+        name: pose @ off[name] if name in off else pose
+        for name, pose in vehicle.poses("base_link_ned").items()
+    }
+
+
 def render_robot_scenario(
     vehicle: Vehicle,
     x: float = 0.0,
@@ -45,11 +63,12 @@ def render_robot_scenario(
     thrust: dict[str, str] | None = None,
     battery_voltage: float = 16.0,
     camera_look: Mapping | None = None,
+    errors: Errors = EXACT,
 ) -> Path:
     """Render the vehicle's Stonefish model at a pose (in the world, NED).
 
-    The template gets `vehicle`, `frames` (each frame's pose in base_link_ned, the simulated
-    robot's base link) and `meshes` (absolute, as Stonefish takes paths as is).
+    The template gets `vehicle`, `frames` (true_frames: base_link_ned is the simulated robot's base
+    link) and `meshes` (absolute, as Stonefish takes paths as is).
     `segmentation_camera` labels the front camera's images for training data. Without `cameras`
     (Stonefish without a GPU cannot render one) there is no camera at all.
 
@@ -85,7 +104,7 @@ def render_robot_scenario(
         pitch=pitch,
         yaw=yaw,
         vehicle=vehicle,
-        frames=vehicle.poses("base_link_ned"),
+        frames=true_frames(vehicle, errors),
         meshes=(vehicle.directory / "meshes").as_posix(),
         world_pose=world_pose,
         segmentation_camera=segmentation_camera and cameras,

@@ -1,21 +1,20 @@
 """sim_perception: stands in for sub_vision when there are no cameras.
 
 Only the networks are simulated (simulated_detector.py). Their detections go through sub_vision's
-own measuring, tracking and mapping, and are placed in odom by the vehicle's estimated pose on /tf,
-so what odometry gets wrong reaches the mission as it would on the vehicle.
+own measuring, tracking and mapping, and are placed in odom by the vehicle's estimated pose on /tf
+and by its cameras as its description has them. So what odometry gets wrong reaches the mission as
+it would on the vehicle, and so does a camera that is not quite as described (conditions.py).
 """
 
 from __future__ import annotations
 
 import math
 from collections import deque
-from dataclasses import dataclass, fields
-from pathlib import Path
+from dataclasses import dataclass
 
 import numpy as np
-from ament_index_python.packages import get_package_share_directory
 from nav_msgs.msg import Odometry
-from rcl_interfaces.msg import SetParametersResult
+from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
@@ -25,28 +24,31 @@ from tf2_ros import Buffer, TransformListener
 
 from sub_control_interfaces.msg import PoseReset
 from sub_description.game import load_game
-from sub_description.vehicle import load_vehicle
+from sub_description.vehicle import Transform, load_vehicle
 from sub_mission_interfaces.msg import MissionStatus
+from sub_sim.conditions import Conditions
 from sub_sim.ros import LATCHED, seconds, spin, transform
-from sub_sim.simulated_detector import (
-    QUALITIES,
-    Camera,
-    Quality,
-    SimulatedDetector,
-    finds_configured,
-    finds_everything,
-)
+from sub_sim.simulated_detector import Camera, SimulatedDetector
 from sub_sim.truth import Truth, from_ned, vehicle_pose
 from sub_vision.course import CourseMap
 from sub_vision.detection import Detection, View
 from sub_vision.messages import detection_array, prop_array, rotation_matrix
-from sub_vision.models import Config
 from sub_vision.perception import Perception
 from sub_vision_interfaces.msg import DetectionArray, PropArray
 
 # As sub_vision's [s]: how long a frame waits for its pose, how often vision/props goes out without
 # frames, and how much of the odometry after a reset means nothing
 MAX_WAIT, PROPS_PERIOD, RESET_MARGIN = 0.5, 0.3, 0.1
+
+
+@dataclass(frozen=True)
+class Eye:
+    """A camera as the vehicle's description has it, by which its frames are read; the one that
+    takes them; and how long before its stamp a frame is taken [s]."""
+
+    described: Camera
+    real: Camera
+    late: float
 
 
 @dataclass(frozen=True)
@@ -62,21 +64,30 @@ class SimPerception(Node):
 
     def __init__(self):
         super().__init__("sim_perception")
-        truth = Truth.load(self.declare_parameter("truth_file", "").value)
-        self._vehicle = load_vehicle(self.declare_parameter("robot_name", "marlin_v3").value)
+
+        def fixed(name: str, default):
+            """What a run is made with. Setting it later would be answered with success, and change
+            nothing."""
+            return self.declare_parameter(name, default, ParameterDescriptor(read_only=True)).value
+
+        truth = Truth.load(fixed("truth_file", ""))
+        self._vehicle = load_vehicle(fixed("robot_name", "marlin_v3"))
         game = load_game(truth.game)
-        self._quality = self._declare_quality()
-        finds = self._declare_networks()
+        given = {name: fixed(name, "") for name in ("quality", "networks")}
+        networks = Conditions.load(fixed("conditions", "ideal"), given).networks
+        finds, self._quality = networks.labels(fixed("keypoints", False)), networks.quality
         self._detector = SimulatedDetector(truth, game, self._quality, truth.seed or 0, finds)
         self._looked_for = {camera: frozenset(labels) for camera, labels in finds.items()}
-        self._cameras = [Camera.of(self._vehicle, name) for name in ("front", "down")]
-        self._periods = {}
+        self._eyes, self._periods = [], {}
         for name, rate in (("front", 8.0), ("down", 5.0)):  # what sub_vision manages, or the camera
-            rate = self.declare_parameter(f"{name}_rate", rate).value
+            rate = fixed(f"{name}_rate", rate)
             if not rate > 0.0:
                 raise ValueError(f"{name}_rate must be positive, not {rate}")
             self._periods[name] = 1.0 / rate
-        course_map = self.declare_parameter("course_map", "").value
+            camera = Camera.of(self._vehicle, name)
+            *off, late = (getattr(truth.errors, f"{name}_{k}") for k in (*"xyz", "focal", "late"))
+            self._eyes.append(Eye(camera, camera.off_by(*off), late))
+        course_map = fixed("course_map", "")
         self._perception = Perception(game, CourseMap.load(course_map) if course_map else None)
         # The gate's bearing from the vehicle's heading at the release [rad], as sub_vision's
         self._start_heading = self.declare_parameter("start_heading", math.nan).value
@@ -85,6 +96,7 @@ class SimPerception(Node):
         self.add_on_set_parameters_callback(self._on_parameters)
 
         self._now = 0.0
+        self._poses: deque[tuple[float, Transform]] = deque(maxlen=100)  # the last 2 s
         self._due = dict.fromkeys(self._periods, 0.0)
         self._frames: deque[Frame] = deque()  # waiting for the networks' latency and their pose
         self._valid_from = -math.inf  # since when odom is what it is now
@@ -114,27 +126,6 @@ class SimPerception(Node):
         self.create_subscription(PoseReset, "control/pose_reset", self._on_pose_reset, LATCHED)
         self.create_subscription(MissionStatus, "mission/status", self._on_status, LATCHED)
 
-    def _declare_quality(self) -> Quality:
-        """A preset, any of its numbers replaced by the parameter of its name."""
-        preset = self.declare_parameter("quality", "good").value
-        if preset not in QUALITIES:
-            raise ValueError(f"quality must be one of {', '.join(QUALITIES)}, not {preset!r}")
-        values = {
-            field.name: self.declare_parameter(field.name, getattr(QUALITIES[preset], field.name))
-            for field in fields(Quality)
-        }
-        return Quality(**{name: float(parameter.value) for name, parameter in values.items()})
-
-    def _declare_networks(self) -> dict[str, dict[str, bool]]:
-        """`all`: networks that know every prop. `configured`: those of sub_vision's models.yaml."""
-        networks = self.declare_parameter("networks", "all").value
-        if networks == "all":
-            return finds_everything(self.declare_parameter("keypoints", False).value)
-        if networks == "configured":
-            share = Path(get_package_share_directory("sub_vision"))
-            return finds_configured(Config.load(share / "config" / "models.yaml").networks)
-        raise ValueError(f"networks must be all or configured, not {networks!r}")
-
     def _on_parameters(self, parameters: list[Parameter]) -> SetParametersResult:
         """Another heading is for the next run: that is now, unless a mission is running."""
         for parameter in parameters:
@@ -162,16 +153,19 @@ class SimPerception(Node):
 
     def _on_odometry(self, msg: Odometry) -> None:
         now = self._now = seconds(msg.header.stamp)
-        pose = vehicle_pose(self._vehicle, transform(msg.pose.pose))
+        self._poses.append((now, vehicle_pose(self._vehicle, transform(msg.pose.pose))))
         rates = msg.twist.twist.angular
         turning = math.hypot(rates.x, rates.y, rates.z)
-        for camera in self._cameras:
+        for eye in self._eyes:
+            camera = eye.described
             if now < self._due[camera.name]:
                 continue
             period = self._periods[camera.name]
             self._due[camera.name] = max(self._due[camera.name] + period, now + period / 2)
             frame = self._vehicle.devices[f"{camera.name}_camera"].frame
-            detections = self._detector.detect(camera, pose, now, turning)
+            # Where it was when the frame was taken, to the next sample
+            pose = next(pose for t, pose in self._poses if t >= now - eye.late)
+            detections = self._detector.detect(eye.real, pose, now, turning)
             self._frames.append(
                 Frame(camera, Header(stamp=msg.header.stamp, frame_id=frame), now, detections)
             )

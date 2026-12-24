@@ -1,0 +1,16 @@
+# For comparing two versions of the software, and for CI: only the props are not quite where the map has them, and the
+# networks find 9 things in 10. A score from here says that nothing is broken, and not what a pool will give.
+#
+# What the numbers mean is in sub_sim/conditions.py.
+start: {position: 0.0, turn: 0.0}
+bearing: 0.0
+left_role: told
+props: {DX: 0.25, DY: 0.25, DZ: 0.10, DYAW: 0.10}
+# On top of what the simulated IMU does by itself in any conditions (layout.scn.j2): it drifts by 0.17 deg/min, always the
+# same way, and wanders by some 0.7 deg in a run.
+gyro: {scale: 0.0, drift: 0.0}
+dvl: {scale: 0.0, turn: 0.0, gaps: 0.0, gap: 0.0}
+cameras: {turn: 0.0, focal: 0.0, late: 0.0}
+torpedoes: {turn: 0.0, scatter: 0.0}
+networks: {quality: good, finds: all}
+course_map: auto

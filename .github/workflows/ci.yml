@@ -46,7 +46,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-26.04, ubuntu-24.04-arm, ubuntu-26.04-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 75
+    timeout-minutes: 90
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -91,6 +91,23 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-${{ matrix.runner }}-run-${{ github.run_id }}-${{ github.run_attempt }}
 
+      # A simulator on the vehicle's network would start its mission. ROS's own activation says SUBNET, if it comes first.
+      - name: ROS keeps to this computer
+        run: test "$(pixi run printenv ROS_AUTOMATIC_DISCOVERY_RANGE)" = LOCALHOST
+
+      # With the released networks there, sub_vision's tests open each and compare it with models.yaml: a class of another
+      # name would otherwise first show on the vehicle, which then has no vision. 70 MB, the same until the manifest changes.
+      - uses: actions/cache@v6
+        if: ${{ matrix.runner == 'ubuntu-24.04' }}
+        with:
+          path: weights/*.onnx
+          key: weights-${{ hashFiles('weights/manifest.toml') }}
+
+      - name: Fetch the released networks
+        if: ${{ matrix.runner == 'ubuntu-24.04' }}
+        timeout-minutes: 10
+        run: pixi run fetch-weights
+
       # A test that hangs should not take the logs with it.
       - name: Test
         timeout-minutes: 30
@@ -106,13 +123,16 @@ jobs:
         timeout-minutes: 10
         run: pixi run python -m pytest -q src/sub_vision/training/test
 
-      # A whole mission in the headless simulator, scored by the handbook: a run that does not pass the gate has no points.
-      - name: Gate mission
+      # A whole competition in the headless simulator, scored by the handbook: the unit tests' course has no physics. In
+      # ideal conditions and with a gripper it scores 17000 to 17700, and is below the floor without the torpedoes, without
+      # the octagon, or without both slalom and bins. It runs in real time: 9 minutes. `score` without --conditions says what
+      # to expect of a pool.
+      - name: Competition
         if: ${{ matrix.runner == 'ubuntu-24.04' }}
-        timeout-minutes: 20
+        timeout-minutes: 25
         run: >-
-          pixi run ros2 run sub_sim score --mission gate --seeds 2 --courses D1 --coin-flip random
-          --min-score 100 --timeout 600 --out log/score
+          pixi run ros2 run sub_sim score --conditions ideal --courses M2 --roles SEARCH --seeds 22, --coin-flip heads
+          --pinger random --min-score 15000 --timeout 900 --out log/score grabber:=true
 
       - name: Upload logs
         if: failure()

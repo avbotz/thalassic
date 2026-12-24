@@ -13,6 +13,7 @@
   <depend>nav_msgs</depend>
   <depend>python3-jinja2</depend>
   <depend>python3-numpy</depend>
+  <depend>python3-yaml</depend>
   <depend>rcl_interfaces</depend>
   <depend>rclpy</depend>
   <depend>std_msgs</depend>
@@ -30,6 +31,8 @@
   <exec_depend>sub_control</exec_depend>
   <!-- `score` also launches sub_bringup, which depends on this package -->
 
+  <test_depend>launch</test_depend>
+  <test_depend>launch_ros</test_depend>
   <test_depend>python3-pytest</test_depend>
   <test_depend>tf_transformations</test_depend>
 

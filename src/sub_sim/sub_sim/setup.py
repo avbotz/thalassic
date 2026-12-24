@@ -23,6 +23,7 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", [f"resource/{package_name}"]),
         (f"share/{package_name}", ["package.xml"]),
+        *generate_data_files("config"),
         *generate_data_files("scenarios"),
         *generate_data_files("data"),
     ],

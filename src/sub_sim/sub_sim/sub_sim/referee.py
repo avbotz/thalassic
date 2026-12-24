@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
@@ -37,6 +38,9 @@ SLOW = 0.1  # [rad/s] by eye: turning slower than this is facing something, or h
 QUARTER = math.pi / 2
 QUARTER_SLACK = math.radians(10)  # by eye: how early a quarter turn counts
 TURN_SLACK = math.radians(30)  # by eye: how early a whole one does
+# [s] How often to look what the vehicle touches, how soon it has let go of it, and from when on it is
+# held by it: a vehicle that is entangled has ended its run, says the handbook
+FEEL, LET_GO, HELD = 0.1, 1.0, 10.0
 
 CORNERS = np.array([[x, y, z, 1.0] for xs, ys, zs in HULL for x in xs for y in ys for z in zs]).T
 # Pairs of a box's corners that differ in one axis
@@ -69,6 +73,7 @@ class Event:
     text: str
     points: float = 0.0
     prop: str | None = None
+    loud: bool = False  # nobody may miss it
 
 
 class QuarterTurns:
@@ -199,6 +204,13 @@ class Object:
 
 
 @dataclass
+class Touch:
+    since: float
+    last: float
+    holds: bool = False
+
+
+@dataclass
 class Run:
     """What a run has come to, from its release at `start`."""
 
@@ -230,13 +242,19 @@ class Run:
     spin: FullTurns = field(default_factory=FullTurns)
     spun: Lasting = field(default_factory=lambda: Lasting(1.5))
 
+    felt: float = -math.inf  # when it was last looked at what the vehicle touches
+    touching: dict[str, Touch] = field(default_factory=dict)
+    touched: dict[str, float] = field(default_factory=dict)  # [s] in all, by what
+    held: dict[str, float] = field(default_factory=dict)  # [s] at once, by what held it longest
+
 
 class Referee:
     """Feed it the ground truth as it comes: the kill switch, and samples of the vehicle, torpedoes,
     markers and objects, each in the order of its own time. A run lasts from a release to its end,
     and any kill is one; the next release starts another. Whoever feeds it logs and clears
     `events`. With `gate_passed` every run counts as through the gate on the role's side from its
-    start, to score one task alone: nothing scores before the gate (4.2.1)."""
+    start, to score one task alone: nothing scores before the gate (4.2.1). `contacts` tells what the
+    vehicle touches from its pose (contacts.Contacts); without it nobody looks."""
 
     def __init__(
         self,
@@ -246,8 +264,10 @@ class Referee:
         role: str,
         random_role: bool = False,
         gate_passed: bool = False,
+        contacts: Callable[[np.ndarray], list[str]] = lambda _: [],
     ):
         self.truth, self.game = truth, game
+        self._contacts = contacts
         self.role = role
         self.random_role = random_role
         self.gate_passed = gate_passed
@@ -319,6 +339,7 @@ class Referee:
         if run.mission_over is not None and t - run.mission_over[0] >= SETTLE_TIME:
             self._finish(*run.mission_over)
             return
+        self._feel(run, t, pose.M)
 
         relative = {name: self._inverse[name] @ pose.M for name in ("gate", *self._rows)}
         top = (pose.M @ CORNERS)[2].max()
@@ -668,6 +689,31 @@ class Referee:
                 points = "basket_correct" if correct else "basket_any"
                 self._give(f"basket {name}", "octagon", points, what, t, f"basket_{role}")
 
+    # What it runs into
+
+    def _feel(self, run: Run, t: float, pose: np.ndarray) -> None:
+        if t < run.felt + FEEL:
+            return
+        run.felt = t
+        for name in self._contacts(pose):
+            touch = run.touching.setdefault(name, Touch(t, t))
+            touch.last = t
+            if not touch.holds and t - touch.since >= HELD:
+                touch.holds = True
+                self._note(t, f"HELD by {name} for {HELD:.0f} s now", name, loud=True)
+        for name in [n for n, touch in run.touching.items() if t - touch.last > LET_GO]:
+            self._let_go(run, name)
+
+    def _let_go(self, run: Run, name: str) -> None:
+        touch = run.touching.pop(name)
+        lasted = round(touch.last - touch.since + FEEL, 1)
+        run.touched[name] = round(run.touched.get(name, 0.0) + lasted, 1)
+        what = f"touched {name} for {lasted:.1f} s"
+        if touch.holds:
+            run.held[name] = max(lasted, run.held.get(name, 0.0))
+            what = f"was HELD by {name} for {lasted:.0f} s"
+        self._note(touch.last, what, name, loud=touch.holds)
+
     # Keeping score
 
     def _give(
@@ -707,8 +753,8 @@ class Referee:
             run.pinger_first = None
             self._note(t, f"{other}: no points for a random one")
 
-    def _note(self, t: float, text: str, prop: str | None = None) -> None:
-        self.events.append(Event(t - self.run.start, text, 0.0, prop))
+    def _note(self, t: float, text: str, prop: str | None = None, loud: bool = False) -> None:
+        self.events.append(Event(t - self.run.start, text, 0.0, prop, loud))
 
     def _running(self) -> Run | None:
         return self.run if self.run and self.run.end is None else None
@@ -730,6 +776,8 @@ class Referee:
 
     def _finish(self, t: float, why: str) -> None:
         run = self.run
+        for name in list(run.touching):
+            self._let_go(run, name)
         if run.mission_over is not None:
             t, why = run.mission_over  # whatever happened while the last marker fell
         left = self.game.limits["run_time"] - (t - run.start)
@@ -776,11 +824,16 @@ class Referee:
             "time": round(elapsed, 1),
             "tasks": tasks,
             "awards": [asdict(award) for award in awards],
+            "touched": run.touched if run else {},
+            "held": run.held if run else {},
             "role": (run and run.taken) or self.role,
             "course": self.truth.course,
             "seed": self.truth.seed,
             "coin_flip": self.truth.coin_flip,
             "pinger": self.pinger,
+            "conditions": self.truth.conditions,
+            "start": self.truth.start,
+            "errors": asdict(self.truth.errors),
         }
 
 

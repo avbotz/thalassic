@@ -9,6 +9,8 @@
 #include <tf2/LinearMath/Vector3.hpp>
 
 #include <array>
+#include <cmath>
+#include <stdexcept>
 
 namespace {
 // T C T^T. A -1 in the first element means "not provided" and must stay there.
@@ -27,11 +29,28 @@ std::array<double, 9> transformCovariance(const std::array<double, 9>& cov_in, c
 SimIMURemapper::SimIMURemapper(const rclcpp::NodeOptions& options) : Node("sim_imu_remapper", options) {
     this->declare_parameter("imu_link", "imu_link");
     imu_link_ = this->get_parameter("imu_link").as_string();
+    // Counter-clockwise: what it adds to every turn, as a share of it, and how it turns by itself [rad/s].
+    gyro_scale_ = this->declare_parameter("gyro_scale", 0.0);
+    gyro_drift_ = this->declare_parameter("gyro_drift", 0.0);
+    if (!std::isfinite(gyro_scale_) || !std::isfinite(gyro_drift_)) {
+        throw std::invalid_argument("gyro_scale and gyro_drift must be finite");
+    }
 
     subscriber_ = this->create_subscription<sensor_msgs::msg::Imu>(
         "sim/imu", 10, [this](sensor_msgs::msg::Imu::SharedPtr msg) { imu_callback(msg); });
 
     publisher_ = this->create_publisher<sensor_msgs::msg::Imu>("imu/data", 10);
+}
+
+// Without a magnetometer nothing takes back what the gyro got wrong.
+double SimIMURemapper::heading_error(const double yaw, const rclcpp::Time& stamp) {
+    if (!start_) {
+        start_ = stamp;
+        yaw_ = yaw;
+    }
+    turned_ += std::remainder(yaw - yaw_, 2.0 * M_PI);
+    yaw_ = yaw;
+    return gyro_scale_ * turned_ + gyro_drift_ * (stamp - *start_).seconds();
 }
 
 void SimIMURemapper::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg_ned) {
@@ -58,7 +77,7 @@ void SimIMURemapper::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg_ned
     tf2::Vector3 gyro_flu = T_body * gyro_ned;
     msg_enu.angular_velocity.x = gyro_flu.x();
     msg_enu.angular_velocity.y = gyro_flu.y();
-    msg_enu.angular_velocity.z = gyro_flu.z();
+    msg_enu.angular_velocity.z = (1.0 + gyro_scale_) * gyro_flu.z() + gyro_drift_;
 
     tf2::Quaternion q_ned(msg_ned->orientation.x, msg_ned->orientation.y, msg_ned->orientation.z,
                           msg_ned->orientation.w);
@@ -70,6 +89,8 @@ void SimIMURemapper::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg_ned
         tf2::Quaternion q_enu;
         R_enu.getRotation(q_enu);
         q_enu.normalize();
+        const double yaw = std::atan2(R_enu[1][0], R_enu[0][0]);
+        q_enu = tf2::Quaternion(tf2::Vector3(0.0, 0.0, 1.0), heading_error(yaw, msg_ned->header.stamp)) * q_enu;
 
         msg_enu.orientation.x = q_enu.x();
         msg_enu.orientation.y = q_enu.y();

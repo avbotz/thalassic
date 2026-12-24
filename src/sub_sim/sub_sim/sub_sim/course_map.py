@@ -13,7 +13,8 @@ from sub_description.game import load_game
 from sub_sim.randomize_locs import nominal_truth
 from sub_sim.truth import at
 
-# [m] The launch moves props by up to 0.25 m on each axis, and turns the gate they are placed from
+# [m] The launch moves props by 0.25 m on each axis at most, or 0.5 m in a pool's conditions, and
+# turns the gate that they are placed from
 SIGMA = 0.5
 # Measured on the day. The rest follows from these once vision has read what they show
 PROPS = ("path_", "slalom_", "bin_", "torpedo_board", "octagon", "table")

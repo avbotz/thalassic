@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 import sub_sim.randomize_locs
-from sub_description.game import load_game
+from sub_description.game import DEFAULT_GAME, load_game
 from sub_sim.course_map import course_map
 from sub_sim.randomize_locs import nominal_truth, randomize_scenario_locations, truth_file
 from sub_sim.truth import POOL, Truth, at
@@ -221,7 +221,7 @@ def test_the_file_is_plain_json():
     scenario, _ = render(seed=5)
     data = json.loads(truth_file(scenario).read_text())
     assert (data["seed"], data["course"], data["area"]) == (5, "D1", "D")
-    assert data["game"] == "robosub_2026"
+    assert data["game"] == DEFAULT_GAME
     assert {"kind", "area", "file", "x", "y", "z", "yaw", "args"} == set(data["props"][0])
 
 
@@ -243,6 +243,6 @@ def test_course_map(course):
     assert (*gate[:2], gate[3]) == pytest.approx(
         (*props["gate"].xyz[:2], props["gate"].rpy[2]), abs=0.011
     )
-    placed = maps.place({"gate": (np.array([*props["gate"].xyz, gate[3]]), covariance)})
+    placed, _ = maps.place({"gate": (np.array([*props["gate"].xyz, gate[3]]), covariance)})
     for name, (pose, _) in placed.items():
         assert pose[:3] == pytest.approx(props[name].xyz, abs=0.02), name
