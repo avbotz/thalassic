@@ -115,7 +115,8 @@ def _vision(context: LaunchContext):
             name="sub_vision",
             namespace=vehicle.name,
             output="screen",
-            # It forgets the props it saw, but not the mission, which keeps the last it was told.
+            # It forgets the props it saw, but not the mission, which keeps the last it was told. The course map and the heading
+            # that the crew chose it finds again.
             respawn=True,
             respawn_delay=1.0,
             prefix=AFTER_CONTROL,
