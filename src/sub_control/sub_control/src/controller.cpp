@@ -94,6 +94,8 @@ void MotionController::reset() {
     command_.setZero();
 }
 
+void MotionController::forget_level_forces() { integral_world_.head<2>().setZero(); }
+
 void MotionController::rotate_world(double yaw) {
     integral_world_ = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()) * integral_world_;
     clamp_integrals();

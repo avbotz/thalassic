@@ -203,6 +203,7 @@ class SubControl : public rclcpp::Node {
     bool reckoning_{false};
     Hindrance hindrance_;
     bool held_{false};
+    bool let_go_{false};  // by that, without readings: the reference goes on from the estimate
     std::optional<rclcpp::Time> last_update_time_;
     // The last MotionSetpoint taken up, and why it was rejected ("" if applied).
     std::uint64_t command_id_{0};

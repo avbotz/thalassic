@@ -18,6 +18,12 @@ constexpr double COAST = 1.0;
 constexpr double HELD_ABOVE = 0.2;
 constexpr double HELD_AFTER = 1.0;
 constexpr double HELD_SHARE = 0.25;
+// Without readings it is held where it was, but for so much [m] back from there and to the sides. The mission backs off
+// by 0.5.
+constexpr double BACK_FROM_IT = 0.1;
+constexpr double BESIDE_IT = 0.5;
+// Faster than this [m/s] it goes by itself.
+constexpr double GOES = 0.1;
 
 // One that the DVL has go this much slower [m/s] than the EKF, in so many readings no further apart than this in time
 // [s] and speed [m/s], was stopped by something. The DVL's delay alone, while it brakes or sets off, is half of it.
@@ -90,6 +96,7 @@ void Hindrance::measured(double time, const Eigen::Vector2d& velocity, double es
     agreeing_ = !reading.slower ? 0 : agrees ? agreeing_ + 1 : 1;
     told_ = false;
     last_ = reading;
+    place_.reset();
     if (pull.norm() < HELD_ABOVE || speed > HELD_SHARE * pull.norm()) {
         since_.reset();
         return;
@@ -110,8 +117,28 @@ int Hindrance::stopped(double now) {
     return std::min(agreeing_, ENOUGH);
 }
 
-bool Hindrance::holds(const Eigen::Vector2d& pull) const {
-    return since_ && last_->time - *since_ >= HELD_AFTER && pull.dot(way_) > 0.0;
+bool Hindrance::holds(double now, const Eigen::Vector2d& at, const Eigen::Vector2d& pull) {
+    if (!since_ || last_->time - *since_ < HELD_AFTER || pull.dot(way_) <= 0.0) {
+        return false;
+    }
+    if (silent(now)) {
+        const Eigen::Vector2d off = at - place_.value_or(at);
+        if (off.dot(way_.normalized()) < -BACK_FROM_IT || off.norm() > BESIDE_IT) {
+            return false;
+        }
+        place_ = at;
+    }
+    against_ = way_;
+    return true;
+}
+
+bool Hindrance::left(double speed, const Eigen::Vector2d& pull) {
+    const double along = pull.dot(against_);
+    if (along == 0.0 || (along > 0.0 && speed <= GOES)) {
+        return false;
+    }
+    against_.setZero();
+    return along < 0.0;
 }
 
 bool Hindrance::silent(double now) const { return last_ && now - last_->time > STOPPED_WITHIN; }

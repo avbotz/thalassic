@@ -509,6 +509,28 @@ TEST_F(SubControlTest, WhatIsHeldIsNotPushedOnWhileNobodyCanTellThatItGotFree) {
     EXPECT_TRUE(until([&] { return status->wrench_command[X] > 0.5 * pushed; }));
 }
 
+TEST_F(SubControlTest, SentBackItLeavesBehindWhatPressedItOnWhileItWasHeld) {
+    for (const auto& [name, value] : {std::pair{"gains.x.kp", 1.08},
+                                      {"gains.x.ki", 0.216},
+                                      {"safety.dvl.dead_reckon_for", 60.0},
+                                      {"safety.dvl.xy_feedback_off_after", 0.6}}) {
+        ASSERT_TRUE(control->set_parameter({name, value}).successful) << name;
+    }
+    for (const bool heard : {true, false}) {
+        bottom = true;
+        ASSERT_TRUE(ahead(0.4));
+        ASSERT_TRUE(until(
+            [this] { return status->reference_position[X] > 0.39 && std::abs(status->reference_velocity[X]) < 1e-3; }));
+        until([] { return false; }, 2500ms);
+        ASSERT_GT(status->integral[X], 0.2) << heard;
+        bottom = heard;
+        until([] { return false; }, 800ms);
+        ASSERT_TRUE(ahead(-0.3));
+        EXPECT_TRUE(until([this] { return status->integral[X] < 0.05; }, 2500ms))
+            << heard << ' ' << status->integral[X];
+    }
+}
+
 TEST_F(SubControlTest, DeadReckoningStaysAlsoOnceTheReferenceHasComeToRest) {
     ASSERT_TRUE(control->set_parameter({"safety.dvl.dead_reckon_for", 60.0}).successful);
     ASSERT_TRUE(ahead(0.4));

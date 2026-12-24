@@ -183,8 +183,12 @@ TEST(AxisRoles, ThrustersThatOnlyPushDiagonallyLeaveItsPlaceAlone) {
 TEST(Hindrance, HoldsAVehicleThatDoesNotFollow) {
     const Eigen::Vector2d ahead(0.5, 0.1);
     Hindrance hindrance;
-    EXPECT_FALSE(hindrance.holds(ahead));
     double time = 100.0;
+    // It stands there, without a reading for so long.
+    const auto holds = [&](const Eigen::Vector2d& pull, double x = 0.0, double y = 0.0, double silent = 0.0) {
+        return hindrance.holds(time + silent, {x, y}, pull);
+    };
+    EXPECT_FALSE(holds(ahead));
     // The EKF is right about its speed.
     const auto swims = [&](double seconds, double speed, const Eigen::Vector2d& pull) {
         for (double left = seconds; left > 1e-9; left -= 0.25) {
@@ -196,34 +200,63 @@ TEST(Hindrance, HoldsAVehicleThatDoesNotFollow) {
     swims(1.0, 0.02, {0.04, 0.0});
     swims(0.75, 0.03, {0.15, 0.0});
     swims(2.0, 0.2, ahead);
-    EXPECT_FALSE(hindrance.holds(ahead));
+    EXPECT_FALSE(holds(ahead));
     // It hovers, a little beside where it should.
     swims(5.0, 0.0, {0.1, 0.1});
-    EXPECT_FALSE(hindrance.holds({0.1, 0.1}));
+    EXPECT_FALSE(holds({0.1, 0.1}));
     // It runs against something, and pushes.
     swims(0.75, 0.1, ahead);
-    EXPECT_FALSE(hindrance.holds(ahead));
+    EXPECT_FALSE(holds(ahead));
     swims(1.0, 0.03, ahead);
-    EXPECT_TRUE(hindrance.holds(ahead));
+    EXPECT_TRUE(holds(ahead));
     // The DVL falls silent: nothing has changed, unless it is to go back. Nor if it is to stay.
-    EXPECT_TRUE(hindrance.holds({0.3, -0.1}));
-    EXPECT_FALSE(hindrance.holds({-0.2, 0.0}));
-    EXPECT_FALSE(hindrance.holds(Eigen::Vector2d::Zero()));
     EXPECT_FALSE(hindrance.silent(time + 0.5));
     EXPECT_TRUE(hindrance.silent(time + 0.7));
+    EXPECT_TRUE(holds({0.3, -0.1}, 2.0, 1.0, 0.7));
+    EXPECT_FALSE(holds({-0.2, 0.0}, 2.0, 1.0, 0.8));
+    EXPECT_FALSE(holds(Eigen::Vector2d::Zero(), 2.0, 1.0, 0.9));
+    // From where it has backed off to it can go around that; but straight on it comes up against it again.
+    EXPECT_FALSE(holds(ahead, 1.5, 0.9, 5.0));
+    EXPECT_FALSE(holds({0.1, 0.5}, 1.5, 1.0, 6.0));
+    EXPECT_FALSE(holds(ahead, 1.8, 1.7, 7.0));
+    EXPECT_FALSE(holds(ahead, 2.6, 1.7, 8.0));
+    EXPECT_TRUE(holds(ahead, 1.95, 1.0, 9.0));
+    EXPECT_TRUE(holds(ahead, 2.3, 1.1, 10.0));
     time += 2.75;
     swims(0.25, 0.4, ahead);
-    EXPECT_FALSE(hindrance.holds(ahead));
+    EXPECT_FALSE(holds(ahead));
     swims(2.0, 0.0, ahead);
-    EXPECT_TRUE(hindrance.holds(ahead));
+    EXPECT_TRUE(holds(ahead));
     // Slow, against a current or with half its thrust, is not held; and it need not be pulled hard to be.
     swims(4.0, 0.16, ahead);
-    EXPECT_FALSE(hindrance.holds(ahead));
+    EXPECT_FALSE(holds(ahead));
     swims(2.0, 0.0, {0.3, 0.0});
-    EXPECT_TRUE(hindrance.holds(ahead));
+    EXPECT_TRUE(holds(ahead));
     hindrance.reset();
-    EXPECT_FALSE(hindrance.holds(ahead));
+    EXPECT_FALSE(holds(ahead));
     EXPECT_FALSE(hindrance.silent(time + 5.0)) << "nobody has heard it yet";
+}
+
+TEST(Hindrance, SaysOnceThatItIsLeft) {
+    const Eigen::Vector2d ahead(0.5, 0.1);
+    Hindrance hindrance;
+    double time = 100.0;
+    const auto held = [&] {
+        for (int i = 0; i < 8; ++i) {
+            hindrance.measured(time += 0.25, Eigen::Vector2d::Zero(), 0.0, ahead);
+        }
+        return hindrance.holds(time, Eigen::Vector2d::Zero(), ahead);
+    };
+    EXPECT_FALSE(hindrance.left(0.0, -ahead)) << "nothing has held it";
+    ASSERT_TRUE(held());
+    EXPECT_FALSE(hindrance.left(0.0, ahead));
+    EXPECT_FALSE(hindrance.left(0.0, Eigen::Vector2d::Zero()));
+    EXPECT_TRUE(hindrance.left(0.0, -ahead));
+    EXPECT_FALSE(hindrance.left(0.0, -ahead)) << "once";
+    // It got past it, and is sent back later.
+    ASSERT_TRUE(held());
+    EXPECT_FALSE(hindrance.left(0.3, ahead));
+    EXPECT_FALSE(hindrance.left(0.0, -ahead));
 }
 
 class Collision : public ::testing::Test {
@@ -232,6 +265,10 @@ class Collision : public ::testing::Test {
     int reads(double x, double y, double estimated, double after = 0.1) {
         hindrance.measured(time += after, {x, y}, estimated, ahead);
         return hindrance.stopped(time);
+    }
+
+    bool holds(const Eigen::Vector2d& pull, double silent = 0.0) {
+        return hindrance.holds(time + silent, Eigen::Vector2d::Zero(), pull);
     }
 
     const Eigen::Vector2d ahead{0.5, 0.1};  // [m/s] the pull on it
@@ -243,22 +280,22 @@ TEST_F(Collision, StopsAVehicleAtOnce) {
     reads(0.5, 0.0, 0.5);
     EXPECT_EQ(reads(0.02, 0.05, 0.5), 0);
     EXPECT_EQ(reads(0.01, -0.02, 0.5), 0);
-    EXPECT_FALSE(hindrance.holds(ahead));
+    EXPECT_FALSE(holds(ahead));
     EXPECT_EQ(reads(0.0, 0.0, 0.5), 3);
-    EXPECT_TRUE(hindrance.holds(ahead));
-    EXPECT_FALSE(hindrance.holds(-ahead));
+    EXPECT_TRUE(holds(ahead));
+    EXPECT_FALSE(holds(-ahead));
     EXPECT_EQ(hindrance.stopped(time + 5.0), 0) << "once is enough";
     // The EKF has heard: there is nothing more to tell it.
     EXPECT_EQ(reads(0.0, 0.0, 0.05), 0);
-    EXPECT_TRUE(hindrance.holds(ahead));
+    EXPECT_TRUE(holds(ahead));
     // It slips past.
     EXPECT_EQ(reads(0.2, 0.0, 0.05), 0);
-    EXPECT_FALSE(hindrance.holds(ahead));
+    EXPECT_FALSE(holds(ahead));
     // It is only slowed down, and goes on along something.
     reads(0.2, 0.1, 0.5);
     reads(0.2, 0.15, 0.5);
     EXPECT_EQ(reads(0.2, 0.12, 0.5), 3);
-    EXPECT_FALSE(hindrance.holds(ahead));
+    EXPECT_FALSE(holds(ahead));
 }
 
 TEST_F(Collision, IsNotWhatTheDvlMakesUp) {
@@ -268,7 +305,7 @@ TEST_F(Collision, IsNotWhatTheDvlMakesUp) {
             EXPECT_EQ(reads(0.02, 0.0, 0.5), 0);
         }
         EXPECT_EQ(reads(0.5, 0.0, 0.5), 0);
-        EXPECT_FALSE(hindrance.holds(ahead)) << wrong;
+        EXPECT_FALSE(holds(ahead)) << wrong;
     }
     for (const double y : {0.0, 0.15, 0.0, -0.15}) {
         EXPECT_EQ(reads(0.05, y, 0.5), 0) << y;
@@ -290,7 +327,7 @@ TEST_F(Collision, IsNotTheDvlsDelay) {
     for (int i = 0; i < 4; ++i) {  // and while it brakes
         EXPECT_EQ(reads(0.5, 0.0, 0.25), 0);
     }
-    EXPECT_FALSE(hindrance.holds(ahead));
+    EXPECT_FALSE(holds(ahead));
 }
 
 TEST_F(Collision, TakesTwoReadingsIfTheDvlFallsSilent) {
@@ -298,15 +335,15 @@ TEST_F(Collision, TakesTwoReadingsIfTheDvlFallsSilent) {
     reads(0.0, 0.0, 0.5);
     reads(0.01, 0.0, 0.5, 0.25);
     EXPECT_EQ(hindrance.stopped(time + 0.5), 0);
-    EXPECT_FALSE(hindrance.holds(ahead));
+    EXPECT_FALSE(holds(ahead));
     EXPECT_EQ(hindrance.stopped(time + 0.65), 2);
-    EXPECT_TRUE(hindrance.holds(ahead));
+    EXPECT_TRUE(holds(ahead, 0.65));
     EXPECT_EQ(hindrance.stopped(time + 0.7), 0);
     // But not one.
     reads(0.5, 0.0, 0.5, 3.0);
     reads(0.0, 0.0, 0.5);
     EXPECT_EQ(hindrance.stopped(time + 3.0), 0);
-    EXPECT_FALSE(hindrance.holds(ahead));
+    EXPECT_FALSE(holds(ahead));
 }
 
 TEST(RunMarker, OnlyAFreshOneCounts) {

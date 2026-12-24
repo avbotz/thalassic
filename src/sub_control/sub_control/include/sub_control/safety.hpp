@@ -63,9 +63,12 @@ class Hindrance {
     // does not expect it of a vehicle that cannot brake like that, takes them for nonsense. So may two be; it takes a
     // third that agrees, unless the DVL has fallen silent since. At any time `now` [s], and from then on it is held.
     int stopped(double now);
-    // Whether it holds a vehicle that is pulled that way. Without readings the last ones stand, but only for the way it
-    // was held: the way back may be free.
-    bool holds(const Eigen::Vector2d& pull) const;
+    // Whether it holds a vehicle that is `at` [m] by the EKF and pulled that way. Without readings the last ones stand,
+    // but only about there, and for the way it was held: the way back may be free, and from a little further back the
+    // way around. Straight on it would come up against the same thing again.
+    bool holds(double now, const Eigen::Vector2d& at, const Eigen::Vector2d& pull);
+    // Whether it is pulled back from what held it last, and had not got past that at more than 0.1 m/s. Once each time.
+    bool left(double speed, const Eigen::Vector2d& pull);
     // Whether there has been no reading for so long that it may have got free without anybody knowing.
     bool silent(double now) const;
     void reset() { *this = Hindrance{}; }
@@ -81,6 +84,8 @@ class Hindrance {
     bool told_{false};
     std::optional<double> since_;
     Eigen::Vector2d way_{Eigen::Vector2d::Zero()};
+    std::optional<Eigen::Vector2d> place_;              // [m] where it was held without readings
+    Eigen::Vector2d against_{Eigen::Vector2d::Zero()};  // which way it was held last
 };
 
 // Where the origin of a new odom frame lies in the old one, if `next` cannot be where the vehicle got to in `elapsed`

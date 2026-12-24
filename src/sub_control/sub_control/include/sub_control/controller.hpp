@@ -76,6 +76,9 @@ class MotionController {
     // Zeroes the integrators and the disturbance observer.
     void reset();
 
+    // Only what the integrators have of steady forces across the water.
+    void forget_level_forces();
+
     // Turns the world-frame integrators by `yaw` about z, for when the frame turns (pose reset) but the forces don't.
     void rotate_world(double yaw);
 

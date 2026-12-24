@@ -838,7 +838,7 @@ void SubControl::publish_zero_thrusters(const rclcpp::Time& now) {
     last_wrench_.setZero();
     // Without thrust it goes nowhere, and nothing need hold it.
     hindrance_.reset();
-    held_ = false;
+    held_ = let_go_ = false;
 }
 
 void SubControl::update_measured(const rclcpp::Time& now) {
@@ -979,7 +979,7 @@ void SubControl::run() {
     std::array<bool, NUM_DOF> active{};
     std::array<bool, NUM_DOF> held{};
     for (int axis = 0; axis < NUM_DOF; ++axis) {
-        generator_.set_passive(axis, roles.follows[axis]);
+        generator_.set_passive(axis, roles.follows[axis] || (axis <= Y && let_go_));
         const bool pushed = generator_.mode(axis) == AxisMode::EFFORT;
         active[axis] = roles.feedback[axis] && !pushed;
         held[axis] = roles.holds[axis] && !pushed;
@@ -1041,11 +1041,18 @@ void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
     // the vehicle goes, so there it stays at the speed it has.
     Eigen::Vector3d velocity = state_.orientation * state_.linear_velocity;
     const Eigen::Vector3d asked = (generator_.velocity() + generator_.acceleration() / EKF_ACCELERATION_GAIN).head<3>();
-    const bool held = hindrance_.holds(pull());
+    const bool held = hindrance_.holds(now.seconds(), state_.position.head<2>(), pull());
     if (held && !held_) {
         RCLCPP_WARN(this->get_logger(), "something holds the vehicle: it does not go where it is sent");
     }
+    // Its reference has got ahead of the estimate meanwhile. The DVL would make up for that, but without it every later
+    // move would end that much short.
+    let_go_ = held_ && !held && hindrance_.silent(now.seconds());
     held_ = held;
+    if (hindrance_.left(state_.linear_velocity.head<2>().norm(), pull())) {
+        // All that the integrators gathered while it was held would go on pressing it there.
+        controller_.forget_level_forces();
+    }
     if (held_) {
         velocity.head<2>().setZero();
     } else if (generator_.mode(X) != AxisMode::EFFORT) {
