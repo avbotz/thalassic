@@ -2604,6 +2604,8 @@ TEST_F(ExecuteTest, ACheckpointOfAnotherRunIsNotCarriedOnWith) {
     Checkpoint old;
     old.run = 42;
     old.tasks.push_back({"gate", TaskMsg::SUCCEEDED, 60.0, 0});
+    old.way = {{0.0, 0.0}, {6.0, 0.3}};
+    old.bumps = {{5.0, 1.0}};
     old.save(file);
     node = std::make_shared<MissionNode>();
     clock = std::make_unique<TestClock>();
@@ -2612,6 +2614,9 @@ TEST_F(ExecuteTest, ACheckpointOfAnotherRunIsNotCarriedOnWith) {
     reset(true);
     EXPECT_FALSE(node->resume);
     EXPECT_TRUE(node->progress.tasks.empty());
+    // Or it would have been through the gate already.
+    EXPECT_TRUE(node->way.empty());
+    EXPECT_TRUE(node->bumps.empty());
 }
 
 TEST_F(ExecuteTest, ACheckpointFollowsThePose) {

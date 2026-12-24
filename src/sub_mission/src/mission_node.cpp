@@ -203,6 +203,9 @@ void MissionNode::reset_callback(const PoseReset &msg) {
             RCLCPP_WARN(get_logger(), "The checkpoint is from an earlier run: starting a new one.");
             resume = false;
             progress = {};
+            way.clear();
+            way_step = WAY_STEP;
+            bumps.clear();
         }
     }
     progress.resets = msg.count;
