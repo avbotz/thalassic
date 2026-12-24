@@ -310,7 +310,7 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
                 bumps.push_back({there, from, outside(course, there)});
             }
         }
-        // Its covariance, through it and to its left. `besides` is what is left to the side once it is known how far on.
+        // Its covariance, through it and to its left. `besides`: to the side, once it is known how far on it is.
         const auto &odom = gate->pose.covariance;  // of x, y, z, roll, pitch, yaw, by rows
         const double cosine = std::cos(at[YAW]), sine = std::sin(at[YAW]);
         const double xx = cosine * cosine * odom[0] + 2.0 * cosine * sine * odom[1] + sine * sine * odom[7] + EXACT;
@@ -429,11 +429,14 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
     }
 
     // The middle of what one more pass would lead through most of, `leg` being how far the gate's legs are from there.
-    // But not where it would run into the same thing again.
+    // But not where it would run into the same thing again, nor so far off that the next course may begin there. If
+    // nothing else is left, where the gate should be.
     static Point whereMost(const std::vector<std::pair<Point, double>> &places, const std::vector<Bump> &bumps,
                            const double leg) {
         constexpr double HULL = 0.3;   // m to either side
         constexpr double ALONG = 1.5;  // m: as far as a pass goes on either side of the gate
+        // m: from the farthest start of 2026 a bearing 10 degrees off makes 3.8, and the next gate was 11 from ours.
+        constexpr double OURS = 4.5;
         Point best{};
         double most = 0.0;
         for (std::size_t i = 0; i < places.size(); i += 7) {
@@ -450,7 +453,7 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
                 continue;
             }
             middle = {middle.x / sum, middle.y / sum};
-            if (std::ranges::none_of(bumps, [&](const Bump &bump) {
+            if (std::hypot(middle.x, middle.y) < OURS && std::ranges::none_of(bumps, [&](const Bump &bump) {
                     return std::fabs(bump.at.x - middle.x) < ALONG + HULL &&
                            std::fabs(bump.at.y - middle.y) < HULL + NEAR;
                 })) {

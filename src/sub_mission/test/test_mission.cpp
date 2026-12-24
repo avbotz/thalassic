@@ -1660,6 +1660,11 @@ TEST_F(MissionTest, TheLaneTakenIsByWhereTheGateIsKnownToBeNow) {
         bumps = {{4.5, left}};
         EXPECT_GT(std::fabs(odds(0.0, 2.0).y - left), 0.7) << left;
     }
+    // Nor so far off that it could lead into the next course.
+    way = {{0.0, 0.0}, {6.5, 0.0}, {3.4, 0.0}, {3.4, 3.0}, {6.5, 3.0}, {3.4, 3.0}, {3.4, -3.0}, {6.5, -3.0}};
+    bumps.clear();
+    const Odds further = odds(0.0, 3.0);
+    EXPECT_LT(std::hypot(further.x, further.y), 4.5);
     // A pole that has been seen there explains a bump as well as a leg would.
     way = {{0.0, 0.0}, {6.5, 0.0}};
     bumps = {{5.0, 1.0}};
