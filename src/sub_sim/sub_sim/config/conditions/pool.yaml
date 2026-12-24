@@ -18,8 +18,8 @@ bearing: 10.0
 left_role: told
 
 # Two teams that measured the same course of the 2026 finals had the octagon 0.6 m apart, and the torpedo board 2.2 m: a map
-# of our own will hardly be better than this.
-props: {DX: 0.5, DY: 0.5, DZ: 0.15, DYAW: 0.15}
+# of our own will hardly be better than this, for any prop: `others` are the paths, the slalom and the octagon.
+props: {DX: 0.5, DY: 0.5, DZ: 0.15, DYAW: 0.15, others: 1.0}
 
 # PNI says of the NaviGuider: scale error below 0.3 %, drift below 2 deg/min (pnisensor.com/naviguider-modules). This is the
 # whole of the first and half of the second. To measure both, no water needed: turn the vehicle ten times and read the

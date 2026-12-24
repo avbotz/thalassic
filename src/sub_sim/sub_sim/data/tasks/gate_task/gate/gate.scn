@@ -4,15 +4,91 @@
     <look name="gate" gray="$(arg gray)" roughness="0.1" texture="tasks/gate_task/gate/gate.png" />
   </looks>
 
+  <!-- Each part is a body of its own, and convex: solid, as slalom.scn's poles are -->
   <static name="gate" type="model">
     <physical>
-      <mesh filename="tasks/gate_task/gate/gate_collision.obj" scale="1.0" convex="false" />
+      <mesh filename="tasks/gate_task/gate/gate_bar_collision.obj" scale="1.0" convex="true" />
       <origin xyz="0 0 0" rpy="0 0 0" />
     </physical>
-    <!-- gate.obj has Survey & Repair left of the way through (+x); gate_swapped.obj swaps them. Blank
-         from behind, as the real one -->
+    <!-- All of it. gate.obj has Survey & Repair left of the way through (+x); gate_swapped.obj swaps
+         them. Blank from behind, as the real one -->
     <visual>
       <mesh filename="tasks/gate_task/gate/$(arg visual)" scale="1.0" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+    </visual>
+
+    <material name="pvc" />
+    <look name="gate" />
+    <world_transform xyz="$(arg x) $(arg y) $(arg z)" rpy="$(arg roll) $(arg pitch) $(arg yaw)" />
+  </static>
+
+  <static name="gate_left_leg" type="model">
+    <physical>
+      <mesh filename="tasks/gate_task/gate/gate_left_leg_collision.obj" scale="1.0" convex="true" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+    </physical>
+    <visual>
+      <mesh filename="empty.obj" scale="1.0" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+    </visual>
+
+    <material name="pvc" />
+    <look name="gate" />
+    <world_transform xyz="$(arg x) $(arg y) $(arg z)" rpy="$(arg roll) $(arg pitch) $(arg yaw)" />
+  </static>
+
+  <static name="gate_right_leg" type="model">
+    <physical>
+      <mesh filename="tasks/gate_task/gate/gate_right_leg_collision.obj" scale="1.0" convex="true" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+    </physical>
+    <visual>
+      <mesh filename="empty.obj" scale="1.0" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+    </visual>
+
+    <material name="pvc" />
+    <look name="gate" />
+    <world_transform xyz="$(arg x) $(arg y) $(arg z)" rpy="$(arg roll) $(arg pitch) $(arg yaw)" />
+  </static>
+
+  <static name="gate_divider" type="model">
+    <physical>
+      <mesh filename="tasks/gate_task/gate/gate_divider_collision.obj" scale="1.0" convex="true" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+    </physical>
+    <visual>
+      <mesh filename="empty.obj" scale="1.0" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+    </visual>
+
+    <material name="pvc" />
+    <look name="gate" />
+    <world_transform xyz="$(arg x) $(arg y) $(arg z)" rpy="$(arg roll) $(arg pitch) $(arg yaw)" />
+  </static>
+
+  <static name="gate_left_panel" type="model">
+    <physical>
+      <mesh filename="tasks/gate_task/gate/gate_left_panel_collision.obj" scale="1.0" convex="true" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+    </physical>
+    <visual>
+      <mesh filename="empty.obj" scale="1.0" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+    </visual>
+
+    <material name="pvc" />
+    <look name="gate" />
+    <world_transform xyz="$(arg x) $(arg y) $(arg z)" rpy="$(arg roll) $(arg pitch) $(arg yaw)" />
+  </static>
+
+  <static name="gate_right_panel" type="model">
+    <physical>
+      <mesh filename="tasks/gate_task/gate/gate_right_panel_collision.obj" scale="1.0" convex="true" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
+    </physical>
+    <visual>
+      <mesh filename="empty.obj" scale="1.0" />
       <origin xyz="0 0 0" rpy="0 0 0" />
     </visual>
 

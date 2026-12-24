@@ -58,7 +58,7 @@ def _render_scn(context: LaunchContext):
     seed = config["seed"] or str(random.randrange(2**31))
     conditions = Conditions.load(config["conditions"], config)
     errors = conditions.draw(f"{config['course']} {seed}")
-    jitter = vars(conditions.props)
+    jitter = conditions.props.jitter
     appearance = float(config["appearance"])
     vehicle = load_vehicle(config["robot_name"])
     template = Path(get_package_share_directory("sub_sim")) / "scenarios" / "woollett.scn.j2"

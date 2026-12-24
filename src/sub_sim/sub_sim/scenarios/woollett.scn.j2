@@ -282,6 +282,7 @@
   <include file="pools/woollett/divider.scn" />
   {%- endif %}
 
+  {%- set _ = areas.update({dock.area: off_the_map(areas[dock.area])}) %}
   {%- for name, area in areas.items() %}
   {%- if "octagon" in area %}
   {%- set x, y = fuzz(area.octagon.x, 0.05), fuzz(area.octagon.y, 0.05) %}

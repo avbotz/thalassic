@@ -38,6 +38,9 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
+import yaml
+from ament_index_python.packages import get_package_share_directory
+
 from sub_description.domain import NoDomain, own_domain
 from sub_description.vehicle import load_vehicle
 from sub_sim.conditions import Conditions, pretended
@@ -48,6 +51,9 @@ STALL_TIMEOUT = 30.0  # [s] without simulated progress
 DIED = "process has died"  # what ros2 launch says of a node that did
 MARK = "SUB_SIM_SCORE_RUN"  # in the environment of all that a run starts
 TASKS = ("gate", "slalom", "bins", "torpedoes", "octagon", "home", "pinger", "time")
+GAINS = "control/gains_sim.yaml"  # sim_launch.py's,
+VEHICLES_GAINS = "control/gains.yaml"  # and the vehicle's
+ENOUGH = 24  # runs, before their mean and their worst say what to expect
 LIBC = ctypes.CDLL(None)  # loaded before any fork
 
 
@@ -334,6 +340,8 @@ def print_summary(results: list[dict], total: dict, assumed: list[str]) -> None:
             f"{total['worst_tenth']:g}, worst {total['worst']:g}, best {total['best']:g}, spread "
             f"{total['spread']:g}"
         )
+        if total["runs"] < ENOUGH:
+            print(f"  too few to say what to expect: that takes {ENOUGH}, over several courses")
         print(
             f"  held by something in {total['held']}, cut short during a task in "
             f"{total['cut_short']}, touched something in {total['touched']}"
@@ -364,6 +372,16 @@ def print_comparison(results: list[dict], other: Path, ours: dict) -> None:
     gains = [now - then for now, then in pairs]
     error = statistics.stdev(gains) / math.sqrt(len(gains))
     print(f"\nagainst {other}: {statistics.fmean(gains):+.0f} +-{error:.0f} over {len(gains)} runs")
+
+
+def top_speed(gains: str) -> float:
+    """[m/s] ahead, by a control profile as sim_launch.py's `gains` names it."""
+    file = Path(get_package_share_directory("sub_bringup")) / "config" / gains
+    try:
+        [profile] = yaml.safe_load(file.read_text()).values()
+        return profile["ros__parameters"]["trajectory"]["horizontal"][0]
+    except (OSError, AttributeError, LookupError, TypeError, ValueError, yaml.YAMLError) as e:
+        raise ValueError(f"gains: {file} does not say how fast the vehicle goes ({e!r})") from e
 
 
 def _list(text: str) -> list[str]:
@@ -439,6 +457,8 @@ class Assumed:
         self.conditions = Conditions.load(args.conditions, {**given, "quality": args.quality or ""})
         self.vehicle = load_vehicle(given.get("robot_name", "marlin_v3"))
         self.pretended = pretended(self.vehicle, given.get("grabber", "auto"), args.pinger)
+        self.gains = given.get("gains", GAINS)
+        self.speeds = [top_speed(gains) for gains in (self.gains, VEHICLES_GAINS)]
         self.asked = {
             "mission": args.mission,
             "pinger": args.pinger,
@@ -461,7 +481,13 @@ class Assumed:
         has = f"vehicle: {self.vehicle.name} with {', '.join(self.vehicle.capabilities)}"
         if self.pretended:
             has += f"; and as if it had {', '.join(self.pretended)}, WHICH IS NOT FITTED"
-        return [*self.conditions.describe(), has]
+        flown, own = self.speeds
+        goes = f"control: {self.gains}, up to {flown:g} m/s"
+        if flown > own:
+            goes += f", WHERE THE VEHICLE GOES {own:g} by {VEHICLES_GAINS}"
+        asked = [f"mission {self.asked['mission']}", f"pinger {self.asked['pinger']}"]
+        asked += self.asked["launch_arguments"]
+        return [*self.conditions.describe(), has, goes, f"asked for: {', '.join(asked)}"]
 
 
 def main() -> None:

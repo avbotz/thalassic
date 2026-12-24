@@ -76,6 +76,9 @@ def batch(tmp_path, monkeypatch):
     # Whatever is fitted to the real one by now
     vehicle = replace(load_vehicle("marlin_v3"), devices={}, actuators=Actuators(2, 2, False))
     monkeypatch.setattr(score, "load_vehicle", lambda _: vehicle)
+    # sub_bringup's, which depends on this package
+    speeds = {score.GAINS: 0.55, score.VEHICLES_GAINS: 0.4}
+    monkeypatch.setattr(score, "top_speed", speeds.get)
 
     def run(*arguments) -> int | str | None:
         out = tmp_path / "out"
@@ -132,6 +135,8 @@ def test_who_asks_for_nothing_gets_a_pool(batch, tmp_path, capsys):
     for shown in (first, last):  # the table at the end is what people copy
         assert "conditions: pool" in shown.split("D1_SURVEY_0_none")[0 if shown is first else 1]
         assert "as if it had hydrophones, WHICH IS NOT FITTED" in shown
+        assert "up to 0.55 m/s, WHERE THE VEHICLE GOES 0.4" in shown
+    assert "too few to say what to expect: that takes 24" in last
 
 
 def test_a_gripper_that_is_not_there_is_said(batch, tmp_path, capsys):
@@ -140,6 +145,7 @@ def test_a_gripper_that_is_not_there_is_said(batch, tmp_path, capsys):
     assert (arguments["conditions"], arguments["quality"]) == ("ideal", "poor")
     shown = capsys.readouterr().out
     assert "as if it had grabber, WHICH IS NOT FITTED" in shown
+    assert "asked for: mission competition, pinger off, grabber:=true" in shown
     assert "find 70% of what is in view" in shown  # poor's
     assert "say --conditions instead of conditions:=" in refused(capsys, "conditions:=dark")
     assert "no conditions 'poll'" in batch("--conditions", "poll")

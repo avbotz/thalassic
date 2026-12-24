@@ -31,6 +31,7 @@ from sub_vision.models import Config
 
 FINDS = ("all", "configured", "nothing")
 CAMERAS = ("front", "down")
+OTHERS = ("path_1", "path_2", "slalom", "octagon")
 
 
 def _checked(name: str, limit: float) -> float:
@@ -56,12 +57,20 @@ class Start(Limits):
 
 @dataclass(frozen=True)
 class Props(Limits):
-    """How far they stand from where the course map has them: the scenario's jitter."""
+    """How far they stand from where the course map has them."""
 
     DX: float  # [m]
     DY: float
     DZ: float
     DYAW: float  # [rad]
+    # By which share of these the paths, the slalom and the octagon are moved too, each as a whole.
+    # The scenario's jitter leaves them within 5 cm of the map
+    others: float
+
+    @property
+    def jitter(self) -> dict[str, float]:
+        """As the scenario and sim_launch.py's arguments have it."""
+        return {name: getattr(self, name) for name in ("DX", "DY", "DZ", "DYAW")}
 
 
 @dataclass(frozen=True)
@@ -132,7 +141,9 @@ class Networks:
         if self.finds == "nothing":
             return "find nothing"
         which = {"all": "trained for every prop", "configured": "those of models.yaml"}[self.finds]
-        rates = [f"{which}, which find {self.quality.recall:.0%} of what is in view"]
+        rates = [
+            f"{which}, which find {self.quality.recall:.0%} of what is in view in each picture"
+        ]
         for where, known in (("", self.quality.front), (" from above", self.quality.down)):
             for label, recalls in known.items():
                 steps = " and ".join(f"{chance:.0%} to {away:g} m" for away, chance in recalls)
@@ -189,12 +200,14 @@ class Conditions:
             share = random.Random(f"conditions {run} {name}").uniform(-1.0, 1.0)
             return float(f"{limit * share:.4g}") + 0.0  # as people read it, and without a -0
 
-        cameras, torpedoes = self.cameras, self.torpedoes
+        props, cameras, torpedoes = self.props, self.cameras, self.torpedoes
+        moved = {"x": props.DX, "y": props.DY, "turn": math.degrees(props.DYAW)}
         limits = {
             "start_x": self.start.position,
             "start_y": self.start.position,
             "start_turn": self.start.turn,
             "bearing": self.bearing,
+            **{f"{p}_{way}": props.others * by for p in OTHERS for way, by in moved.items()},
             "gyro_scale": self.gyro.scale,
             "gyro_drift": self.gyro.drift,
             "dvl_scale": self.dvl.scale,
@@ -218,7 +231,8 @@ class Conditions:
             f" and the gate's bearing that the crew types in {self.bearing:g} deg",
             f"  whose pictures hang on the gate's left the crew "
             f"{'knows' if self.left_role == 'told' else 'does not know'}",
-            f"  props     {props.DX:g}, {props.DY:g} and {props.DZ:g} m, {props.DYAW:g} rad",
+            f"  props     {props.DX:g}, {props.DY:g} and {props.DZ:g} m, {props.DYAW:g} rad; the"
+            f" paths, the slalom and the octagon {props.others:.0%} of that and 0.05 m",
             f"  gyro      {100 * self.gyro.scale:g} %, {self.gyro.drift:g} deg/min",
             f"  DVL       {100 * dvl.scale:g} %, {dvl.turn:g} deg,"
             f" and {dvl.gaps:g} x {dvl.gap:g} s a minute without bottom lock",
@@ -229,8 +243,9 @@ class Conditions:
         ]
 
 
-def _read(name: str) -> tuple[Path, dict]:
-    """Where it is, and what it says, with all that it leaves out from the one that it is `like`."""
+def _read(name: str, *by: Path) -> tuple[Path, dict]:
+    """Where it is, and what it says, with all that it leaves out from the one that it is `like`. `by`
+    are those that are like this one."""
     presets = Path(get_package_share_directory("sub_sim")) / "config" / "conditions"
     path = next(
         (p for p in (presets / f"{name}.yaml", Path(name).expanduser()) if p.is_file()), None
@@ -238,6 +253,8 @@ def _read(name: str) -> tuple[Path, dict]:
     if path is None:
         there = ", ".join(sorted(p.stem for p in presets.glob("*.yaml")))
         raise ValueError(f"there are no conditions {name!r}: they are {there}, or a file's path")
+    if path in by:
+        raise ValueError(f"{path} is `like` itself")
     try:
         told = yaml.safe_load(path.read_text())
     except yaml.YAMLError as e:
@@ -246,7 +263,7 @@ def _read(name: str) -> tuple[Path, dict]:
         raise ValueError(f"{path} does not name any conditions")
     if (like := told.pop("like", None)) is None:
         return path, told
-    _, base = _read(like)
+    _, base = _read(like, path, *by)
     both = {
         group: {**base[group], **told[group]}
         for group in told

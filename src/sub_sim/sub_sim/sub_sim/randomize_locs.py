@@ -71,6 +71,21 @@ def _render(
         found["start"] = {k: pose[k] for k in ("x", "y", "z", "yaw")} | {"turn": start_turn}
         return render_robot(**pose)
 
+    def off_the_map(area: dict) -> dict:
+        """The run's own area, with the props that the jitter leaves alone where the errors have
+        them."""
+
+        def off(at: dict, name: str, *yaws: str) -> dict:
+            x, y, turn = (getattr(errors, f"{name}_{way}") for way in ("x", "y", "turn"))
+            turned = {yaw: at.get(yaw, 0) + math.radians(turn) for yaw in yaws}
+            return at | {"x": at["x"] + x, "y": at["y"] + y} | turned
+
+        paths = [off(path, f"path_{i + 1}", "yaw") for i, path in enumerate(area["paths"])]
+        moved = {"paths": paths, "slalom": off(area["slalom"], "slalom", "yaw")}
+        if "octagon" in area:
+            moved["octagon"] = off(area["octagon"], "octagon", "yaw", "table_yaw")
+        return area | moved
+
     def record(area: str, kind: str, file: str, x, y, z, yaw, args: dict) -> str:
         found["props"].append(Placed(kind, area, file, x, y, z, yaw, dict(args)))
         return ""
@@ -89,6 +104,7 @@ def _render(
         beside=beside,
         moved=moved,
         from_start=from_start,
+        off_the_map=off_the_map,
         **variables,
     )
     return text, found
@@ -119,7 +135,7 @@ def randomize_scenario_locations(
     errors: Errors = EXACT,
 ) -> Path:
     """Renders the scenario, and its ground truth into truth_file(). `errors` are the run's, drawn
-    from the `conditions` of that name; of theirs this needs the start's."""
+    from the `conditions` of that name; of theirs this needs the start's and the props'."""
     scenario_template_file = Path(scenario_template_file)
     if pinger not in PINGERS:
         raise ValueError(f"pinger must be one of {', '.join(PINGERS)}, not {pinger!r}")

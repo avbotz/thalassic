@@ -1,6 +1,7 @@
 """What the vehicle touches, against places where one can work it out."""
 
 import shutil
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +13,7 @@ from sub_description.game import load_game
 from sub_description.vehicle import load_vehicle
 from sub_sim.contacts import Contacts, shell, surface
 from sub_sim.randomize_locs import nominal_truth
-from sub_sim.truth import POOL, at
+from sub_sim.truth import LANE_LINE, LANE_LINES, POOL, at
 
 PACKAGE = Path(__file__).parents[1]
 GAME = load_game()
@@ -51,6 +52,15 @@ def test_beside_a_pole(m2):
     # In front of the nose, and with the pole's foot over the tube but under nothing
     assert touching((row @ at(-NOSE - pole - 0.03, SIDE)).M) == []
     assert touching((row @ at(-NOSE - pole - 0.005, SIDE)).M) == ["slalom_2"]
+
+
+def test_a_thin_plate_is_touched_at_any_height(m2):
+    """The edge of the frame's top against a pole, whose points are not to miss it."""
+    props, touching, _ = m2
+    row, pole = props["slalom_2"], GAME.props["slalom"]["pole_diameter"] / 2
+    edge = 0.415  # [m] of the top plate, ahead of base_link
+    for up in np.arange(-0.1, 0.1, 0.002):
+        assert touching((row @ at(-edge - pole - 0.004, 0.0, up)).M) == ["slalom_2"], up
 
 
 def test_a_neighbours_props_count_too(m2):
@@ -92,6 +102,33 @@ def test_the_walls_and_the_floor(m2):
     assert touching(at(length - NOSE - 0.005, 0.0, -1.0).M) == ["wall"]
     assert touching(at(0.0, width - SIDE - 0.005, -1.0).M) == ["wall"]
     assert touching(at(0.0, 0.0, BELOW - depth + 0.005).M) == ["floor"]
+
+
+def test_the_lane_lines_between_the_courses(m2):
+    """They meet what stands up from the frame, whose front passes below."""
+    _, touching, _ = m2
+    top, front = 0.38, 0.335  # [m] of the tube's front mount, above and ahead of base_link
+    line = at(12.351, 0.0)  # course C's to the one side, and D's to the other
+    assert touching((line @ at(-front, 0.0, -top - LANE_LINE + 0.005)).M) == ["lane line"]
+    assert touching((line @ at(-front, 0.0, -top - LANE_LINE - 0.03)).M) == []
+    beside = front + LANE_LINE / 2
+    assert touching((line @ at(-beside - 0.005, 0.0, -0.31)).M) == ["lane line"]
+    assert touching((line @ at(-beside - 0.03, 0.0, -0.31)).M) == []
+    # Between A and B there is one before the finals
+    assert touching(at(-12.351, 0.0, -0.31).M) == []
+    assert Contacts(nominal_truth("semi_A"), VEHICLE)(at(-12.351, 0.0, -0.31).M) == ["lane line"]
+
+
+def test_the_lane_lines_are_where_the_pool_has_them():
+    pool = PACKAGE / "data" / "pools" / "woollett"
+    bodies = [b for f in ("divider.scn", "woollett.scn") for b in ET.parse(pool / f).iter("static")]
+    lines = [b.find("physical/origin") for b in bodies if "separator" in b.get("name")]
+    assert [float(o.get("xyz").split()[0]) for o in lines] == [LANE_LINES[i] for i in (0, 1, 2)]
+    mesh = (pool / "parts" / "pole_separator.obj").read_text().splitlines()
+    points = np.array([line.split()[1:4] for line in mesh if line.startswith("v ")], dtype=float)
+    assert np.ptp(points[:, 0]) == pytest.approx(LANE_LINE, abs=0.001)
+    assert points[:, 2].min() == pytest.approx(0.0, abs=0.001)  # from the surface down
+    assert points[:, 2].max() == pytest.approx(LANE_LINE, abs=0.001)
 
 
 def test_a_shape_that_nobody_can_tell_is_said_at_the_start(tmp_path, monkeypatch):

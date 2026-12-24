@@ -94,6 +94,32 @@ def test_slalom_poles():
     np.testing.assert_allclose(lateral, [-slalom["spacing"], 0.0, slalom["spacing"]], atol=1e-3)
 
 
+@pytest.mark.parametrize("prop", ["gate_task/gate/gate", "slalom_task/slalom/slalom"])
+def test_what_the_vehicle_passes_between_is_solid(prop):
+    """Of a mesh that is not convex the simulator only has the skin, and the frame's thin plates went
+    through that and stuck. So each part is a convex body of its own, where it is drawn."""
+    there = []
+    for body in ET.parse(TASKS / f"{prop}.scn").getroot().iter("static"):
+        mesh, origin = body.find("physical/mesh"), body.find("physical/origin")
+        assert mesh.get("convex") == "true", body.get("name")
+        [points] = parts(mesh.get("filename").removeprefix("tasks/"))
+        x, y, z = map(float, origin.get("xyz").split())
+        there.append(np.add(points, (x, -y, -z)))
+    around = [(points.min(0), points.max(0)) for points in there]
+    drawn = [(points.min(0), points.max(0)) for points in parts(f"{prop}.obj")]
+    held = [[] for _ in around]
+    for low, high in drawn:
+        i = next(
+            i
+            for i, (least, most) in enumerate(around)
+            if (low > least - 0.002).all() and (high < most + 0.002).all()
+        )
+        held[i].append((low, high))
+    for (least, most), of in zip(around, held, strict=True):
+        assert np.min([low for low, _ in of], axis=0) == pytest.approx(least, abs=0.002)
+        assert np.max([high for _, high in of], axis=0) == pytest.approx(most, abs=0.002)
+
+
 def test_path():
     path = GAME.props["path"]
     [middle] = sized("path/path.obj", (path["length"], path["width"], 0.015), 0.002)
@@ -104,8 +130,8 @@ def test_path():
     "prop, mesh, origin, below",
     [
         # Its bar and panels are above the vehicle
-        ("gate", "gate_task/gate/gate_collision.obj", 0.0, -0.35),
-        ("slalom_*", "slalom_task/slalom/slalom_collision.obj", 0.0, 1.0),
+        ("gate", "gate_task/gate/gate.obj", 0.0, -0.35),
+        ("slalom_*", "slalom_task/slalom/slalom.obj", 0.0, 1.0),
         (
             "torpedo_board",
             "torpedoes_task/torpboard_v1/torpboard_v1_collision.obj",

@@ -22,6 +22,9 @@ from sub_description.vehicle import Transform, Vehicle
 
 # Inside of the walls and floor of pools/woollett [m]: half the length, half the width, the depth
 POOL = (24.95, 11.37, 2.146)
+# What floats across the pool between the courses: at which x, and how thick it is [m]. The first is
+# only there before the finals, when A and B are two
+LANE_LINES, LANE_LINE = (-12.351, 0.0, 12.351), 0.127
 
 # How far the torpedo board's middle, its origin in the game file, is above its mesh's [m]
 BOARD_HEIGHT = 0.777
@@ -82,6 +85,20 @@ class Errors:
     start_y: float = 0.0
     start_turn: float = 0.0
     bearing: float = 0.0  # what the crew types in, counter-clockwise from the gate's
+    # The paths, the slalom and the octagon with its table, each as a whole, against the course map,
+    # in the same way. The scenario moves the other props, and these by 5 cm
+    path_1_x: float = 0.0
+    path_1_y: float = 0.0
+    path_1_turn: float = 0.0
+    path_2_x: float = 0.0
+    path_2_y: float = 0.0
+    path_2_turn: float = 0.0
+    slalom_x: float = 0.0
+    slalom_y: float = 0.0
+    slalom_turn: float = 0.0
+    octagon_x: float = 0.0
+    octagon_y: float = 0.0
+    octagon_turn: float = 0.0
     gyro_scale: float = 0.0  # share of every turn
     gyro_drift: float = 0.0  # counter-clockwise, in a minute
     dvl_scale: float = 0.0  # share of the velocity

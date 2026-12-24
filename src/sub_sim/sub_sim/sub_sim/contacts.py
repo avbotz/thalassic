@@ -14,10 +14,12 @@ from ament_index_python.packages import get_package_share_directory
 
 from sub_description.vehicle import Transform, Vehicle
 from sub_sim.generate_robot import render_robot_scenario
-from sub_sim.truth import FLIP, POOL, Truth
+from sub_sim.truth import FLIP, LANE_LINE, LANE_LINES, POOL, Truth
 
 TOUCHING = 0.01  # [m] bodies do not go into each other: this near is touching
-SPACING = 0.03  # [m] at most, between the points that stand for a surface
+# [m] At most, between the points that stand for a surface: the frame's plates are 3 mm thin, and must
+# not fit between two of them
+SPACING = 2 * TOUCHING
 # The directions of the 26 planes that a part is shut in between: the axes and what is between them
 WAYS = np.array([way for way in product((1, 0, -1), repeat=3) if way > (0, 0, 0)], dtype=float)
 WAYS /= np.linalg.norm(WAYS, axis=1)[:, None]
@@ -28,8 +30,8 @@ NUMBERED = ("path", "slalom")
 
 class Contacts:
     """Call it with base_link's pose in the pool frame, for the names of what the vehicle touches
-    there: any course's props, the walls and the floor. Its jaws do not count, nor do objects, which
-    those are there to touch."""
+    there: any course's props, the lane lines, the walls and the floor. Its jaws do not count, nor do
+    objects, which those are there to touch."""
 
     def __init__(self, truth: Truth, vehicle: Vehicle):
         parts = shell(vehicle)
@@ -44,6 +46,11 @@ class Contacts:
         self._low, self._high = self._ends.min(axis=0) - TOUCHING, self._ends.max(axis=0) + TOUCHING
         self._reach = np.linalg.norm(self._ends, axis=1).max() + TOUCHING
 
+        two = any(prop.area == "A" for prop in truth.props)
+        self._lines = LANE_LINES if two else LANE_LINES[1:]
+        # As much of one as the vehicle can reach at once, for x = y = 0
+        lying = Transform.from_xyz_rpy((0.0, 0.0, -LANE_LINE / 2), (math.pi / 2, 0.0, 0.0))
+        self._line = _moved(lying.M, _cylinder(LANE_LINE / 2, 2 * self._reach))
         self._props: list[tuple[str, np.ndarray, np.ndarray, float]] = []
         count: Counter[tuple[str, str]] = Counter()
         for prop in truth.props:
@@ -61,14 +68,16 @@ class Contacts:
             self._props.append((name, points, middle, radius))
 
     def __call__(self, pose: np.ndarray) -> list[str]:
-        here, turn = pose[:3, 3], pose[:3, :3]
+        here = pose[:3, 3]
         found = []
         for name, points, middle, radius in self._props:
-            if np.linalg.norm(middle - here) < radius + self._reach:
-                near = (points - here) @ turn
-                near = near[((near > self._low) & (near < self._high)).all(axis=1)] @ WAYS.T
-                if any(((near > low) & (near < high)).all(1).any() for low, high in self._parts):
-                    found.append(name)
+            if np.linalg.norm(middle - here) < radius + self._reach and self._touches(pose, points):
+                found.append(name)
+        for line in self._lines:
+            beside = np.array((line, here[1], 0.0))
+            away = math.hypot(line - here[0], LANE_LINE / 2 + here[2])
+            if away < LANE_LINE / 2 + self._reach and self._touches(pose, self._line + beside):
+                found.append("lane line")
         length, width, depth = POOL
         x, y, z = _moved(pose, self._ends).T
         if np.abs(x).max() > length - TOUCHING or np.abs(y).max() > width - TOUCHING:
@@ -76,6 +85,11 @@ class Contacts:
         if z.min() < TOUCHING - depth:
             found.append("floor")
         return found
+
+    def _touches(self, pose: np.ndarray, points: np.ndarray) -> bool:
+        near = (points - pose[:3, 3]) @ pose[:3, :3]
+        near = near[((near > self._low) & (near < self._high)).all(axis=1)] @ WAYS.T
+        return any(((near > low) & (near < high)).all(1).any() for low, high in self._parts)
 
 
 def shell(vehicle: Vehicle) -> list[np.ndarray]:
@@ -108,17 +122,18 @@ def _shape(body: ET.Element, data: Path = Path("/")) -> np.ndarray:
         points = _mesh(data / body.find("mesh").get("filename"))
     elif body.get("type") == "cylinder":
         size = body.find("dimensions")
-        radius, height = float(size.get("radius")), float(size.get("height"))
-        turns = np.arange(0.0, math.tau, min(SPACING / radius, math.pi / 4))
-        ups = np.linspace(-height / 2, height / 2, 2 + int(height / SPACING))
-        points = np.array(
-            [(radius * math.cos(a), radius * math.sin(a), z) for a in turns for z in ups]
-        )
+        points = _cylinder(float(size.get("radius")), float(size.get("height")))
     else:
         raise ValueError(
             f"{body.get('name')}: nobody can tell when a {body.get('type')} is touched"
         )
     return _moved(_pose(body.find("origin")).M, points)
+
+
+def _cylinder(radius: float, height: float) -> np.ndarray:
+    turns = np.arange(0.0, math.tau, min(SPACING / radius, math.pi / 4))
+    ups = np.linspace(-height / 2, height / 2, 2 + int(height / SPACING))
+    return np.array([(radius * math.cos(a), radius * math.sin(a), z) for a in turns for z in ups])
 
 
 def _mesh(path: Path) -> np.ndarray:

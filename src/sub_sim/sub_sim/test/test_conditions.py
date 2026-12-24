@@ -16,16 +16,19 @@ import pytest
 
 import sub_sim.conditions
 import sub_sim.randomize_locs
+from sub_description.game import load_game
 from sub_description.vehicle import Transform, load_vehicle
 from sub_sim.conditions import Conditions, pretended
+from sub_sim.course_map import PROPS
 from sub_sim.generate_robot import render_robot_scenario, true_frames
-from sub_sim.randomize_locs import randomize_scenario_locations, truth_file
+from sub_sim.randomize_locs import nominal_truth, randomize_scenario_locations, truth_file
 from sub_sim.simulated_detector import QUALITIES, finds_nothing
 from sub_sim.truth import EXACT, Errors, Truth
 
 PACKAGE = Path(__file__).parents[1]
 VISION = PACKAGE.parents[1] / "sub_vision"
 VEHICLE = load_vehicle("marlin_v3")
+GAME = load_game()
 
 
 @pytest.fixture(autouse=True)
@@ -82,7 +85,7 @@ def test_a_seed_is_the_run_that_it_always_was(course, seed, digest, options):
     nothing from before."""
     ideal = Conditions.load("ideal")
     errors = ideal.draw(f"{course} {seed}")
-    scenario, truth = render(course, seed, errors=errors, **vars(ideal.props), **options)
+    scenario, truth = render(course, seed, errors=errors, **ideal.props.jitter, **options)
     placed = asdict(truth)
     assert (placed.pop("conditions"), placed.pop("errors")) == ("ideal", asdict(EXACT))
     text = scenario + json.dumps(placed, indent=1)
@@ -133,8 +136,9 @@ def test_each_error_has_a_random_stream_of_its_own():
     assert calm == replace(once, gyro_drift=0.0)
 
 
-def test_what_is_off_moves_no_prop():
+def test_what_is_off_of_the_vehicle_and_the_crew_moves_no_prop():
     pool = Conditions.load("pool")
+    pool = replace(pool, props=replace(pool.props, others=0.0))
     errors = pool.draw("M2 4")
     _, exact = render("M2", 4, pinger="random", start_turn=1.0)
     _, off = render("M2", 4, pinger="random", start_turn=1.0, errors=errors, conditions="pool")
@@ -145,6 +149,51 @@ def test_what_is_off_moves_no_prop():
     assert off.start["yaw"] - exact.start["yaw"] == pytest.approx(math.radians(errors.start_turn))
     assert off.start["turn"] == exact.start["turn"] == 1.0
     assert (off.conditions, off.errors) == ("pool", errors)
+
+
+@pytest.mark.parametrize("course", ["D1", "M3"])
+def test_every_prop_of_a_pool_is_as_far_off_the_map_as_the_conditions_say(course):
+    """And not only those that the scenario's own jitter moves by so much."""
+    there = nominal_truth(course).named(GAME)
+    furthest = {}
+    for name in ("ideal", "pool"):
+        conditions = Conditions.load(name)
+        for seed in range(40):
+            errors = conditions.draw(f"{course} {seed}")
+            _, truth = render(course, seed, errors=errors, **conditions.props.jitter)
+            for prop, pose in truth.named(GAME).items():
+                if prop.startswith(PROPS) or prop == "gate":
+                    x, y, _ = np.subtract(pose.xyz, there[prop].xyz)
+                    off = furthest.setdefault((name, prop.split("_")[0]), [0.0, 0.0, 0.0])
+                    turn = abs(math.remainder(pose.rpy[2] - there[prop].rpy[2], math.tau))
+                    off[:] = map(max, off, (abs(x), abs(y), turn if prop != "gate" else 0.0))
+    for (name, prop), (x, y, turn) in furthest.items():
+        if name == "pool":  # the crates and the rows turn around their middles, or the first row
+            assert 0.4 < x < 1.2 and 0.4 < y < 1.2 and (turn > 0.11 or prop == "gate"), prop
+        elif prop in ("path", "slalom", "octagon", "table"):
+            assert max(x, y) <= 0.05, prop
+
+
+def test_what_is_moved_as_a_whole_stays_one():
+    errors = Errors(
+        slalom_x=0.3, slalom_turn=20.0, octagon_y=-0.4, octagon_turn=-30.0, path_2_x=0.2
+    )
+    before, after = (render("M2", 2, errors=e, pinger="octagon")[1] for e in (EXACT, errors))
+    old, new = before.named(GAME), after.named(GAME)
+    same = [name for name in old if (old[name].M == new[name].M).all()]
+    assert {"gate", "path_1", "bin_SURVEY_1", "torpedo_board", "opening_SEARCH_large"} <= set(same)
+    x, y, _ = np.subtract(new["octagon"].xyz, old["octagon"].xyz)
+    assert (x, y) == pytest.approx((0.0, 0.4))  # y to the left here, and to the right in the errors
+    turned = [math.degrees(new[n].rpy[2] - old[n].rpy[2]) for n in ("slalom_3", "table", "path_2")]
+    assert turned == pytest.approx([-20.0, 30.0, 0.0])
+    # The rows and what lies on the table have a jitter of their own, up to 5 cm, that does not turn
+    for whole in (("octagon", "table", "image_", "basket_", "object_"), ("slalom_",)):
+        first, *others = (name for name in old if name.startswith(whole))
+        for name in others:
+            was, now = (named[first].inverse() @ named[name] for named in (old, new))
+            assert now.M == pytest.approx(was.M, abs=0.05), name
+    was, now = (t.of("table")[0].pose.inverse() @ t.of("pinger")[1].pose for t in (before, after))
+    assert now.xyz == pytest.approx(was.xyz)
 
 
 def test_the_crew_is_off_about_the_bearing_from_where_the_vehicle_really_is():
@@ -227,6 +276,13 @@ def test_what_is_wrong_in_a_file_is_named(tmp_path, text, says):
     assert path in str(error.value)
 
 
+def test_a_file_that_is_like_itself(tmp_path):
+    one, other = own(tmp_path, f"like: {tmp_path / 'other.yaml'}"), tmp_path / "other.yaml"
+    other.write_text(f"like: {one}")
+    with pytest.raises(ValueError, match=r"ours\.yaml is `like` itself"):
+        Conditions.load(one)
+
+
 def test_there_are_no_such_conditions():
     with pytest.raises(ValueError, match="no conditions 'poll': they are dark, ideal, pool"):
         Conditions.load("poll")
@@ -242,7 +298,7 @@ def test_what_the_launch_is_given_wins():
         "seed": "3",
     }
     pool = Conditions.load("pool", given)
-    assert vars(pool.props) == {"DX": 0.1, "DY": 0.5, "DZ": 0.15, "DYAW": 0.0}
+    assert pool.props.jitter == {"DX": 0.1, "DY": 0.5, "DZ": 0.15, "DYAW": 0.0}
     assert (pool.networks.quality, pool.networks.finds) == (QUALITIES["measured"], "all")
     assert pool.course_map == "auto"
     dark = Conditions.load("dark", {"quality": "good", "course_map": "sim_D1"})

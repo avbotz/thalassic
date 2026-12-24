@@ -5,7 +5,8 @@
 start: {position: 0.0, turn: 0.0}
 bearing: 0.0
 left_role: told
-props: {DX: 0.25, DY: 0.25, DZ: 0.10, DYAW: 0.10}
+# The gate, the bins and the torpedo board; the others stay within 5 cm of the map
+props: {DX: 0.25, DY: 0.25, DZ: 0.10, DYAW: 0.10, others: 0.0}
 # On top of what the simulated IMU does by itself in any conditions (layout.scn.j2): it drifts by 0.17 deg/min, always the
 # same way, and wanders by some 0.7 deg in a run.
 gyro: {scale: 0.0, drift: 0.0}
