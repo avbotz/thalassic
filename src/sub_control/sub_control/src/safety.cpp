@@ -19,9 +19,10 @@ constexpr double HELD_ABOVE = 0.2;
 constexpr double HELD_AFTER = 1.0;
 constexpr double HELD_SHARE = 0.25;
 
-// One that the DVL has go this much slower [m/s] than the EKF, in two readings no further apart than this in time [s]
-// and speed [m/s], was stopped by something. The DVL's delay alone, while it brakes or sets off, is half of it.
+// One that the DVL has go this much slower [m/s] than the EKF, in so many readings no further apart than this in time
+// [s] and speed [m/s], was stopped by something. The DVL's delay alone, while it brakes or sets off, is half of it.
 constexpr double STOPPED_BY = 0.2;
+constexpr int ENOUGH = 3;
 constexpr double STOPPED_WITHIN = 0.6;
 constexpr double AGREE = 0.1;
 
@@ -81,19 +82,32 @@ AxisRoles axis_roles(bool xy_measured, bool reckoned, bool z_measured, const std
     return roles;
 }
 
-bool Hindrance::measured(double time, const Eigen::Vector2d& velocity, double estimated, const Eigen::Vector2d& pull) {
+void Hindrance::measured(double time, const Eigen::Vector2d& velocity, double estimated, const Eigen::Vector2d& pull) {
     const double speed = velocity.norm();
     const Reading reading{.time = time, .velocity = velocity, .slower = estimated - speed > STOPPED_BY};
-    const bool stopped = reading.slower && last_ && last_->slower && time - last_->time <= STOPPED_WITHIN &&
-                         (velocity - last_->velocity).norm() <= AGREE;
+    const bool agrees =
+        last_ && last_->slower && time - last_->time <= STOPPED_WITHIN && (velocity - last_->velocity).norm() <= AGREE;
+    agreeing_ = !reading.slower ? 0 : agrees ? agreeing_ + 1 : 1;
+    told_ = false;
     last_ = reading;
     if (pull.norm() < HELD_ABOVE || speed > HELD_SHARE * pull.norm()) {
         since_.reset();
-        return stopped;
+        return;
     }
-    since_ = std::min(since_.value_or(time), stopped ? time - HELD_AFTER : time);
+    since_ = since_.value_or(time);
     way_ = pull;
-    return stopped;
+}
+
+int Hindrance::stopped(double now) {
+    const bool enough = agreeing_ >= ENOUGH || (agreeing_ == ENOUGH - 1 && now - last_->time > STOPPED_WITHIN);
+    if (!enough || told_) {
+        return 0;
+    }
+    told_ = true;
+    if (since_) {
+        since_ = std::min(*since_, last_->time - HELD_AFTER);
+    }
+    return std::min(agreeing_, ENOUGH);
 }
 
 bool Hindrance::holds(const Eigen::Vector2d& pull) const {

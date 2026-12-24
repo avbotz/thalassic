@@ -60,7 +60,11 @@ class SubControlTest : public ::testing::Test {
             world->create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
                 "control/reckoned_velocity", rclcpp::SensorDataQoS(),
                 [this](const geometry_msgs::msg::TwistWithCovarianceStamped& msg) {
-                    reckoned = msg.twist.twist.linear.x;
+                    if (msg.header.frame_id == "dvl_link") {
+                        passed_on.push_back(msg);
+                    } else {
+                        reckoned = msg.twist.twist.linear.x;
+                    }
                 }),
             world->create_subscription<geometry_msgs::msg::TwistStamped>(
                 "control/expected_velocity", 10,
@@ -171,9 +175,12 @@ class SubControlTest : public ::testing::Test {
         imu->publish(attitude);
         if (bottom) {
             geometry_msgs::msg::TwistWithCovarianceStamped velocity;
-            velocity.header = attitude.header;
+            velocity.header.stamp = pose.header.stamp;
+            velocity.header.frame_id = "dvl_link";
             velocity.twist.twist.linear.x = speed;
+            velocity.twist.twist.linear.y = 0.01;
             dvl->publish(velocity);
+            readings.push_back(velocity);
         }
     }
 
@@ -234,6 +241,13 @@ class SubControlTest : public ::testing::Test {
         return taken_up();
     }
 
+    // Has it on its way ahead, at 0.5 m/s by the DVL and the EKF, with dead reckoning if the DVL falls silent.
+    bool at_full_speed() {
+        speed = believed = 0.5;
+        return control->set_parameter({"safety.dvl.dead_reckon_for", 60.0}).successful && ahead(10.0) &&
+               until([this] { return status->reference_velocity[X] > 0.3; });
+    }
+
     // Asks it to hold the depth it has; whether that starts the thrusters.
     bool dive() {
         send({KEEP, KEEP, POSITION, KEEP, KEEP, KEEP});
@@ -283,6 +297,8 @@ class SubControlTest : public ::testing::Test {
     std::string sensors;
     double expected = 0.0;           // [m/s] ahead: control/expected_velocity
     std::optional<double> reckoned;  // control/reckoned_velocity
+    // The DVL's readings since somebody cleared them, and those that sub_control passed on.
+    std::vector<geometry_msgs::msg::TwistWithCovarianceStamped> readings, passed_on;
 };
 
 class FaultTest : public SubControlTest, public ::testing::WithParamInterface<std::string> {
@@ -428,19 +444,40 @@ TEST_F(SubControlTest, DeadReckoningStaysWhereSomethingHoldsTheVehicle) {
 }
 
 TEST_F(SubControlTest, AStopThatTheEkfDoesNotBelieveGoesPastItsGate) {
-    ASSERT_TRUE(control->set_parameter({"safety.dvl.dead_reckon_for", 60.0}).successful);
-    speed = believed = 0.5;
-    ASSERT_TRUE(ahead(10.0));
-    ASSERT_TRUE(until([this] { return status->reference_velocity[X] > 0.3; }));
-    EXPECT_FALSE(reckoned.has_value());
+    ASSERT_TRUE(at_full_speed());
+    EXPECT_TRUE(passed_on.empty());
     speed = 0.0;
-    ASSERT_TRUE(until([this] { return reckoned.has_value(); }, 500ms));
-    EXPECT_EQ(*reckoned, 0.0);
-    // The DVL falls silent before anybody could have waited to see whether it goes on.
+    readings.clear();
+    ASSERT_TRUE(until([this] { return passed_on.size() > 2; }, 500ms));
+    // They are the DVL's own, as they came: with its stamps, and in its frame.
+    ASSERT_GE(readings.size(), 3u);
+    for (std::size_t i = 0; i < 3; ++i) {
+        EXPECT_EQ(passed_on[i], readings[i]) << i;
+    }
+    EXPECT_TRUE(until([this] { return expected == 0.0; }, 200ms));
+}
+
+TEST_F(SubControlTest, WhereItWasStoppedItStandsUntilTheDvlIsBack) {
+    ASSERT_TRUE(at_full_speed());
+    EXPECT_GT(status->wrench_command[X], 5.0);
+    // The DVL falls silent before a third reading that says so.
+    speed = 0.0;
+    readings.clear();
+    ASSERT_TRUE(until([this] { return readings.size() == 2; }));
     bottom = false;
-    ASSERT_TRUE(until([this] { return expected == 0.0; }, 200ms));
-    until([] { return false; }, 600ms);
+    ASSERT_TRUE(until([this] { return !passed_on.empty(); }, 2s));
+    EXPECT_EQ(passed_on.front(), readings.front());
+    believed = 0.0;
+    // The estimate stands still. Pushed on, a vehicle that got free meanwhile would swim away from it.
+    reckoned.reset();
+    ASSERT_TRUE(until([this] { return reckoned.has_value(); }));
+    until([] { return false; }, 500ms);
     EXPECT_EQ(*reckoned, 0.0);
+    EXPECT_GT(status->reference_velocity[X], 0.2);
+    EXPECT_NEAR(status->wrench_command[X], 0.0, 1.0);
+    // Back is another way.
+    ASSERT_TRUE(ahead(-10.0));
+    EXPECT_TRUE(until([this] { return *reckoned < -0.1 && status->wrench_command[X] < -5.0; }));
 }
 
 TEST_F(SubControlTest, DeadReckoningStaysAlsoOnceTheReferenceHasComeToRest) {

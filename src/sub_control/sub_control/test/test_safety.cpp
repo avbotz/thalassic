@@ -188,7 +188,8 @@ TEST(Hindrance, HoldsAVehicleThatDoesNotFollow) {
     // The EKF is right about its speed.
     const auto swims = [&](double seconds, double speed, const Eigen::Vector2d& pull) {
         for (double left = seconds; left > 1e-9; left -= 0.25) {
-            EXPECT_FALSE(hindrance.measured(time += 0.25, {speed, 0.0}, speed, pull));
+            hindrance.measured(time += 0.25, {speed, 0.0}, speed, pull);
+            EXPECT_EQ(hindrance.stopped(time), 0);
         }
     };
     // It sets off slowly, and is there.
@@ -217,42 +218,83 @@ TEST(Hindrance, HoldsAVehicleThatDoesNotFollow) {
     EXPECT_FALSE(hindrance.holds(ahead));
 }
 
-TEST(Hindrance, StopsAVehicleAtOnce) {
-    const Eigen::Vector2d ahead(0.5, 0.1);
+class Collision : public ::testing::Test {
+   protected:
+    // What it makes of the DVL's next reading, `after` [s] the last, while the EKF has the vehicle go at `estimated`.
+    int reads(double x, double y, double estimated, double after = 0.1) {
+        hindrance.measured(time += after, {x, y}, estimated, ahead);
+        return hindrance.stopped(time);
+    }
+
+    const Eigen::Vector2d ahead{0.5, 0.1};  // [m/s] the pull on it
     Hindrance hindrance;
-    // At 0.5 m/s, as the EKF has it, all along. A single reading that says otherwise is nonsense, also if another one
-    // that says something else comes with it.
-    EXPECT_FALSE(hindrance.measured(100.0, {0.5, 0.0}, 0.5, ahead));
-    EXPECT_FALSE(hindrance.measured(100.1, {0.02, 0.0}, 0.5, ahead));
-    EXPECT_FALSE(hindrance.measured(100.2, {0.5, 0.0}, 0.5, ahead));
-    EXPECT_FALSE(hindrance.measured(100.3, {0.02, 0.0}, 0.5, ahead));
-    EXPECT_FALSE(hindrance.measured(100.4, {-0.2, 0.1}, 0.5, ahead));
-    EXPECT_FALSE(hindrance.measured(100.5, {0.5, 0.0}, 0.5, ahead));
+    double time{100.0};
+};
+
+TEST_F(Collision, StopsAVehicleAtOnce) {
+    reads(0.5, 0.0, 0.5);
+    EXPECT_EQ(reads(0.02, 0.05, 0.5), 0);
+    EXPECT_EQ(reads(0.01, -0.02, 0.5), 0);
     EXPECT_FALSE(hindrance.holds(ahead));
-    // It brakes, and the DVL is late.
-    EXPECT_FALSE(hindrance.measured(100.6, {0.5, 0.0}, 0.4, ahead));
-    EXPECT_FALSE(hindrance.measured(100.7, {0.4, 0.0}, 0.3, ahead));
-    // It is stopped by something: known at the second reading, with the EKF still at the speed that it had.
-    EXPECT_FALSE(hindrance.measured(101.0, {0.02, 0.05}, 0.5, ahead));
-    EXPECT_FALSE(hindrance.holds(ahead));
-    EXPECT_TRUE(hindrance.measured(101.1, {0.01, -0.02}, 0.5, ahead));
+    EXPECT_EQ(reads(0.0, 0.0, 0.5), 3);
     EXPECT_TRUE(hindrance.holds(ahead));
+    EXPECT_FALSE(hindrance.holds(-ahead));
+    EXPECT_EQ(hindrance.stopped(time + 5.0), 0) << "once is enough";
     // The EKF has heard: there is nothing more to tell it.
-    EXPECT_FALSE(hindrance.measured(101.2, {0.0, 0.0}, 0.05, ahead));
+    EXPECT_EQ(reads(0.0, 0.0, 0.05), 0);
     EXPECT_TRUE(hindrance.holds(ahead));
     // It slips past.
-    EXPECT_FALSE(hindrance.measured(101.3, {0.2, 0.0}, 0.05, ahead));
+    EXPECT_EQ(reads(0.2, 0.0, 0.05), 0);
     EXPECT_FALSE(hindrance.holds(ahead));
     // It is only slowed down, and goes on along something.
-    EXPECT_FALSE(hindrance.measured(102.0, {0.2, 0.1}, 0.5, ahead));
-    EXPECT_TRUE(hindrance.measured(102.1, {0.2, 0.15}, 0.5, ahead));
+    reads(0.2, 0.1, 0.5);
+    reads(0.2, 0.15, 0.5);
+    EXPECT_EQ(reads(0.2, 0.12, 0.5), 3);
     EXPECT_FALSE(hindrance.holds(ahead));
-    // Before a gap of the DVL's is another time.
-    EXPECT_FALSE(hindrance.measured(103.0, {0.0, 0.0}, 0.5, ahead));
-    EXPECT_FALSE(hindrance.measured(106.0, {0.0, 0.0}, 0.5, ahead));
-    EXPECT_TRUE(hindrance.measured(106.1, {0.0, 0.0}, 0.5, ahead));
-    // One that is to stay is not held.
-    EXPECT_TRUE(hindrance.measured(106.2, {0.0, 0.0}, 0.5, Eigen::Vector2d::Zero()));
+}
+
+TEST_F(Collision, IsNotWhatTheDvlMakesUp) {
+    // One or two readings may be nonsense, and so may more that contradict each other.
+    for (const int wrong : {1, 2}) {
+        for (int i = 0; i < wrong; ++i) {
+            EXPECT_EQ(reads(0.02, 0.0, 0.5), 0);
+        }
+        EXPECT_EQ(reads(0.5, 0.0, 0.5), 0);
+        EXPECT_FALSE(hindrance.holds(ahead)) << wrong;
+    }
+    for (const double y : {0.0, 0.15, 0.0, -0.15}) {
+        EXPECT_EQ(reads(0.05, y, 0.5), 0) << y;
+    }
+    reads(0.5, 0.0, 0.5);
+    // Those before a gap are of another time.
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ(reads(0.0, 0.0, 0.5, 0.7), 0);
+    }
+}
+
+TEST_F(Collision, IsNotTheDvlsDelay) {
+    for (int i = 0; i < 4; ++i) {  // while it sets off
+        EXPECT_EQ(reads(0.3, 0.0, 0.4), 0);
+    }
+    for (int i = 0; i < 4; ++i) {  // and while it brakes
+        EXPECT_EQ(reads(0.5, 0.0, 0.25), 0);
+    }
+    EXPECT_FALSE(hindrance.holds(ahead));
+}
+
+TEST_F(Collision, TakesTwoReadingsIfTheDvlFallsSilent) {
+    // At 4 Hz the third one is there by then.
+    reads(0.0, 0.0, 0.5);
+    reads(0.01, 0.0, 0.5, 0.25);
+    EXPECT_EQ(hindrance.stopped(time + 0.5), 0);
+    EXPECT_FALSE(hindrance.holds(ahead));
+    EXPECT_EQ(hindrance.stopped(time + 0.65), 2);
+    EXPECT_TRUE(hindrance.holds(ahead));
+    EXPECT_EQ(hindrance.stopped(time + 0.7), 0);
+    // But not one.
+    reads(0.5, 0.0, 0.5, 3.0);
+    reads(0.0, 0.0, 0.5);
+    EXPECT_EQ(hindrance.stopped(time + 3.0), 0);
     EXPECT_FALSE(hindrance.holds(ahead));
 }
 

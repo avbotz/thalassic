@@ -435,16 +435,23 @@ void SubControl::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg) {
 
 void SubControl::dvl_callback(const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr msg) {
     dvl_time_ = stamp_of(msg->header);
-    const auto& velocity = msg->twist.twist.linear;
-    if (hindrance_.measured(dvl_time_->seconds(), {velocity.x, velocity.y}, state_.linear_velocity.head<2>().norm(),
-                            pull())) {
-        // Past the gate that the EKF has for the DVL. They have the stamps they came with, so it goes back to the
-        // moment of the collision and is right about the way since, too.
-        for (const auto& reading : {last_dvl_, msg}) {
-            reckoned_velocity_pub_->publish(*reading);
-        }
+    dvl_readings_.push_back(msg);
+    if (dvl_readings_.size() > 3) {
+        dvl_readings_.pop_front();
     }
-    last_dvl_ = msg;
+    const auto& velocity = msg->twist.twist.linear;
+    hindrance_.measured(dvl_time_->seconds(), {velocity.x, velocity.y}, state_.linear_velocity.head<2>().norm(),
+                        pull());
+    pass_on_stop(*dvl_time_);
+}
+
+void SubControl::pass_on_stop(const rclcpp::Time& now) {
+    // They have the stamps they came with, so the EKF goes back to the moment of the collision and is right about the
+    // way since, too.
+    const auto readings = std::min(static_cast<std::size_t>(hindrance_.stopped(now.seconds())), dvl_readings_.size());
+    for (std::size_t i = dvl_readings_.size() - readings; i < dvl_readings_.size(); ++i) {
+        reckoned_velocity_pub_->publish(*dvl_readings_[i]);
+    }
 }
 
 void SubControl::altitude_callback(const sensor_msgs::msg::Range::SharedPtr msg) {
@@ -985,8 +992,15 @@ void SubControl::run() {
         limits.z_max = pose[Z] - state_.position.z() - params_.safety.min_depth;
     }
     generator_.update(now.seconds(), dt, pose, limits);
+    pass_on_stop(now);
     publish_expected_velocity(now);
-    const ControlReference reference{generator_.position(), generator_.velocity(), generator_.acceleration()};
+    ControlReference reference{generator_.position(), generator_.velocity(), generator_.acceleration()};
+    if (held_ && !dvl_heard(now)) {
+        // Then the estimate stands still, and so must the vehicle, whether or not it has got free since: pushed on, it
+        // swam away from it.
+        reference.velocity.head<2>().setZero();
+        reference.acceleration.head<2>().setZero();
+    }
 
     VehicleState tracked = state_;
     tracked.position.z() = pose[Z];
