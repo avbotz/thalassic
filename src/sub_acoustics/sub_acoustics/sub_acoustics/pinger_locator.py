@@ -47,6 +47,7 @@ class PingerLocator(Node):
         self._pinger: Estimate | None = None
         self._height = float(game.pinger["height"])  # [m] above the floor
         self._floor, self._pool_depth = Floor(), game.pool_depth
+        self._mapped: set[str] = set()  # the tasks that are only on sub_vision's course map
 
         namespace = self.get_namespace().strip("/")
         self._odom_frame = f"{namespace}/odom" if namespace else "odom"
@@ -98,7 +99,7 @@ class PingerLocator(Node):
     def _on_props(self, message: PropArray) -> None:
         if time.monotonic() < self._settled:
             return
-        places = {}
+        places, mapped = {}, set()
         for prop in message.props:
             if prop.name in self._locator.tasks:
                 at = prop.pose.pose.position
@@ -107,6 +108,12 @@ class PingerLocator(Node):
                 )
                 if np.isfinite(place.position).all() and np.isfinite(place.covariance).all():
                     places[prop.name] = place
+                    if not prop.times_seen:
+                        mapped.add(prop.name)
+        # A prop that was seen may be lost from sight for a moment, but a map is only given up
+        if gone := self._mapped - places.keys():
+            self._locator.forget(gone)
+        self._mapped = mapped
         self._locator.see(places)
 
     def _on_pose_reset(self, message: PoseReset) -> None:

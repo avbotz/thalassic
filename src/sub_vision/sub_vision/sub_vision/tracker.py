@@ -15,7 +15,17 @@ import numpy as np
 
 from sub_vision.drift import Fix, Moment
 from sub_vision.frame import BOX_AXES, BOX_PX, Features, Frame, Sighting
-from sub_vision.pose import HUBER, Camera, apart, project, relative, rot_z, solve, wrap
+from sub_vision.pose import (
+    HUBER,
+    Camera,
+    apart,
+    project,
+    relative,
+    rot_z,
+    solve,
+    spread,
+    wrap,
+)
 
 # Detections of one thing are off by much the same in every frame, which no number of frames
 # averages away: all its points by a shift [px] and a stretch along each image axis (the camera's
@@ -48,6 +58,9 @@ CONFIRM_APART = (0.2, math.radians(3.0))
 # Not seen for this long where it should be [s]: it is not there. Being seen makes up for it this
 # much faster
 LOST_AFTER, FOUND_FASTER = 1.0, 3.0
+# And that is where the image would show all of it though it were so many sigma to any side. With
+# three nobody would find out any more, a few minutes on, that what looked like a prop is none
+MISSED = 1.0
 # How many of the places that it was seen from a track remembers, and how far apart they are [m]
 VIEWS, VIEWS_APART = 8, 0.25
 # A track nobody confirmed is forgotten when it was not seen for this long [s]: longer than a turn
@@ -290,7 +303,7 @@ class Track:
         self.id = number
         self.estimates = estimates
         self.stamp = frame.stamp
-        self.moment = frame.moment  # when it was last seen
+        self.begun = self.moment = frame.moment  # when it was first seen, or anew, and when last
         self.camera = frame.view.camera
         self.seen_from = frame.camera.position
         self.first = (frame.stamp, frame.camera.position, frame.camera.rotation[:, 2])
@@ -389,6 +402,7 @@ class Track:
             return None
         if afresh:
             self._forget()
+            self.begun = frame.moment
         best, fitted, seen = min(made, key=lambda m: m[0].cost)
         self.estimates = [best]
         for other, *_ in made:
@@ -478,7 +492,7 @@ class Track:
     def rebase(self, origin) -> None:
         """Into an odom frame whose origin is at ``origin`` (x, y, yaw) in the present one."""
         turn, shift = rot_z(-origin[2]), np.array([origin[0], origin[1], 0.0])
-        self.moment = self.moment.rebased(origin)
+        self.begun, self.moment = self.begun.rebased(origin), self.moment.rebased(origin)
         for e in self.estimates:
             e.mean = relative(e.mean, origin)
             e.covariance[:3] = turn @ e.covariance[:3]
@@ -536,12 +550,11 @@ def assign(
     near = off.max(axis=2) < GATE**2
     cost = np.where(possible & near, (off + np.log(total)).sum(axis=2) + against, np.inf)
     pairs = []
-    for flat in np.argsort(cost, axis=None):
+    for flat in np.argsort(cost, axis=None)[: np.isfinite(cost).sum()]:
         i, m = np.unravel_index(flat, cost.shape)
-        if not np.isfinite(cost[i, m]):
-            break
-        pairs.append((int(among[i]), int(m)))
-        cost[i], cost[:, m] = np.inf, np.inf
+        if np.isfinite(cost[i, m]):  # neither has found another
+            pairs.append((int(among[i]), int(m)))
+            cost[i], cost[:, m] = np.inf, np.inf
     return pairs
 
 
@@ -566,6 +579,7 @@ class PropTracker:
     # It may be any of its labels, which is voted on: from afar red looks dark, and from close up a
     # model took one picture for the other
     votes_by_label = False
+    one_of_each = False  # no two of them that are near each other show the same
     # Sigma of the stretch along each image axis. A width tells how far a prop is turned from facing
     # the camera, but not which way, and nothing near zero. The filter would take it for more than
     # it is: heights and perspective have to tell
@@ -775,7 +789,7 @@ class PropTracker:
         older keeps its number."""
         for seen in [t for t in self.tracks if t.stamp == frame.stamp]:
             for other in self.tracks:
-                if other.stamp == frame.stamp or apart(other.mean, seen.mean) >= self.spacing:
+                if other.stamp == frame.stamp or not self._same(other, seen, frame):
                     continue
                 other.passed_over += 1
                 if other.passed_over >= PASSED_OVER:
@@ -784,6 +798,24 @@ class PropTracker:
                         stays.become(seen)
                     self.tracks.remove(goes)
                     break
+
+    def _same(self, other: Track, seen: Track, frame: Frame) -> bool:
+        """Whether two tracks are of one prop. No two props are nearer than ``spacing``, but where
+        odometry may have drifted farther since ``other`` was seen it is their names that tell."""
+        away = apart(other.mean, seen.mean)
+        near = away < self.spacing
+        if not self.votes_by_label:
+            return near
+        turned_up = self.one_of_each and seen.begun.stamp > other.stamp
+        if not near and not turned_up:
+            return False
+        name, before = seen.reading(CALLED), other.reading(CALLED)
+        if near and (name is None or before in (None, name)):
+            return True
+        if not near and (name is None or name != before):
+            return False
+        drifted = 3.0 * spread(other.covariance(frame.moment))
+        return drifted < 2.0 * self.spacing if near else away < drifted
 
     def can_be(self, state: np.ndarray, frame: Frame) -> bool:
         """Whether one may be at that height, and be seen from there."""
@@ -852,7 +884,12 @@ class PropTracker:
         variance[hung, ::2] += aside[:, None] ** 2
         shown = np.concatenate([s.codes for s in sets])
         alike = self.votes_by_label | (frame.codes[among][:, None] == shown)
-        against = self._miscalled(tracks, frame, among)[:, which] if self.votes_by_label else 0.0
+        against = 0.0
+        if self.votes_by_label:
+            # Which of two it is that stand no farther apart than that, only the name can tell
+            unsure = 3.0 * blur > 2.0 * self.spacing * frame.camera.focal
+            misnamed = self._misnamed(tracks, frame, among)[:, which]
+            against = np.where(misnamed, np.where(unsure, np.inf, MISCALLED), 0.0)
         pairs = assign(edges, variance, possible & alike, frame, among, against)
 
         measurements, updated = [], set()
@@ -875,7 +912,7 @@ class PropTracker:
         # Not found, with all of it well inside the image and near enough
         if can_miss:
             whole = first[:-1]
-            margin = 3.0 * np.sqrt(variance[whole]) / frame.camera.focal * (1, 1, -1, -1)
+            margin = MISSED * np.sqrt(variance[whole]) / frame.camera.focal * (1, 1, -1, -1)
             within = (edges[whole] - margin - frame.bounds) * (1, 1, -1, -1) > 0.0
             clear = ahead[whole] & within.all(axis=1)
             only = self.last_stays and sum(t.confirmed and not t.lost for t in self.tracks) == 1
@@ -888,14 +925,12 @@ class PropTracker:
                     track.missed(frame)
         return measurements
 
-    def _miscalled(self, tracks: list[Track], frame: Frame, among: np.ndarray) -> np.ndarray:
-        """What speaks against each of the detections being each of the tracks for being called
-        otherwise. It is all that tells two things apart that stand no farther from each other than
-        odometry has drifted."""
+    def _misnamed(self, tracks: list[Track], frame: Frame, among: np.ndarray) -> np.ndarray:
+        """Which of the detections are called otherwise than which of the tracks surely was."""
         names = [track.reading(CALLED) for track in tracks]
         labels = [frame.detections[d].label for d in among]
-        against = [[MISCALLED * (name not in (None, label)) for name in names] for label in labels]
-        return np.reshape(against, (len(among), len(tracks)))
+        misnamed = [[name not in (None, label) for name in names] for label in labels]
+        return np.reshape(misnamed, (len(among), len(tracks)))
 
     def _unexplained(self, frame: Frame, among: np.ndarray, whole: np.ndarray) -> int:
         """How many detections there are inside the prop's outline, where it has several of a kind.

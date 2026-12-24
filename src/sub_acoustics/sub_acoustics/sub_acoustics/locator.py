@@ -12,7 +12,7 @@ one. So both try what that error may be, where averaging would make them sure of
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -223,6 +223,14 @@ class Locator:
             moved |= known is None or np.linalg.norm(place.position - known.position) > MOVED
         if moved:
             self._conclude()
+
+    def forget(self, tasks: Iterable[str]) -> None:
+        """Nobody knows where these are any more: the map that had them is another course's."""
+        for task in tasks:
+            self._places.pop(task, None)
+            if self._at == task:
+                self._at = None
+        self._conclude()
 
     def hear(self, heard: Bearing, frequency: float) -> None:
         if self.times_heard and abs(frequency - self._frequency) > RETUNED:

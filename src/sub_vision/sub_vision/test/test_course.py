@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 import yaml
@@ -114,6 +116,25 @@ def test_a_wrong_prop_does_not_drag_the_map_along(tmp_path):
     placed, off = course.place(seen | {"torpedo_board": wrong})
     assert off["torpedo"] > 5.0 > 1.5 > max(off["slalom"], off["octagon"])
     assert np.hypot(*(placed["torpedo_board"][0] - put(course, "torpedo_board", at)[0])[:2]) < 0.6
+
+
+@pytest.mark.parametrize("others", [(), ("path_1",), ("path_1", "slalom_1", "octagon")])
+def test_crates_that_seem_to_be_the_other_way_round_do_not_turn_the_map(tmp_path, others):
+    """From there they look much the same: where each is the map has the other one of its role."""
+    course, at = load(tmp_path), np.array([4.0, 1.0, 0.4])
+    crates = {"SURVEY_1": (0.0, 0.5), "SURVEY_2": (0.0, -0.5), "SEARCH_1": (-0.5, 0.0)}
+    crates |= {"SEARCH_2": (0.5, 0.0)}
+    bins = {f"bin_{n}": np.array([10.0 + x, y - 5.0, -1.4, 0.3]) for n, (x, y) in crates.items()}
+    course = replace(course, props=course.props | bins)
+    seen = {name: put(course, name, at) for name in ("gate", *others)}
+    for name in bins:
+        seen[name] = put(course, f"{name[:-1]}{3 - int(name[-1])}", at)
+        seen[name][0][3] += np.pi
+    placed, off = course.place(seen)
+    for name in ("torpedo_board", "octagon", "bin_SURVEY_1"):
+        there, _ = put(course, name, at)
+        np.testing.assert_allclose(placed[name][0][:2], there[:2], atol=0.3)
+    assert max(off.values()) < 2.5
 
 
 def test_the_gate_is_expected_where_the_start_heading_says(tmp_path):

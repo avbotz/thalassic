@@ -14,6 +14,7 @@ from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.time import Time
 from sensor_msgs.msg import Range
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
@@ -85,10 +86,11 @@ class Bench(Node):
         broadcaster.sendTransform(transform)
         return tft.compose_matrix(translate=xyz, angles=rpy)
 
-    def see(self, **places) -> None:
+    def see(self, times=0, **places) -> None:
+        """What sub_vision says: seen so many ``times``, 0 is by the course map."""
         message = PropArray()
         for name, (x, y) in places.items():
-            prop = Prop(name=name)
+            prop = Prop(name=name, times_seen=times)
             prop.pose.pose.position.x, prop.pose.pose.position.y = x, y
             prop.pose.covariance = (np.eye(6) * 0.25).ravel().tolist()
             message.props.append(prop)
@@ -363,6 +365,26 @@ def test_a_new_run_forgets_the_pinger_and_a_jump_of_odom_takes_it_along(bench):
     assert diagnose(stack.nodes[0], now)[1] == "not found yet, after 0 pings"
 
 
+@pytest.mark.parametrize("times", [0, 9], ids=["on the map", "seen"])
+def test_the_places_of_a_map_that_is_given_up_are_none(bench, times):
+    """sub_vision found out that it is another course's. What it saw it may just not see now."""
+    stack = bench(PingerLocator)
+    now = time.time()
+    for k in range(60):
+        stack.pose(now - 5.5 + 0.1 * k)
+    stack.see(times, **TASKS)
+    stack.hear(*pings_from("octagon", now - 5.0, 4))
+    assert stack.spin(2.0, lambda: stack.pinger is not None)
+    assert [label.value for label in stack.pinger.labels] == ["octagon"]
+    stack.see()
+    known = stack.nodes[0]._locator.probabilities
+    stack.spin(0.7 if times else 5.0, lambda: not known())
+    assert bool(known()) == bool(times)
+    stack.spin(0.7)
+    labels = [label.value for label in stack.pinger.labels] if stack.pinger else []
+    assert labels == (["octagon"] if times else [])
+
+
 def test_pings_that_cannot_be_used_are_left_out(bench):
     stack = bench(PingerLocator)
     now = time.time()
@@ -423,10 +445,10 @@ def test_a_ping_with_a_bad_stamp_does_not_block_the_others(bench):
     now = time.time()
     for k in range(20):
         stack.pose(now - 1.0 + 0.1 * k)
-    stack.spin(0.1)
     good, bad = pings_from("octagon", now, 1) + pings_from("octagon", now, 1)
     bad.header.stamp.sec = -5
-    node = stack.nodes[0]
+    node, at = stack.nodes[0], Time.from_msg(good.header.stamp)
+    assert stack.spin(5.0, lambda: node._tf.can_transform("auv/odom", "auv/base_link", at))
     with pytest.raises(ValueError):  # `ros.run` logs it
         node._on_ping(bad)
     node._on_ping(good)
@@ -458,7 +480,7 @@ def test_the_floor_is_where_the_dvl_finds_it(bench):
     go(0)
     stack.see(**TASKS)
     assert floor() == pytest.approx(-GAME.pool_depth, abs=0.01)
-    for k in range(20):
+    for k in range(30):
         go(k)
         stack.altitude(3.0 / np.cos(np.radians(20.0)))
     assert floor() == pytest.approx(-4.0, abs=0.01)
@@ -468,7 +490,7 @@ def test_the_floor_is_where_the_dvl_finds_it(bench):
     for k in range(1200):
         over_it.range = 60.0 if k % 10 == 0 else 2.25 / np.cos(np.radians(20.0))
         stack.nodes[0]._on_altitude(over_it)
-    for k in range(20, 60):
+    for k in range(30, 60):
         go(k)
     stack.hear(*pings_from("octagon", now - 5.0, 4))
     assert stack.spin(2.0, lambda: stack.pinger is not None)

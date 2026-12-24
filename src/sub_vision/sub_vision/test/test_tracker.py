@@ -10,7 +10,7 @@ from sub_vision.frame import Frame
 from sub_vision.gate import Gates
 from sub_vision.pose import rot_z
 from sub_vision.slalom import Poles
-from sub_vision.tracker import CONFIRM_SIGHTINGS, FORGET_AFTER
+from sub_vision.tracker import CONFIRM_SIGHTINGS, FORGET_AFTER, assign
 
 AHEAD = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
 POLE = np.array([3.0, 0.4, -1.2])
@@ -278,6 +278,36 @@ def test_after_a_long_way_its_name_tells_which_pole_it_is(poles):
     approached(900.0, -1.4)
     assert abs(red.mean[1] - y + 1.4) < 0.1 and abs(white.mean[1] - y - 0.1) < 0.1
     assert poles.tracks == [red, white] and not red.votes["white_pole"]
+
+
+def test_all_find_a_box_though_two_are_nearest_to_one():
+    """The second, which has to take the other, and whatever fits less well than it does."""
+
+    def at(*middles) -> Frame:
+        boxes = [np.array([x - 10.0, 400.0, x + 10.0, 600.0]) for x in middles]
+        view = View("front", 0.0, AHEAD, np.zeros(3), MATRIX["front"], np.zeros(5), SIZE["front"])
+        return Frame(view, [Detection("red_pole", 0.8, box) for box in boxes])
+
+    expected, seen = at(900.0, 1000.0, 1500.0), at(905.0, 890.0, 1385.0)
+    possible = np.ones((3, 3), dtype=bool)
+    pairs = assign(expected.edges, np.full((3, 4), 40.0**2), possible, seen, np.arange(3))
+    assert sorted(pairs) == [(0, 0), (1, 1), (2, 2)]
+
+
+@pytest.mark.parametrize("seconds", [500.0, 900.0])
+def test_after_a_long_way_a_lone_pole_is_the_one_of_its_name(poles, seconds):
+    """Only the white one is in view, nearly where the red one was."""
+    x, y, z = POLE
+    white = np.array([x, y + 1.5, z])
+    for i in range(20):
+        camera = (0.04 * i, 0.0, -1.1)
+        see(poles, 0.1 * i, box(POLE, camera), box(white, camera, "white_pole"), camera=camera)
+    red, other = sorted(poles.tracks, key=lambda track: track.votes["white_pole"])
+    for i in range(20):
+        camera = (0.04 * i, 0.0, -1.1)
+        moved = box(white - (0.0, 1.4, 0.0), camera, "white_pole")
+        see(poles, seconds + 0.1 * i, moved, camera=camera)
+    assert abs(red.mean[1] - y) < 0.05 and abs(other.mean[1] - y - 0.1) < 0.1
 
 
 def test_what_is_not_seen_drifts(poles):

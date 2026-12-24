@@ -322,9 +322,13 @@ class VisionNode(Node):
         try:
             with self._lock:
                 course = self._perception.course_map()
+            text = yaml.safe_dump(course, sort_keys=False)
             path = self._maps_dir / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.yaml"
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(yaml.safe_dump(course, sort_keys=False))
+            with path.open("w") as file:
+                file.write(text)
+                file.flush()
+                os.fsync(file.fileno())  # the battery may be unplugged next
             response.success, response.message = True, f"saved the course map to {path}"
         except Exception as error:  # whoever asked is told
             response.message = f"no course map was saved: {error}"

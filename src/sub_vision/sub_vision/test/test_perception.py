@@ -29,6 +29,7 @@ from sub_vision.perception import Perception
 from sub_vision.pose import relative, rot_z, spread
 
 LENS = MATRIX["front"], np.zeros(5), SIZE["front"]
+AHEAD = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])  # the front camera's axes
 GATES = tuple(GAME.art["gate"])  # its pictures
 START = (0.0, 0.0, -1.1, 0.0)
 TO_THE_GATE = [START, near("gate", -2.6, 0.2, z=-1.1)]
@@ -48,6 +49,15 @@ def drive(perception, courses, way, noise=None, seed=0, until=None, **options):
 def last(steps):
     *_, (props, view) = steps
     return props, view
+
+
+def elsewhere(perception, start: float, seconds: int, at=(20.0, 0.0, -1.0), turns=4.0) -> float:
+    """The vehicle stands there meanwhile and turns, and no network looks. Returns when that ends."""
+    for i in range(seconds):
+        turned = rot_z(2.0 * np.pi * turns * i / seconds)
+        view = View("front", start + i, turned @ AHEAD, np.array(at), *LENS)
+        perception.process(view, [], None, frozenset())
+    return start + seconds
 
 
 def off(prop, course) -> float:
@@ -131,6 +141,21 @@ def test_what_is_not_where_it_should_be_is_dropped_after_a_second():
     bench = Bench([course], Noise(miss=0.0, false=0.0))
     after, _ = last(drive(perception, bench, [way[1], (*way[1], 1.0)], start=view.stamp + 0.1))
     assert after["torpedo_board"].id == before["torpedo_board"].id
+
+
+def test_what_is_not_there_is_dropped_however_long_ago_it_was_seen():
+    """A lamp that was taken for one of the octagon's pictures: the mission goes there minutes later."""
+    course, perception = Course({"gate": COURSE["gate"]}), Perception(GAME)
+    bench = Bench([course], Noise(false=0.0))
+    bench.add_false("sos", (13.0, 1.0, -0.2), (0.28, 0.28), until=20.0)
+    way = [(9.0, 0.6, -0.6, 0.1), (10.0, 0.8, -0.6, 0.1)]
+    props, view = last(drive(perception, bench, way, speed=0.1))
+    assert "octagon" in props
+    now = elsewhere(perception, view.stamp + 1.0, 400, at=(3.0, -6.0, -1.0))
+    [octagon] = [p for p in perception.props() if p.name == "octagon"]
+    assert spread(octagon.covariance) > 0.8
+    props, _ = last(drive(perception, bench, [way[1], (*way[1], 3.0)], start=now))
+    assert "octagon" not in props
 
 
 def test_the_only_gate_stays_though_it_is_often_missed():
@@ -262,6 +287,21 @@ def test_a_gate_in_view_is_ours_whatever_was_typed_in(mapped, wrong):
         assert off(props["octagon"], course) < 1.5
 
 
+def test_a_gate_farther_away_than_the_maps_is_not_ours():
+    """No network finds ours, but one sees a gate in the slalom."""
+    course = Course({"gate": (3.0, 0.2, 0.0)}, seed=4)
+    perception, bench = Perception(GAME, a_map(course)), Bench([course], Noise(false=0.0))
+    perception.set_start_heading(0.0)
+    bench.add_false("gate", (6.3, 0.3, -0.9), (2.9, 1.5))
+    way = [START, (1.0, 0.0, -1.1, 0.0), (1.0, 0.0, -1.1, 0.0, 20.0)]
+    for view, detections, _ in bench.drive(way, rate=8.0):
+        found = [d for d in detections if d.label == "gate" and d.keypoints is None]
+        perception.process(view, found)
+        [gate] = [p for p in perception.props() if p.name == "gate"]
+        assert gate.times_seen == 0
+    assert any(t.confirmed for t in perception._gates.tracks)
+
+
 @pytest.mark.parametrize("wrong", [12.0, -17.0])
 def test_from_a_dock_across_the_pool_a_bearing_a_little_off_will_do(monkeypatch, wrong):
     """12 degrees are 3.7 m there."""
@@ -282,41 +322,35 @@ def test_from_a_dock_across_the_pool_a_bearing_a_little_off_will_do(monkeypatch,
 )
 def test_the_way_home_after_odometry_drifted(mirrored, drifted, degrees):
     """The gate passed on the way out is found from behind, turned the way it was, and stays the
-    gate though another is nearer."""
+    gate though another is nearer. And again, if there was something left to do."""
     course, perception = Course(seed=3), Perception(GAME)
     bench = Bench([course], Noise(mirrored_gate=mirrored))
     way = [near("gate", -2.6, 0.7, z=-1.1), near("gate", 1.5, 0.75, z=-1.1)]
-    props, _ = last(drive(perception, bench, [START, *way]))
+    props, view = last(drive(perception, bench, [START, *way]))
     before = props["gate"]
     gate = course.props["gate"]
-    shift, turn = np.array([*drifted, 0.0]), rot_z(np.radians(degrees))
-    # Meanwhile it is where it was, though the vehicle spends 7 minutes 15 m off, with four turns
-    ahead = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0.0]])
-    for i in range(400):
-        turned = rot_z(8.0 * np.pi * i / 400)
-        far = View("front", 20.0 + i, turned @ ahead, np.array([20.0, 0, -1]), *LENS)
-        perception.process(far, [], None, frozenset())
-    assert {p.name for p in perception.props()} >= {"gate"}
-    for view, detections, _ in bench.drive(
-        [near("gate", 8.0, 0.3, np.pi, -1.1), near("gate", 2.4, 0.6, np.pi, -1.1)],
-        rate=6.0,
-        start=420.5,
-    ):
-        moved = View(
-            view.camera,
-            view.stamp,
-            turn @ view.rotation,
-            turn @ (view.position - gate.pose[:3]) + gate.pose[:3] + shift,
-            *LENS,
-        )
-        perception.process(moved, detections)
-    after = {p.name: p for p in perception.props()}["gate"]
-    assert after.id == before.id
-    assert after.labels["left_panel"] == before.labels["left_panel"]
-    truth = np.array([*(gate.pose[:3] + shift), gate.pose[3] + np.radians(degrees)])
-    assert (
-        np.hypot(*error(after.pose, truth)[:2]) < 0.12 and abs(error(after.pose, truth)[3]) < 0.08
-    )
+    for trip in (1.0, 1.9):
+        shift, turn = trip * np.array([*drifted, 0.0]), rot_z(np.radians(trip * degrees))
+        # Meanwhile it is where it was, though the vehicle spends 7 minutes 15 m off, with four turns
+        start = elsewhere(perception, view.stamp + 1.0, 400)
+        assert {p.name for p in perception.props()} >= {"gate"}
+        for view, detections, _ in bench.drive(
+            [near("gate", 8.0, 0.3, np.pi, -1.1), near("gate", 2.4, 0.6, np.pi, -1.1)],
+            rate=6.0,
+            start=start,
+        ):
+            moved = replace(
+                view,
+                rotation=turn @ view.rotation,
+                position=turn @ (view.position - gate.pose[:3]) + gate.pose[:3] + shift,
+            )
+            perception.process(moved, detections)
+        after = {p.name: p for p in perception.props()}["gate"]
+        assert after.id == before.id
+        assert after.labels["left_panel"] == before.labels["left_panel"]
+        truth = np.array([*(gate.pose[:3] + shift), gate.pose[3] + np.radians(trip * degrees)])
+        away = error(after.pose, truth)
+        assert np.hypot(*away[:2]) < 0.12 and abs(away[3]) < 0.08
 
 
 THE_WAY = [
@@ -332,6 +366,42 @@ THE_WAY = [
 ]
 
 
+THE_WAY_HOME = [near("gate", 8.0, 0.3, np.pi, -1.1), near("gate", 1.6, 0.6, np.pi, -1.1)]
+
+
+@pytest.mark.parametrize(("mapped", "ahead"), [(True, 3.0), (False, 3.0), (False, 17.7)])
+def test_a_gate_is_ours_once_it_is_passed(mapped, ahead):
+    """Whatever was typed in, before that does not count any more; and without a map however far it
+    is, as from a dock across the pool."""
+    course = Course({"gate": (ahead, 0.2, 0.0)}, seed=4)
+    perception = Perception(GAME, a_map(course) if mapped else None)
+    perception.set_start_heading(np.pi)
+    way = [(ahead - 2.5, 0.2, -1.1, 0.0), (ahead + 1.0, 0.95, -1.1, 0.0)]
+    for props, view in drive(perception, [course], way):
+        ours = "gate" in props and props["gate"].times_seen > 0
+        assert not ours or view.position[0] > ahead
+    assert view.stamp < 9.0 and ours and off(props["gate"], course) < 0.2
+
+
+def test_the_slalom_is_not_the_maps_gate_for_being_passed():
+    """No network finds our gate, but one sees one in the first row. The vehicle goes through both."""
+    course = Course(seed=3)
+    perception, bench = Perception(GAME, a_map(course)), Bench([course], Noise(false=0.0))
+    perception.set_start_heading(np.arctan2(-0.3, 5.0))
+    bench.add_false("gate", course.props["slalom_1"].world((0.3, 0.7, 0.5))[0], (2.9, 1.5))
+    rows = ("slalom_1", -1.0), ("slalom_2", -0.5), ("slalom_2", 0.8)
+    way = [START, (4.0, 0.4, -1.1, 0.0), *(near(row, x, 0.76) for row, x in rows)]
+    for view, detections, _ in bench.drive(way, rate=8.0, speed=0.5):
+        poles = [d for d in detections if d.label.endswith("pole")]
+        false = [d for d in detections if d.label == "gate" and d.keypoints is None]
+        perception.process(view, poles + false)
+        props = {p.name: p for p in perception.props()}
+    assert any(track.confirmed for track in perception._gates.tracks)
+    assert not props["gate"].times_seen and "octagon" in props  # the map is the right one
+    for name in ("slalom_1", "slalom_2", "slalom_3"):
+        assert props[name].times_seen and off(props[name], course) < 0.1
+
+
 def test_what_looks_like_a_gate_behind_ours_is_not_the_way_home():
     """The released gate_pose sees gates in the slalom, which is as near as ours may drift to later."""
     course, perception = Course(seed=3), Perception(GAME)
@@ -340,9 +410,31 @@ def test_what_looks_like_a_gate_behind_ours_is_not_the_way_home():
     bench.add_false("gate", at, (2.9, 1.5), since=16.0)
     through = near("gate", 1.0, 0.75, z=-1.1)
     way = [*TO_THE_GATE, through, (*through, 10.0), near("gate", 1.4, 0.9, z=-1.1)]
-    props, _ = last(drive(perception, bench, way))
+    props, view = last(drive(perception, bench, way))
     assert len([t for t in perception._gates.tracks if t.confirmed]) == 2
     assert off(props["gate"], course) < 0.1
+    # Nor is it once so much time has passed that ours could be there, seen again or not
+    home = elsewhere(perception, view.stamp + 1.0, 600)
+    [gate] = [p for p in perception.props() if p.name == "gate"]
+    assert off(gate, course) < 0.1 and 3.0 * spread(gate.covariance) > 4.5
+    for props, _ in drive(perception, bench, THE_WAY_HOME, start=home):
+        assert off(props["gate"], course) < 0.2
+    x, y, yaw = course.props["gate"].pose[[0, 1, 3]]
+    written = [perception.course_map()["gate"][key] for key in ("x", "y", "yaw")]
+    np.testing.assert_allclose(written, (np.hypot(x, y), 0.0, yaw - np.arctan2(y, x)), atol=0.1)
+
+
+def test_a_false_gate_on_the_way_home_gives_way_to_ours(monkeypatch):
+    """It is in view first, and as near as ours may have drifted to."""
+    monkeypatch.setitem(REACH, "gate", 5.0)
+    course, perception = Course(seed=3), Perception(GAME)
+    bench = Bench([course], Noise(false=0.0))
+    last(drive(perception, bench, [*TO_THE_GATE, near("gate", 1.0, 0.75, z=-1.1)]))
+    home = elsewhere(perception, 30.0, 500)
+    bench.add_false("gate", course.props["gate"].world((2.8, 0.2, -0.7))[0], (2.9, 1.5), since=home)
+    gates = [props["gate"] for props, _ in drive(perception, bench, THE_WAY_HOME, start=home)]
+    assert max(off(gate, course) for gate in gates) > 2.5
+    assert off(gates[-1], course) < 0.2 and len({gate.id for gate in gates}) == 1
 
 
 def test_nothing_is_surer_than_odometry_lets_it_be():
@@ -491,22 +583,38 @@ def test_where_a_gate_should_be_is_less_sure_the_longer_nobody_sees_it():
 def test_while_the_dvl_is_silent_what_nobody_sees_becomes_unsure():
     """Over a prop it is so for a second every few, which is nothing."""
 
-    def doubt(*silent) -> float:
+    def doubt(*silent, frames=1) -> float:
+        """A frame for each so many times that the DVL would measure."""
         perception = Perception(GAME, CourseMap({}, 0.5, np.array([5.0, 0.0, 0.0])))
         perception.set_start_heading(0.0)
-        ahead = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0.0]])
-        for stamp in np.arange(0.0, 60.0, 0.2):
+        for i, stamp in enumerate(np.arange(0.0, 60.0, 0.2)):
             if silent and not any(start <= stamp < end for start, end in silent):
                 perception.heard_dvl(stamp)
-            view = View("front", stamp, ahead, np.array([0.0, 0.0, -1.0]), *LENS)
-            perception.process(view, [], None, frozenset())
+            if i % frames == 0:
+                view = View("front", stamp, AHEAD, np.array([0.0, 0.0, -1.0]), *LENS)
+                perception.process(view, [], None, frozenset())
         [gate] = perception.props()
         return np.sqrt(gate.covariance[1, 1])
 
     usual = doubt()  # nobody says when it measures
     assert doubt(*((start, start + 1.2) for start in range(3, 60, 3))) == pytest.approx(usual)
     assert doubt((20.0, 23.0)) == pytest.approx(np.hypot(usual, 0.25), abs=0.02)
+    # Nor does it matter that it measures again by the next frame, as with networks on the CPU
+    assert doubt((20.5, 23.5), frames=25) == pytest.approx(np.hypot(usual, 0.25), abs=0.02)
     assert doubt((20.0, 60.0)) == pytest.approx(np.hypot(usual, 1.24), abs=0.02)
+
+
+def test_without_a_map_ours_are_the_bins_in_our_lane():
+    """As in one course of 2026, where the next one's are nearer to our gate; and they are seen
+    first."""
+    theirs, ours = (10.5, -9.1), (19.2, -1.5)
+    course = Course({"gate": COURSE["gate"], "bins": (*ours, 0.3)}, seed=4)
+    courses = [course, Course({"bins": (*theirs, 0.6)}, seed=9)]
+    way = [*TO_THE_GATE, *((*at, -0.65, yaw) for at in (theirs, ours) for yaw in (0.0, 6.0))]
+    options = {"speed": 1.0, "turn": 0.7, "cameras": ("front", "down")}
+    props, _ = last(drive(Perception(GAME), courses, way, **options))
+    crates = [off(prop, course) for name, prop in props.items() if name.startswith("bin_")]
+    assert len(crates) == 4 and max(crates) < 1.5  # which of a role's is the first is open
 
 
 def test_with_a_map_the_nearer_of_two_boards_can_be_the_wrong_one():
@@ -897,6 +1005,54 @@ def test_a_picture_is_not_missed_from_behind():
     assert images <= {p.name for p in perception.props()}
 
 
+def test_the_next_courses_octagon_is_not_ours_for_having_been_seen_first():
+    """Its table is in view from our bins. Later the vehicle is under ours and sees all of that: no
+    octagon is put together from parts of both."""
+    course, other = Course(seed=8), Course({"octagon": (16.5, 8.5, 2.0)}, seed=9)
+    perception, bench = Perception(GAME), Bench([course, other], Noise(false=0.0))
+    list(drive(perception, bench, TO_THE_GATE))
+    way = [(14.0, 4.5, -0.65, 1.0), (14.0, 4.0, -0.65, 1.0)]
+    props, _ = last(drive(perception, bench, way, start=60.0, speed=0.05))
+    assert off(props["octagon"], other) < 0.3 and off(props["table"], other) < 0.3
+    under = [near("octagon", 0.0, 0.0, yaw, z=-0.6) for yaw in (0.0, 3.1, 6.2, 9.3)]
+    cameras = {"cameras": ("front", "down"), "turn": 0.7}
+    for props, _ in drive(perception, bench, under, start=120.0, **cameras):
+        assert min(off(props["octagon"], one) for one in (course, other)) < 0.3
+    names = {name for name in props if name.startswith(("octagon", "image", "table", "basket"))}
+    assert len(names) == 8 and all(off(props[name], course) < 0.15 for name in names)
+
+
+@pytest.mark.parametrize("since", ["the table alone", "nothing"])
+def test_the_octagon_is_no_surer_for_all_its_pictures_having_drifted_together(since):
+    """Three of them, seen before the DVL was silent, and by then all off by the same."""
+    course, perception, stamp = Course(seed=8), Perception(GAME), 0.0
+    shift = np.array([0.8, -0.8, 0.0, 0.0])
+    cameras = {"rate": 5.0, "cameras": ("front", "down")}
+
+    def fly(way, moved, found=lambda _: True, **options):
+        nonlocal stamp
+        bench = Bench([course], Noise(false=0.0))
+        for view, detections, _ in bench.drive(way, start=stamp, **cameras, **options):
+            perception.heard_dvl(view.stamp)
+            there = replace(view, position=view.position + moved[:3])
+            perception.process(there, [d for d in detections if found(d)])
+        stamp = view.stamp + 0.2
+        return {p.name: p for p in perception.props()}
+
+    fly(TO_THE_GATE, 0.0 * shift, speed=0.6)
+    under = [near("octagon", 0.0, 0.0, yaw, z=-0.55) for yaw in (0.0, 3.1, 6.2)]
+    props = fly(under, 0.0 * shift, turn=0.7)
+    assert off(props["octagon"], course) < 0.1
+    stamp += 6.0  # of silence
+    table = {"table", "warning", "helmet"} if since == "the table alone" else set()
+    props = fly([under[2], (*under[2], 5.0)], shift, lambda d: d.label in table)
+    away = np.hypot(*error(props["octagon"].pose, course.props["octagon"].pose + shift)[:2])
+    sigma = spread(props["octagon"].covariance)
+    assert away < 3.0 * sigma
+    # The table tells more than nothing does
+    assert away < 0.8 and sigma < 0.3 if table else away > 1.0 and sigma < 0.5
+
+
 @pytest.mark.parametrize("unseen", GAME.props["octagon"]["pictures"])
 @pytest.mark.parametrize("swapped", [False, True])
 def test_the_last_picture_hangs_where_the_others_do_not(unseen, swapped):
@@ -1211,6 +1367,25 @@ def test_two_pictures_name_their_bins_before_the_others_are_known():
     )
 
 
+def test_a_crate_keeps_its_name_though_odometry_slides():
+    """Only one of the role's two is in view, and while the DVL is silent odometry goes to where the
+    map has the other one. The mission would drop its second marker into the crate with the first."""
+    course = Course(seed=12)
+    perception, bench = Perception(GAME, a_map(course)), Bench([course], Noise(false=0.0))
+    list(drive(perception, bench, TO_THE_GATE))
+    one, two = (perception._placed[f"bin_SURVEY_{n}"][0][:3] for n in (1, 2))
+    start, slide = course.props["bin_SURVEY_1"].pose[:3], 1.2 * (two - one) * (1, 1, 0)
+    above = [(*start[:2], -0.65, 0.0), (*start[:2], -0.65, 0.0, 12.0)]
+    named = []
+    for view, detections, _ in bench.drive(above, cameras=("down",), rate=8.0, start=60.0):
+        slid = slide * np.clip((view.stamp - 63.0) / 6.0, 0.0, 1.0)
+        found = [d for d in detections if d.label == "fire"]
+        perception.process(replace(view, position=view.position + slid), found)
+        named += [p for p in perception.props() if p.name[:4] == "bin_" and p.times_seen]
+    assert {(p.name, p.id) for p in named} == {("bin_SURVEY_1", named[0].id)}
+    assert np.linalg.norm(named[-1].pose[:3] - start - slide) < 0.1
+
+
 def test_in_a_deeper_pool_things_stand_deeper():
     """Its depth is measured, not the game's."""
     course, perception = Course(seed=18, floor=-3.9), Perception(GAME)
@@ -1254,6 +1429,34 @@ def test_an_object_picked_up_is_gone_from_the_table():
         )
     )
     assert "object_SURVEY_2" not in props and objects - {"object_SURVEY_2"} <= set(props)
+
+
+@pytest.mark.parametrize("silent", [1.2, 3.0])
+def test_objects_are_where_they_are_seen_now(silent):
+    """The DVL was silent, and odometry moved by half of what they are apart. Each that is seen again
+    before anybody takes that for possible is a new track at first, but the old one, which could still
+    be anywhere there, is not what the mission goes by."""
+    course, perception, stamp = Course(seed=13), Perception(GAME), 0.0
+    hover = waypoints("octagon", (0.1, 0.0), (0.0, 0.1), (0.1, -0.1), z=-0.6)
+    bench, shift = Bench([course], Noise(false=0.0)), np.array([0.12, -0.1, 0.0, 0.0])
+
+    def look(seconds, moved, measured=0.0):
+        """The DVL is back when it has gone on for so long."""
+        nonlocal stamp
+        way = [*hover, (*hover[-1], seconds)]
+        for view, detections, _ in bench.drive(way, cameras=("down",), rate=5.0, start=stamp):
+            if view.stamp >= stamp + measured:
+                perception.heard_dvl(view.stamp)
+            perception.process(replace(view, position=view.position + moved[:3]), detections)
+            props = {p.name: p for p in perception.props()}
+        stamp = view.stamp + silent  # out of sight, as it surfaces and comes back
+        return {name: prop for name, prop in props.items() if name.startswith("object_")}
+
+    before, after = look(4.0, 0.0 * shift), look(4.0, shift, 3.0 - silent)
+    assert len(before) == len(after) == 4
+    for name, prop in after.items():
+        away = error(prop.pose, course.props[name].pose + shift)
+        assert np.hypot(*away[:2]) < 0.04 and prop.id == before[name].id
 
 
 def test_an_object_that_is_misread_for_a_while_is_not_the_other():

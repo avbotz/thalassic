@@ -46,6 +46,13 @@ GATE_BEARING, GATE_AHEAD = math.radians(60.0), 3.5
 # course of 2026 the next one's gate was 11 m or more from ours and from where the vehicle starts. So
 # the gate that was passed is one that is seen again within half of that [m]
 TRUST_THE_CREW, GATES_APART = 10.0, 5.5
+# How far away it is a course map then still says, to so many [m]: what networks take for a gate in the
+# slalom is farther. That is so near [m] to one of the rows, and no gate is
+AS_FAR, A_ROW = 2.0, 1.5
+# The next course has the same props a lane to the side, about as far ahead: so a metre ahead of our
+# gate counts for so much of one to the side. On every course of 2026 ours are then better than the
+# next one's by 2.7 m or more; by the distance alone one's bins would be the next one's
+AHEAD = 0.33
 # Every time that a track was seen twice as often makes up for a metre, up to so many
 EVIDENCE = 4.0
 # A track this far [m] from where the map puts a prop is another course's; one within two sigma of
@@ -108,8 +115,8 @@ class Perception:
 
     Before a gate was passed only one within ``gate_within`` [m] of the release point is ours, and
     roughly where the start heading says it is, or one near the course map's; after a while any that
-    near, as whoever said so may be wrong. So may the map be: once what is seen speaks against it, it
-    is not gone by any more for the rest of the run."""
+    near and as far away as the map says, as whoever said which way may be wrong. So may the map be:
+    once what is seen speaks against it, it is not gone by any more for the rest of the run."""
 
     def __init__(self, game: Game, course_map: CourseMap | None = None, gate_within: float = 7.0):
         if course_map is not None:
@@ -122,7 +129,8 @@ class Perception:
         self.skipped: Counter = Counter()
         self._map, self._gate_within = course_map, gate_within
         self._heading: float | None = None
-        self._dvl: float | None = None  # when it last measured the vehicle's way, if anybody says
+        # When the DVL last measured the vehicle's way, if anybody says, and for how long it had not
+        self._dvl: tuple[float, float] | None = None
         self._templates = Path(get_package_share_directory("sub_vision")) / "templates"
         self.reset()
 
@@ -133,7 +141,14 @@ class Perception:
     def heard_dvl(self, stamp: float) -> None:
         """The DVL measured the vehicle's way at ``stamp`` [s]. Whoever says so once has to go on:
         while it does not, the props that nobody sees become unsure quickly."""
-        self._dvl = stamp
+        self._dvl = stamp, self._silent(stamp)
+
+    def _silent(self, stamp: float) -> float:
+        """For how long it has been silent in all by then [s], but for what is usual."""
+        if self._dvl is None:
+            return 0.0
+        last, before = self._dvl
+        return before + max(0.0, stamp - last - SILENT)
 
     def reset(self, new_origin: tuple[float, float, float] | None = None) -> None:
         """Odom was re-zeroed: at a new run, which knows no more than the course map; or during one,
@@ -152,6 +167,7 @@ class Perception:
             self._fixes = {name: fix.rebased(new_origin) for name, fix in self._fixes.items()}
             number, fixes = self._gate_then
             self._gate_then = number, [fix.rebased(new_origin) for fix in fixes]
+            self._gate_lost = self._gate_lost and self._gate_lost.rebased(new_origin)
             if self._octagon is not None:
                 number, at = self._octagon
                 self._octagon = number, relative(at, new_origin)
@@ -194,6 +210,7 @@ class Perception:
         self._passed: Track | None = None  # the gate the vehicle went through
         self._fixes: dict[str, Fix] = {}  # of the props that were seen
         self._gate_then: tuple[int, list[Fix]] = 0, []  # by its id, before it was long out of sight
+        self._gate_lost: Fix | None = None  # the passed one's, before it was found somewhere else
         self._before: dict[int, bool] = {}  # the gates that the camera was in front of
         self._held: dict[str, Track] = {}  # the tracks last chosen, by what for
         self._behind: dict[str, Track] = {}  # the tracks behind the names
@@ -249,10 +266,7 @@ class Perception:
         turned, yaw = self._moment.turned, heading(view)
         ahead = self._ahead.setdefault(view.camera, turned - yaw)
         turn = math.remainder(yaw + ahead - turned, math.tau)
-        reckoned = 0.0
-        if self._dvl is not None and self._begun is not None:
-            since = max(self._moment.stamp, self._dvl + SILENT)
-            reckoned = max(0.0, view.stamp - since)
+        reckoned = max(0.0, self._silent(view.stamp) - self._moment.reckoned)
         self._moment = self._moment.then(view.stamp, x, y, turn, reckoned)
         self._begun = self._begun or self._moment
         return self._moment
@@ -262,16 +276,23 @@ class Perception:
 
     def _note_passing(self, position: np.ndarray) -> None:
         """Once the vehicle went through a gate that one stays ours, and is there whether it is seen
-        or not."""
+        or not. But it is none where the course map has a row of the slalom, which looks like a gate
+        to some networks."""
         if self._passed is not None:
             return
+        rows = [pose for name, (pose, _) in self._placed.items() if name.startswith("slalom_")]
         before: dict[int, bool] = {}
         for track in self._gates.tracks:
             if not track.confirmed:
                 continue
             x, y = _from(track.mean[LEVEL], position)
             under = position[2] < track.mean[2] and abs(y) < self.game.props["gate"]["half_width"]
-            if self._before.get(track.id) and x > 0.0 and under:
+            if (
+                self._before.get(track.id)
+                and x > 0.0
+                and under
+                and all(apart(track.mean, row) > A_ROW for row in rows)
+            ):
                 self._passed, track.kept = track, True
                 return
             before[track.id] = x < 0.0
@@ -335,9 +356,7 @@ class Perception:
             for opening in () if layout is None else self.game.openings(layout):
                 add(f"opening_{opening.role}_{opening.size}", board, _on(board, (0.0, *opening.at)))
         self._add_bins(add, entrance)
-        table = self._ours("table", self._tables.tracks, entrance)
-        self._add_octagon(add, entrance, table)
-        if table is not None:
+        if (table := self._add_octagon(add, entrance)) is not None:
             self._add_table(add, table)
 
         if self._course is not None:
@@ -441,26 +460,39 @@ class Perception:
         gates = self._gates.tracks
         ours = self._pick("gate", gates, lambda t: off(t) - 2.0 * _doublings(t))
         if ours is None and gates and self._stamp - self._begun.stamp > TRUST_THE_CREW:
-            # Whoever said where it is was wrong
-            near = [t for t in gates if apart(t.mean, self._start) < self._gate_within]
+            # Whoever said which way it is was wrong
+            least, most = 0.0, self._gate_within
+            if expected is not None and not self.map_refuted:
+                away = apart(expected[0], self._start)
+                least, most = away - AS_FAR, min(most, away + AS_FAR)
+            near = [t for t in gates if least < apart(t.mean, self._start) < most]
             ours = self._pick("gate", near, lambda t: -2.0 * _doublings(t))
         return ours
 
     def _find_again(self, gate: Track) -> None:
         """The gate that was passed is where it is seen now, though odometry has drifted by more
-        than the tracker takes for one gate."""
-        later = [
-            (apart(t.mean, gate.mean), t)
-            for t in self._gates.tracks
-            if t.confirmed and t.stamp > gate.stamp + GIVE_UP_AFTER
-        ]
-        if not later:
-            return
-        miss, track = min(later, key=lambda gate: gate[0])
-        # Soon after it was passed another one there is something else, such as the slalom
-        if miss < min(GATES_APART, 4.0 * spread(gate.covariance(self._moment))):
-            gate.become(track)
-            self._gates.tracks.remove(track)
+        than the tracker takes for one gate. What stood there before is something else that looks
+        like one, such as the slalom."""
+
+        def found(lost: Fix, within: float) -> Track | None:
+            """The nearest to there, of those that turned up once it could have drifted so far."""
+            off = {
+                t: apart(t.mean, lost.pose)
+                for t in self._gates.tracks
+                if t.confirmed and t.begun.stamp > lost.moment.stamp
+            }
+            near = [t for t in off if off[t] < min(within, 3.0 * spread(lost.by(t.begun)))]
+            return min(near, key=off.get, default=None)
+
+        lost = gate.fix()
+        if (seen := found(lost, GATES_APART)) is None and self._gate_lost is not None:
+            # That may have been something else, too: then ours is nearer to where it was before
+            lost = self._gate_lost
+            seen = found(lost, apart(gate.mean, lost.pose) - TAKE_OVER)
+        if seen is not None:
+            self._gate_lost = lost
+            gate.become(seen)
+            self._gates.tracks.remove(seen)
 
     def _entrance(self, gate: Track | None) -> Level:
         """Where our course begins and which way it goes on: our gate, or where that must be."""
@@ -496,12 +528,12 @@ class Perception:
 
     def _off(self, name: str, track: Track, entrance: Level) -> float:
         """How far a track is from where our prop of that name should be [m], less what the evidence
-        for it makes up for. That is by the map; or else near the gate and beyond it, as the next
-        course has the same props a lane away."""
+        for it makes up for. That is by the map; or else in the lane beyond our gate."""
         if name in self._placed:
             return self._off_the_map(track, self._placed[name][0], self._course.sigma_of(name))
         x, y = _from(entrance, track.mean)
-        return math.hypot(x, y) + 2.0 * max(0.0, -x) - min(EVIDENCE, _doublings(track))
+        off = abs(y) + AHEAD * abs(x) + 2.0 * max(0.0, -x)
+        return off - min(EVIDENCE, _doublings(track))
 
     @staticmethod
     def _off_the_map(track: Track, place: np.ndarray, sigma: float) -> float:
@@ -700,18 +732,36 @@ class Perception:
                     total += apart(fix.pose, self._placed[name][0])
             return total
 
-        return min(itertools.permutations((f"bin_{role}_1", f"bin_{role}_2")), key=unlike)
+        called = {number: name for name, number in self._crate_ids.items()}
 
-    def _add_octagon(self, add, entrance: Level, table: Track | None) -> None:
+        def renamed(names: tuple[str, ...]) -> int:
+            """How many are called otherwise than before. The mission would drop its second marker
+            into the crate that has the first."""
+            pairs = zip(names, some, strict=False)
+            return sum(called.get(number, name) != name for name, (*_, number) in pairs)
+
+        either = itertools.permutations((f"bin_{role}_1", f"bin_{role}_2"))
+        return min(either, key=lambda names: (renamed(names), unlike(names)))
+
+    def _add_octagon(self, add, entrance: Level) -> Track | None:
+        """Returns the table that stands under it, if that was seen."""
         spec = self.game.props["octagon"]
-        hanging = [t for t in self._images.tracks if not self._images.on_a_gate(t.mean)]
-        pictures: dict[str, Track] = {}
         across = 2.0 * spec["radius"] + 0.5
-        if (nearest := self._ours("octagon", hanging, entrance, across)) is not None:
-            pictures = _by_art([t for t in hanging if apart(t.mean, nearest.mean) < across])
+        images = [t for t in self._images.tracks if not self._images.on_a_gate(t.mean)]
+        tables = [t for t in self._tables.tracks if t.confirmed and not t.lost]
+        name = "octagon" if "octagon" in self._placed else "table"
+        # The next course's has the same pictures, and a table like ours
+        if (nearest := self._ours(name, [*images, *tables], entrance, across)) is None:
+            return None
+        hanging, standing = (
+            [t for t in tracks if apart(t.mean, nearest.mean) < across]
+            for tracks in (images, tables)
+        )
+        pictures = _by_art(hanging)
+        table = max(standing, key=lambda t: t.times_seen, default=None)
         tracks = [*pictures.values(), *([] if table is None else [table])]
         if not tracks:
-            return
+            return None
         shapes = [self._images.shapes[art] for art in pictures]
 
         def fit() -> tuple:
@@ -739,12 +789,13 @@ class Perception:
             fix.pose[3] = math.atan2(y, x)
             fix.covariance[3, 3] = np.trace(covariance) / 2.0 / max(0.5, x * x + y * y)
             add(self._image(art), track, fix)
-        if (last := last_picture(at, {a: t.mean[:2] for a, t in pictures.items()}, spec)) is None:
-            return
-        art, pose = last
-        full = np.diag([SIDE_SIGMA**2, SIDE_SIGMA**2, self._images.height[1] ** 2, 0.1**2])
-        full[:2, :2] += covariance
-        add(self._image(art), newest, Fix(pose, full, made), self._octagon[0])
+        last = last_picture(at, {a: t.mean[:2] for a, t in pictures.items()}, spec)
+        if last is not None:
+            art, pose = last
+            full = np.diag([SIDE_SIGMA**2, SIDE_SIGMA**2, self._images.height[1] ** 2, 0.1**2])
+            full[:2, :2] += covariance
+            add(self._image(art), newest, Fix(pose, full, made), self._octagon[0])
+        return table
 
     def _image(self, art: str) -> str:
         role = self.game.role_of[art]

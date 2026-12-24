@@ -528,6 +528,16 @@ def test_the_map_is_saved_on_request_and_when_a_run_ends(make, tmp_path):
     assert not response.success and "no course map was saved" in response.message
 
 
+def test_a_saved_map_is_on_the_disk(make, monkeypatch, tmp_path):
+    synced = []
+    monkeypatch.setattr(
+        vision_node.os, "fsync", lambda fd: synced.append(Path(f"/proc/self/fd/{fd}").read_text())
+    )
+    assert make()._save_map(None, Trigger.Response()).success
+    [path] = (tmp_path / "maps").glob("*.yaml")
+    assert synced == [path.read_text()] != [""]
+
+
 def test_a_drive_by_hand_is_saved_at_the_kill(make):
     node, saved = make(), []
     node._save_map = lambda _, response: saved.append(node._props) or response
@@ -593,7 +603,7 @@ def test_the_floor_comes_from_the_dvl(make):
     # Not from one place, where it may be over anything
     assert not any(measure(0.0, 1.15) for _ in range(50))
     for i in range(1, 40):
-        assert (measure(0.12 * i, 1.15) is None) == (i < 9)
+        assert (measure(0.12 * i, 1.15) is None) == (i < 21)
     # Minutes over a crate, a metre of it, with a few echoes from too deep
     for i in range(2000):
         measure(4.8 + 0.12 * min(i, 8), 0.4)

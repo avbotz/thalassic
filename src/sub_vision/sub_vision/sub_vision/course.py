@@ -18,7 +18,8 @@ YAW_SIGMA, HEIGHT_SIGMA = 0.15, 0.1
 # Props this many sigma from where the others put them count for less: one of them may be another
 # course's
 OUTLIER = 2.0
-# Yaws known worse than this [rad] do not turn the map
+# Yaws known worse than this [rad] do not turn the map; nor do those farther off, which are the wrong
+# way round: the crates look much the same from the other side
 MAX_YAW_SIGMA = 0.6
 
 # [x, y, z, yaw] in odom, and its covariance
@@ -106,7 +107,7 @@ class CourseMap:
         covariances = np.array([seen[n][1] for n in names])
         yaw_known = covariances[:, 3, 3] < MAX_YAW_SIGMA**2
 
-        turn = self._turn(there, here, yaw_known)
+        turn = self._turn(there, here, yaw_known, [together(name) for name in names])
         if turn is None:
             return {}, {}
         shift = np.mean(here[:, :2] - there[:, :2] @ rot_z(turn)[:2, :2].T, axis=0)
@@ -126,8 +127,9 @@ class CourseMap:
             trust = np.minimum(1.0, OUTLIER / np.maximum(size, 1e-9))
             normal = np.einsum("nki,n,nkl,nlj->ij", jacobian, trust, position_weights, jacobian)
             gradient = np.einsum("nki,n,nkl,nl->i", jacobian, trust, position_weights, off)
-            normal[2, 2] += yaw_weights.sum()
-            gradient[2] += yaw_weights @ yaw_off
+            agreed = yaw_weights * (np.abs(yaw_off) < MAX_YAW_SIGMA)
+            normal[2, 2] += agreed.sum()
+            gradient[2] += agreed @ yaw_off
             step = np.linalg.solve(normal, gradient)
             shift, turn = shift + step[:2], turn + step[2]
         covariance = np.linalg.inv(normal)
@@ -183,10 +185,14 @@ class CourseMap:
         return replace(self, props={}, sigmas={}, left_role=None)
 
     @staticmethod
-    def _turn(there: np.ndarray, here: np.ndarray, yaw_known: np.ndarray) -> float | None:
-        """A first turn of the map: from the yaws, else from the two props farthest apart."""
+    def _turn(there, here, yaw_known: np.ndarray, kinds: list[str]) -> float | None:
+        """A first turn of the map: from the yaws that most ``kinds`` of props agree on, else from the
+        two props farthest apart."""
         if yaw_known.any():
             turns = (here - there)[yaw_known, 3]
+            agree = np.abs(wrap(turns[:, None] - turns)) < MAX_YAW_SIGMA
+            weights = np.array([1.0 / kinds.count(kind) for kind in kinds])[yaw_known]
+            turns = turns[agree[int(np.argmax(agree @ weights))]]
             return math.atan2(np.sin(turns).sum(), np.cos(turns).sum())
         apart = there[:, None, :2] - there[:, :2]
         i, j = np.unravel_index(np.argmax((apart**2).sum(axis=2)), apart.shape[:2])

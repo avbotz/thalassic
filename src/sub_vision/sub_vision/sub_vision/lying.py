@@ -285,6 +285,7 @@ class Objects(Lying):
     reach = 1.2
     turns = False
     votes_by_label = True
+    one_of_each = True
 
     def __init__(self, game: Game, tables: Tables, numbers=None):
         super().__init__(numbers)

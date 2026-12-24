@@ -9,7 +9,7 @@ import numpy as np
 
 from sub_description.game import Game
 from sub_vision.course import Pose
-from sub_vision.drift import Moment
+from sub_vision.drift import Moment, latest
 from sub_vision.frame import BOX_FRACTION, BOX_PX, Features, Frame, Sighting, Thing, codes, diamond
 from sub_vision.gate import Gates
 from sub_vision.pose import apart, wrap
@@ -39,7 +39,7 @@ class Hangings(PropTracker):
     limits = (-0.6, 0.0)
     reach = 3.0
     turns = False
-    votes_by_label = True
+    votes_by_label = one_of_each = True
     # Which way they face is not in the state, only how much narrower it makes them
     stretch = (0.25, 0.04)
     views = True
@@ -148,7 +148,16 @@ def fit_octagon(
         spread = (places - middle).T @ (odds[:, None] * (places - middle))
         # And then closer, if they agree
         reach = min(reach, 3.0 * math.sqrt(np.trace(spread)) + 0.1)
-    return middle, spread + SIDE_SIGMA**2 / len(pictures) * np.eye(2)
+    spread += SIDE_SIGMA**2 / len(pictures) * np.eye(2)
+    if now is not None and len(pictures) > 1:
+        # What odometry has drifted since the last of them was seen is the same for all: only a table
+        # that was seen since tells of it, by as much as it counts
+        share = np.eye(2)
+        if table is not None:
+            share -= spread @ np.linalg.inv(_around(table))
+        drifted = now.drift(latest(p.moment for p in pictures), middle)[:2, :2]
+        spread += (1.0 - 1.0 / len(pictures)) * share @ drifted @ share.T
+    return middle, spread
 
 
 def _around(table: Pose) -> np.ndarray:
