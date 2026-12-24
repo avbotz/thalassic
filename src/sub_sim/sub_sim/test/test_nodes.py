@@ -531,7 +531,7 @@ def test_what_holds_the_vehicle_is_said_loudly(world, capfd):
     """While it does, for whoever watches, and once more below the score."""
     sim, status, score = running(world, conditions="pool", errors=Errors(bearing=7.5))
     row = sim.places["slalom_2"]
-    sim.go(row @ at(-0.51, 0.35), speed=5.0)  # a side of its frame at the red pole
+    sim.go(row @ at(-0.51, 0.35), speed=2.0)  # a side of its frame at the red pole
     sim.wait(11.0)
     said = capfd.readouterr().err
     assert re.search(r"\[WARN\].*HELD by slalom_2 for 10 s now", said)
