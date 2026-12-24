@@ -19,6 +19,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
+from sensor_msgs.msg import Range
 from std_msgs.msg import Header
 from tf2_ros import Buffer, TransformListener
 
@@ -33,7 +34,7 @@ from sub_sim.truth import Truth, from_ned, vehicle_pose
 from sub_vision.course import CourseMap
 from sub_vision.detection import Detection, View
 from sub_vision.messages import detection_array, prop_array, rotation_matrix
-from sub_vision.perception import Perception
+from sub_vision.perception import WRONG_MAP, Perception
 from sub_vision_interfaces.msg import DetectionArray, PropArray
 
 # As sub_vision's [s]: how long a frame waits for its pose, how often vision/props goes out without
@@ -101,6 +102,7 @@ class SimPerception(Node):
         self._frames: deque[Frame] = deque()  # waiting for the networks' latency and their pose
         self._valid_from = -math.inf  # since when odom is what it is now
         self._last_props = -math.inf
+        self._mapless = False  # said so of this run
 
         self._odom_frame = self._vehicle.frame("odom")
         self._tf = Buffer()
@@ -123,6 +125,13 @@ class SimPerception(Node):
                 ),
                 10,
             )
+        # What nobody sees becomes unsure while the DVL is silent
+        self.create_subscription(
+            Range,
+            "altitude",
+            lambda msg: self._perception.heard_dvl(seconds(msg.header.stamp)),
+            qos_profile_sensor_data,
+        )
         self.create_subscription(PoseReset, "control/pose_reset", self._on_pose_reset, LATCHED)
         self.create_subscription(MissionStatus, "mission/status", self._on_status, LATCHED)
 
@@ -205,6 +214,9 @@ class SimPerception(Node):
 
     def _publish_props(self) -> None:
         self._last_props = self._now
+        if self._perception.map_refuted and not self._mapless:
+            self.get_logger().error(f"{WRONG_MAP}: going on without it")
+        self._mapless = self._perception.map_refuted
         self._props_pub.publish(prop_array(self._odom_frame, self._perception.props(self._now)))
 
 

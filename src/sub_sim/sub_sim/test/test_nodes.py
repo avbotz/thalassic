@@ -16,12 +16,14 @@ import numpy as np
 import pytest
 import rclpy
 import tf_transformations as tft
+import yaml
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 from rclpy.executors import SingleThreadedExecutor, TimeoutException
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
+from sensor_msgs.msg import Range
 from std_msgs.msg import Bool, String
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
@@ -39,6 +41,7 @@ from sub_control_interfaces.msg import PoseReset
 from sub_description.game import load_game
 from sub_description.vehicle import Device, Transform, load_vehicle
 from sub_mission_interfaces.msg import MissionStatus
+from sub_sim.course_map import course_map
 from sub_sim.hydrophones_node import SimHydrophones
 from sub_sim.perception_node import SimPerception
 from sub_sim.randomize_locs import nominal_truth
@@ -348,6 +351,29 @@ def test_a_late_stamp_puts_props_where_they_were(world):
     assert late["front"] == pytest.approx([0.2] * len(late["front"]), abs=0.011)
     assert late["down"] == pytest.approx([0.0] * len(late["down"]), abs=1e-9)
     assert heard
+
+
+def test_props_become_unsure_while_the_dvl_is_silent(world, tmp_path):
+    (tmp_path / "map.yaml").write_text(yaml.safe_dump(course_map("D1")))
+    told = {"networks": "nothing", "course_map": str(tmp_path / "map.yaml"), "start_heading": 0.0}
+    sim = world(SimPerception, parameters=told)
+    heard = sim.listen(PropArray, "vision/props")
+    altitude = sim.publisher(Range, "altitude", qos_profile_sensor_data)
+
+    def variance() -> float:
+        return next(p for p in heard[-1].props if p.name == "octagon").pose.covariance[0]
+
+    def measured(seconds: float) -> None:
+        for _ in range(round(seconds / 0.2)):
+            altitude(Range(header=sim.message(sim.pose).header))
+            sim.wait(0.2)
+
+    measured(1.0)
+    before = variance()
+    measured(4.0)
+    known = variance()
+    sim.wait(4.0)
+    assert variance() - known > 10 * (known - before)
 
 
 def test_props_keep_coming_with_nothing_in_view(world):
