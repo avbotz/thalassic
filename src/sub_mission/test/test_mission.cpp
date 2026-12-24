@@ -1576,7 +1576,7 @@ TEST_F(MissionTest, TheLaneTakenIsByWhereTheGateIsKnownToBeNow) {
     const auto odds = [&](const double y, const double sigma = 0.02, const double both = 0.0) {
         std::vector<Odds> turned;
         for (const double turn : {0.0, 2.0}) {
-            const Pose frame{1.0, -3.0, 0.0, 0.0, 0.0, turn};
+            const Pose frame{0.0, 0.0, 0.0, 0.0, 0.0, turn};
             const auto inOdom = [&](std::vector<Point> points) {
                 for (Point &point : points) {
                     const Pose at = outOf(frame, {point.x, point.y, 0.0, 0.0, 0.0, 0.0});
@@ -1649,7 +1649,19 @@ TEST_F(MissionTest, TheLaneTakenIsByWhereTheGateIsKnownToBeNow) {
     // Where nothing of the course stands it says nothing.
     bumps = {{-20.0, 3.0}};
     EXPECT_NEAR(odds(0.0, 1.0).left, 0.5, 0.01);
-    // And a pole that has been seen there explains it as well as a leg would.
+    // Stuck on the next pass, where nothing of the course is known to stand: that may have been a leg, which the gate
+    // is on either side of, or the pool's wall, and then it is on this side of that. So most likely it is to the right.
+    way = {{0.0, 0.0}, {6.5, 0.0}, {3.4, 0.0}, {3.4, 2.2}, {6.0, 2.2}};
+    bumps = {{6.5, 2.2}};
+    EXPECT_LT(odds(0.0, 2.0).y, -1.5);
+    // And it is not tried where the vehicle would run into the same thing again.
+    for (const double left : {-2.0, 2.0}) {
+        way = {{0.0, 0.0}, {6.5, 0.0}, {3.4, 0.0}, {3.4, left}, {4.0, left}};
+        bumps = {{4.5, left}};
+        EXPECT_GT(std::fabs(odds(0.0, 2.0).y - left), 0.7) << left;
+    }
+    // A pole that has been seen there explains a bump as well as a leg would.
+    way = {{0.0, 0.0}, {6.5, 0.0}};
     bumps = {{5.0, 1.0}};
     const double without = odds(0.0, 1.0).left;
     poles = bumps;

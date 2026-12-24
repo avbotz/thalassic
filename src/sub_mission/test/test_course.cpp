@@ -265,6 +265,32 @@ TEST_F(CourseTest, BesideTheGateNothingCountsSoItGoesBack) {
     }
 }
 
+TEST_F(CourseTest, TheGateIsFoundBetweenThePoolsWalls) {
+    // From the far starts of A2, B2 and C2 in 2026, by networks that recognize little but the board. The vehicle ran
+    // into a wall there, or into the gate's leg, took it for something else, and tried the same again.
+    const std::vector<Wall> corner = {{1.065, 4.65}, {-0.506, 4.27}};
+    const Place a2{17.4, 0.0, 0.513}, b2{21.9, 0.0, -0.154}, c2{17.8, 0.0, 0.06};
+    for (const auto &[seed, gate, walls] : {std::tuple{52u, a2, corner},
+                                            {148u, a2, corner},
+                                            {101u, b2, corner},
+                                            {51u, c2, {{0.0, 3.8}}},
+                                            {115u, c2, {{0.0, 3.8}}},
+                                            {139u, c2, {{0.0, 3.8}}}}) {
+        Scenario scenario = pool(seed);
+        scenario.layout = ACROSS.name;
+        scenario.gate = gate;
+        scenario.walls = walls;
+        scenario.left_role = scenario.swapped ? "SEARCH" : "SURVEY";
+        scenario.panels = false;
+        for (const auto &[thing, chance] : {std::pair{"", 0.003}, {"gate", 0.003}, {"panel", 0.0}, {"bin_", 0.01}}) {
+            scenario.recall[thing] = chance;
+        }
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(std::to_string(seed) + "\n" + flown.report());
+        EXPECT_GE(flown.points("gate"), 100);
+    }
+}
+
 TEST_F(CourseTest, TheLaneTakenTellsTheRole) {
     // Sent through the left lane, but the bearing typed in is 8 degrees off: it takes the other one, and with it the
     // other role. Nobody sees the gate. What does is the slalom, or else the board.

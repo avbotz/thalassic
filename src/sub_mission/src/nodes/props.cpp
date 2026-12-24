@@ -290,16 +290,26 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
             const Pose there = into(at, {point.x, point.y, 0.0, 0.0, 0.0, 0.0});
             return {there[X], there[Y]};
         };
-        std::vector<Point> way, bumps;
+        std::vector<Point> way;
         std::ranges::transform(mission.way, std::back_inserter(way), fromIt);
+        const std::vector<Pole> poles = polesFrom(at);
+        std::vector<Point> course = {fromIt({0.0, 0.0})};  // what is known of it, and the start
+        std::ranges::transform(poles, std::back_inserter(course), &Pole::at);
+        for (const std::string &name : mission.prop_names()) {
+            const Pose there = origin(*mission.prop(name));
+            course.push_back(fromIt({there[X], there[Y]}));
+        }
+        std::vector<Bump> bumps;
         for (const Point &bump : mission.bumps) {
             // Once for each place, however often it tried that.
             const Point there = fromIt(bump);
-            if (std::ranges::all_of(bumps, [&](const Point &other) { return distance(there, other) > NEAR; })) {
-                bumps.push_back(there);
+            if (!way.empty() &&
+                std::ranges::all_of(bumps, [&](const Bump &other) { return distance(there, other.at) > NEAR; })) {
+                const Point from =
+                    *std::ranges::min_element(way, {}, [&](const Point &p) { return distance(p, there); });
+                bumps.push_back({there, from, outside(course, there)});
             }
         }
-        const std::vector<Pole> poles = polesFrom(at);
         // Its covariance through it and to its left: how far off it may be that way, and to the side by that and
         // besides.
         const auto &odom = gate->pose.covariance;  // of x, y, z, roll, pitch, yaw, by rows
@@ -318,8 +328,8 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
             for (double j = -2.95; j < 3.0; j += 0.1) {
                 const double aside = xy / xx * further + j * besides;
                 double weight = std::exp(-(i * i + j * j) / 2.0);
-                for (const Point &bump : bumps) {
-                    weight *= ranInto(bump, poles, {further, aside});
+                for (const Bump &bump : bumps) {
+                    weight *= ranInto(bump, poles, {further, aside}, leg);
                 }
                 all += weight;
                 const auto first =
@@ -333,8 +343,7 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
         }
         const double through = (left + right) / all;
         const double chance = through > 0.0 ? left / (left + right) : 0.5;
-        constexpr double HULL = 0.3;  // m to either side
-        const Point next = whereMost(elsewhere, leg - HULL);
+        const Point next = whereMost(elsewhere, bumps, leg);
         std::string went;
         for (const double pass : passes(way, 0.0)) {
             went += std::format("{}{:.2f}", went.empty() ? "" : ", ", pass);
@@ -352,6 +361,11 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
     }
 
    private:
+    struct Bump {
+        Point at, from;  // what stopped the vehicle, and where the vehicle was
+        bool wall;       // it may have been the pool's
+    };
+
     struct Pole {
         Point at;      // from the gate
         double sigma;  // m, of a bump to it
@@ -375,13 +389,29 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
         return poles;
     }
 
-    // How likely the vehicle got stuck there, if the gate stands `off` where it should be.
-    static double ranInto(const Point &bump, const std::vector<Pole> &poles, const Point &off) {
-        constexpr double ANYTHING = 0.1;  // of a bump into a pole
-        double likely = ANYTHING;
+    // Whether that is well outside of all of the `course`: further out, one way, than any of it.
+    static bool outside(const std::vector<Point> &course, const Point &there) {
+        constexpr double WELL = 1.0;  // m
+        for (double way = 0.0; way < 2.0 * M_PI; way += 0.2) {
+            const auto out = [&](const Point &point) { return point.x * std::cos(way) + point.y * std::sin(way); };
+            if (std::ranges::all_of(course, [&](const Point &point) { return out(point) < out(there) - WELL; })) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // How likely the vehicle got stuck there, if the gate stands `off` where it should be, its legs `leg` to either
+    // side: at one of the `poles`, or at the pool's wall, and then all of the gate is on this side of that.
+    static double ranInto(const Bump &bump, const std::vector<Pole> &poles, const Point &off, const double leg) {
+        constexpr double ANYTHING = 0.1;  // of a bump into a pole, right where that is
+        const double length = std::max(distance(bump.from, bump.at), 0.01);
+        const Point towards{(bump.at.x - bump.from.x) / length, (bump.at.y - bump.from.y) / length};
+        const double beyond = (off.x - bump.at.x) * towards.x + (off.y - bump.at.y) * towards.y;
+        double likely = ANYTHING + (bump.wall && beyond < -leg * std::fabs(towards.y) ? 1.0 : 0.0);
         for (const Pole &pole : poles) {
             const Point at = pole.shifts ? Point{pole.at.x + off.x, pole.at.y + off.y} : pole.at;
-            const double sigmas = distance(bump, at) / pole.sigma;
+            const double sigmas = distance(bump.at, at) / pole.sigma;
             likely += std::pow(NEAR / pole.sigma, 2) * std::exp(-sigmas * sigmas / 2.0);
         }
         return likely;
@@ -399,24 +429,34 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
         return passes;
     }
 
-    // The middle of what one more pass would lead through most of, `aside` to either side of it.
-    static Point whereMost(const std::vector<std::pair<Point, double>> &places, const double aside) {
-        constexpr double ALONG = 1.5;  // m: as far as a pass goes on either side of it
+    // The middle of what one more pass would lead through most of, `leg` being how far the gate's legs are from there.
+    // But not where it would run into the same thing again.
+    static Point whereMost(const std::vector<std::pair<Point, double>> &places, const std::vector<Bump> &bumps,
+                           const double leg) {
+        constexpr double HULL = 0.3;   // m to either side
+        constexpr double ALONG = 1.5;  // m: as far as a pass goes on either side of the gate
         Point best{};
         double most = 0.0;
         for (std::size_t i = 0; i < places.size(); i += 7) {
             const Point &aim = places[i].first;
-            double sum = 0.0, x = 0.0, y = 0.0;
+            double sum = 0.0;
+            Point middle{};
             for (const auto &[at, weight] : places) {
-                if (std::fabs(at.x - aim.x) < ALONG && std::fabs(at.y - aim.y) < aside) {
+                if (std::fabs(at.x - aim.x) < ALONG && std::fabs(at.y - aim.y) < leg - HULL) {
                     sum += weight;
-                    x += weight * at.x;
-                    y += weight * at.y;
+                    middle = {middle.x + weight * at.x, middle.y + weight * at.y};
                 }
             }
-            if (sum > most) {
+            if (sum <= most) {
+                continue;
+            }
+            middle = {middle.x / sum, middle.y / sum};
+            if (std::ranges::none_of(bumps, [&](const Bump &bump) {
+                    return std::fabs(bump.at.x - middle.x) < ALONG + HULL &&
+                           std::fabs(bump.at.y - middle.y) < HULL + NEAR;
+                })) {
                 most = sum;
-                best = {x / sum, y / sum};
+                best = middle;
             }
         }
         return best;

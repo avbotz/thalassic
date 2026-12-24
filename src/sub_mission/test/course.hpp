@@ -126,14 +126,21 @@ struct Errors {
     double scatter = 0.0;                       // rad at most, of each shot, on top of that
 };
 
+// Of the pool, square to the way there from where the gate should stand: which way that is from the way through it,
+// rad, and how far, m.
+struct Wall {
+    double towards, away;
+};
+
 struct Scenario {
     std::string mission = "competition";
     std::string role = "SURVEY";
     std::string left_role;  // whose pictures hang on the gate's left, if the crew says so
     std::string layout = "D";
     std::optional<Place> gate;  // from the start, in place of the layout's
-    bool swapped = false;       // SEARCH is on the left of the gate, and the board is its second version
-    double turned = 0.0;        // by the coin flip: the gate's bearing from the heading at the release
+    std::vector<Wall> walls;
+    bool swapped = false;  // SEARCH is on the left of the gate, and the board is its second version
+    double turned = 0.0;   // by the coin flip: the gate's bearing from the heading at the release
     bool heading_known = true;
     double map_error = 0.25;  // m; no map if negative
     double map_sigma = 0.5;   // m; what it admits to
@@ -701,6 +708,17 @@ class Course {
             const Pose board = outOf(props.at("torpedo_board"), {0.0, y, 0.0, 0.0, 0.0, 0.0});
             if (touches(board[X], board[Y], 0.01) && top > board[Z] - 0.3 && bottom < board[Z] + 0.3) {
                 return "the board";
+            }
+        }
+        for (const auto &[towards, away] : scenario.walls) {
+            for (const auto &[x, y] : {std::pair{HULL_FRONT, HULL_SIDE},
+                                       {HULL_FRONT, -HULL_SIDE},
+                                       {-HULL_REAR, HULL_SIDE},
+                                       {-HULL_REAR, -HULL_SIDE}}) {
+                const Pose corner = into(at(layout.gate, 0.0), outOf(pose, {x, y, 0.0, 0.0, 0.0, 0.0}));
+                if (corner[X] * std::cos(towards) + corner[Y] * std::sin(towards) > away) {
+                    return "the wall";
+                }
             }
         }
         const Pose post = outOf(props.at("torpedo_board"), {-0.3, -0.55, 0.0, 0.0, 0.0, 0.0});
