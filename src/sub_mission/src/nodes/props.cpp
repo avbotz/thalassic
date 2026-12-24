@@ -1,11 +1,13 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <functional>
 #include <limits>
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "nodes.hpp"
 #include "sub_mission/mission_clock.hpp"
@@ -260,14 +262,14 @@ class Locate : public MissionAction<BT::SyncActionNode> {
 };
 
 // Which of the gate's lanes the vehicle took, by the way it came and by where the gate is known to be now. When it
-// passed nobody may have seen it. FAILURE if that way leads through neither.
+// passed nobody may have seen it, and it may have tried several ways: the first that led through counts, wherever
+// within its sigma the gate is. FAILURE if hardly any place of it has one.
 class LaneTaken : public MissionAction<BT::SyncActionNode> {
    public:
     using MissionAction::MissionAction;
 
     static BT::PortsList providedPorts() {
-        return {BT::OutputPort<double>("beside", "Meters left of its middle that the vehicle passed"),
-                BT::OutputPort<double>("sigma", "Meters that the gate's place may be off")};
+        return {BT::OutputPort<double>("left", "How likely it was the left one, 0 to 1")};
     }
 
     BT::NodeStatus tick() override {
@@ -275,30 +277,45 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
         if (gate == nullptr) {
             return BT::NodeStatus::FAILURE;
         }
-        // If it passed more than once, not knowing, it was the time that was nearest to the middle.
-        double beside = 2.0 * mission.parameters.measures().at("gate_lane");
-        bool through = false;
+        std::vector<double> passes;  // m left of its middle, first to last
         std::optional<Pose> before;
         for (const auto &[x, y] : mission.way) {
             const Pose at = into(origin(*gate), {x, y, 0.0, 0.0, 0.0, 0.0});
             if (before && (*before)[X] < 0.0 && at[X] >= 0.0) {
                 const double part = -(*before)[X] / (at[X] - (*before)[X]);
-                const double there = (*before)[Y] + part * (at[Y] - (*before)[Y]);
-                through = through || std::fabs(there) < std::fabs(beside);
-                beside = std::fabs(there) < std::fabs(beside) ? there : beside;
+                passes.push_back((*before)[Y] + part * (at[Y] - (*before)[Y]));
             }
             before = at;
         }
-        if (!through) {
+        const double leg = 2.0 * mission.parameters.measures().at("gate_lane");
+        const double unsure = std::max(sigma(*gate), 0.05);
+        double all = 0.0, left = 0.0, right = 0.0;
+        for (double off = -4.0; off <= 4.0; off += 0.05) {  // sigmas
+            const double weight = std::exp(-off * off / 2.0);
+            all += weight;
+            const auto first =
+                std::ranges::find_if(passes, [&](const double pass) { return std::fabs(pass + off * unsure) < leg; });
+            if (first != passes.end()) {
+                (*first + off * unsure > 0.0 ? left : right) += weight;
+            }
+        }
+        if (left + right < BARELY * all) {
             RCLCPP_WARN(logger(), "%s: not through the gate, by where it is now.", name().c_str());
             return BT::NodeStatus::FAILURE;
         }
-        RCLCPP_INFO(logger(), "%s: %.2f m to the %s of its middle, %.2f m sure.", name().c_str(), std::fabs(beside),
-                    beside > 0.0 ? "left" : "right", sigma(*gate));
-        setOutput("beside", beside);
-        setOutput("sigma", sigma(*gate));
+        const double chance = left / (left + right);
+        std::string where;
+        for (const double pass : passes) {
+            where += std::format("{}{:.2f}", where.empty() ? "" : ", ", pass);
+        }
+        RCLCPP_INFO(logger(), "%s: the left one by %.0f %% (went %s m left of its middle, which is %.2f m sure).",
+                    name().c_str(), 100.0 * chance, where.c_str(), unsure);
+        setOutput("left", chance);
         return BT::NodeStatus::SUCCESS;
     }
+
+   private:
+    static constexpr double BARELY = 0.1;
 };
 
 // Which of several props another one is by: what the pinger marks. What it says of that itself, its label `at`, comes

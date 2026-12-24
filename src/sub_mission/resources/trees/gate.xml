@@ -217,8 +217,7 @@
   </BehaviorTree>
 
   <!-- Passed unseen, it may have been the other lane, and with it the other role. That shows once the gate has been seen after
-       all, or what puts the map right: from the way that the vehicle took. A little to the other side is not enough, as it
-       was sent through this one, and the less so the less sure the gate's place is. Never fails. -->
+       all, or what puts the map right: from the way that the vehicle took. Never fails. -->
   <BehaviorTree ID="TellTheLane">
     <ForceSuccess _skipIf="@passed_unseen &lt; 1">
       <Sequence name="tell_the_lane">
@@ -227,9 +226,9 @@
           <PropSeen prop="slalom_*"/>
           <PropSeen prop="torpedo_board"/>
         </Fallback>
-        <LaneTaken beside="{beside}" sigma="{sigma}"/>
+        <LaneTaken left="{left}"/>
         <Script code="@passed_unseen := 0"/>
-        <ScriptCondition name="the_other_one" code="beside * @side &lt; -0.35 * sigma"/>
+        <ScriptCondition name="the_other_one" code="(@side &gt; 0 ? 1 - left : left) &gt; 0.6"/>
         <Script code="@side := -@side"/>
         <ScriptCondition name="whose_is_whose" code="@left_role != ''"/>
         <Script code="@role := @role == 'SURVEY' ? 'SEARCH' : 'SURVEY'"/>

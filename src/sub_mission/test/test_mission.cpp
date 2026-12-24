@@ -1521,15 +1521,23 @@ TEST_F(MissionTest, LocateGivesAPlaceInAPropsFrame) {
 TEST_F(MissionTest, TheLaneTakenIsByWhereTheGateIsKnownToBeNow) {
     // Past where it should be, back the same way, and once more 2.3 m to the right.
     node->way = {{0.0, 0.0}, {3.0, 0.3}, {6.0, 0.3}, {3.0, 0.3}, {3.0, -2.0}, {6.0, -2.0}};
-    const auto taken = [&](const double y) {
-        see(makeProp("gate", 5.0, y, -0.2, 0.0, 0));
-        auto t = tree(R"(<LaneTaken beside="{beside}"/>)");
-        return t.tickExactlyOnce() == Status::SUCCESS ? t.rootBlackboard()->get<double>("beside") : NAN;
+    const auto left = [&](const double y, const double sigma = 0.02) {
+        Prop gate = makeProp("gate", 5.0, y, -0.2, 0.0, 0);
+        gate.pose.covariance[0] = gate.pose.covariance[7] = sigma * sigma;
+        see(gate);
+        auto t = tree(R"(<LaneTaken left="{left}"/>)");
+        return t.tickExactlyOnce() == Status::SUCCESS ? t.rootBlackboard()->get<double>("left") : NAN;
     };
-    EXPECT_NEAR(taken(0.0), 0.3, 1e-9);
-    EXPECT_NEAR(taken(0.7), -0.4, 1e-9);
-    EXPECT_NEAR(taken(-2.4), 0.4, 1e-9);
-    EXPECT_TRUE(std::isnan(taken(5.0))) << "it went through neither lane";
+    EXPECT_GT(left(0.0), 0.99);
+    EXPECT_LT(left(0.7), 0.01);
+    EXPECT_GT(left(-2.4), 0.99) << "the first time it went by beside it";
+    EXPECT_TRUE(std::isnan(left(5.0))) << "it went through neither lane";
+    // Both ways led through, by where it is now: the first counts, though the second was nearer to its middle.
+    EXPECT_GT(left(-0.9), 0.99);
+    // The less sure the gate's place is, the less sure that is.
+    EXPECT_NEAR(left(0.0, 0.6), 0.67, 0.02);
+    EXPECT_NEAR(left(0.3, 0.6), 0.50, 0.02);
+    EXPECT_NEAR(left(-0.9, 0.6), 0.69, 0.02);
 }
 
 TEST_F(MissionTest, TreesCanBranchOnTheRole) {

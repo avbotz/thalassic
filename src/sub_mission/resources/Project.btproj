@@ -94,8 +94,7 @@
         </Condition>
         <SubTree ID="Home"/>
         <Action ID="LaneTaken">
-            <output_port name="beside">Meters left of its middle that the vehicle passed</output_port>
-            <output_port name="sigma">Meters that the gate's place may be off</output_port>
+            <output_port name="left">How likely it was the left one, 0 to 1</output_port>
         </Action>
         <Action ID="Locate">
             <input_port name="prop" default="vehicle">vehicle, or a prop's name</input_port>
