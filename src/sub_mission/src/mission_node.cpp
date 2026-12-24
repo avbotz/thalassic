@@ -114,6 +114,12 @@ MissionNode::MissionNode() : rclcpp::Node("mission"), vehicle(*this) {
     const auto latched = rclcpp::QoS(10).transient_local();
     subscriptions.push_back(create_subscription<std_msgs::msg::Bool>(
         "kill_switch", latched, [this](const std_msgs::msg::Bool &msg) { kill_callback(msg); }));
+    subscriptions.push_back(create_subscription<Vehicle::SetpointMsg>(
+        "motion_setpoint", 10, [this](const Vehicle::SetpointMsg &msg, const rclcpp::MessageInfo &info) {
+            if (!vehicle.sent(info)) {
+                setpoint_callback(msg);
+            }
+        }));
     subscriptions.push_back(create_subscription<PoseReset>("control/pose_reset", latched,
                                                            [this](const PoseReset &msg) { reset_callback(msg); }));
     using sub_control_interfaces::msg::ControllerStatus;
@@ -173,6 +179,14 @@ void MissionNode::kill_callback(const std_msgs::msg::Bool &msg) {
     } else {
         RCLCPP_INFO(get_logger(), "Kill switch released.");
     }
+}
+
+void MissionNode::setpoint_callback(const Vehicle::SetpointMsg &msg) {
+    const bool lets_go =
+        std::ranges::all_of(msg.mode, [](auto mode) { return mode == Vehicle::SetpointMsg::EFFORT; }) &&
+        std::ranges::all_of(msg.effort, [](double effort) { return effort == 0.0; });
+    const std::lock_guard<std::mutex> lock(state_mutex);
+    let_go = let_go || (lets_go && state == StatusMsg::RUNNING);
 }
 
 void MissionNode::reset_callback(const PoseReset &msg) {
@@ -595,6 +609,11 @@ bool MissionNode::step() {
     if (vehicle.silent) {
         return false;
     }
+    if (let_go) {
+        RCLCPP_WARN(get_logger(), "Somebody let go of the vehicle: the run is over.");
+        state = StatusMsg::STOPPED;
+        return false;
+    }
     if (const std::string waiting = missing(); !waiting.empty()) {
         if (paused != waiting) {
             RCLCPP_WARN(get_logger(), "Paused: waiting for %s.", waiting.c_str());
@@ -660,8 +679,9 @@ void MissionNode::finish() {
         RCLCPP_INFO(get_logger(), "The run took %.0f of %.0f s: for another one in the same slot, set run_time.",
                     elapsed(), parameters.run_time);
         report();
-        if (vehicle.surfacing()) {
-            // However it ended: the divers see it, and reach for the kill switch.
+        if (vehicle.surfacing() || let_go) {
+            // However it ended: the divers see it, and reach for the kill switch. Or once more, after a command that
+            // was on its way.
             vehicle.goLimp();
         } else {
             // Don't leave a velocity running. Submerged, as a breach outside the octagon ends a run.

@@ -87,8 +87,10 @@ class Vehicle {
     bool answered() const { return error && error->command_id >= last_sent.id; }
     // Whether it has not for half a second: the command is lost.
     bool unanswered() const;
-    // Whether sub_control listens yet.
-    bool connected() const { return publisher->get_subscription_count() > 0; }
+    // Whether sub_control listens yet: somebody does besides the mission itself, which hears what others command.
+    bool connected() const { return publisher->get_subscription_count() > 1; }
+    // Whether a command on the same topic is this one's own.
+    bool sent(const rclcpp::MessageInfo &info) const { return *publisher == info.get_rmw_message_info().publisher_gid; }
 
     enum class Progress {
         PENDING,  // sub_control has not taken it up yet, so its errors are about something else

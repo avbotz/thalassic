@@ -82,6 +82,9 @@ class MissionNode : public rclcpp::Node {
     void initBlackboard(BT::Blackboard &blackboard) const;
 
     void kill_callback(const std_msgs::msg::Bool &msg);
+    // Another's command, from a panel or a terminal. One that lets go of the vehicle ends the run: whoever sent it
+    // wants the propellers to stay off.
+    void setpoint_callback(const Vehicle::SetpointMsg &msg);
     void reset_callback(const PoseReset &msg);
     void props_callback(PropSet &props, const PropArray &msg, const PropSet::Publisher &publisher = {});
 
@@ -131,6 +134,7 @@ class MissionNode : public rclcpp::Node {
     std::uint8_t state = StatusMsg::WAITING;
     std::vector<std::string> focused;
     bool killed = true;
+    bool let_go = false;  // by somebody else, during this run
     // sub_control's, from one message, as only together they say whether this is still the same run.
     bool armed = false;
     bool failsafe = false;     // it has cut the thrusters: no state estimate, or no IMU

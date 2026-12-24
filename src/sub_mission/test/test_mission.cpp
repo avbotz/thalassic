@@ -2041,6 +2041,45 @@ TEST_F(ExecuteTest, AKillWhileTheDiverLetsGoStartsTheDelayAgain) {
     EXPECT_EQ(node->progress.run, static_cast<std::int64_t>(1'000'000'000) * (100 + resets));
 }
 
+TEST_F(ExecuteTest, WhoeverLetsGoOfTheVehicleEndsTheRun) {
+    load(R"(<Wait msec="60000"/>)");
+    const auto panel = std::make_shared<rclcpp::Node>("panel");
+    const auto commands = panel->create_publisher<SetpointMsg>("motion_setpoint", 10);
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node);
+    const auto listen = [&](const std::chrono::milliseconds time) {
+        const auto deadline = std::chrono::steady_clock::now() + time;
+        while (!node->let_go && std::chrono::steady_clock::now() < deadline) {
+            executor.spin_some();
+            std::this_thread::sleep_for(5ms);
+        }
+        return node->let_go;
+    };
+    SetpointMsg command;
+    command.mode.fill(SetpointMsg::EFFORT);
+    // Before the run it is what the vehicle does anyway.
+    node->setpoint_callback(command);
+    node->begin();
+    ASSERT_TRUE(go(100ms));
+    // Its own, and one that holds the vehicle, as a diver's push of a panel's button may.
+    node->vehicle.goLimp();
+    command.mode[Z] = SetpointMsg::HOLD;
+    commands->publish(command);
+    EXPECT_FALSE(listen(500ms));
+    ASSERT_TRUE(go(100ms));
+    command.mode[Z] = SetpointMsg::EFFORT;
+    commands->publish(command);
+    ASSERT_TRUE(listen(5s));
+    EXPECT_FALSE(go(100ms));
+    node->finish();
+    EXPECT_EQ(node->state, StatusMsg::STOPPED);
+    EXPECT_TRUE(node->progress.over) << "or the supervisor carries on with it";
+    for (std::size_t axis = 0; axis < 6; ++axis) {
+        EXPECT_EQ(sent().mode[axis], SetpointMsg::EFFORT);
+        EXPECT_EQ(sent().effort[axis], 0.0);
+    }
+}
+
 TEST_F(ExecuteTest, AMissionThatEndsAtTheSurfaceFloatsThere) {
     for (const std::string ending : {"<AlwaysSuccess/>", "<AlwaysFailure/>"}) {
         load(R"(<Sequence><Surface anywhere="true" hold_msec="100"/>)" + ending + "</Sequence>");
