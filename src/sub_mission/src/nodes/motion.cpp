@@ -387,7 +387,11 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             const bool close =
                 distance <= std::clamp(tolerance, CLOSE_BY, POSITION_TOLERANCE) && angle <= ANGLE_TOLERANCE;
             const double step = distance > FAR_OFF ? std::max(PROGRESS, FAR_PROGRESS * speed) : PROGRESS;
-            if (close || gone > step || turned > ANGLE_PROGRESS) {
+            const Pose &pose = vehicle.measured();
+            const double moved =
+                std::hypot(pose[X] - counted_from[X], pose[Y] - counted_from[Y], pose[Z] - counted_from[Z]);
+            // To and fro, or turning from one way to the other, it is still held.
+            if (close || (gone > step && moved > step) || (distance <= POSITION_TOLERANCE && turned > ANGLE_PROGRESS)) {
                 countAnew(now);
             }
         }
@@ -405,6 +409,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
 
     void countAnew(const MissionClock::time_point now) {
         gone = turned = 0.0;
+        counted_from = vehicle.measured();
         progressed = now;
     }
 
@@ -527,9 +532,10 @@ class Move : public MissionAction<BT::StatefulActionNode> {
     bool astern = false;
     double clear_z = UNSET;  // to back off to
     // To the target as last sent, m and rad, and how much closer it came to this one and those before since
-    // `progressed`.
+    // `progressed`, when it was at `counted_from`.
     double to_go = FAR, to_turn = FAR;
     double gone = 0.0, turned = 0.0;
+    Pose counted_from{};
 };
 
 // Drives at a velocity along the heading while it runs: for duration_msec, or until halted. Then holds.
@@ -817,7 +823,7 @@ class Surface : public MissionAction<BT::StatefulActionNode> {
         if (!read("anywhere", anywhere) || !read("hold_msec", hold_msec)) {
             return BT::NodeStatus::FAILURE;
         }
-        if (!anywhere && fromMiddle() > INSIDE) {
+        if (!anywhere && fromMiddle() > inside()) {
             return refuse(std::format("not in the octagon, but {:.1f} m from its middle", fromMiddle()));
         }
         hold = std::chrono::milliseconds(hold_msec);
@@ -834,7 +840,7 @@ class Surface : public MissionAction<BT::StatefulActionNode> {
         if (up) {
             return now - *up >= hold ? BT::NodeStatus::SUCCESS : BT::NodeStatus::RUNNING;
         }
-        if (!anywhere && fromMiddle() > INSIDE + DRIFT) {
+        if (!anywhere && fromMiddle() > inside() + DRIFT) {
             RCLCPP_ERROR(logger(), "%s: drifted out of the octagon, diving.", name().c_str());
             vehicle.moveTo({UNSET, UNSET, vehicle.ceiling, UNSET, UNSET, UNSET});
             return BT::NodeStatus::FAILURE;
@@ -864,9 +870,11 @@ class Surface : public MissionAction<BT::StatefulActionNode> {
     static constexpr double SPEED = 0.6;        // of sub_control's limit
     static constexpr double RISE = 0.03;        // m
     static constexpr auto STOPPED_RISING = 2s;
-    // The octagon is 2.7 m across and the vehicle 0.9 m long.
-    static constexpr double INSIDE = 0.7;  // m
-    static constexpr double DRIFT = 0.3;   // m
+    static constexpr double HULL = 0.69;  // m, from its middle to beyond its corners
+    static constexpr double DRIFT = 0.3;  // m
+
+    // How far from the octagon's middle the vehicle's may be with all of the hull inside, m.
+    double inside() const { return mission.parameters.measures().at("octagon_radius") - HULL; }
 
     double fromMiddle() const {
         const Prop *octagon = mission.prop("octagon");

@@ -112,13 +112,15 @@ Supervisor::Supervisor(std::string executable, const std::filesystem::path &dire
     status_publisher = create_publisher<MissionStatus>("mission/status", rclcpp::QoS(1).transient_local());
     status_subscription = create_subscription<MissionStatus>(
         "mission/status", latched, [this](const MissionStatus &msg, const rclcpp::MessageInfo &info) {
-            // One that waits for the release, of which this process knows, hears nothing at all. DDS may leave the
-            // successor of a process that stood still like that, and the one after it has a better chance.
+            if (*status_publisher == info.get_rmw_message_info().publisher_gid) {
+                return;
+            }
+            // One that waits for the release, of which this process knows, hears nothing: DDS leaves one like that now
+            // and then, and the one after it has a better chance. That is no sign of life, but it has started, and the
+            // others hear within 5 s of that.
             const bool deaf = std::ranges::any_of(
                 msg.warnings, [](const std::string &warning) { return warning.ends_with(RELEASE); });
-            if (*status_publisher != info.get_rmw_message_info().publisher_gid && !deaf) {
-                silence = 0s;
-            }
+            silence = deaf ? std::max<std::chrono::nanoseconds>(silence, 0s) : 0s;
         });
     announce();
 }

@@ -101,10 +101,18 @@
                 <Script code="beside := 0; further := 0.0"/>
               </Sequence>
             </ForceSuccess>
-            <Script code="line := beside &gt; 0 ? 0 : gap; before := further - 1; behind := further + 0.8"/>
+            <!-- However near it is, past where the map has it: or it would be the next one ahead again. -->
+            <Script code="line := beside &gt; 0 ? 0 : gap; before := further - 1;
+                          behind := further &gt; -0.4 ? further + 0.8 : 0.4"/>
             <Fallback name="through">
               <Sequence name="on_that_line">
-                <Move name="line_up" frame="{row}" x="{before}" y="{line}" yaw="0.0" around="true" tolerance="0.15" blind="true"/>
+                <Fallback name="before_it">
+                  <Move name="line_up" frame="{row}" x="{before}" y="{line}" yaw="0.0" around="true" tolerance="0.15" blind="true"/>
+                  <!-- Something is ahead already: so the rows stand nearer than the map has them. -->
+                  <ForceFailure>
+                    <Script code="further := further &gt; -1 ? further - 0.6 : further"/>
+                  </ForceFailure>
+                </Fallback>
                 <Move name="pass" frame="{row}" x="{behind}" y="{line}" yaw="0.0" blind="true"/>
               </Sequence>
               <!-- One of its poles is in the way: so the rows are not where the map has them. Half a gap further, where the
@@ -136,16 +144,16 @@
       <PropSeen prop="{row}"/>
       <Sequence name="look">
         <Locate frame="{row}" x="{before}"/>
-        <Script code="before := @rows &gt; 0 ? -1.2 : ((before &lt; -2 || before &gt; 0) ? -2.0 : (before &gt; -1 ? -1.0 : before))"/>
+        <Script code="before := @rows &gt; 0 ? further - 1.2 : ((before &lt; further - 2 || before &gt; 0) ? further - 2 :
+                                (before &gt; further - 1 ? further - 1 : before))"/>
         <Script code="towards := gap &gt; 0 ? -0.7 : 0.7; away := -2 * towards"/>
-        <Script code="before := before + further"/>
         <ForceSuccess>
           <Fallback name="in_front">
             <Move name="there" frame="{row}" x="{before}" y="{gap}" yaw="0.0" around="true" blind="true"/>
             <!-- Right after a row, what is beside the hull must be that one's poles still: so the rows stand further on than
                  the map has them. -->
             <Sequence name="further_on" _failureIf="@rows &lt; 1 || further &gt; 0">
-              <Script code="further := 0.6; before := before + further"/>
+              <Script code="further := further + 0.6; before := before + 0.6"/>
               <Move name="clear_of_them" frame="relative" x="0.6" blind="true"/>
               <Move name="there" frame="{row}" x="{before}" y="{gap}" yaw="0.0" blind="true"/>
             </Sequence>
@@ -162,12 +170,12 @@
   <TreeNodesModel>
     <SubTree ID="Row">
       <inout_port name="beside">1 to pass where the map has the red poles, as they are not there; else 0</inout_port>
-      <inout_port name="further">Meters that the rows stand further on than the map has them</inout_port>
+      <inout_port name="further">Meters that the rows stand further on than the map has them, or nearer (below 0)</inout_port>
     </SubTree>
     <SubTree ID="LookAtRow">
       <input_port name="row">Prop name of the row</input_port>
       <input_port name="gap">Meters left of its red pole to pass at</input_port>
-      <inout_port name="further">Meters that the rows stand further on than the map has them</inout_port>
+      <inout_port name="further">Meters that the rows stand further on than the map has them, or nearer (below 0)</inout_port>
     </SubTree>
   </TreeNodesModel>
 </root>

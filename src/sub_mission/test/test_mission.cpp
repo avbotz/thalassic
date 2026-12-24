@@ -529,7 +529,12 @@ TEST_F(MissionTest, BlockedMoveFailsLongBeforeItsDeadline) {
     // Slow is not stuck.
     auto slow = tree(R"(<Move x="10.0" y="0.0" speed="0.1"/>)");
     double left = 6.0;
-    EXPECT_EQ(run(slow, [&] { vehicle().onError(report(left = std::max(left - 0.001, 0.0))); }, 600s), Status::SUCCESS);
+    const auto crawl = [&] {
+        left = std::max(left - 0.001, 0.0);
+        vehicle().pose[X] = 10.0 - left;
+        vehicle().onError(report(left));
+    };
+    EXPECT_EQ(run(slow, crawl, 600s), Status::SUCCESS);
     // Nor is one that is nearly there and settling.
     auto fine = tree(R"(<Move x="10.0" y="0.0" tolerance="0.02" timeout_msec="30000"/>)");
     EXPECT_EQ(stuck(fine, 29s, 0.05), Status::RUNNING);
@@ -548,6 +553,30 @@ TEST_F(MissionTest, SlidingAlongSomethingIsNoProgress) {
     EXPECT_DOUBLE_EQ(vehicle().targets[X], 10.0);
     EXPECT_EQ(run(t, slide, 2s), Status::RUNNING);
     EXPECT_LT(vehicle().targets[X], 1.0);  // backing off
+}
+
+TEST_F(MissionTest, ToAndFroIsNoProgress) {
+    // What it is held by is seen now here, now there, so that the way around it leads to one side and then to the
+    // other: it turns to each, and is pulled a little that way.
+    node->parameters.obstacles = OBSTACLES;
+    for (const double pulled : {0.0, 0.1}) {
+        node->bumps.clear();
+        vehicle().pose = {2.5, 0.0, -1.0, 0.0, 0.0, 0.0};
+        double time = 0.0;
+        auto t = tree(R"(<Move x="6.0" y="0.0" face="true" around="true"/>)");
+        const auto held = [&] {
+            const double side = std::fmod(time += 0.05, 2.0) < 1.0 ? 1.0 : -1.0;
+            see(makeProp("slalom_1", 3.0, 0.3 * side, -1.2));
+            Pose &pose = vehicle().pose;
+            const Pose &target = vehicle().targets;
+            pose[YAW] += std::clamp(normalizeAngle(target[YAW] - pose[YAW]), -0.05, 0.05);
+            pose[Y] = std::clamp(pose[Y] + std::copysign(0.02, target[Y] - pose[Y]), -pulled, pulled);
+            vehicle().onError(
+                report(std::hypot(target[X] - pose[X], target[Y] - pose[Y]), normalizeAngle(target[YAW] - pose[YAW])));
+        };
+        EXPECT_EQ(run(t, held, 10s), Status::RUNNING);
+        EXPECT_EQ(node->bumps.size(), 1u) << "it backs off by now";
+    }
 }
 
 TEST_F(MissionTest, ACaughtVehicleBacksStraightOut) {
@@ -1266,6 +1295,12 @@ TEST_F(MissionTest, SurfaceOnlyInsideTheOctagon) {
     EXPECT_EQ(mapped.tickExactlyOnce(), Status::FAILURE);
     EXPECT_FALSE(sent().surfacing);
     EXPECT_DOUBLE_EQ(sent().position[Z], -0.55);
+    // Another season's may be wider.
+    node->parameters.sizes.push_back("octagon_radius 1.9");
+    auto wider = tree(R"(<Surface/>)");
+    EXPECT_EQ(wider.tickExactlyOnce(), Status::RUNNING);
+    vehicle().pose[X] = 1.6;
+    EXPECT_EQ(wider.tickExactlyOnce(), Status::FAILURE);
     auto anywhere = tree(R"(<Surface anywhere="true"/>)");
     EXPECT_EQ(anywhere.tickExactlyOnce(), Status::RUNNING);
 }
@@ -2137,6 +2172,7 @@ TEST_F(ExecuteTest, SubControlThatComesBackCarriesOn) {
     EXPECT_GT(sent().id, before);
     EXPECT_DOUBLE_EQ(sent().position[X], 3.0);
     EXPECT_EQ(sent().mode[X], SetpointMsg::POSITION);
+    node->vehicle.pose[X] = 2.0;
     EXPECT_TRUE(go(4s, 1.0));                 // the deadline waited too
     EXPECT_NEAR(node->elapsed(), 14.0, 0.2);  // the run's clock did not
     EXPECT_FALSE(go(5s));

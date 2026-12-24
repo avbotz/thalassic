@@ -51,9 +51,10 @@
         <SubTree ID="Home"/>
       </ForceSuccess>
       <Fallback name="finish">
-        <!-- With nothing left to lose, in the octagon, however uncertain its place is, or whether it is ours: it is worth
-             1200, and the time bonus. -->
+        <!-- With nothing left to lose, in the octagon, however uncertain its place is: it is worth 1200, and the time bonus.
+             But not in the next course's, where another team's vehicle may be. -->
         <Sequence name="in_the_octagon" _failureIf="@surfaced &gt; 0 || @time_left &lt; 60">
+          <SubTree ID="OursKnown"/>
           <SubTree ID="StandInOctagon"/>
           <SubTree ID="SurfaceInside" max_sigma="0.0"/>
         </Sequence>

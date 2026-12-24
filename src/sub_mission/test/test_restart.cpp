@@ -300,8 +300,7 @@ TEST_F(RestartTest, SlowIsNotHung) {
 }
 
 TEST_F(RestartTest, OneThatDoesNotHearOfItsReleaseIsReplaced) {
-    supervisor->hangs_after = 1s;
-    supervisor->starts_within = 2s;
+    supervisor->hangs_after = 1s;  // from its first report on
     const auto replaced_while_waiting_for = [&](const std::string &what) {
         std::filesystem::remove(directory / "starts");
         release(static_cast<int>(what.size()));  // another each time

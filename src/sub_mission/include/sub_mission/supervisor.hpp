@@ -34,8 +34,7 @@ class Supervisor : public rclcpp::Node {
     // for: in two hours of simulated runs they came at most 1.05 s apart, and as evenly with a twentieth of a core for
     // it. Longer would cost a point or two a second; ending one that was only slow costs what its task had done so far.
     std::chrono::milliseconds hangs_after{10'000};
-    // To the first one after it has heard of the release, or to check that it loads: 6 s with a twentieth of a core.
-    // Both are public for tests.
+    // To its first report, or to check that it loads: 6 s with a twentieth of a core. Both are public for tests.
     std::chrono::milliseconds starts_within{30'000};
 
     // Between spins, on the same thread: starts, watches and replaces the mission process.

@@ -182,16 +182,14 @@
             </ReactiveFallback>
             <Move name="face_it" frame="{image}" yaw="0.0"/>
           </Sequence>
-          <!-- The role's other one is worth 400 as well, and any at all 200. -->
-          <Sequence name="another">
+          <!-- The role's other one is worth 400 as well. -->
+          <Sequence name="the_other">
             <Script code="image := 'image_' .. @role .. '_*'"/>
-            <Fallback name="which">
-              <PropSeen prop="{image}" found="{image}"/>
-              <PropSeen prop="image_*" found="{image}"/>
-            </Fallback>
+            <PropSeen prop="{image}" found="{image}"/>
             <Move name="face_it" frame="{image}" yaw="0.0"/>
           </Sequence>
-          <!-- None was recognized: one after the other, as they hang at a right angle to each other. -->
+          <!-- Neither was recognized: one picture after the other, as they hang at a right angle to each other. The other
+               role's alone would be worth 200. -->
           <Repeat num_cycles="8">
             <Sequence>
               <Spin name="an_eighth" yaw="0.7854"/>

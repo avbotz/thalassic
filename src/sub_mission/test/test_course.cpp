@@ -408,6 +408,21 @@ TEST_F(CourseTest, AGateThatWasMissedIsPassedAfterAll) {
     }
 }
 
+TEST_F(CourseTest, AGateThatNobodyKnowsTheWayToIsFoundInMurkyWater) {
+    // It is behind the vehicle, or to its right, and only recognized from 3.5 m.
+    for (const double turned : {M_PI, -M_PI_2}) {
+        Scenario scenario;
+        scenario.mission = "gate";
+        scenario.layout = "M4";
+        scenario.turned = turned;
+        scenario.heading_known = false;
+        scenario.map_error = -1.0;
+        scenario.clarity = 0.35;
+        const Course &flown = fly(scenario);
+        EXPECT_POINTS(flown, "gate", 100);
+    }
+}
+
 TEST_F(CourseTest, ALegInTheWayIsPassedFurtherIn) {
     // Nobody ever sees the gate, and the bearing leads into one of its legs, on the side of whichever lane it means to
     // take.
@@ -474,8 +489,8 @@ TEST_F(CourseTest, TheNextCoursesOctagonIsNotOurs) {
     }
 }
 
-TEST_F(CourseTest, AnotherCoursesOctagonIsTheLastResort) {
-    // With ours nowhere to be seen: it is not searched for all over again, and home comes first.
+TEST_F(CourseTest, AnotherCoursesOctagonIsLeftAlone) {
+    // With ours nowhere to be seen: it is not searched for all over again, and the run ends at home.
     Scenario scenario;
     scenario.layout = "M2";
     scenario.map_error = -1.0;
@@ -487,6 +502,7 @@ TEST_F(CourseTest, AnotherCoursesOctagonIsTheLastResort) {
     EXPECT_EQ(task("octagon_again"), TaskMsg::PENDING);
     EXPECT_GE(flown.points("home"), 300);
     EXPECT_EQ(flown.lost_in, "");
+    EXPECT_LT(into(flown.props.at("gate"), flown.pose)[X], 0.0);
 }
 
 TEST_F(CourseTest, AGuessedLaneMakesTheRole) {
@@ -659,6 +675,32 @@ TEST_F(CourseTest, ARowFurtherOnIsNotLeftSidewaysTooSoon) {
     EXPECT_LT(flown.time, 90.0);
 }
 
+TEST_F(CourseTest, ARowNearerThanItsPlaceIsBackedAwayFrom) {
+    // Nobody sees them, and there is a pole ahead before it has lined up: it must not try that from there again and
+    // again.
+    for (const double aside : {-0.8, 0.6}) {
+        Scenario scenario;
+        scenario.mission = "slalom";
+        scenario.layout = "M4";
+        scenario.gate = {-1.5, 0.0, 0.0};
+        scenario.map_error = 0.0;
+        scenario.unseen = {"slalom_", "path_"};
+        scenario.meanwhile = [&](double) {
+            if (std::exchange(course->role_taken, scenario.role).empty()) {
+                for (const char *row : {"slalom_1", "slalom_2", "slalom_3"}) {
+                    course->props.at(row)[X] -= 0.8;
+                    course->props.at(row)[Y] += aside;
+                }
+            }
+        };
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(std::to_string(aside) + " m\n" + flown.report());
+        EXPECT_EQ(flown.passed.size(), 3u);
+        EXPECT_EQ(flown.hits.size(), 1u);
+        EXPECT_LT(flown.touched.at("slalom_1"), 10.0);
+    }
+}
+
 TEST_F(CourseTest, SurfacingIsTriedAgain) {
     Scenario scenario;
     bool pushed = false;
@@ -698,14 +740,15 @@ TEST_F(CourseTest, WhatDoesNotLetGoCostsNothingElse) {
 }
 
 TEST_F(CourseTest, APictureNobodyRecognizesIsNotTheOnlyOne) {
-    // The role's other one, any of them, or all in turn.
-    for (const auto &[unseen, points] :
-         {std::pair{std::set<std::string>{"image_SURVEY_1"}, 400.0}, {{"image_SURVEY_"}, 200.0}, {{"image_"}, 400.0}}) {
+    // It faces the role's other one or, without looking for long, all in turn.
+    for (const auto &[unseen, longest] :
+         {std::pair{"image_SURVEY_1", 90.0}, {"image_SURVEY_", 120.0}, {"image_", 120.0}}) {
         Scenario scenario;
-        scenario.unseen = unseen;
+        scenario.unseen = {unseen};
         const Course &flown = fly(scenario);
-        EXPECT_POINTS(flown, "image", points);
+        EXPECT_POINTS(flown, "image", 400);
         EXPECT_POINTS(flown, "home", 300);
+        EXPECT_LT(node->task("octagon").duration, longest) << unseen;
     }
 }
 

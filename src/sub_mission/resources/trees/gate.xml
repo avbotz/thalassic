@@ -165,6 +165,10 @@
       <ReactiveFallback name="until_seen">
         <PropSeen prop="gate" within="9.0"/>
         <Sequence name="look">
+          <!-- As before the first pass: from as deep as it goes under the divider, the bar is hardly in the picture. -->
+          <ForceSuccess>
+            <Move name="depth" z="-1.1"/>
+          </ForceSuccess>
           <SubTree ID="LookRound" frame="relative" x="0.0" y="0.0"/>
           <Inverter>
             <PropSeen name="slalom_known" prop="slalom_*" min_seen="0"/>

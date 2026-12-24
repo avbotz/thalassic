@@ -107,7 +107,7 @@
         <SubTree ID="LookAtRow">
             <input_port name="row">Prop name of the row</input_port>
             <input_port name="gap">Meters left of its red pole to pass at</input_port>
-            <inout_port name="further">Meters that the rows stand further on than the map has them</inout_port>
+            <inout_port name="further">Meters that the rows stand further on than the map has them, or nearer (below 0)</inout_port>
         </SubTree>
         <SubTree ID="LookFor">
             <input_port name="prop">Prop name of something on the table</input_port>
@@ -186,7 +186,7 @@
         </Action>
         <SubTree ID="Row">
             <inout_port name="beside">1 to pass where the map has the red poles, as they are not there; else 0</inout_port>
-            <inout_port name="further">Meters that the rows stand further on than the map has them</inout_port>
+            <inout_port name="further">Meters that the rows stand further on than the map has them, or nearer (below 0)</inout_port>
         </SubTree>
         <Action ID="SavePose">
             <output_port name="x">Odom x, m</output_port>
