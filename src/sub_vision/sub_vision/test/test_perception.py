@@ -803,6 +803,30 @@ def test_the_board_alone_puts_the_map_right(off, seed):
         assert missed_by(name, after) < 2.5 * np.sqrt(np.trace(after[name].covariance[:2, :2]))
 
 
+@pytest.mark.parametrize("layout", GAME.layouts)
+@pytest.mark.parametrize("mapped", [False, True])
+def test_two_openings_tell_where_the_board_is(layout, mapped):
+    """It stood nearer than the map had it: from close by, and from above, only its upper two are in
+    the image. They are to each other as no other two are, but for a lamp's reflections it would take
+    a third one, unless the map has a board there."""
+    course = Course(layout=layout)
+    perception = Perception(GAME, a_map(course) if mapped else None)
+    perception.set_start_heading(0.0)
+    way = [near("torpedo_board", -2.0, 0.4, 0.2, -0.9), near("torpedo_board", -1.8, 0.0, 0.1, -0.9)]
+    most = 0
+    for view, detections, _ in Bench([course], Noise(false=0.0)).drive(way, rate=8.0, speed=0.2):
+        openings = [d for d in detections if d.label == "opening"]
+        most = max(most, len(openings))
+        perception.process(view, openings)
+        props = {p.name: p for p in perception.props()}
+    assert most == 2
+    [track] = perception._boards.tracks
+    off = error(track.mean, course.props["torpedo_board"].pose)
+    assert np.hypot(*off[:2]) < 0.12 and abs(off[2]) < 0.05 and abs(off[3]) < 0.25
+    seen = "torpedo_board" in props and props["torpedo_board"].times_seen > 0
+    assert seen == track.confirmed == mapped
+
+
 @pytest.mark.parametrize("mapped", [False, True])
 def test_what_was_seen_hundreds_of_times_is_there(mapped):
     """From close by, where the network finds it no more: between two torpedoes the board was given up,

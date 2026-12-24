@@ -58,8 +58,9 @@ EVIDENCE = 4.0
 # A track this far [m] from where the map puts a prop is another course's; one within two sigma of
 # that and this near [m] is ours
 OFF_THE_MAP, ON_THE_MAP = 6.0, 1.0
-# And what may be one of them hardly farther than this
-ABOUT_THERE = 1.5
+# And what may be one of them hardly farther than this. What there is only one of may be: the next
+# course's is farther away than that still
+ABOUT_THERE, ONE_OF_A_KIND = 1.5, 3.0
 # What is this many sigma from where the map has it speaks against the map. In 77 simulated runs with
 # a right one, 0.5 m off all over, one thing was at times and never two. With another course's two or
 # more were in 42 of 42, after 50 to 180 s
@@ -433,8 +434,9 @@ class Perception:
         for track in itertools.chain(*(t.tracks for t in self._trackers())):
             track.expected = False
         for name, (pose, covariance) in self._placed.items():
-            sigma = math.sqrt(covariance[0, 0])
-            near, about = min(ON_THE_MAP, 2.0 * sigma), min(ABOUT_THERE, max(0.5, 2.0 * sigma))
+            sigma = spread(covariance)
+            most = ABOUT_THERE if name.startswith(("path_", "slalom_", "bin_")) else ONE_OF_A_KIND
+            near, about = min(ON_THE_MAP, 2.0 * sigma), min(most, max(0.5, 2.0 * sigma))
             for start, tracker in self._mapped.items():
                 if not name.startswith(start):
                     continue

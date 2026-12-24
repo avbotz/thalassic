@@ -84,6 +84,8 @@ DISPUTE_AFTER, DISPUTES, DISPUTE_GAP = 0.5, 4, 5.0
 # ways. A look at that every so many seconds, and it starts again once so many more were against it
 # than for it, off by more than so much [rad]
 CHECK_THINGS, CHECK_EVERY, CONTRADICTIONS, CONTRADICTED = 3, 0.25, 3.0, 0.35
+# Of a prop put together from single things, at most so many other places are looked into
+RIVALS = 6
 # Of two tracks nearer than two props can be, the one unseen for this many sightings of the other is
 # wrong
 PASSED_OVER = 5
@@ -454,7 +456,8 @@ class Track:
             spread = float(np.trace(self.covariance()[:2, :2]))
             self.fixed = self.mean.copy(), math.sqrt(spread)
         long_enough = self.stamp - stamp >= (CONFIRM_AFTER if self.apart else CONFIRM_STILL)
-        enough = self.times_seen >= CONFIRM_SIGHTINGS and len(self.shown) >= needs
+        # Where the course map has one it takes one witness less
+        enough = self.times_seen >= CONFIRM_SIGHTINGS and len(self.shown) >= needs - self.expected
         self.confirmed = self.confirmed or (long_enough and enough)
         self.lost = self.lost and self.unseen > 0.0
 
@@ -766,10 +769,33 @@ class PropTracker:
         bearings = np.array(guesses)[:, :3] - camera.position
         distances = np.linalg.norm(bearings, axis=1)
         bearings /= distances[:, None]
-        aside = np.linalg.norm(bearings - bearings[best], axis=1) * distances[best]
-        if (cost[aside > 2.0 * loose] < cost[best] + GATE**2 / 2.0).any():
+
+        def aside(i: int) -> np.ndarray:
+            return np.linalg.norm(bearings - bearings[i], axis=1) * distances[i]
+
+        # Somewhere else it may explain them nearly as well, within ``loose``: exactly it hardly does
+        made, rivals = self._exactly(frame, among, features, same, guesses[best], near), []
+        left = (cost < cost[best] + GATE**2 / 2.0) & (aside(best) > 2.0 * loose)
+        if left.any() and (made is None or len(made[1]) == 1):
             return None
-        state, covariance, pairs = guesses[best], near, None
+        while left.any():
+            if len(rivals) == RIVALS:
+                return None
+            i = int(np.where(left, cost, np.inf).argmin())
+            rivals.append(self._exactly(frame, among, features, same, guesses[i], near))
+            left &= aside(i) > 2.0 * loose
+        if made is None or not rivals:
+            return made and made[:2]
+        best, *others = sorted((m for m in (made, *rivals) if m is not None), key=lambda m: m[2])
+        far = (m[2] for m in others if apart(m[0], best[0]) > loose)
+        return None if min(far, default=math.inf) < best[2] + GATE**2 / 2.0 else best[:2]
+
+    def _exactly(
+        self, frame: Frame, among, features: Features, same, state: np.ndarray, near: np.ndarray
+    ) -> tuple[np.ndarray, Found, float] | None:
+        """The prop that is about at ``state``, to within ``near``: where exactly, which things on it
+        which of the detections ``among`` the frame's are, and how badly it explains these [chi²]."""
+        n, camera, covariance, pairs = len(features.things), frame.camera, near, None
         for _ in range(3):
             edges, variance, _, ahead = expect(
                 np.repeat(state[None], n, axis=0), covariance[None], features.outline, camera
@@ -785,7 +811,12 @@ class PropTracker:
             if fit is None:
                 return None
             state, covariance = fit.state, fit.covariance
-        return state, found
+        edges, variance, _, ahead = expect(
+            np.repeat(state[None], n, axis=0), np.zeros((1, 4, 4)), features.outline, camera
+        )
+        off = misfit(edges, variance, frame, among)[0].max(axis=2)
+        off = np.where(ahead & same, np.minimum(off, GATE**2), GATE**2)
+        return state, found, float(off.min(axis=1).sum())
 
     def process(self, frame: Frame) -> list[Measurement]:
         """Measures what the frame shows of these props, and takes note of what it should show and
