@@ -168,11 +168,14 @@
         <ReactiveFallback name="until_seen">
           <PropSeen prop="gate" within="{reach}"/>
           <Sequence name="elsewhere">
+            <!-- If the first pass got stuck, nobody has noted anything yet. -->
+            <Script code="noted := @passed_unseen; @side := @left_role == '' || @left_role == @role ? 1 : -1; @passed_unseen := 1"/>
+            <SavePose name="save_home" x="{@home_x}" y="{@home_y}" yaw="{@home_yaw}" _skipIf="noted &gt; 0"/>
             <ForceSuccess>
               <Move name="under_the_divider" z="-1.35"/>
             </ForceSuccess>
-            <Locate frame="gate" x="{past}" y="{from_y}"/>
-            <Script code="from_x := -1.6; lane := @left_role == '' || @left_role == @role ? 0.3 : -0.3"/>
+            <Locate frame="gate" y="{from_y}"/>
+            <Script code="from_x := -1.6; lane := 0.3 * @side"/>
             <Repeat num_cycles="4">
               <Sequence>
                 <LaneTaken through="{through}" x="{x}" y="{y}"/>
@@ -197,19 +200,13 @@
                 <ForceSuccess>
                   <Move name="through" frame="gate" x="{to_x}" y="{from_y}" yaw="0.0" blind="true"/>
                 </ForceSuccess>
+                <SavePose name="save_home" x="{@home_x}" y="{@home_y}" yaw="{@home_yaw}" _skipIf="noted &gt; 0"/>
               </Sequence>
             </Repeat>
             <AlwaysFailure name="nowhere"/>
           </Sequence>
         </ReactiveFallback>
-        <!-- One of those before may have led through, and then that is the one that counts. -->
-        <Script code="@passed_unseen := 1"/>
         <SubTree ID="PassGate" reach="{reach}"/>
-      </Sequence>
-      <!-- If the first pass got stuck, nobody has noted anything yet. -->
-      <Sequence name="passed_somewhere" _skipIf="@passed_unseen &gt; 0">
-        <Script code="@side := @left_role == '' || @left_role == @role ? 1 : -1; @passed_unseen := 1"/>
-        <SavePose name="save_home" x="{@home_x}" y="{@home_y}" yaw="{@home_yaw}"/>
       </Sequence>
       <AlwaysSuccess/>
     </Fallback>
