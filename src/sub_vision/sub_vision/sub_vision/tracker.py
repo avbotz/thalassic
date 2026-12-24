@@ -791,7 +791,7 @@ class PropTracker:
         if made is None or not rivals:
             return made and made[:2]
         best, *others = sorted((m for m in (made, *rivals) if m is not None), key=lambda m: m[2])
-        far = (m[2] for m in others if apart(m[0], best[0]) > loose)
+        far = (m[2] for m in others if math.dist(m[0][:3], best[0][:3]) > loose)
         return None if min(far, default=math.inf) < best[2] + GATE**2 / 2.0 else best[:2]
 
     def _exactly(
