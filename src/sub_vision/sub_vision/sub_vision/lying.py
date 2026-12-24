@@ -182,7 +182,7 @@ class Paths(Lying):
         sides = self._sides(frame, state, d, self._ways[k], np.roll(expected, 2 * k, axis=0))
         rows = (whole.points, whole.axis, whole.rays, whole.sigma, whole.offsets, whole.parts)
         joined = (np.concatenate(pair) for pair in zip(rows, sides, strict=True))
-        return Sighting(*joined, whole.votes)
+        return Sighting(*joined, whole.things, whole.votes)
 
     def _sides(self, frame: Frame, state: np.ndarray, d: int, way: Features, expected: np.ndarray):
         """Where the image cuts both ends of the marker its long sides end, which from close above

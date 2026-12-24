@@ -311,18 +311,21 @@ class Bench:
         self.outlines = np.concatenate([t.outline for t in self.things])
         self.starts = np.cumsum([0] + [len(t.outline) for t in self.things])
         self.tilt = np.radians(self.noise.tilt) * self.rng.normal(size=(2, 3))
-        self.false: list[
-            tuple[str, np.ndarray, float, float]
-        ] = []  # label, box corners in odom, from, until
+        # Label, corners in odom, from, until, and whether these are its keypoints
+        self.false: list[tuple[str, np.ndarray, float, float, bool]] = []
         for thing in self.things:
             n = len(thing.keypoints) if thing.keypoints is not None else 0
             sizes = {"point": (n, 2), "edge": 4, "shift": 2, "scale": None}
             thing.bias = {key: self.rng.normal(size=size) for key, size in sizes.items()}
             thing.bias["stamp"] = 0.0
 
-    def add_false(self, label: str, at, size=(0.3, 0.3), since=0.0, until=np.inf) -> None:
-        """Something at ``at`` in odom that is taken for ``label`` meanwhile."""
-        self.false.append((label, np.asarray(at, float) + _upright(0, 0, *size), since, until))
+    def add_false(
+        self, label: str, at, size=(0.3, 0.3), since=0.0, until=np.inf, corners=False
+    ) -> None:
+        """Something at ``at`` in odom that is taken for ``label`` meanwhile, its ``corners`` for the
+        keypoints."""
+        outline = np.asarray(at, float) + _upright(0, 0, *size)
+        self.false.append((label, outline, since, until, corners))
 
     def drive(
         self, waypoints, rate=12.0, speed=0.35, turn=0.5, cameras=("front",), start=0.0
@@ -456,12 +459,13 @@ class Bench:
                     k, inside = np.roll(k, turn, axis=0), np.roll(inside, turn)
                 keypoints = np.c_[np.clip(k, 0, (width, height)), np.where(inside, 0.9, 0.2)]
             found.append(Detection(thing.label, float(rng.uniform(0.5, 0.95)), box, keypoints))
-        for label, corners, since, until in self.false:
-            p, d = pixels(corners)
+        for label, outline, since, until, corners in self.false:
+            p, d = pixels(outline)
             if since <= stamp < until and (d > 0.3).all():
                 box = np.r_[p.min(axis=0), p.max(axis=0)] + rng.normal(size=4) * noise.white
                 if (box > 2).all() and (box[2:] < (width - 2, height - 2)).all():
-                    found.append(Detection(label, 0.6, box))
+                    keypoints = np.c_[p, np.full(len(p), 0.9)] if corners else None
+                    found.append(Detection(label, 0.6, box, keypoints))
         if rng.uniform() < noise.false:
             corner = rng.uniform((0, 0), (width - 200, height - 200))
             label = str(

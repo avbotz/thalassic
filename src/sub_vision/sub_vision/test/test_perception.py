@@ -1383,7 +1383,7 @@ def test_a_false_picture_beside_the_bins_does_not_hide_them():
     square = 0.12 * np.array(
         [(1.0, 1.0, 0.0), (1.0, -1.0, 0.0), (-1.0, -1.0, 0.0), (-1.0, 1.0, 0.0)]
     )
-    bench.false.append(("blood", ghost + square, 0.0, np.inf))
+    bench.false.append(("blood", ghost + square, 0.0, np.inf, False))
     over = ((-1.6, -0.9), (-1.4, -0.8), (0.2, -0.2), (0.3, 0.3), (-0.2, 0.1))
     way = [near("bins", *at, z=-0.65) for at in over]
     options = {"cameras": ("down",), "rate": 5.0, "speed": 0.3}
@@ -1643,6 +1643,40 @@ def test_what_looks_like_a_sheet_is_no_board():
     way = [(0.5, 0.0, -1.1, 0.2), (2.5, 0.3, -1.1, 0.3)]
     assert not any("torpedo_board" in props for props, _ in drive(perception, bench, way))
     assert perception._boards.tracks
+
+
+def where_the_map_has_a_board(false: list[tuple]) -> bool:
+    """Goes there. There is none, but only what is taken for parts of one: a label, how far behind,
+    to the left of and above the board's place it is, and its size. Whether that is a board."""
+    mapped, bench = Course(seed=1), Bench([Course({"gate": COURSE["gate"]})], Noise(false=0.0))
+    x, y, z, _ = mapped.props["torpedo_board"].pose
+    for label, behind, left, up, size, corners in false:
+        bench.add_false(label, (x + behind, y + left, z + up), (size, size), corners=corners)
+    perception = Perception(GAME, a_map(mapped))
+    perception.set_start_heading(0.0)
+    way = [near("torpedo_board", -4.0, 0.0, 0.0), near("torpedo_board", -2.0, 0.0, 0.0)]
+    found = [props["torpedo_board"].times_seen for props, _ in drive(perception, bench, way)]
+    assert perception._boards.tracks or len(false) > 1
+    return any(found)
+
+
+@pytest.mark.parametrize("corners", [False, True])
+@pytest.mark.parametrize("left", [-1.5, 2.0])
+def test_a_sheet_is_one_thing_of_a_board(left, corners):
+    """Near where the map has a board two are enough, but not two of a sheet's corners."""
+    assert not where_the_map_has_a_board([("torpedo_board", 0.0, left, 0.0, 0.6, corners)])
+
+
+@pytest.mark.parametrize(
+    ("size", "apart", "turn", "up"),
+    [(0.15, 0.4, 135, 0.0), (0.25, 0.4, 0, 0.0), (0.15, 0.7, 90, 0.4), (0.25, 1.0, 45, 0.4)],
+)
+def test_two_lamps_are_no_board(size, apart, turn, up):
+    """Some two of its openings are always more like them than the others are, but these are farther
+    apart, or higher up, than any."""
+    left, above = rot_z(np.radians(turn))[:2, 0] * apart / 2.0
+    lamps = [("opening", 1.5, k * left, up + k * above, size, False) for k in (-1, 1)]
+    assert not where_the_map_has_a_board(lamps)
 
 
 def test_a_network_misses_only_what_it_finds():

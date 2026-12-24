@@ -87,8 +87,9 @@ DISPUTE_AFTER, DISPUTES, DISPUTE_GAP = 0.5, 4, 5.0
 # ways. A look at that every so many seconds, and it starts again once so many more were against it
 # than for it, off by more than so much [rad]
 CHECK_THINGS, CHECK_EVERY, CONTRADICTIONS, CONTRADICTED = 3, 0.25, 3.0, 0.35
-# Of a prop put together from single things, at most so many other places are looked into
-RIVALS = 6
+# Of a prop put together from single things, at most so many other places are looked into. If it is of
+# two, these are off by less than this [chi²] together, each in the edge that is off the most
+RIVALS, WELL = 6, 8.0
 # Of two tracks nearer than two props can be, the one unseen for this many sightings of the other is
 # wrong
 PASSED_OVER = 5
@@ -339,7 +340,7 @@ class Track:
         # was seen where it is since then
         self.disputes: list[tuple[float, np.ndarray, int]] = []
         self.supported = 0
-        self.shown: set[int] = set()  # which things on it were seen, while it is not confirmed
+        self.shown: frozenset[int] = frozenset()  # things on it seen while it is not confirmed
         self.labels: set[str] = set()  # by which it was found
         self.passed_over = 0  # sightings of another track in the same place since it was seen
         self.checked, self.contradicted = -math.inf, 0.0  # when last, and how much
@@ -435,7 +436,7 @@ class Track:
             if self.supported >= sum(n for *_, n in self.disputes):
                 self.disputes.clear()
         if not self.confirmed:
-            self.shown.update((seen.offsets // 4).tolist())
+            self.shown |= seen.things
         self._saw(frame, seen.votes, kind.needs)
         return fitted.alone(best.mean)
 
@@ -713,7 +714,8 @@ class PropTracker:
         columns = rows[0]
         if len(rows) > 1:
             columns = [np.concatenate(column) for column in zip(*rows, strict=True)]
-        return Sighting(*columns, votes)
+        things = frozenset(int(features.offsets[k]) for _, features, k in found)
+        return Sighting(*columns, things, votes)
 
     def sightings(
         self, track: Track, found: Found, frame: Frame, ways: list[np.ndarray], boxes=None
@@ -778,21 +780,25 @@ class PropTracker:
             return np.linalg.norm(bearings - bearings[i], axis=1) * distances[i]
 
         # Somewhere else it may explain them nearly as well, within ``loose``: exactly it hardly does
-        made, rivals = self._exactly(frame, among, features, same, guesses[best], near), []
-        left = (cost < cost[best] + GATE**2 / 2.0) & (aside(best) > 2.0 * loose)
-        if left.any() and (made is None or len(made[1]) == 1):
-            return None
+        rivals, left = [], (cost < cost[best] + GATE**2 / 2.0) & (aside(best) > 2.0 * loose)
         while left.any():
             if len(rivals) == RIVALS:
                 return None
-            i = int(np.where(left, cost, np.inf).argmin())
-            rivals.append(self._exactly(frame, among, features, same, guesses[i], near))
-            left &= aside(i) > 2.0 * loose
-        if made is None or not rivals:
-            return made and made[:2]
-        best, *others = sorted((m for m in (made, *rivals) if m is not None), key=lambda m: m[2])
-        far = (m[2] for m in others if math.dist(m[0][:3], best[0][:3]) > loose)
-        return None if min(far, default=math.inf) < best[2] + GATE**2 / 2.0 else best[:2]
+            rivals.append(int(np.where(left, cost, np.inf).argmin()))
+            left &= aside(rivals[-1]) > 2.0 * loose
+        made = self._exactly(frame, among, features, same, guesses[best], near)
+        if made is None or (rivals and len(made[1]) == 1):
+            return None
+        others = [self._exactly(frame, among, features, same, guesses[i], near) for i in rivals]
+        best, *others = sorted((m for m in (made, *others) if m is not None), key=lambda m: m[2])
+        state, found, cost = best
+        far = (m[2] for m in others if math.dist(m[0][:3], state[:3]) > loose)
+        if min(far, default=math.inf) < cost + GATE**2 / 2.0:
+            return None
+        # That two fit better there than anywhere else is not enough: two lamps on a wall do so, too
+        if len(found) == 2 and cost - GATE**2 * (len(among) - 2) > WELL:
+            return None
+        return state, found
 
     def _exactly(
         self, frame: Frame, among, features: Features, same, state: np.ndarray, near: np.ndarray

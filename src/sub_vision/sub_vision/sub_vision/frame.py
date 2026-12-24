@@ -53,7 +53,8 @@ def heading(view: View) -> float:
 class Sighting:
     """Points of a prop found in an image, a row for each image coordinate: where it is on the prop,
     the image axis it is measured on (0: x, 1: y), its ray, its sigma [px], which of the track's
-    offsets it carries, and which loose part of the prop it is on (-1: none)."""
+    offsets it carries, and which loose part of the prop it is on (-1: none). ``things`` are those on
+    the prop that were found, by their first offsets."""
 
     points: np.ndarray  # (N, 3)
     axis: np.ndarray
@@ -61,6 +62,7 @@ class Sighting:
     sigma: np.ndarray
     offsets: np.ndarray
     parts: np.ndarray
+    things: frozenset[int]
     votes: Counter = field(default_factory=Counter)  # for what the prop shows
 
 

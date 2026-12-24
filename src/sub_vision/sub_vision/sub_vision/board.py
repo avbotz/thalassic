@@ -127,8 +127,11 @@ class Boards(PropTracker):
             if made is None:
                 return
             state, found = made
-            # One opening may be any of four, and one picture either of two
-            if len(found) > 1 or found[0][2] == 0:
+            # One opening may be any of four, and one picture either of two. Two things fit where the
+            # board is not more easily than three
+            height, sigma = self.rests(frame)
+            level = abs(state[2] - height) < sigma
+            if len(found) > 2 or (level and (len(found) == 2 or found[0][2] == 0)):
                 yield state, found
             among = np.setdiff1d(among, [d for d, *_ in found])
 
