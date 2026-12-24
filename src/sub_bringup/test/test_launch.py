@@ -127,6 +127,17 @@ def test_the_ekf_expects_what_sub_control_means():
     assert ekf["acceleration_gains"][:3] == ekf["deceleration_gains"][:3] == [float(gain)] * 3
 
 
+def test_the_ekf_comes_back_to_the_imus_heading():
+    """However far it has strayed: as long as it takes none, its variance grows by the process
+    noise."""
+    ekf = yaml.safe_load((CONFIG_DIR / "ekf.yaml").read_text())["/**"]["ros__parameters"]
+    noise = float(ekf["process_noise_covariance"][5])  # PyYAML has 2e-6 for text
+    gate = ekf["imu0_pose_rejection_threshold"]
+    assert (math.pi / gate) ** 2 / noise < 6.0  # [s]
+    # And one bad line changes nothing: between two that are 0.01 s apart
+    assert 5.0 < math.degrees(gate * math.sqrt(noise * 0.01)) < 20.0
+
+
 def test_a_sub_control_that_takes_up_a_run_has_missed_no_kill():
     """sub_low goes on saying killed for `esc_startup` after a release: one that is back in that time
     still hears it."""

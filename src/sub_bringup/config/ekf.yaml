@@ -11,8 +11,8 @@
     # Added per second. How fast z and the x/y velocity grow while their sensors' readings are rejected is what
     # sub_control's safety.depth and safety.dvl limits time.
     # - z: small, so that the DVL's vertical velocity carries depth for minutes when the pressure sensor is lost.
-    # - yaw: small, so that a jump of the IMU's heading stays outside imu0's gate and the gyro carries on.
-    # - yaw rate: as fast as a turn begins and ends, or the heading after a second without the IMU stays outside as well.
+    # - yaw: small, as the IMU's heading and its gyro agree. How fast imu0's gate opens, below.
+    # - yaw rate: as fast as a turn begins and ends, so that the heading after a second without the IMU is believed at once.
     # - accelerations: known (control, below), not estimated. Estimated ones ran on through a DVL dropout.
     process_noise_covariance: [1e-3, 1e-3, 1e-4, 0.03, 0.03, 2e-6, 0.025, 0.025, 0.04, 0.01, 0.01, 0.3, 1e-6, 1e-6, 1e-6]
 
@@ -40,7 +40,10 @@
                   false, false, false]
     imu0_relative: true
     imu0_queue_size: 10
-    imu0_pose_rejection_threshold: 5.0  # Mahalanobis distance
+    # Mahalanobis distance: some 10 degrees at once, and any heading that stays for 5 s. The driver carries it on over a
+    # restart of the module, so only a line that lost digits is that wrong, once. With a gate of 5, which is 0.05 degrees, a
+    # vehicle that had hit something hard went by the gyro alone for minutes, up to 50 degrees off.
+    imu0_pose_rejection_threshold: 1000.0
 
     # Use absolute measurements for roll and pitch
     imu1: imu/data
