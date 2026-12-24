@@ -436,6 +436,8 @@ class Perception:
         watched for longer, and is not given up as soon."""
         for track in itertools.chain(*(t.tracks for t in self._trackers())):
             track.expected = False
+        board = self._placed.get("torpedo_board")
+        self._boards.mapped = None if board is None else float(board[0][2])
         for name, (pose, covariance) in self._placed.items():
             sigma = spread(covariance)
             most = ABOUT_THERE if name.startswith(("path_", "slalom_", "bin_")) else ONE_OF_A_KIND

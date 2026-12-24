@@ -79,7 +79,7 @@ FORGET_AFTER = 15.0
 # longer silence it is more, up to so many: a network takes one thing for another for a second or two at
 # a time, so one that finds a crate every other second is no worse a witness than one that finds it all
 # the time. Not so many that a single one could decide anything, which takes three
-VOTE_EVERY, SELDOM = 0.25, 3.0
+VOTE_EVERY, SELDOM = 0.25, 2.9
 # Sightings near a track that do not fit it are errors, until for this long [s] so many of them, none
 # longer apart than so long [s], are at one place and show more than those that fit meanwhile
 DISPUTE_AFTER, DISPUTES, DISPUTE_GAP = 0.5, 4, 5.0
@@ -347,6 +347,7 @@ class Track:
         self.checked, self.contradicted = -math.inf, 0.0  # when last, and how much
         self.scatter = 1.0  # by how much the errors squared are larger than their sigmas say
         self.votes: Counter = Counter()
+        self.voted = frame.stamp  # when the last ones were, or it was first seen
         self.settled: str | None = None  # what it shows, whatever is voted from now on
 
     @property
@@ -448,16 +449,20 @@ class Track:
             or math.dist(frame.camera.position, position) >= CONFIRM_APART[0]
             or frame.camera.rotation[:, 2] @ axis < math.cos(CONFIRM_APART[1])
         )
-        silent = frame.stamp - self.stamp if self.times_seen else 0.0
         self.stamp, self.moment = max(self.stamp, frame.stamp), frame.moment
         self.camera, self.seen_from = frame.view.camera, frame.camera.position
         self.sightings.append(frame.stamp)
         self.times_seen += 1
         self.passed_over = 0
         self.unseen = max(0.0, self.unseen - FOUND_FASTER * frame.period / LOST_AFTER)
-        share = min(SELDOM, max(silent, frame.period) / VOTE_EVERY) / max(1.0, sum(votes.values()))
-        for what, weight in votes.items():
-            self.votes[what] += share * weight
+        if votes:
+            # Not since it was last seen: a board's openings are in every frame, and hardly ever a
+            # picture that tells which are whose
+            silent = max(frame.stamp - self.voted, frame.period)
+            share = min(SELDOM, silent / VOTE_EVERY) / max(1.0, sum(votes.values()))
+            for what, weight in votes.items():
+                self.votes[what] += share * weight
+            self.voted = max(self.voted, frame.stamp)
         if self.times_seen == CONFIRM_SIGHTINGS:
             spread = float(np.trace(self.covariance()[:2, :2]))
             self.fixed = self.mean.copy(), math.sqrt(spread)
@@ -514,6 +519,7 @@ class Track:
         self.confirmed, self.lost = self.confirmed or other.confirmed, other.lost
         self.unseen, self.scatter, self.passed_over = other.unseen, other.scatter, 0
         self.votes.update(other.votes)
+        self.voted = max(self.voted, other.voted)
         self.settled = self.settled or other.settled
 
     def rebase(self, origin) -> None:

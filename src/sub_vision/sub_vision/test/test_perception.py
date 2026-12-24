@@ -827,6 +827,37 @@ def test_two_openings_tell_where_the_board_is(layout, mapped):
     assert seen == track.confirmed == mapped
 
 
+def test_two_openings_make_a_board_where_the_map_has_it_however_deep_the_pool_is():
+    """Nobody has measured the depth yet, and it is not the game's."""
+    course = Course(floor=-2.7)
+    perception = Perception(GAME, a_map(course))
+    perception.set_start_heading(0.0)
+    way = [near("torpedo_board", -2.0, 0.4, 0.2, -1.5), near("torpedo_board", -1.8, 0.0, 0.1, -1.5)]
+    for view, detections, _ in Bench([course], Noise(false=0.0)).drive(way, rate=8.0, speed=0.2):
+        perception.process(view, [d for d in detections if d.label == "opening"][:2])
+        props = {p.name: p for p in perception.props()}
+    assert props["torpedo_board"].times_seen > 10 and off(props["torpedo_board"], course) < 0.15
+
+
+def test_a_board_is_read_by_the_few_pictures_that_are_found():
+    """Its openings are found in every frame, and one of its pictures every other second."""
+    course, perception = Course(layout="v2"), Perception(GAME)
+    there = near("torpedo_board", -2.0, 0.0)
+    pictures, read = 0, []
+    for view, detections, _ in Bench([course], Noise(miss=0.0, false=0.0)).drive(
+        [there, (*there, 9.0)], rate=8.0
+    ):
+        found = [d for d in detections if d.label == "opening"]
+        if view.stamp > 2.0 * (pictures + 1):
+            found += [d for d in detections if d.label in GAME.pictures("v2")][:1]
+            pictures += 1
+        perception.process(view, found)
+        [board] = [p for p in perception.props() if p.name == "torpedo_board"] or [None]
+        if board is not None and "layout" in board.labels:
+            read.append((pictures, board.labels["layout"]))
+    assert 1 < read[0][0] < 4 and {layout for _, layout in read} == {"v2"}
+
+
 @pytest.mark.parametrize("mapped", [False, True])
 def test_what_was_seen_hundreds_of_times_is_there(mapped):
     """From close by, where the network finds it no more: between two torpedoes the board was given up,

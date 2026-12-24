@@ -18,6 +18,9 @@ from sub_vision.tracker import Found, PropTracker, Track
 
 # Votes by which one layout must lead to be named
 LAYOUT_EVIDENCE = 3.0
+# It hangs as high as the course map has it, but for this [m]. With more, two lamps make a board more
+# often
+AS_MAPPED = 0.2
 # The sheet in the image is compared with the printed ones at this size, up to so far off its place,
 # in pixels
 SHEET_PX, SEARCH_PX = 64, 3
@@ -43,6 +46,7 @@ class Boards(PropTracker):
     # Networks take other flat things for the sheet and lamps for openings, but not where they belong
     needs = 3
     most = 4
+    mapped: float | None = None  # [m] the height that the course map has it at
 
     def __init__(self, game: Game, templates: Path, numbers=None):
         super().__init__(numbers)
@@ -130,7 +134,9 @@ class Boards(PropTracker):
             # One opening may be any of four, and one picture either of two. Two things fit where the
             # board is not more easily than three
             height, sigma = self.rests(frame)
-            level = abs(state[2] - height) < sigma
+            level = abs(state[2] - height) < sigma or (
+                self.mapped is not None and abs(state[2] - self.mapped) < AS_MAPPED
+            )
             if len(found) > 2 or (level and (len(found) == 2 or found[0][2] == 0)):
                 yield state, found
             among = np.setdiff1d(among, [d for d, *_ in found])
