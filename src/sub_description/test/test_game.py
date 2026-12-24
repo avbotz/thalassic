@@ -1,11 +1,13 @@
+import re
 from pathlib import Path
 
 import pytest
 import yaml
 
-from sub_description.game import Game
+from sub_description.game import DEFAULT_GAME, Game
 
-GAMES = sorted((Path(__file__).parents[1] / "games").glob("*.yaml"))
+PACKAGE = Path(__file__).parents[1]
+GAMES = sorted((PACKAGE / "games").glob("*.yaml"))
 
 
 @pytest.fixture(params=GAMES, ids=lambda p: p.stem)
@@ -62,6 +64,52 @@ def test_obstacles_are_where_the_props_are(game):
     assert [place[0] for place in game.obstacles["slalom_*"]] == [spacing, 0.0, -spacing]
 
 
+def test_the_measures_are_worked_out_of_the_props():
+    game = Game.from_file(PACKAGE / "games" / "robosub_2026.yaml")
+    slalom, table = game.props["slalom"], game.props["table"]
+    sizes = game.sizes
+    assert sizes["gate_lane"] == pytest.approx(1.475 / 2, abs=1e-3)
+    assert sizes["slalom_half_gap"] == pytest.approx(slalom["spacing"] / 2)
+    assert [sizes["slalom_3_x"], sizes["slalom_3_y"]] == slalom["rows"][2]
+    # In every layout the vehicle aims at one of these, with 2.4 cm to spare at the smaller one
+    for layout in game.layouts:
+        upper = {o.size: o.at for o in game.openings(layout) if o.at[1] > 0.0}
+        assert set(upper) == {"large", "small"}
+        for size, at in upper.items():
+            hole = [sizes[f"hole_{size}_y"], sizes[f"hole_{size}_z"]]
+            assert hole == pytest.approx(at, abs=0.01), f"{layout} {size}"
+    # Between a basket's inner edge and the middle of the table is where the objects are
+    assert 0.0 < sizes["basket_edge"] < sizes["basket_x"] < table["size"]
+    assert sizes["basket_x"] - sizes["basket_edge"] < sizes["basket_half_width"]
+    assert sizes["octagon_radius"] == game.props["octagon"]["radius"]
+
+
+def test_the_missions_own_tests_fly_by_this_season():
+    """Launched, a mission gets these from the game. Its tests have what stands in the C++."""
+    game = Game.from_file(PACKAGE / "games" / f"{DEFAULT_GAME}.yaml")
+    header = PACKAGE.parent / "sub_mission" / "include" / "sub_mission" / "parameters.hpp"
+    fixture = PACKAGE.parent / "sub_mission" / "test" / "fixture.hpp"
+
+    def words(name: str, file: Path) -> list[str]:
+        [block] = re.findall(rf"{name} = {{(.*?)}};", file.read_text(), re.DOTALL)
+        return re.findall(r'"(.*?)"', block)
+
+    def number(name: str) -> float:
+        [value] = re.findall(rf"double {name} = ([-\d.]+);", header.read_text())
+        return float(value)
+
+    sizes = [f"{name} {size}" for name, size in game.sizes.items()]
+    assert words("sizes", header) == sizes, f"{header} has another season's"
+    assert number("run_time") == game.limits["run_time"], f"{header} has another season's"
+    assert number("floor") == pytest.approx(0.4 - game.pool_depth), f"{header} has another pool's"
+    obstacles = [
+        " ".join(map(str, (prop, *place)))
+        for prop, places in game.obstacles.items()
+        for place in places
+    ]
+    assert words("OBSTACLES", fixture) == obstacles, f"{fixture} has another season's"
+
+
 @pytest.mark.parametrize(
     "change, message",
     [
@@ -77,6 +125,8 @@ def test_obstacles_are_where_the_props_are(game):
         (lambda g: g["art"]["bins"].update(flood=[0, 0, 1, 1]), "bins's flood"),
         (lambda g: g["obstacles"].update(reef=[[0.0, 1.0]]), "no such prop"),
         (lambda g: g["obstacles"].update(table=[[0.0]]), "left, radius, top"),
+        (lambda g: g["props"]["octagon"].pop("radius"), "missing key 'radius'"),
+        (lambda g: g["props"]["slalom"].update(spacing=float("nan")), "slalom_half_gap"),
     ],
 )
 def test_a_mistake_is_named(tmp_path, change, message):

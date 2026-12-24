@@ -1,5 +1,7 @@
-# RoboSub 2026: the roles, what the props look like and where things are on them, and what they score. All that a new
-# handbook changes is here: missions and the prop map only use the names, so next year's art and sizes need no new trees.
+# RoboSub 2026: the roles, what the props look like and where things are on them, and what they score. A new handbook's art,
+# sizes and points go here, and next year's need no new trees: missions go by the props' names, and by the measures that
+# Game.sizes works out of this file (sub_description/game.py). The few numbers of a season that stand elsewhere, as in the
+# tests' courses, are held against this file by tests, which name the place.
 #
 # Metres. A prop's frame is x the way through (or along) it, y left, z up, from the origin its comment gives. The geometry is
 # the simulator's meshes' (sub_sim's tests check that), which follow the handbook's drawings. Measure the real props at the
@@ -168,4 +170,5 @@ points:
   random_pinger_first: 500
   random_pinger_second: 1500
   minute_left: 100
+# markers and torpedoes here, light above and the pinger's ping_rate are the handbook's too, but nothing reads them yet.
 limits: {run_time: 900.0, far: 0.30, farther: 0.46, markers: 2, torpedoes: 2}

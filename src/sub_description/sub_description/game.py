@@ -1,6 +1,7 @@
 """The game: the roles, the props' geometry and the points, from games/<name>.yaml."""
 
 import fnmatch
+import math
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -106,6 +107,38 @@ class Game:
             for size, art in role.openings.items()
         )
 
+    @cached_property
+    def sizes(self) -> dict[str, float]:
+        """The measures that missions go by [m], which their trees have as @gate_lane and so on."""
+        slalom, baskets = self.props["slalom"], self.props["table"]["baskets"]
+        sizes = {
+            # From the gate's middle to a lane's
+            "gate_lane": self.gate_keypoints["upper_left"][1] / 2,
+            # From a red pole to the middle of the gap beside it
+            "slalom_half_gap": slalom["spacing"] / 2,
+        }
+        # A row's red pole from the first one's, in the direction of travel
+        for i, (x, y) in enumerate(slalom["rows"][1:], start=2):
+            sizes |= {f"slalom_{i}_x": x, f"slalom_{i}_y": y}
+        # The upper opening of each size, left of the board's middle and above it: its place hardly
+        # depends on the layout
+        for size in ("large", "small"):
+            upper = [
+                max((o.at for o in self.openings(layout) if o.size == size), key=lambda at: at[1])
+                for layout in self.layouts
+            ]
+            for axis, places in zip("yz", zip(*upper, strict=True), strict=True):
+                sizes[f"hole_{size}_{axis}"] = sum(places) / len(places)
+        length, width = baskets["size"]
+        sizes |= {
+            # A basket's middle and its inner edge along the table, from its middle; and across it
+            "basket_x": baskets["x"],
+            "basket_edge": baskets["x"] - length / 2,
+            "basket_half_width": width / 2,
+            "octagon_radius": self.props["octagon"]["radius"],
+        }
+        return {name: round(float(size), 4) for name, size in sizes.items()}
+
     def _layout(self, layout: str) -> dict:
         return self.props["torpedo_board"]["layouts"][layout]
 
@@ -185,6 +218,9 @@ class Game:
         for key in ("keypoints", "half_width", "divider", "height"):
             if key not in self.props["gate"]:
                 raise ValueError(f"the gate has no {key}")
+        for name, size in self.sizes.items():
+            if not math.isfinite(size):
+                raise ValueError(f"{name}, which missions go by, is {size}")
 
 
 def load_game(name: str = DEFAULT_GAME) -> Game:
