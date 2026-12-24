@@ -481,7 +481,7 @@ class Perception:
             if expected is not None:
                 miss = apart(track.mean, expected[0])
                 # From a dock across the pool it is how the vehicle was pointed that counts
-                return miss if miss < max(3.0, 2.5 * math.sqrt(expected[1][0, 0])) else math.inf
+                return miss if miss < max(3.0, 2.5 * spread(expected[1])) else math.inf
             aside = 0.0
             if self._heading is not None:
                 x, y = track.mean[:2] - self._start[:2]

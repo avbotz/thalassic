@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import yaml
 
-from sub_vision.course import CourseMap
+from sub_vision.course import YAW_SIGMA, CourseMap
 from sub_vision.pose import rot_z, spread, wrap
 
 TEXT = """
@@ -141,7 +141,10 @@ def test_the_gate_is_expected_where_the_start_heading_says(tmp_path):
     course = load(tmp_path)
     pose, covariance = course.gate_at(np.array([1.0, 2.0, 0.0]), np.pi / 2)
     np.testing.assert_allclose(pose[[0, 1, 3]], [1.0 - 0.5, 2.0 + 4.0, np.pi / 2 + 0.1], atol=1e-12)
-    assert covariance[0, 0] > course.sigma**2
+    # The vehicle was pointed by hand: so the gate may be much further to the side than on
+    assert covariance[0, 0] == pytest.approx(course.sigma**2 + (4.0 * YAW_SIGMA) ** 2)
+    assert covariance[1, 1] == pytest.approx(course.sigma**2 + (0.5 * YAW_SIGMA) ** 2)
+    assert np.linalg.eigvalsh(covariance)[0] > 0.0
 
 
 def said(placed, name="octagon") -> float:
