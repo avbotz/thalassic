@@ -4,6 +4,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 
 #include "nodes.hpp"
@@ -258,6 +259,48 @@ class Locate : public MissionAction<BT::SyncActionNode> {
     }
 };
 
+// Which of the gate's lanes the vehicle took, by the way it came and by where the gate is known to be now. When it
+// passed nobody may have seen it. FAILURE if that way leads through neither.
+class LaneTaken : public MissionAction<BT::SyncActionNode> {
+   public:
+    using MissionAction::MissionAction;
+
+    static BT::PortsList providedPorts() {
+        return {BT::OutputPort<double>("beside", "Meters left of its middle that the vehicle passed"),
+                BT::OutputPort<double>("sigma", "Meters that the gate's place may be off")};
+    }
+
+    BT::NodeStatus tick() override {
+        const Prop *gate = mission.prop("gate");
+        if (gate == nullptr) {
+            return BT::NodeStatus::FAILURE;
+        }
+        // If it passed more than once, not knowing, it was the time that was nearest to the middle.
+        double beside = 2.0 * mission.parameters.measures().at("gate_lane");
+        bool through = false;
+        std::optional<Pose> before;
+        for (const auto &[x, y] : mission.way) {
+            const Pose at = into(origin(*gate), {x, y, 0.0, 0.0, 0.0, 0.0});
+            if (before && (*before)[X] < 0.0 && at[X] >= 0.0) {
+                const double part = -(*before)[X] / (at[X] - (*before)[X]);
+                const double there = (*before)[Y] + part * (at[Y] - (*before)[Y]);
+                through = through || std::fabs(there) < std::fabs(beside);
+                beside = std::fabs(there) < std::fabs(beside) ? there : beside;
+            }
+            before = at;
+        }
+        if (!through) {
+            RCLCPP_WARN(logger(), "%s: not through the gate, by where it is now.", name().c_str());
+            return BT::NodeStatus::FAILURE;
+        }
+        RCLCPP_INFO(logger(), "%s: %.2f m to the %s of its middle, %.2f m sure.", name().c_str(), std::fabs(beside),
+                    beside > 0.0 ? "left" : "right", sigma(*gate));
+        setOutput("beside", beside);
+        setOutput("sigma", sigma(*gate));
+        return BT::NodeStatus::SUCCESS;
+    }
+};
+
 // Which of several props another one is by: what the pinger marks. What it says of that itself, its label `at`, comes
 // first: its bearings tell the tasks apart long before its place is known. Without it, only one that is next to it.
 class NearestProp : public MissionAction<BT::SyncActionNode> {
@@ -314,5 +357,6 @@ void registerPropNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission) {
     factory.registerNodeType<ReadLabel>("ReadLabel", std::ref(mission));
     factory.registerNodeType<ChooseGateLane>("ChooseGateLane", std::ref(mission));
     factory.registerNodeType<Locate>("Locate", std::ref(mission));
+    factory.registerNodeType<LaneTaken>("LaneTaken", std::ref(mission));
     factory.registerNodeType<NearestProp>("NearestProp", std::ref(mission));
 }

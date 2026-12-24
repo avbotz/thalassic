@@ -29,6 +29,8 @@
         <WaitForProp prop="torpedo_board" fresh="10" timeout_msec="20000"/>
         <ScriptCondition name="or_never" code="insist &gt; 0"/>
       </Fallback>
+      <!-- The role may turn out to be the other one now. -->
+      <SubTree ID="TellTheLane"/>
       <Script code="large := 'opening_' .. @role .. '_large'; small := 'opening_' .. @role .. '_small'"/>
       <ForceSuccess _skipIf="@torpedo &gt; 0">
         <SubTree ID="Shoot" opening="{large}" y="{@hole_large_y}" z="{@hole_large_z}" tolerance="0.025"/>
@@ -81,6 +83,26 @@
           <PropSeen name="mapped" prop="torpedo_board" min_seen="0"/>
           <Fallback name="where_the_map_has_it">
             <SubTree ID="Find" prop="torpedo_board" view_x="-2.8" view_z="-0.9" steps="0"/>
+            <!-- A map that is turned about the start has it a few meters to one side. Its openings are found best from 1.5 to
+                 3 m: so past where its front should be, looking at it all the way. -->
+            <Sequence name="anywhere_beside_it">
+              <Inverter>
+                <PropSeen name="well_known" prop="torpedo_board" min_seen="0" max_sigma="1.0"/>
+              </Inverter>
+              <ReactiveFallback name="until_seen">
+                <PropSeen prop="torpedo_board" within="8.0"/>
+                <ForceFailure>
+                  <Sequence>
+                    <ForceSuccess>
+                      <Move name="to_its_left" frame="torpedo_board" x="-3.0" y="2.2" yaw="0.0" around="true" blind="true"/>
+                    </ForceSuccess>
+                    <ForceSuccess>
+                      <Move name="past_it" frame="torpedo_board" x="-3.0" y="-2.2" yaw="0.0" speed="0.4" blind="true"/>
+                    </ForceSuccess>
+                  </Sequence>
+                </ForceFailure>
+              </ReactiveFallback>
+            </Sequence>
             <!-- In murky water from closer by, and from its own height, or it is not in the picture. No closer than this, and
                  only to both sides: it may stand a meter from where the map has it, and the hull reaches 0.6 m around. -->
             <ReactiveFallback name="closer">

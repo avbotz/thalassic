@@ -93,6 +93,10 @@
             <input_port name="device">torpedoes, droppers, grabber or hydrophones</input_port>
         </Condition>
         <SubTree ID="Home"/>
+        <Action ID="LaneTaken">
+            <output_port name="beside">Meters left of its middle that the vehicle passed</output_port>
+            <output_port name="sigma">Meters that the gate's place may be off</output_port>
+        </Action>
         <Action ID="Locate">
             <input_port name="prop" default="vehicle">vehicle, or a prop's name</input_port>
             <input_port name="frame">A prop's name</input_port>
@@ -238,6 +242,7 @@
             <input_port name="props" default="">Props the models should look for, ; between: bin_*;path_2</input_port>
             <input_port name="points" default="0">The most it can score, for the log</input_port>
         </Decorator>
+        <SubTree ID="TellTheLane"/>
         <SubTree ID="ThatWasIt"/>
         <SubTree ID="Torpedoes"/>
         <Action ID="Velocity">

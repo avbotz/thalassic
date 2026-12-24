@@ -64,6 +64,7 @@
             <SubTree ID="PassUnseen" frame="gate" before="-2.0" beyond="1.5" reach="9.0"/>
           </Sequence>
         </Fallback>
+        <SubTree ID="TellTheLane"/>
         <!-- The lane passed makes the role, whichever way it was passed: a panel read late tells which one that was. -->
         <Script code="passed := @side &gt; 0 ? 'left_panel' : 'right_panel'"/>
         <ForceSuccess>
@@ -92,6 +93,7 @@
             </Sequence>
           </RetryUntilSuccessful>
           <SavePose name="save_home" x="{@home_x}" y="{@home_y}" yaw="{@home_yaw}"/>
+          <Script code="@passed_unseen := 0"/>
         </Sequence>
       </Task>
     </Sequence>
@@ -151,7 +153,7 @@
             <Move name="through" frame="{frame}" x="{beyond}" y="{lane}" yaw="0.0" blind="true"/>
           </Sequence>
         </Fallback>
-        <Script code="@side := side"/>
+        <Script code="@side := side; @passed_unseen := 1"/>
         <SavePose name="save_home" x="{@home_x}" y="{@home_y}" yaw="{@home_yaw}"/>
       </Sequence>
     </Fallback>
@@ -212,6 +214,27 @@
       </Sequence>
       <AlwaysSuccess name="passed_somewhere"/>
     </Fallback>
+  </BehaviorTree>
+
+  <!-- Passed unseen, it may have been the other lane, and with it the other role. That shows once the gate has been seen after
+       all, or what puts the map right: from the way that the vehicle took. A little to the other side is not enough, as it
+       was sent through this one, and the less so the less sure the gate's place is. Never fails. -->
+  <BehaviorTree ID="TellTheLane">
+    <ForceSuccess _skipIf="@passed_unseen &lt; 1">
+      <Sequence name="tell_the_lane">
+        <Fallback name="by_now">
+          <PropSeen prop="gate"/>
+          <PropSeen prop="slalom_*"/>
+          <PropSeen prop="torpedo_board"/>
+        </Fallback>
+        <LaneTaken beside="{beside}" sigma="{sigma}"/>
+        <Script code="@passed_unseen := 0"/>
+        <ScriptCondition name="the_other_one" code="beside * @side &lt; -0.35 * sigma"/>
+        <Script code="@side := -@side"/>
+        <ScriptCondition name="whose_is_whose" code="@left_role != ''"/>
+        <Script code="@role := @role == 'SURVEY' ? 'SEARCH' : 'SURVEY'"/>
+      </Sequence>
+    </ForceSuccess>
   </BehaviorTree>
 
   <!-- As far as anybody can tell: the gate is right behind, or nowhere to be seen. -->

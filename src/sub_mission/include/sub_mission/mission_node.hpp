@@ -69,6 +69,7 @@ class MissionNode : public rclcpp::Node {
     //   @role               SURVEY or SEARCH: the parameter's, then that of the side of the gate passed
     //   @left_role          whose pictures hang on the gate's left, by leftRole(), set before every tick
     //   @side               +1 after the gate's left lane, -1 after its right
+    //   @passed_unseen      1 while that is no more than what it was sent through, as nobody had seen the gate
     //   @rows               of the slalom passed
     //   @objects            in baskets
     //   @shut               1 while the gripper's jaws may be shut
@@ -129,6 +130,8 @@ class MissionNode : public rclcpp::Node {
     PropSet vision, acoustics;
     // Where moves got stuck.
     std::vector<Point> bumps;
+    // The way it has come in this run, as odom had it at the time.
+    std::vector<Point> way;
     std::map<std::string, tf2::Transform> tools;
     Checkpoint progress;
     std::uint8_t state = StatusMsg::WAITING;

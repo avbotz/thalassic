@@ -22,6 +22,8 @@
       <ForceSuccess>
         <SubTree ID="FindSlalom"/>
       </ForceSuccess>
+      <!-- Which side of them that makes. -->
+      <SubTree ID="TellTheLane"/>
       <ForceSuccess>
         <Move name="depth" z="-1.2"/>
       </ForceSuccess>

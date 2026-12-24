@@ -248,6 +248,29 @@ TEST_F(CourseTest, FromAcrossThePoolAFewDegreesDoNotMissTheGate) {
     }
 }
 
+TEST_F(CourseTest, TheLaneTakenTellsTheRole) {
+    // Sent through the left lane, but the bearing typed in is 8 degrees off: it takes the other one, and with it the
+    // other role. Nobody sees the gate. What does is the slalom, or else the board.
+    for (const std::set<std::string> &unseen : {std::set<std::string>{"gate"}, {"gate", "slalom_"}}) {
+        Scenario scenario;
+        scenario.layout = "M2";
+        scenario.left_role = scenario.role = "SURVEY";
+        scenario.unseen = unseen;
+        scenario.map_error = 0.0;
+        scenario.drift = 0.0;
+        scenario.errors.bearing = -8.0 * M_PI / 180.0;
+        scenario.meanwhile = [&](double) { course->blind = course->role_taken.empty(); };
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(std::to_string(unseen.size()) + " unseen\n" + flown.report());
+        EXPECT_EQ(flown.role_taken, "SEARCH");
+        EXPECT_EQ(node->tree->rootBlackboard()->get<std::string>("role"), "SEARCH");
+        EXPECT_EQ(node->tree->rootBlackboard()->get<double>("side"), -1.0);
+        EXPECT_GE(flown.points("marker"), 1600);
+        EXPECT_GE(flown.points("torpedo") + flown.points("sequence"), 2200);
+        EXPECT_GE(flown.points("slalom_"), 1800);
+    }
+}
+
 TEST_F(CourseTest, WhatNobodySeesWaitsForTheBoard) {
     // As with the networks of 2026: they recognize neither the gate nor the poles or the crates, and all the map is off
     // by is the bearing that the crew typed in, until the board is seen.
@@ -327,7 +350,8 @@ TEST_F(CourseTest, BlindItPassesTheGateAndTheRowsAndBetsNothingOnTheRest) {
         const Course &flown = fly(scenario);
         SCOPED_TRACE(layout.name + "\n" + flown.report());
         EXPECT_GE(flown.points("gate"), 100);
-        EXPECT_GE(flown.points("slalom_"), 1200);
+        // On the way home, after it has looked for the board in vain, and with the drift of all that way.
+        EXPECT_GE(flown.points("slalom_"), 1000);
         // By the bearing and the map alone nobody knows where the octagon is to a few meters.
         EXPECT_EQ(flown.lost_in, "");
         // And whoever has not recognized a pole yet will not find the crates.
@@ -866,6 +890,26 @@ TEST_F(CourseTest, ACrateNobodySeesIsKnownByItsNeighbours) {
             SCOPED_TRACE(overlooked + ", seed " + std::to_string(seed) + '\n' + flown.report());
             EXPECT_POINTS(flown, "marker", 1600);
         }
+    }
+}
+
+TEST_F(CourseTest, TheBoardIsFoundFarToOneSide) {
+    // As the map is turned about the start by more than it admits to, in water in which it is seen from 3.2 m.
+    for (const double aside : {-2.8, 2.8}) {
+        Scenario scenario;
+        scenario.map_error = 0.0;
+        scenario.map_sigma = 1.5;
+        scenario.clarity = 0.46;
+        scenario.meanwhile = [&, moved = false](double) mutable {
+            for (auto &[name, prop] : course->props) {
+                const bool on_it = name == "torpedo_board" || name.starts_with("opening_");
+                prop[Y] += on_it && !moved ? aside : 0.0;
+            }
+            moved = true;
+        };
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(std::to_string(aside) + " m\n" + flown.report());
+        EXPECT_GE(flown.points("torpedo"), 2000);
     }
 }
 

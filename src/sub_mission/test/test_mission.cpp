@@ -1518,6 +1518,20 @@ TEST_F(MissionTest, LocateGivesAPlaceInAPropsFrame) {
     EXPECT_EQ(unknown.tickExactlyOnce(), Status::FAILURE);
 }
 
+TEST_F(MissionTest, TheLaneTakenIsByWhereTheGateIsKnownToBeNow) {
+    // Past where it should be, back the same way, and once more 2.3 m to the right.
+    node->way = {{0.0, 0.0}, {3.0, 0.3}, {6.0, 0.3}, {3.0, 0.3}, {3.0, -2.0}, {6.0, -2.0}};
+    const auto taken = [&](const double y) {
+        see(makeProp("gate", 5.0, y, -0.2, 0.0, 0));
+        auto t = tree(R"(<LaneTaken beside="{beside}"/>)");
+        return t.tickExactlyOnce() == Status::SUCCESS ? t.rootBlackboard()->get<double>("beside") : NAN;
+    };
+    EXPECT_NEAR(taken(0.0), 0.3, 1e-9);
+    EXPECT_NEAR(taken(0.7), -0.4, 1e-9);
+    EXPECT_NEAR(taken(-2.4), 0.4, 1e-9);
+    EXPECT_TRUE(std::isnan(taken(5.0))) << "it went through neither lane";
+}
+
 TEST_F(MissionTest, TreesCanBranchOnTheRole) {
     for (const auto &[role, status] : {std::pair{"SEARCH", Status::SUCCESS}, {"SURVEY", Status::FAILURE}}) {
         node->parameters.role = role;

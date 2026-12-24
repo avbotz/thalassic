@@ -433,6 +433,7 @@ void MissionNode::initBlackboard(BT::Blackboard &blackboard) const {
     blackboard.set("role", parameters.role);
     blackboard.set("left_role", parameters.left_role);
     blackboard.set("side", 1.0);
+    blackboard.set("passed_unseen", 0.0);
     blackboard.set("objects", 0.0);
     blackboard.set("surfaced", 0);
     blackboard.set("start_heading", parameters.start_heading);
@@ -637,6 +638,10 @@ bool MissionNode::step() {
 
     collect();
     refresh_blackboard();
+    constexpr double STEP = 0.1;  // m
+    if (const Point at{vehicle.measured()[X], vehicle.measured()[Y]}; way.empty() || distance(way.back(), at) > STEP) {
+        way.push_back(at);
+    }
     try {
         // Exactly once: tickOnce() would let a node that asks to be woken, as each retry does, keep the lock.
         const BT::NodeStatus status = tree->tickExactlyOnce();

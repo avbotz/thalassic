@@ -47,10 +47,12 @@
           <SubTree ID="Torpedoes"/>
         </Sequence>
       </ForceSuccess>
-      <!-- A Task is done once in a run, by its name: these pass at once if they came first. -->
+      <!-- A Task is done once in a run, by its name: these pass at once if they came first. If the board was not found, the
+           markers are kept until it has been looked for once more. -->
       <ForceSuccess _skipIf="@marker &gt; 1">
         <Sequence name="with_markers">
           <Has device="droppers"/>
+          <SubTree ID="AsSureAsItGets" prop="bin_*"/>
           <SubTree ID="Bins"/>
         </Sequence>
       </ForceSuccess>
