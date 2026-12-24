@@ -1,5 +1,5 @@
-// sub_low against a pretend board on a pseudo-terminal: the protocol, stale commands, reconnecting, the ESCs' start,
-// the board's depth zero and the tubes.
+// sub_low against a pretend board on a pseudo-terminal: the protocol, stale commands, reconnecting, kills that nobody
+// heard, the ESCs' start, the board's depth zero and the tubes.
 
 #include <gtest/gtest.h>
 
@@ -174,6 +174,12 @@ TEST(Maritime, ParseState) {
     }
 }
 
+Commands all(double value) {
+    Commands commands;
+    commands.fill(value);
+    return commands;
+}
+
 class SubLowTest : public ::testing::Test {
    protected:
     void start(const std::vector<rclcpp::Parameter>& overrides = {}) {
@@ -247,6 +253,14 @@ class SubLowTest : public ::testing::Test {
         return std::move(torpedoes->async_send_request(request).future);
     }
 
+    // What reaches the board of a command to thrust.
+    bool thrusts_now() {
+        board.clear();
+        command(all(0.3));
+        EXPECT_TRUE(board.wait_for([](const std::string& record) { return thrusts(record).has_value(); }));
+        return std::ranges::any_of(sent(), thrusting(0.3));
+    }
+
     // The records the driver has sent since the last clear(), less the empty ones between adjacent frames' delimiters.
     std::vector<std::string> sent() const {
         std::vector<std::string> records;
@@ -278,12 +292,6 @@ class SubLowTest : public ::testing::Test {
     Inbox<double> heights;
     std::uint32_t uptime_ms{60000};
 };
-
-Commands all(double value) {
-    Commands commands;
-    commands.fill(value);
-    return commands;
-}
 
 // Depths on the way from one to another, no further apart than a vehicle moves between two states.
 std::vector<float> between(float from, float to) {
@@ -388,6 +396,52 @@ TEST_F(SubLowTest, AMomentWithoutPowerIsNoKill) {
     // The board holds the thrusters at neutral; the run goes on.
     EXPECT_FALSE(state(ESC_INIT));
     EXPECT_FALSE(state(0));
+}
+
+TEST_F(SubLowTest, AfterASilenceThatMayHideAKillTheSwitchHasToBeCycled) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    EXPECT_TRUE(state(KILLED));
+    EXPECT_TRUE(state(KILLED | ESC_INIT));
+    EXPECT_FALSE(state(0));
+    // A kill in this one would still show: the board says killed for 3 s after the release.
+    EXPECT_FALSE(state(0, 0.0f, 2900));
+    EXPECT_TRUE(thrusts_now());
+    EXPECT_TRUE(state(0, 0.0f, 3000));
+    EXPECT_TRUE(state(0));
+    EXPECT_FALSE(thrusts_now());
+    // Nor does a bounce end it.
+    EXPECT_TRUE(state(ESC_INIT));
+    EXPECT_TRUE(state(KILLED));
+    EXPECT_TRUE(state(KILLED | ESC_INIT));
+    EXPECT_FALSE(state(0));
+    EXPECT_TRUE(thrusts_now());
+    // A release that nobody heard is no better.
+    EXPECT_TRUE(state(KILLED));
+    EXPECT_TRUE(state(0, 0.0f, 5000));
+}
+
+TEST_F(SubLowTest, OlderFirmwareHidesAKillInAShorterSilence) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    EXPECT_TRUE(state(KILLED));
+    EXPECT_FALSE(state(0));
+    EXPECT_FALSE(state(0, 0.0f, 1900));
+    EXPECT_TRUE(state(0, 0.0f, 2000));
+}
+
+TEST_F(SubLowTest, NoThrustAfterALongOutageBeforeTheBoardHasBeenHeard) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    EXPECT_FALSE(state(0));
+    board.unplug();
+    std::this_thread::sleep_for(3s);
+    board.plug();
+    ASSERT_TRUE(board.wait_for(STOP));
+    EXPECT_FALSE(thrusts_now());
+    connected();
+    // It has reset itself 2 s ago, and carries on: it would not if it had been killed since, and before that was no
+    // time for it.
+    uptime_ms = 2000;
+    EXPECT_FALSE(state(ESC_INIT));
+    EXPECT_TRUE(thrusts_now());
 }
 
 TEST_F(SubLowTest, AKillIsNotReportedAsAContactBounce) {
@@ -623,13 +677,16 @@ TEST_F(SubLowTest, AServoCutOffFromTheBoardIsNoSuccess) {
 
 TEST_F(SubLowTest, ReconnectsAfterTheLinkDrops) {
     ASSERT_NO_FATAL_FAILURE(start());
+    EXPECT_FALSE(state(0));
     board.unplug();
+    std::this_thread::sleep_for(1s);
     board.plug();
-    // Reopened, and the thrusters stopped first.
+    // Reopened, and the thrusters stopped first. Then the run goes on at once.
     ASSERT_TRUE(board.wait_for(STOP));
-    connected();
     command(all(0.1));
     EXPECT_TRUE(board.wait_for(thrusting(0.1)));
+    connected();
+    EXPECT_FALSE(state(0, 0.0f, 1500));
 }
 
 TEST_F(SubLowTest, WhatTheBoardKeptWhileClosedIsDropped) {
@@ -646,7 +703,7 @@ TEST_F(SubLowTest, WhatTheBoardKeptWhileClosedIsDropped) {
     EXPECT_EQ(kills.items(), std::vector<bool>{true});
 }
 
-TEST_F(SubLowTest, DiagnosticsCatchABoardOnAnotherProtocol) {
+TEST_F(SubLowTest, DiagnosticsSayWhatIsWrongWithTheBoard) {
     using diagnostic_msgs::msg::DiagnosticArray;
     using diagnostic_msgs::msg::DiagnosticStatus;
     ASSERT_NO_FATAL_FAILURE(start());
@@ -672,6 +729,16 @@ TEST_F(SubLowTest, DiagnosticsCatchABoardOnAnotherProtocol) {
     EXPECT_TRUE(board_status(state_frame(0, 0.0f, 1000, 2), DiagnosticStatus::ERROR, "the board speaks protocol 2"));
     EXPECT_TRUE(board_status(state_frame(0, 0.0f, 2000), DiagnosticStatus::OK, "released"));
     EXPECT_TRUE(board_status(state_frame(ESC_INIT, 0.0f, 3000), DiagnosticStatus::WARN, "no thrust"));
+    // Out of touch until then
+    EXPECT_TRUE(
+        board_status(state_frame(0, 0.0f, 9000), DiagnosticStatus::ERROR, "killed, as the link was out for 6.0 s"));
+    EXPECT_TRUE(board_status(state_frame(KILLED, 0.0f, 10000), DiagnosticStatus::OK, "killed"));
+    // Released without a word about the ESCs
+    EXPECT_TRUE(board_status(state_frame(0, 0.0f, 10100), DiagnosticStatus::WARN, "older firmware"));
+    EXPECT_TRUE(board_status(state_frame(KILLED, 0.0f, 10200), DiagnosticStatus::WARN, "older firmware"));
+    // Flashed since
+    EXPECT_TRUE(board_status(state_frame(KILLED | ESC_INIT, 0.0f, 10300), DiagnosticStatus::OK, "released: the ESCs"));
+    EXPECT_TRUE(board_status(state_frame(0, 0.0f, 10400), DiagnosticStatus::OK, "released"));
 }
 
 TEST_F(SubLowTest, ASilentBoardIsReopened) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -53,6 +54,8 @@ constexpr double COMMAND_WATCHDOG = 0.5;
 constexpr double STATE_RATE = 10.0;
 // Ten missed states [s].
 constexpr double STATE_TIMEOUT = 10.0 / STATE_RATE;
+// The board says killed, with ESC_INIT, for this long after a release [ms] (ESC_INIT_MS in the firmware).
+constexpr std::uint32_t ESC_INIT_MS = 3000;
 // Firmware that never flags ESC_INIT obeys commands, and reports the release, this long after it [ms]: before the ESCs
 // have armed.
 constexpr std::uint32_t OLD_ESC_INIT_MS = 750;
@@ -104,9 +107,14 @@ std::string grabber_frame(bool open);
 // odometry/depth in; the launch_torpedo, set_dropper and set_grabber services.
 //
 // Thrusters are stopped whenever the port (re)opens and on exit, and a command older than `command_timeout` is not
-// acted on. When commands stop, the board's own watchdog stops the thrusters; a lost link does not fake a kill. An ESC
-// that is commanded before it has armed may never arm, so after a release kill_switch stays true until `esc_startup`
-// has passed. While it is true every command is sent on as a stop.
+// acted on. When commands stop, the board's own watchdog stops the thrusters. An ESC that is commanded before it has
+// armed may never arm, so after a release kill_switch stays true until `esc_startup` has passed. While it is true every
+// command is sent on as a stop.
+//
+// A lost link does not fake a kill: the run goes on when it is back. But after a silence in which the switch can have
+// been engaged and released, someone may be at the propellers, and they stay off: kill_switch is true until the switch
+// has been engaged and released again. A driver that has just started knows of no silence before that, so one that
+// crashed has to be back sooner (the launch file's respawn_delay).
 //
 // Depth is from the surface, whatever the board counts from: `depth_afloat` is added, and so is how deep the board's
 // zero is if it was taken under water. Older firmware takes one at every release, any firmware when it powers up. It is
@@ -126,6 +134,8 @@ class SubLow : public SerialNode {
     bool handle_record(std::string_view record) override;
     void on_connect() override;
     void handle_state(const maritime::State& state);
+    // A shorter silence of the board hides no kill together with its release.
+    std::chrono::milliseconds kill_and_release() const;
     // How deep `state` puts the sensor below where it is afloat.
     double corrected_depth(const maritime::State& state);
     // Where the sensor was at `uptime_ms` by the board's clock, if there has been a depth lately: the middle one of the
@@ -159,8 +169,13 @@ class SubLow : public SerialNode {
 
     // The release, if this process saw it.
     std::optional<SteadyTime> escs_powered_;
-    // As last published: the board says so, or the ESCs are still starting. No thrust meanwhile.
+    // As last published: the board says so, or was silent for too long, or the ESCs are still starting. No thrust
+    // meanwhile.
     bool killed_{false};
+    // For how long it was silent, if a kill and its release may have passed in that. Until the next kill.
+    std::optional<std::chrono::duration<double>> missed_;
+    // The board has reported a release without ESC_INIT.
+    bool old_firmware_{false};
     // For how many states in a row the board has held the thrusters at neutral without a kill.
     int neutral_states_{0};
 

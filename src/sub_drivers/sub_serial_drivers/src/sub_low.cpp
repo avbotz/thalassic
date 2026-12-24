@@ -168,6 +168,8 @@ constexpr std::uint32_t DEPTH_LIFETIME_MS = 5000;
 constexpr double ATTITUDE_LIFETIME = 0.5;
 // Every kill looks like contact bounce for a quarter of a second. After this many states it was that.
 constexpr int NEUTRAL_STATES = 5;
+// A hand takes about this long to engage the switch and release it again, and older firmware then to report it [ms].
+constexpr std::uint32_t OLD_KILL_AND_RELEASE_MS = 1250 + maritime::OLD_ESC_INIT_MS;
 
 // Answers the request `header` came with, whenever it is called.
 template <class Service>
@@ -265,9 +267,11 @@ void SubLow::handle_state(const maritime::State& state) {
     if (state_) {
         // A reset drops the link too. The uptime alone would miss one out of touch for longer than the board had been
         // up.
-        const auto expected = std::chrono::milliseconds(state_->uptime_ms) + (now - *last_state_) - 1s;
-        if (state.uptime_ms < state_->uptime_ms ||
-            (reconnected_ && std::chrono::milliseconds(state.uptime_ms) < expected)) {
+        const std::chrono::milliseconds uptime(state.uptime_ms);
+        const std::chrono::milliseconds uptime_before(state_->uptime_ms);
+        const auto expected = uptime_before + (now - *last_state_) - 1s;
+        const bool restarted = uptime < uptime_before || (reconnected_ && uptime < expected);
+        if (restarted) {
             ++board_restarts_;
             RCLCPP_ERROR(get_logger(), "the board restarted (uptime %u ms, was %u ms)", state.uptime_ms,
                          state_->uptime_ms);
@@ -275,6 +279,19 @@ void SubLow::handle_state(const maritime::State& state) {
             if (now - *last_state_ > std::chrono::milliseconds(DEPTH_LIFETIME_MS)) {
                 depths_.clear();
             }
+        }
+        // By the board's clock, as its states may have waited here. A restart does not end a kill, so a kill and its
+        // release would both have come before it or both after it.
+        const std::chrono::nanoseconds silence =
+            restarted ? std::max<std::chrono::nanoseconds>(now - *last_state_ - uptime, uptime)
+                      : uptime - uptime_before;
+        if (silence >= kill_and_release() && !state.killed) {
+            missed_ = silence;
+            RCLCPP_ERROR(
+                get_logger(),
+                "nothing from the board for %.1f s, in which the kill switch may have been engaged and released: "
+                "killed until that is done again",
+                missed_->count());
         }
         if (state.stops > state_->stops) {
             RCLCPP_ERROR(get_logger(), "no thruster commands reached the board for %g s: it stopped the thrusters",
@@ -295,6 +312,18 @@ void SubLow::handle_state(const maritime::State& state) {
         escs_powered_.reset();
     } else if (state_ && state_->killed && !state_->esc_init) {
         escs_powered_ = state.esc_init ? now : now - std::chrono::milliseconds(maritime::OLD_ESC_INIT_MS);
+        if (!state.esc_init && !missed_ && !old_firmware_) {
+            old_firmware_ = true;
+            RCLCPP_WARN(get_logger(),
+                        "the board has older firmware, with which a bounce of the kill switch ends the run: flash "
+                        "maritime");
+        }
+    }
+    if (state.esc_init) {
+        old_firmware_ = false;
+    }
+    if (state.killed) {
+        missed_.reset();
     }
     const bool escs_starting =
         escs_powered_ && now - *escs_powered_ < std::chrono::duration<double>(params_.esc_startup);
@@ -303,13 +332,17 @@ void SubLow::handle_state(const maritime::State& state) {
         publish_depth(corrected_depth(state));
         depth_diagnostic_->tick();
     }
-    killed_ = state.killed || escs_starting;
+    killed_ = state.killed || escs_starting || missed_;
     std_msgs::msg::Bool msg;
     msg.data = killed_;
     kill_pub_->publish(msg);
     kill_diagnostic_->tick();
     tend_tubes(state);
     state_ = state;
+}
+
+std::chrono::milliseconds SubLow::kill_and_release() const {
+    return std::chrono::milliseconds(old_firmware_ ? OLD_KILL_AND_RELEASE_MS : maritime::ESC_INIT_MS);
 }
 
 double SubLow::corrected_depth(const maritime::State& state) {
@@ -407,7 +440,9 @@ void SubLow::thrusters_callback(const sub_control_interfaces::msg::ThrusterComma
         RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 1000, "ignoring a thruster command %.2f s old", age);
         return;
     }
-    if (killed_) {
+    // After a silence, what the board says next decides whether there is thrust.
+    const bool silent = last_state_ && std::chrono::steady_clock::now() - *last_state_ >= kill_and_release();
+    if (killed_ || silent) {
         write(STOP);
         return;
     }
@@ -515,9 +550,16 @@ void SubLow::diagnose_board(diagnostic_updater::DiagnosticStatusWrapper& status)
         status.summary(DiagnosticStatus::ERROR,
                        std::format("the board speaks protocol {}, not {}: the thrusters will not move",
                                    *board_protocol_, maritime::PROTOCOL));
+    } else if (missed_) {
+        status.summary(DiagnosticStatus::ERROR,
+                       std::format("killed, as the link was out for {:.1f} s: engage the kill switch and release it",
+                                   missed_->count()));
     } else if (neutral_states_ >= NEUTRAL_STATES) {
         status.summary(DiagnosticStatus::WARN,
                        "no thrust: the kill switch opened for a moment, or the board reset, and the ESCs are starting");
+    } else if (old_firmware_) {
+        status.summary(DiagnosticStatus::WARN,
+                       "older firmware: a bounce of the kill switch ends the run. Flash maritime");
     } else if (state_->esc_init || killed_ != state_->killed) {
         status.summary(DiagnosticStatus::OK, "released: the ESCs are starting");
     } else {
