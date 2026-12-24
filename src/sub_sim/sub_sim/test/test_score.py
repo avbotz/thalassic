@@ -39,8 +39,9 @@ FAKE_ROS2 = """
         seed = int(arguments["seed"])
         new = folder / "score.new"
         held = {"slalom_2": 12.0} if how == "held" else {}
+        ended = "the simulation blew up during slalom" if how == "blows up" else "mission finished"
         new.write_text(json.dumps({"clock": clock, "state": state, "score": 1000.0 + seed, "time": 61.0,
-            "tasks": {"gate": 250.0, "slalom": 750.0 + seed}, "ended": "mission finished",
+            "tasks": {"gate": 250.0, "slalom": 750.0 + seed}, "ended": ended,
             "role": arguments["role"], "events": [], "touched": {**held, "bins": 1.5} if held else {},
             "held": held, "start": {"x": 1.0}, "errors": {"bearing": seed}}))
         new.replace(folder / "score.json")
@@ -189,6 +190,7 @@ def test_the_worst_tenth():
         ("died", "sub_control-4]: process has died"),
         ("stuck", "no simulated progress for 3 s"),
         ("exits", "the launch ended by itself (3)"),
+        ("blows up", "the simulation blew up during slalom after 61 s"),
     ],
 )
 def test_a_broken_run_is_tried_again_and_not_counted(

@@ -44,6 +44,7 @@ from ament_index_python.packages import get_package_share_directory
 from sub_description.domain import NoDomain, own_domain
 from sub_description.vehicle import load_vehicle
 from sub_sim.conditions import Conditions, pretended
+from sub_sim.referee import BLEW_UP
 from sub_sim.simulated_detector import QUALITIES
 
 START_TIMEOUT = 90.0  # [s] for the simulator's first odometry
@@ -173,6 +174,8 @@ def watch(
             simulated, moved = report["clock"], now
             first = first or (now, simulated)
         if report and report["state"] == "over":
+            if report["ended"].startswith(BLEW_UP):
+                raise Broken(f"{report['ended']} after {report['time']:.0f} s")
             wall, start = now - first[0], first[1]
             report["real_time_factor"] = round((simulated - start) / wall, 2) if wall > 1 else None
             return report

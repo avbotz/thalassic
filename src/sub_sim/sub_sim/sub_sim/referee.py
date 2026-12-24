@@ -42,6 +42,11 @@ TURN_SLACK = math.radians(30)  # by eye: how early a whole one does
 # held by it: a vehicle that is entangled has ended its run, says the handbook
 FEEL, LET_GO, HELD = 0.1, 1.0, 10.0
 
+# [m/s] and [rad/s] No thruster makes the vehicle this fast. When two bodies are pushed into each other
+# the physics may, at up to a thousand times that, and what scores then is no score
+IMPOSSIBLE = 2.5, 3.5
+BLEW_UP = "the simulation blew up"
+
 CORNERS = np.array([[x, y, z, 1.0] for xs, ys, zs in HULL for x in xs for y in ys for z in zs]).T
 # Pairs of a box's corners that differ in one axis
 EDGES = np.array(
@@ -351,6 +356,9 @@ class Referee:
         before, self._before = self._before, (t, pose.M, relative)
         if before is None or not 0 < t - before[0] < 1.0:
             return
+        if self._blown_up(before[1], pose.M, t - before[0]):
+            self._finish(t, BLEW_UP)
+            return
         turned = _turned(before[1], pose.M)
 
         self._gate(run, t, before[2]["gate"], relative["gate"], top < 0)
@@ -366,6 +374,16 @@ class Referee:
         if run.breach(t, top > 0 and not inside and (run.dived or away)):
             how = "surfaced outside the octagon" if run.dived else "left the start afloat"
             self._finish(t, how)
+
+    def _blown_up(self, before: np.ndarray, now: np.ndarray, elapsed: float) -> bool:
+        speed = np.linalg.norm(now[:3, 3] - before[:3, 3]) / elapsed
+        cosine = (np.sum(before[:3, :3] * now[:3, :3]) - 1.0) / 2.0
+        rate = math.acos(min(1.0, max(-1.0, cosine))) / elapsed
+        if speed < IMPOSSIBLE[0] and rate < IMPOSSIBLE[1]:
+            return False
+        what = f"{BLEW_UP}: no vehicle does {speed:.1f} m/s and {rate:.1f} rad/s"
+        self._note(self._vehicle[0], what, loud=True)
+        return True
 
     def torpedo(self, i: int, t: float, pose: Transform) -> None:
         """`pose` is the torpedo's frame: its tail, x ahead."""

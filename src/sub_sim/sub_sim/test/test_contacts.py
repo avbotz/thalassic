@@ -13,6 +13,7 @@ from sub_description.game import load_game
 from sub_description.vehicle import load_vehicle
 from sub_sim.contacts import Contacts, shell, surface
 from sub_sim.randomize_locs import nominal_truth
+from sub_sim.referee import TORPEDO_LENGTH, TORPEDO_RADIUS
 from sub_sim.truth import LANE_LINE, LANE_LINES, POOL, at
 
 PACKAGE = Path(__file__).parents[1]
@@ -138,3 +139,17 @@ def test_a_shape_that_nobody_can_tell_is_said_at_the_start(tmp_path, monkeypatch
     monkeypatch.setattr(sub_sim.contacts, "get_package_share_directory", lambda _: tmp_path)
     with pytest.raises(ValueError, match="pinger: nobody can tell when a torus is touched"):
         surface("tasks/pinger/pinger.scn")
+
+
+def test_a_pole_meets_the_hull_before_the_torpedoes():
+    """They weigh 16 g and are glued to it: pushed against one, a pole threw the vehicle out of the
+    water. And nothing is in their way when they leave."""
+    points = np.concatenate(shell(VEHICLE))
+    for i in range(VEHICLE.actuators.torpedoes):
+        tail = np.array(VEHICLE.pose(f"torpedo_{i}_link").xyz)
+        off = points - tail
+        beside = np.abs(off[:, 1]) < 0.02
+        for side in (off[:, 2] > 0, off[:, 2] < 0):
+            assert off[beside & side & (np.abs(off[:, 2]) < 0.05), 0].max() > TORPEDO_LENGTH + 0.005
+        ahead = off[:, 0] > 0.0
+        assert np.hypot(off[ahead, 1], off[ahead, 2]).min() > TORPEDO_RADIUS + 0.008

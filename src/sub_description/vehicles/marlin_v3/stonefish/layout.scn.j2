@@ -99,6 +99,25 @@
         <compound_transform xyz="0.0 0.0 -0.227" rpy="0.0 0.0 0.0" />
       </external_part>
 
+      <!-- The loaded torpedoes reach 4 cm further than the frame's edge. They weigh 16 g, and a pole that was pushed
+           against one, glued to the vehicle as it is, made the simulation blow up. So it slides over these first, a little
+           above and below them, which weigh nothing and take nothing. -->
+      {% for name, z in [("above", 0.017), ("below", 0.087)] %}
+      <external_part name="torpedo_guard_{{ name }}" type="cylinder" physics="surface">
+        <dimensions radius="0.15" height="0.01" thickness="0.001" />
+        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0"/>
+
+        <mass value="0.001" />
+
+        <material name="plastic"/>
+        <look name="invisible"/>
+
+        <hydrodynamics viscous_drag="0.0 0.0 0.0" quadratic_drag="0.0 0.0 0.0"/>
+
+        <compound_transform xyz="0.0 {{ frames.torpedo_0_link.xyz[1] + 0.034 }} {{ z }}" rpy="0.0 0.0 0.0" />
+      </external_part>
+      {% endfor %}
+
       <!-- Thruster bodies, T200 with cable in air; propellers are the actuators below -->
       {% for thruster in vehicle.thrusters %}
       {{ model("thruster_%d_visual" % loop.index0, "thruster/thruster", 0.427, "plastic", "plastic_black", pose=frames[thruster.frame]) }}

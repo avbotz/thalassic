@@ -13,7 +13,7 @@ from sub_description.game import load_game
 from sub_description.vehicle import Transform, load_vehicle
 from sub_sim.contacts import Contacts
 from sub_sim.randomize_locs import nominal_truth
-from sub_sim.referee import FullTurns, QuarterTurns, Referee
+from sub_sim.referee import BLEW_UP, FullTurns, QuarterTurns, Referee
 from sub_sim.truth import Errors, at
 
 GAME = load_game()
@@ -253,6 +253,25 @@ def test_a_release_under_water_may_still_rise():
     assert pilot.score["ended"] == "surfaced outside the octagon"
 
 
+@pytest.mark.parametrize(
+    "throw",
+    [
+        lambda pilot: pilot.go(pilot.pose @ at(0.5, 0, 0.6), speed=3.0),
+        lambda pilot: [pilot.tick(pilot.pose @ at(0, 0, 0, 0.08)) for _ in range(20)],
+    ],
+    ids=["out of the water", "round and round"],
+)
+def test_what_no_vehicle_can_do_is_no_run(throw):
+    """A pole that got between the hull and a torpedo threw the vehicle out of the water, 12 rad/s
+    fast: that was a surfacing outside the octagon, for a worse score than it deserved."""
+    pilot = Pilot()
+    pilot.through_gate()
+    assert pilot.score["state"] == "running"
+    throw(pilot)
+    assert pilot.score["ended"] == BLEW_UP
+    assert f"{BLEW_UP}: no vehicle does" in pilot.log
+
+
 def test_coin_flip_and_random_role_count_with_the_gate():
     pilot = Pilot(role="SURVEY", random_role=True, coin_flip="tails")
     assert pilot.truth.gate[1]["left"] == "SURVEY"
@@ -336,6 +355,7 @@ def test_a_yaw_that_is_not_level_is_a_yaw(roll, pitch):
     pilot.through_gate()
     tilt = Transform.from_xyz_rpy((0, 0, 0), (math.radians(roll), math.radians(pitch), 0))
     level = pilot.pose
+    pilot.jump(level @ tilt)
     for i in range(241):
         pilot.tick(level @ at(0, 0, 0, math.radians(3 * i)) @ tilt)
     assert pilot.tasks == {"gate": 250 + 800}
