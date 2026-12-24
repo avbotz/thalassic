@@ -158,7 +158,7 @@ SubControl::SubControl(const rclcpp::NodeOptions& options) : Node("sub_control",
         [this](const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr msg) {
             dvl_time_ = stamp_of(msg->header);
             hindrance_.measured(dvl_time_->seconds(), std::hypot(msg->twist.twist.linear.x, msg->twist.twist.linear.y),
-                                generator_.velocity().head<2>());
+                                pull());
         });
     depth_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
         "odometry/depth", rclcpp::SensorDataQoS(),
@@ -615,7 +615,6 @@ void SubControl::seed() {
     last_command_.fill(0.0);
     seeded_ = true;
     xy_measured_time_ = this->now();
-    hindrance_.reset();
     heading_offset_.reset();
     acknowledge(0, "");
     publish_pose_reset(true);
@@ -638,6 +637,11 @@ Vector6d SubControl::measured_pose() const {
     Vector6d pose;
     pose << state_.position, rpy_from_quaternion(state_.orientation);
     return pose;
+}
+
+Eigen::Vector2d SubControl::pull() const {
+    constexpr double IN_A_SECOND = 1.0;  // [1/s]
+    return (generator_.velocity() + IN_A_SECOND * (generator_.position() - measured_pose())).head<2>();
 }
 
 Vector6d SubControl::tracked_pose() const {
@@ -815,6 +819,9 @@ void SubControl::publish_zero_thrusters(const rclcpp::Time& now) {
     last_command_.fill(0.0);
     last_output_ = ThrusterOutput{};
     last_wrench_.setZero();
+    // Without thrust it goes nowhere, and nothing need hold it.
+    hindrance_.reset();
+    held_ = false;
 }
 
 void SubControl::update_measured(const rclcpp::Time& now) {
@@ -874,7 +881,7 @@ void SubControl::run() {
                                     params_.safety.resume_after_crash > 0.0) {
         marked_ = up;
         const RunState run{.pose_resets = pose_resets_,
-                           .commanded = commanded_,
+                           .commanded = commanded_ && !generator_.surfacing(),
                            .ekf = ekf_,
                            .position = state_.position,
                            .yaw = rpy_from_quaternion(state_.orientation).z(),
@@ -1009,10 +1016,9 @@ void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
     // the vehicle goes, so there it stays at the speed it has.
     Eigen::Vector3d velocity = state_.orientation * state_.linear_velocity;
     const Eigen::Vector3d asked = (generator_.velocity() + generator_.acceleration() / EKF_ACCELERATION_GAIN).head<3>();
-    const bool held = hindrance_.holds(generator_.velocity().head<2>());
+    const bool held = hindrance_.holds(pull());
     if (held && !held_) {
-        RCLCPP_WARN(this->get_logger(), "something holds the vehicle: it is to go at %.2f m/s, and does not move",
-                    generator_.velocity().head<2>().norm());
+        RCLCPP_WARN(this->get_logger(), "something holds the vehicle: it does not go where it is sent");
     }
     held_ = held;
     if (held_) {

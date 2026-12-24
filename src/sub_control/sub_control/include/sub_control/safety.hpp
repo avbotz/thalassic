@@ -50,16 +50,17 @@ struct AxisRoles {
 AxisRoles axis_roles(bool xy_measured, bool reckoned, bool z_measured, const std::array<bool, NUM_DOF>& controllable,
                      bool straight = true);
 
-// Whether something holds the vehicle: its reference has moved on for a while, and it has not. All that predicts its
-// motion goes by the reference, and in a gap of the DVL's would walk away from where it is.
+// Whether something holds the vehicle: it has been pulled somewhere for a while, and has not gone there. All that
+// predicts its motion goes by the reference, and in a gap of the DVL's would walk away from where it is.
 class Hindrance {
    public:
-    // At each reading of the DVL: when [s], how fast it goes over ground, and how fast its reference does in x and y of
-    // odom [m/s].
-    void measured(double time, double speed, const Eigen::Vector2d& reference);
-    // Whether it holds a vehicle that is to go that way. Without readings the last ones stand, but only for the way it
+    // At each reading of the DVL: when [s], how fast it goes over ground, and the pull on it in x and y of odom [m/s]:
+    // how fast its reference goes, and how far that is ahead of it, to be made up in a second. The reference may have
+    // come to rest there.
+    void measured(double time, double speed, const Eigen::Vector2d& pull);
+    // Whether it holds a vehicle that is pulled that way. Without readings the last ones stand, but only for the way it
     // was held: the way back may be free.
-    bool holds(const Eigen::Vector2d& reference) const;
+    bool holds(const Eigen::Vector2d& pull) const;
     void reset() { since_.reset(); }
 
    private:
@@ -82,8 +83,10 @@ using PublisherId = std::array<std::uint8_t, 16>;
 // What a sub_control that takes over a run from one that crashed has to know of it.
 struct RunState {
     std::uint32_t pose_resets{0};  // so far, which it counts on from
-    bool commanded{false};         // the vehicle has been asked for motion, and not let go since; if not, no thrust
-    PublisherId ekf{};             // whose frame it was in: another one's is a new frame
+    // The vehicle has been asked for motion, and not let go since; if not, no thrust. Nor if it was on its way up: it
+    // floats, and nobody may have heard the mission let go of it there.
+    bool commanded{false};
+    PublisherId ekf{};                                  // whose frame it was in: another one's is a new frame
     Eigen::Vector3d position{Eigen::Vector3d::Zero()};  // of the vehicle in it
     double yaw{0.0};
     double heading_offset{0.0};  // [rad] yaw less the IMU's own; NaN if not known

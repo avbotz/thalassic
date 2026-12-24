@@ -13,9 +13,9 @@ namespace {
 // [s] A vehicle whose thrusters stopped coasts about this long.
 constexpr double COAST = 1.0;
 
-// A vehicle that is to go at least this fast [m/s], and for this long [s] does less than this share of it, is held. One
-// that sets off, with half the thrust that it should have, does more.
-constexpr double HELD_ABOVE = 0.05;
+// A vehicle that is pulled at least this much [m/s], and for this long [s] does less than this share of it, is held.
+// One that sets off, with half the thrust that it should have, does more; one that hovers is less far off its mark.
+constexpr double HELD_ABOVE = 0.2;
 constexpr double HELD_AFTER = 1.0;
 constexpr double HELD_SHARE = 0.25;
 
@@ -75,18 +75,18 @@ AxisRoles axis_roles(bool xy_measured, bool reckoned, bool z_measured, const std
     return roles;
 }
 
-void Hindrance::measured(double time, double speed, const Eigen::Vector2d& reference) {
-    if (reference.norm() < HELD_ABOVE || speed > HELD_SHARE * reference.norm()) {
+void Hindrance::measured(double time, double speed, const Eigen::Vector2d& pull) {
+    if (pull.norm() < HELD_ABOVE || speed > HELD_SHARE * pull.norm()) {
         since_.reset();
         return;
     }
     since_ = since_.value_or(time);
     last_ = time;
-    way_ = reference;
+    way_ = pull;
 }
 
-bool Hindrance::holds(const Eigen::Vector2d& reference) const {
-    return since_ && last_ - *since_ >= HELD_AFTER && reference.dot(way_) > 0.0;
+bool Hindrance::holds(const Eigen::Vector2d& pull) const {
+    return since_ && last_ - *since_ >= HELD_AFTER && pull.dot(way_) > 0.0;
 }
 
 std::optional<Eigen::Isometry2d> frame_shift(const VehicleState& last, const VehicleState& next, double elapsed,

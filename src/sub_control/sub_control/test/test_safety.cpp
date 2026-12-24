@@ -185,9 +185,9 @@ TEST(Hindrance, HoldsAVehicleThatDoesNotFollow) {
     Hindrance hindrance;
     EXPECT_FALSE(hindrance.holds(ahead));
     double time = 100.0;
-    const auto swims = [&](double seconds, double speed, const Eigen::Vector2d& reference) {
+    const auto swims = [&](double seconds, double speed, const Eigen::Vector2d& pull) {
         for (double left = seconds; left > 1e-9; left -= 0.25) {
-            hindrance.measured(time += 0.25, speed, reference);
+            hindrance.measured(time += 0.25, speed, pull);
         }
     };
     // It sets off slowly, and is there.
@@ -195,8 +195,9 @@ TEST(Hindrance, HoldsAVehicleThatDoesNotFollow) {
     swims(0.75, 0.03, {0.15, 0.0});
     swims(2.0, 0.2, ahead);
     EXPECT_FALSE(hindrance.holds(ahead));
-    swims(5.0, 0.0, Eigen::Vector2d::Zero());
-    EXPECT_FALSE(hindrance.holds(Eigen::Vector2d::Zero()));
+    // It hovers, a little beside where it should.
+    swims(5.0, 0.0, {0.1, 0.1});
+    EXPECT_FALSE(hindrance.holds({0.1, 0.1}));
     // It runs against something, and pushes.
     swims(0.75, 0.1, ahead);
     EXPECT_FALSE(hindrance.holds(ahead));

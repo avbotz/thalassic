@@ -12,7 +12,8 @@ the achieved thrust (control/status) against the motion (odometry/filtered):
     x, y, z, yaw:  tau = m dv/dt + d_l v + d_q v|v| + c
     roll, pitch:   tau = J dw/dt + d_l w + k_s sin(angle) + k_c cos(angle)
 
-Prints a `model:` block for the gains file. A kill ends it: start it again.
+Prints a `model:` block for the gains file. A kill ends it, and so does whoever lets go of the
+vehicle: start it again.
 """
 
 import math
@@ -66,8 +67,8 @@ def least_squares(columns: dict[str, np.ndarray], target: np.ndarray, nonnegativ
     return fit, r_squared, math.sqrt(float(np.mean(residual**2)))
 
 
-class Killed(Exception):
-    """The vehicle was. The next release must not start a propeller for what was left to do here."""
+class Stopped(Exception):
+    """The vehicle was killed or let go. No propeller must start again for what was left to do here."""
 
 
 class Identifier(Node):
@@ -99,7 +100,7 @@ class Identifier(Node):
 
         self.status: ControllerStatus | None = None
         self.odom: Odometry | None = None
-        self.driving = False  # from the first command until a kill
+        self.driving = False  # from the first command until somebody stops it
         self.recording: list | None = None
         self.lock = threading.Lock()
         self.create_subscription(ControllerStatus, "control/status", self.on_status, 50)
@@ -110,8 +111,9 @@ class Identifier(Node):
         self.odom = msg
 
     def on_status(self, msg: ControllerStatus):
-        self.status = msg
-        if msg.killed:
+        before, self.status = self.status, msg
+        # It says let_go until the first command gets through, too.
+        if msg.killed or (before and msg.let_go and not before.let_go):
             self.driving = False
         o = self.odom
         if o is None:
@@ -143,12 +145,12 @@ class Identifier(Node):
         end = self.sim_now() + seconds
         while rclpy.ok() and self.sim_now() < end:
             if not self.driving:
-                raise Killed
+                raise Stopped
             time.sleep(0.01)
 
     def send(self, modes, position=None, effort=None, timeout=0.0):
         if not self.driving:
-            raise Killed
+            raise Stopped
         msg = MotionSetpoint()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.mode = list(modes)
@@ -332,8 +334,8 @@ def main():
         node.run()
     except KeyboardInterrupt:
         pass
-    except Killed:
-        node.get_logger().error("killed before it was done: no model. Start it again")
+    except Stopped:
+        node.get_logger().error("killed or let go before it was done: no model. Start it again")
     finally:
         if node.driving:
             node.hold(node.get_parameter("depth").value)

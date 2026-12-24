@@ -26,7 +26,10 @@ def script():
     rclpy.shutdown()
 
 
-def test_a_release_after_a_kill_starts_nothing(script):
+@pytest.mark.parametrize(
+    "stopped", [{"killed": True}, {"armed": True, "let_go": True}], ids=["killed", "let go"]
+)
+def test_what_was_stopped_is_not_started_again(script, stopped):
     identifier = script.Identifier()
     vehicle = rclpy.create_node("vehicle")
     status = vehicle.create_publisher(ControllerStatus, "control/status", 10)
@@ -37,10 +40,10 @@ def test_a_release_after_a_kill_starts_nothing(script):
     executor.add_node(identifier)
     executor.add_node(vehicle)
 
-    def until(done, killed: bool, limit: float = 10.0) -> bool:
+    def until(done, limit: float = 10.0, **is_so) -> bool:
         end = time.monotonic() + limit
         while not done() and time.monotonic() < end:
-            status.publish(ControllerStatus(killed=killed, armed=not killed))
+            status.publish(ControllerStatus(**is_so))
             odometry.publish(Odometry())
             for _ in range(10):
                 executor.spin_once(timeout_sec=0.002)
@@ -51,14 +54,16 @@ def test_a_release_after_a_kill_starts_nothing(script):
     def run():
         try:
             identifier.run()
-        except script.Killed:
+        except script.Stopped:
             ended.append(True)
 
     running = threading.Thread(target=run, daemon=True)
+    # Let go until its first command, which is what it says since the release
     running.start()
-    assert until(lambda: asked, killed=False), "it never set out"
-    assert until(lambda: ended, killed=True), "it goes on"
+    assert until(lambda: asked, armed=True, let_go=True), "it never set out"
+    assert not until(lambda: ended, limit=0.5, armed=True)
+    assert until(lambda: ended, **stopped), "it goes on"
     asked.clear()
-    assert not until(lambda: asked, killed=False, limit=1.0)
-    with pytest.raises(script.Killed):
+    assert not until(lambda: asked, limit=1.0, armed=True)
+    with pytest.raises(script.Stopped):
         identifier.hold(1.0)

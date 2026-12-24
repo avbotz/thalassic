@@ -93,6 +93,8 @@ class SubControl : public rclcpp::Node {
     Vector6d measured_pose() const;
     // measured_pose() with z the altitude while z tracks it.
     Vector6d tracked_pose() const;
+    // What Hindrance goes by.
+    Eigen::Vector2d pull() const;
     // Since an event this node timed itself (infinite if none, or if the clock went back).
     double seconds_since(const std::optional<rclcpp::Time>& stamp, const rclcpp::Time& now) const;
     // The vehicle's heading at `stamp` by the IMU's own reference [rad]; NaN without a reading from about then.

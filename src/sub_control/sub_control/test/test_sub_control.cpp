@@ -144,6 +144,8 @@ class SubControlTest : public ::testing::Test {
         for (const auto& task : msg.status) {
             if (task.name.ends_with(": arming")) {
                 arming = task.message;
+            } else if (task.name.ends_with(": sensors")) {
+                sensors = task.message;
             }
         }
     }
@@ -219,6 +221,18 @@ class SubControlTest : public ::testing::Test {
         return until([this] { return status->command_id == id && !status->command_rejected; });
     }
 
+    // Asks it to go there, straight ahead. The pose that it is given stays where it is, so its reference runs into the
+    // leash.
+    bool ahead(double x) {
+        MotionSetpoint msg;
+        msg.header.stamp = world->now();
+        msg.mode = {POSITION, POSITION, KEEP, KEEP, KEEP, KEEP};
+        msg.position[X] = x;
+        msg.id = ++id;
+        setpoints->publish(msg);
+        return taken_up();
+    }
+
     // Asks it to hold the depth it has; whether that starts the thrusters.
     bool dive() {
         send({KEEP, KEEP, POSITION, KEEP, KEEP, KEEP});
@@ -264,6 +278,7 @@ class SubControlTest : public ::testing::Test {
     std::optional<ControllerStatus> status;
     std::vector<PoseReset> resets;
     std::string arming;
+    std::string sensors;
     double expected = 0.0;           // [m/s] ahead: control/expected_velocity
     std::optional<double> reckoned;  // control/reckoned_velocity
 };
@@ -344,6 +359,25 @@ TEST_F(SubControlTest, LettingGoOfOneAxisAfterTheOtherCounts) {
     EXPECT_TRUE(still());
 }
 
+TEST_F(SubControlTest, ACrashOnTheWayUpLeavesItNeutral) {
+    ASSERT_TRUE(dive());
+    // As a mission keeps it up, before it lets go
+    MotionSetpoint up;
+    up.header.stamp = world->now();
+    up.mode[Z] = EFFORT;
+    up.effort[Z] = 20.0;
+    up.surfacing = true;
+    up.id = ++id;
+    setpoints->publish(up);
+    ASSERT_TRUE(taken_up());
+    ASSERT_FALSE(still());
+    const std::size_t before = resets.size();
+    ASSERT_NO_FATAL_FAILURE(crash());
+    ASSERT_TRUE(until([&] { return resets.size() > before; }));
+    EXPECT_TRUE(still());
+    EXPECT_TRUE(dive());
+}
+
 TEST_F(SubControlTest, LetsGoWhileThePoseIsBeingReZeroed) {
     ASSERT_TRUE(dive());
     ASSERT_TRUE(until([this] { return reset_pose->service_is_ready(); }));
@@ -372,16 +406,6 @@ TEST_F(SubControlTest, LetsGoBeforeItHasTakenUpTheRunOfOneThatCrashed) {
 
 TEST_F(SubControlTest, DeadReckoningStaysWhereSomethingHoldsTheVehicle) {
     ASSERT_TRUE(control->set_parameter({"safety.dvl.dead_reckon_for", 60.0}).successful);
-    // 10 m ahead. The pose that it is given stays where it is, so its reference runs into the leash.
-    const auto ahead = [this](double x) {
-        MotionSetpoint msg;
-        msg.header.stamp = world->now();
-        msg.mode = {POSITION, POSITION, KEEP, KEEP, KEEP, KEEP};
-        msg.position[X] = x;
-        msg.id = ++id;
-        setpoints->publish(msg);
-        return taken_up();
-    };
     for (const bool held : {false, true}) {
         speed = 0.3;
         bottom = true;
@@ -399,4 +423,25 @@ TEST_F(SubControlTest, DeadReckoningStaysWhereSomethingHoldsTheVehicle) {
     // Back is another way.
     ASSERT_TRUE(ahead(-10.0));
     EXPECT_TRUE(until([this] { return *reckoned < -0.1; }));
+}
+
+TEST_F(SubControlTest, DeadReckoningStaysAlsoOnceTheReferenceHasComeToRest) {
+    ASSERT_TRUE(control->set_parameter({"safety.dvl.dead_reckon_for", 60.0}).successful);
+    ASSERT_TRUE(ahead(0.4));
+    ASSERT_TRUE(until(
+        [this] { return status->reference_position[X] > 0.39 && std::abs(status->reference_velocity[X]) < 1e-3; }));
+    // It waits there, ahead of the vehicle, which does not come.
+    until([] { return false; }, 1500ms);
+    bottom = false;
+    ASSERT_TRUE(until([this] { return reckoned.has_value(); }));
+    ASSERT_TRUE(ahead(10.0));
+    ASSERT_TRUE(until([this] { return status->reference_velocity[X] > 0.2; }));
+    EXPECT_EQ(*reckoned, 0.0);
+}
+
+TEST_F(SubControlTest, NothingHoldsAVehicleWithoutThrust) {
+    ASSERT_TRUE(ahead(10.0));
+    ASSERT_TRUE(until([this] { return sensors.ends_with("it does not go where it is sent"); }));
+    kill(true);
+    EXPECT_TRUE(until([this] { return sensors == "all fresh"; })) << sensors;
 }
