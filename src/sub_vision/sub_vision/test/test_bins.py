@@ -53,6 +53,20 @@ def test_two_pictures_at_other_heights_place_all_four(bins, some):
         assert np.linalg.eigvalsh(p.covariance).min() >= 0.0
 
 
+@pytest.mark.parametrize("some", [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)])
+def test_the_maps_yaw_tells_two_crates_apart_whose_heights_nobody_knows(bins, some):
+    """From one place their heights are a guess, and two crates are two or four ways round."""
+    seen = [picture(i, 6.0, 6, sigma=(0.03, 0.2)) for i in some]
+    assert not bins.place(seen, FLOOR)[0]
+    for wrong in (-0.3, 0.3):
+        placed, _ = bins.place(seen, FLOOR, yaw=(PIPELINE[3] + wrong, 0.2))
+        assert len(placed) == 4 and off(placed) < 0.12
+    # A map that has them the other way round is overruled once their heights are known
+    seen = [picture(i) for i in (0, 1, 2, 3)]
+    placed, _ = bins.place(seen, FLOOR, yaw=(PIPELINE[3] + math.pi, 0.2))
+    assert len(placed) == 4 and off(placed) < 0.03
+
+
 def test_a_new_picture_that_is_off_does_not_turn_the_others(bins):
     """A quarter turn on, crates are again where the pictures are, but every one shows the other."""
     seen = [picture(i) for i in (0, 2, 3)]

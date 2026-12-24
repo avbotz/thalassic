@@ -1616,6 +1616,43 @@ def test_a_lone_crate_is_told_from_its_twin_by_its_height_and_places_the_others(
     for name in ("bin_SURVEY_2", "bin_SEARCH_1", "bin_SEARCH_2"):
         assert off(props[name], course) < 0.2, name
         assert spread(props[name].covariance) < 0.25
+    # A guess all the same, until it is clear how the four lie
+    assert "which" not in props["bin_SURVEY_1"].labels
+    over = camera_over(course.props["bins"].pose)
+    props, _ = last(
+        drive(perception, bench, [over, (*over, 3.0)], start=view.stamp + 1.0, cameras=("down",))
+    )
+    assert all(p.labels["which"] == "known" for n, p in props.items() if n.startswith("bin_"))
+
+
+def test_a_crate_that_was_taken_for_its_twin_puts_the_map_right_once_there_is_a_second_one():
+    """The map is off by as much as the two are apart. The mission may have put a marker into the first
+    by then, so it keeps its name."""
+    course = Course(seed=12)
+    mapped, gate = a_map(course), course.props["gate"].pose
+    one, two = (course.props[f"bin_SURVEY_{n}"].pose for n in (1, 2))
+    for name, place in mapped.props.items():
+        place[:2] = (rot_z(-gate[3]) @ (course.props[name].pose[:3] - gate[:3]))[:2]
+    mapped.gate[:2] += (one - two)[:2]
+    perception, bench = Perception(GAME, mapped), Bench([course], Noise(false=0.0))
+    perception.set_start_heading(0.0)
+
+    def over(place, start: float):
+        at = camera_over(place)
+        props, view = last(
+            drive(perception, bench, [at, (*at, 3.0)], start=start, cameras=("down",))
+        )
+        return props, view.stamp + 1.0
+
+    alone, now = over(one, 0.0)
+    assert alone["bin_SURVEY_2"].times_seen and "which" not in alone["bin_SURVEY_2"].labels
+    assert np.hypot(*error(alone["bin_SURVEY_2"].pose, one)[:2]) < 0.1
+    assert off(alone["octagon"], course) > 0.8
+    both, _ = over(course.props["bins"].pose, now)
+    assert both["bin_SURVEY_2"].labels["which"] == "known"
+    for name, there in (("bin_SURVEY_2", one), ("bin_SURVEY_1", two)):
+        assert np.hypot(*error(both[name].pose, there)[:2]) < 0.15, name
+    assert off(both["octagon"], course) < 0.6
 
 
 def test_in_a_deeper_pool_things_stand_deeper():

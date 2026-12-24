@@ -28,6 +28,9 @@ MISREAD, LEFT_OUT, NO_ACCIDENT = 8.0, 10.0, 6.0
 CLEARLY, SHOWN = 9.0, 6.0
 # The pictures seen most are looked at, up to so many: there are four, and false ones
 MOST = 6
+# How much the pipeline's yaw by the course map speaks against another one at most (chi²): the map may
+# have it the other way round
+BY_THE_MAP = 2.0 * CLEARLY
 
 
 @dataclass(frozen=True)
@@ -72,9 +75,10 @@ def _misread(track: Track, art: str) -> float:
 
 
 class Bins:
-    """Two pictures can be placed several ways, which differ in the crates' heights. Once one way is
-    clear every picture is there for sure, as good a witness as time, and has its role for good:
-    from close up a model took one for the other."""
+    """Two pictures can be placed several ways, which differ in the crates' heights, and by a quarter
+    of a turn or more in the pipeline's yaw. Once one way is clear every picture is there for sure, as
+    good a witness as time, and has its role for good: from close up a model took one for the
+    other."""
 
     def __init__(self, crates: tuple[Crate, ...], numbers: Iterator[int]):
         self._crates, self._numbers = crates, numbers
@@ -83,15 +87,19 @@ class Bins:
         self._ids: dict[int, int] = {}  # the crates' own
 
     def place(
-        self, tracks: list[Track], feet: tuple[float, float], now: Moment | None = None
+        self,
+        tracks: list[Track],
+        feet: tuple[float, float],
+        now: Moment | None = None,
+        yaw: tuple[float, float] | None = None,
     ) -> tuple[list[Placed], dict[int, str | None]]:
         """All four crates, or none while it is not clear which pictures these are; and what each
         picture shows, by its track's number, if all likely ways to place them agree on it, else
         None: how far apart two are tells whether they show the same. ``feet`` is the height that
-        the pipeline stands at, and its sigma. The covariances are as of ``now``, None: as of when
-        each was last seen."""
+        the pipeline stands at, and its sigma, and ``yaw`` how the course map has it turned. The
+        covariances are as of ``now``, None: as of when each was last seen."""
         tracks = sorted(tracks, key=lambda t: -t.times_seen)[:MOST]
-        if not (fits := self._fits(tracks, feet, now)):
+        if not (fits := self._fits(tracks, feet, now, yaw)):
             return [], {}
         best = min(fits, key=lambda f: f.cost)
         shown: dict[int, str | None] = {}
@@ -101,8 +109,9 @@ class Bins:
             for i, track in fit.tracks.items():
                 art = self._crates[i].art
                 shown[track.id] = art if shown.get(track.id, art) == art else None
-        # Two of anything may be as far apart as two crates are
-        if best.cost + CLEARLY > sum(map(_left_out, tracks)) - 2.0 * NO_ACCIDENT:
+        # Two of anything may be as far apart as two crates are, but hardly where the map has them too
+        accident = NO_ACCIDENT if yaw is None else 0.0
+        if best.cost + CLEARLY > sum(map(_left_out, tracks)) - NO_ACCIDENT - accident:
             return [], shown
         places = best.places(self._crates)
         likely = [f for f in fits if f.cost < best.cost + CLEARLY]
@@ -124,7 +133,11 @@ class Bins:
         return self._placed(best, which, now), shown
 
     def _fits(
-        self, tracks: list[Track], feet: tuple[float, float], now: Moment | None
+        self,
+        tracks: list[Track],
+        feet: tuple[float, float],
+        now: Moment | None,
+        yaw: tuple[float, float] | None,
     ) -> list[_Fit]:
         """The ways to place two or more of the pictures that are not much worse than the best."""
         ways = []
@@ -145,7 +158,7 @@ class Bins:
         for cost, some, crates in sorted(ways, key=lambda way: way[0]):
             if cost > least + CLEARLY:
                 break
-            if (fit := self._fit(some, seen, crates, feet, cost)) is not None:
+            if (fit := self._fit(some, seen, crates, feet, yaw, cost)) is not None:
                 fits.append(fit)
                 least = min(least, fit.cost)
         return fits
@@ -160,7 +173,7 @@ class Bins:
             if all(abs(self._apart[crates[i]][crates[j]] - d) < 2.0 * MAX_OFF for i, j, d in pairs):
                 yield crates
 
-    def _fit(self, tracks, seen: dict[int, tuple], crates, feet, cost: float) -> _Fit | None:
+    def _fit(self, tracks, seen: dict[int, tuple], crates, feet, mapped, cost) -> _Fit | None:
         """Least squares of the pipeline's place and yaw, alone in closed form. ``cost`` is what
         speaks against it already."""
         there = np.array([(*self._crates[i].at, self._crates[i].picture) for i in crates])
@@ -179,6 +192,9 @@ class Bins:
         cost = float(cost + level @ off**2)
         by_height = float(upright @ (height - z) ** 2 + ((z - feet[0]) / feet[1]) ** 2)
         yaw_variance = 1.0 / max(1e-9, float(level @ (a**2).sum(axis=1)))
+        if mapped is not None:
+            away = wrap(yaw - mapped[0]) ** 2 / (mapped[1] ** 2 + yaw_variance)
+            cost += min(BY_THE_MAP, away)
         xy = b_mean - rot_z(yaw)[:2, :2] @ a_mean
         # Of the middle of the pictures seen, which is what the yaw turns about
         aside = 1.0 / level.sum()
