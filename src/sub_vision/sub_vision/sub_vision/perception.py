@@ -73,6 +73,9 @@ CLEAR, SURE = 3.0, 6.0
 ROWS_BEYOND, ROWS_APART = 1.0, (1.0, 3.3)
 # A pole whose estimate has moved by more sigmas than this is something else, a gate's leg perhaps
 STRAYED = 2.0
+# How far away a leg is by how long it looks, as a share of that, one sigma; and so many sigmas from
+# where ours should be there is none
+LEG_SIGMA, NO_LEG = 0.1, 3.0
 # A red pole that was seen so many times is there, whether it is seen now or not
 OFTEN = 40
 # The first marker is nearer the gate than this, the second farther [m]
@@ -606,13 +609,41 @@ class Perception:
             # From a start across the pool the course is on this side of the gate, but then mapped
             and (there or _from(entrance, track.mean)[0] > ROWS_BEYOND)
         ]
-        steady = [t for t in poles if t.strayed() < STRAYED]
-        if not gate_known and any(t.reading(0.5) == "red_pole" for t in steady):
-            poles = steady  # the gate's legs may be among the others
+        if not gate_known:
+            legs = self._legs(poles)
+            poles = [t for t in poles if t not in legs]
+            steady = [t for t in poles if t.strayed() < STRAYED]
+            if any(t.reading(0.5) == "red_pole" for t in steady):
+                poles = steady  # legs may be among the others all the same
         around = tuple(round(number, 2) for number in entrance)
         return self._until_moved(
             "rows", poles, lambda: self._make_rows(poles, names, entrance), there, around
         )
+
+    def _legs(self, poles: list[Track]) -> list[Track]:
+        """Which of ``poles`` are rather legs of our gate, which nobody has recognized yet: being
+        longer, those are farther away than a pole that looks the same. Where the map has either is
+        by the start alone, as a leg that was taken for a pole would have turned the map."""
+        start = self._mapped_start()
+        if start is None or not poles:
+            return []
+        placed, _ = self._course.place({}, start)
+        gate, around = placed.pop("gate")
+        rows = [(row[:2], doubt) for name, (row, doubt) in placed.items() if "slalom" in name]
+        spec = self.game.props["gate"]
+        across = spec["half_width"] * rot_z(gate[3])[:2, 1]
+        longer = spec["height"] / self.game.props["slalom"]["pole_height"]
+
+        def is_one(pole: Track) -> bool:
+            seen_from, at = pole.seen_from[:2], pole.mean[:2]
+            away = longer * (at - seen_from)
+            doubt = around[:2, :2] + (LEG_SIGMA * math.hypot(*away)) ** 2 * np.eye(2)
+            legs = (gate[:2] + across, gate[:2] - across)
+            as_a_leg = min(_sigmas(seen_from + away - leg, doubt) for leg in legs)
+            as_a_pole = (_sigmas(at - row, doubt[:2, :2]) for row, doubt in rows)
+            return as_a_leg < min((NO_LEG, *as_a_pole))
+
+        return [pole for pole in poles if is_one(pole)]
 
     def _make_rows(self, poles: list[Track], names: list[str], entrance: Level) -> dict[str, Row]:
         mapped = [name for name in names if name in self._placed]
@@ -867,6 +898,10 @@ def _by_art(tracks: Iterable[Track]) -> dict[str, Track]:
             if first is not track and first.votes[art] - track.votes[art] < CLEAR:
                 unclear.add(art)
     return {art: track for art, track in found.items() if art not in unclear}
+
+
+def _sigmas(off: np.ndarray, covariance: np.ndarray) -> float:
+    return math.sqrt(off @ np.linalg.solve(covariance, off))
 
 
 def _by_the_mount(pose: np.ndarray, seen_from: np.ndarray) -> np.ndarray:

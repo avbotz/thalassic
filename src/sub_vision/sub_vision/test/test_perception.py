@@ -1207,6 +1207,46 @@ def test_the_gates_divider_and_legs_are_no_slalom(monkeypatch, known_from):
     assert "gate" in props and not perception._poles.tracks
 
 
+@pytest.mark.parametrize("typed", [0.0, 10.0])
+@pytest.mark.parametrize("aside", [0.0, -9.0])
+def test_a_leg_of_the_mapped_gate_is_no_slalom(monkeypatch, aside, typed):
+    """From a dock across the pool a leg is recognized before the gate is, as a red pole that would
+    be much nearer. The map was turned around the start, and shifted, until it had a row there."""
+    monkeypatch.setitem(REACH, "gate", 4.0)
+    monkeypatch.setitem(REACH, "red_pole", 9.0)
+    *gate, yaw = COURSE["gate"]
+    x, y = gate + rot_z(yaw)[:2, :2] @ (-7.0, aside)
+    dock = x, y, np.arctan2(gate[1] - y, gate[0] - x)
+    places = {
+        name: relative(np.array([*at[:2], 0.0, at[2]]), dock)[[0, 1, 3]]
+        for name, at in COURSE.items()
+    }
+    course = Course(places)
+    perception = Perception(GAME, a_map(course))
+    perception.set_start_heading(np.radians(typed))
+    way = [START, (places["gate"][0] - 4.6, 0.0, -1.1, 0.0)]
+    sightings = 0
+    for props, _ in drive(perception, [course], way, rate=4.0):
+        assert off(props["gate"], course) < 0.3 + np.hypot(7.0, aside) * np.radians(typed)
+        if not props["gate"].times_seen:
+            sightings = max([sightings, *(t.times_seen for t in perception._poles.tracks)])
+    assert sightings > 10
+
+
+def test_a_row_in_front_of_the_gate_is_no_leg():
+    """The vehicle passed the gate blind and looks back. A leg that looked as long as the red pole
+    would be where one of ours is."""
+    course = Course({"gate": (5.0, 0.0, 0.0), "slalom_1": (8.5, 0.0, 0.0)}, seed=4)
+    perception = Perception(GAME, a_map(course))
+    perception.set_start_heading(0.0)
+    back = (13.1, -1.9, -1.1, np.arctan2(1.9, -4.6))
+    for way, start in (([START, (*START, 1.0)], 0.0), ([back, (*back, 3.0)], 30.0)):
+        for view, detections, _ in Bench([course]).drive(way, rate=8.0, start=start):
+            perception.process(view, [d for d in detections if d.label not in ("gate", *GATES)])
+            props = {p.name: p for p in perception.props()}
+    assert props["slalom_1"].times_seen > 10 and off(props["slalom_1"], course) < 0.2
+
+
 @pytest.mark.parametrize("mapped", [False, True])
 def test_a_slalom_is_known_though_the_gate_never_was(mapped):
     """No network finds it, or its pictures, only its posts, and the vehicle passed it blind."""
