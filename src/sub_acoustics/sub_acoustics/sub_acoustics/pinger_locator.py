@@ -21,6 +21,7 @@ from sub_acoustics.detector import MIN_FIT
 from sub_acoustics.locator import MIN_DEPTH, Estimate, Locator, Place, bearing
 from sub_acoustics_interfaces.msg import Ping
 from sub_control_interfaces.msg import PoseReset
+from sub_description.floor import Floor
 from sub_description.game import DEFAULT_GAME, load_game
 from sub_vision_interfaces.msg import PropArray
 
@@ -29,9 +30,6 @@ MAX_POSE_WAIT = 0.5
 # After a pose reset [s]: odometry around it mixes the two frames, and sub_vision's props are still
 # in the old one until it has heard of it too
 RESET_MARGIN, SETTLE = 0.1, 1.0
-# The pool's floor is what most of these many DVL altitudes say, 2 minutes of them, counting from the
-# deep end: over a bin or the table it measures those
-FLOOR_SAMPLES, FLOOR_PERCENTILE = 1200, 20
 # [s] without a ping before saying so
 SILENCE = 10.0
 
@@ -48,9 +46,7 @@ class PingerLocator(Node):
         self._locator = Locator(tasks)
         self._pinger: Estimate | None = None
         self._height = float(game.pinger["height"])  # [m] above the floor
-
-        # z of the pool's floor, its known depth until the DVL measures it
-        self._floors: deque[float] = deque([-game.pool_depth], maxlen=FLOOR_SAMPLES)
+        self._floor, self._pool_depth = Floor(), game.pool_depth
 
         namespace = self.get_namespace().strip("/")
         self._odom_frame = f"{namespace}/odom" if namespace else "odom"
@@ -84,8 +80,9 @@ class PingerLocator(Node):
         self._diagnostics.add("pinger", self._diagnose)
 
     @property
-    def _floor(self) -> float:
-        return float(np.percentile(self._floors, FLOOR_PERCENTILE))
+    def _floor_z(self) -> float:
+        """In odom: by the pool's known depth until the DVL has measured it."""
+        return -self._pool_depth if self._floor.z is None else self._floor.z
 
     def _on_altitude(self, message: Range) -> None:
         if not message.min_range <= message.range <= message.max_range:
@@ -94,10 +91,9 @@ class PingerLocator(Node):
             dvl = self._tf.lookup_transform(self._odom_frame, message.header.frame_id, Time())
         except TransformException:
             return
-        # Along the DVL's own axis
-        q = dvl.transform.rotation
-        upright = abs(1.0 - 2.0 * (q.x**2 + q.y**2))
-        self._floors.append(dvl.transform.translation.z - upright * message.range)
+        at, q = dvl.transform.translation, dvl.transform.rotation
+        upright = 1.0 - 2.0 * (q.x**2 + q.y**2)
+        self._floor.measure((at.x, at.y, at.z), upright, message.range)
 
     def _on_props(self, message: PropArray) -> None:
         if time.monotonic() < self._settled:
@@ -159,7 +155,7 @@ class PingerLocator(Node):
         q = pose.rotation
         rotation = tft.quaternion_matrix([q.x, q.y, q.z, q.w])[:3, :3]
         heard = bearing(
-            direction / length, covariance, position, rotation, self._floor + self._height
+            direction / length, covariance, position, rotation, self._floor_z + self._height
         )
         self._locator.hear(heard, message.frequency)
         self._last_ping, self._azimuth = ros.seconds(message.header.stamp), heard.azimuth
@@ -170,7 +166,7 @@ class PingerLocator(Node):
         self._pinger = self._locator.estimate()
         message = PropArray()
         if self._pinger is not None:
-            z = self._floor + self._height
+            z = self._floor_z + self._height
             message.props = [ros.prop_message(self._pinger, z, self._last_ping, self._odom_frame)]
         self._props_pub.publish(message)
 
@@ -200,7 +196,7 @@ class PingerLocator(Node):
         if peak is not None:
             place, mass = peak
             stat.add("grid", "x {:.1f}, y {:.1f}: {:.2f}".format(*place.position, mass))
-        stat.add("floor_z", f"{self._floor:.2f}")
+        stat.add("floor_z", f"{self._floor_z:.2f}")
         stat.add("not_used", "; ".join(f"{n} {why}" for why, n in self._ignored.items()))
         return stat
 

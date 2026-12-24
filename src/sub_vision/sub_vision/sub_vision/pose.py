@@ -31,6 +31,11 @@ def apart(a, b) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
+def spread(covariance: np.ndarray) -> float:
+    """The largest sigma of a place across the water [m], which missions go by."""
+    return math.sqrt(float(np.linalg.eigvalsh(covariance[:2, :2])[-1]))
+
+
 def relative(pose: np.ndarray, origin) -> np.ndarray:
     """``pose`` ``[x, y, z, yaw]`` in a level frame that is at ``origin`` ``(x, y, yaw)``."""
     x, y, yaw = origin

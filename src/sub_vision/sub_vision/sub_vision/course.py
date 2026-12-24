@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 import yaml
 
-from sub_vision.pose import rot_z, wrap
+from sub_vision.pose import rot_z, spread, wrap
 
 # How far off a map's yaws [rad] and heights [m] are; its positions by the map's own sigma
 YAW_SIGMA, HEIGHT_SIGMA = 0.15, 0.1
@@ -23,17 +23,22 @@ MAX_YAW_SIGMA = 0.6
 
 # [x, y, z, yaw] in odom, and its covariance
 Pose = tuple[np.ndarray, np.ndarray]
+# The gate in its own frame, which everything else in a map is measured from
+AT_THE_GATE = np.zeros(4), 1e-6 * np.eye(4)
 
 
 @dataclass(frozen=True)
 class CourseMap:
     """``props`` are ``[x, y, z, yaw]``: x, y and yaw in the gate's frame, z in odom. ``sigma`` [m]
-    is how far off they may be. ``gate`` is ``[x, y, yaw]`` from where the vehicle is released, x
-    being straight towards the gate."""
+    is how far off they may be, but for those that have one of their own in ``sigmas``. ``gate`` is
+    ``[x, y, yaw]`` from where the vehicle is released, x being straight towards the gate, and
+    ``left_role`` the role whose pictures hang on its left side."""
 
     props: Mapping[str, np.ndarray]
     sigma: float
     gate: np.ndarray | None = None
+    sigmas: Mapping[str, float] = field(default_factory=dict)
+    left_role: str | None = None
 
     @classmethod
     def load(cls, path: str | Path) -> CourseMap:
@@ -41,19 +46,18 @@ class CourseMap:
             data = yaml.safe_load(Path(path).read_text())
             if not isinstance(data, dict):
                 raise ValueError("not a course map")
-            if unknown := set(data) - {"gate", "sigma", "props"}:
+            if unknown := set(data) - {"gate", "left_role", "sigma", "props"}:
                 raise ValueError(f"unknown {', '.join(sorted(map(str, unknown)))}")
-            sigma = float(data["sigma"])
-            if not 0.0 < sigma < math.inf:
-                raise ValueError(f"sigma must be positive, not {sigma}")
-            gate = data.get("gate")
+            gate, props = data.get("gate"), data["props"] or {}
+            own = {name: values["sigma"] for name, values in props.items() if "sigma" in values}
             return cls(
                 props={
-                    k: _numbers(k, v, ("x", "y", "z", "yaw"))
-                    for k, v in (data["props"] or {}).items()
+                    k: _numbers(k, v, ("x", "y", "z", "yaw"), "sigma") for k, v in props.items()
                 },
-                sigma=sigma,
+                sigma=_sigma("sigma", data["sigma"]),
                 gate=None if gate is None else _numbers("gate", gate, ("x", "y", "yaw")),
+                sigmas={name: _sigma(f"{name}'s sigma", sigma) for name, sigma in own.items()},
+                left_role=data.get("left_role"),
             )
         except KeyError as e:
             raise ValueError(f"{path}: missing key {e}") from e
@@ -67,8 +71,15 @@ class CourseMap:
             return {k: round(float(v), 3) for k, v in zip(keys, values, strict=True)}
 
         gate = {} if self.gate is None else {"gate": flow(("x", "y", "yaw"), self.gate)}
+        if self.left_role is not None:
+            gate["left_role"] = self.left_role
         props = {name: flow(("x", "y", "z", "yaw"), pose) for name, pose in self.props.items()}
+        for name, sigma in self.sigmas.items():
+            props[name] |= flow(("sigma",), (sigma,))
         return {**gate, "sigma": round(float(self.sigma), 3), "props": props}
+
+    def sigma_of(self, name: str) -> float:
+        return self.sigmas.get(name, self.sigma)
 
     def gate_at(self, start: np.ndarray, heading: float) -> Pose:
         """The gate in odom, for a release at ``start`` ``[x, y, yaw]`` with the gate at a bearing
@@ -83,12 +94,13 @@ class CourseMap:
             np.diag([spread, spread, HEIGHT_SIGMA**2, 2.0 * YAW_SIGMA**2]),
         )
 
-    def place(self, seen: Mapping[str, Pose]) -> dict[str, Pose]:
+    def place(self, seen: Mapping[str, Pose]) -> tuple[dict[str, Pose], dict[str, float]]:
         """Every prop of the map in odom, by the turn and shift that best fit those ``seen``, the
-        gate among them. Empty while they do not say how the map is turned."""
+        gate among them; none while they do not say how the map is turned. And how many sigmas
+        those seen are off the map's places all the same, by :func:`together`."""
         names = [name for name in seen if name == "gate" or name in self.props]
-        if not names:
-            return {}
+        if not names or not self.props:
+            return {}, {}
         there = np.array([np.zeros(4) if n == "gate" else self.props[n] for n in names])
         here = np.array([seen[n][0] for n in names])
         covariances = np.array([seen[n][1] for n in names])
@@ -96,11 +108,11 @@ class CourseMap:
 
         turn = self._turn(there, here, yaw_known)
         if turn is None:
-            return {}
+            return {}, {}
         shift = np.mean(here[:, :2] - there[:, :2] @ rot_z(turn)[:2, :2].T, axis=0)
         # Weighted least squares over the shift and the turn. All else is measured from the gate,
         # which has no error of its own
-        own = np.array([0.0 if n == "gate" else self.sigma**2 for n in names])
+        own = np.array([0.0 if n == "gate" else self.sigma_of(n) ** 2 for n in names])
         position_weights = np.linalg.inv(covariances[:, :2, :2] + own[:, None, None] * np.eye(2))
         yaw_weights = yaw_known / (covariances[:, 3, 3] + YAW_SIGMA**2)
         for _ in range(5):
@@ -119,18 +131,56 @@ class CourseMap:
             step = np.linalg.solve(normal, gradient)
             shift, turn = shift + step[:2], turn + step[2]
         covariance = np.linalg.inv(normal)
+        misses: dict[str, list[float]] = {}
+        for name, miss in zip(names, size.tolist(), strict=True):
+            if name != "gate":
+                misses.setdefault(together(name), []).append(miss)
+        off = {what: math.sqrt(np.mean(np.square(some))) for what, some in misses.items()}
+        # If those are so many times farther off than the map says, so are the others. Of three or
+        # more the worst may be something else
+        counted = sorted(off.values())[: max(2, len(off) - 1)]
+        worse = max(1.0, math.sqrt(np.mean(np.square(counted)))) if counted else 1.0
 
         placed = {}
         for name, pose in self.props.items():
             x, y = rot_z(turn)[:2, :2] @ pose[:2]
             jacobian = np.array([[1.0, 0.0, -y], [0.0, 1.0, x], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
-            spread = jacobian @ covariance @ jacobian.T
-            spread += np.diag([self.sigma**2, self.sigma**2, HEIGHT_SIGMA**2, YAW_SIGMA**2])
+            sigma = self.sigma_of(name)
+            doubt = jacobian @ covariance @ jacobian.T
+            doubt += np.diag([sigma**2, sigma**2, HEIGHT_SIGMA**2, YAW_SIGMA**2])
+            doubt[:2, :2] *= worse**2
             placed[name] = (
                 np.array([shift[0] + x, shift[1] + y, pose[2], wrap(turn + pose[3])]),
-                spread,
+                doubt,
             )
-        return placed
+        return placed, off
+
+    def corrected(self, seen: Mapping[str, Pose], sigma: float) -> CourseMap:
+        """The map as a run leaves it that has ``seen`` props from the gate, each of them off by
+        ``sigma`` [m] more than it knows. The others are where those put them, and known as well as
+        makes the next run say of them what this one does, if it sees the same: no better for that
+        nobody saw them, and no worse from run to run."""
+        gate = {"gate": AT_THE_GATE}
+        alone, _ = self.place(gate)
+        # What was seen worse than the map has it is no news
+        seen = {
+            name: (pose, covariance)
+            for name, (pose, covariance) in seen.items()
+            if name not in alone or spread(covariance) < spread(alone[name][1])
+        }
+        placed, _ = self.place(gate | seen)
+        poses = {name: pose for name, (pose, _) in (placed | seen).items()}
+        sigmas = {name: math.hypot(sigma, spread(doubt)) for name, (_, doubt) in seen.items()}
+        course = CourseMap(poses, sigma, sigmas=sigmas)
+        after, _ = course.place(gate | seen)
+        for name in placed.keys() - seen.keys():
+            more = spread(placed[name][1]) ** 2 - spread(after[name][1]) ** 2
+            sigmas[name] = math.sqrt(max(self.sigma_of(name) ** 2, sigma**2 + more))
+        return replace(course, sigmas=sigmas)
+
+    def without_props(self) -> CourseMap:
+        """What is left of a map that is another course's: where the gate was found is not in doubt."""
+        return replace(self, props={}, sigmas={}, left_role=None)
 
     @staticmethod
     def _turn(there: np.ndarray, here: np.ndarray, yaw_known: np.ndarray) -> float | None:
@@ -146,10 +196,24 @@ class CourseMap:
         return math.atan2(v, u) - math.atan2(y, x)
 
 
-def _numbers(name: str, values: Mapping, keys: tuple[str, ...]) -> np.ndarray:
+def together(name: str) -> str:
+    """What a prop was put up with, and measured with: the rows of the slalom, the crates of the
+    bins. If one of them is not where the map has it, none is."""
+    kind = name.split("_")[0]
+    return {"table": "octagon", "path": name}.get(kind, kind)
+
+
+def _sigma(name: str, value: float) -> float:
+    if not 0.0 < float(value) < math.inf:
+        raise ValueError(f"{name} must be positive, not {value}")
+    return float(value)
+
+
+def _numbers(name: str, values: Mapping, keys: tuple[str, ...], *more: str) -> np.ndarray:
+    """Those of ``keys``. It may have ``more``."""
     if missing := [k for k in keys if k not in values]:
         raise ValueError(f"{name} has no {', '.join(missing)}")
-    if unknown := set(values) - set(keys):
+    if unknown := set(values) - set(keys) - set(more):
         raise ValueError(f"{name} has an unknown {', '.join(sorted(map(str, unknown)))}")
     numbers = np.array([float(values[k]) for k in keys])
     if not np.isfinite(numbers).all():

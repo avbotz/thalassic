@@ -9,6 +9,7 @@ import numpy as np
 
 from sub_description.game import Game
 from sub_vision.course import Pose
+from sub_vision.drift import Moment
 from sub_vision.frame import BOX_FRACTION, BOX_PX, Features, Frame, Sighting, Thing, codes, diamond
 from sub_vision.gate import Gates
 from sub_vision.pose import apart, wrap
@@ -23,6 +24,8 @@ TABLE_SIGMA = 0.25
 # By what share more a picture's width is off than its box's edges say, and the cosine of the most
 # oblique view that it is found in
 NARROW_SIGMA, MIN_FACING = 0.05, 0.2
+# How far the sum of the ways to three pictures is off one, if they hang at three of its sides
+FREE_OFF = 0.35
 # Places for the octagon's middle that are weighed, from the middle of all to each side
 STEPS = np.arange(-12, 13)
 GRID = np.stack(np.meshgrid(STEPS, STEPS), axis=2).reshape(-1, 2) / STEPS[-1]
@@ -116,19 +119,25 @@ class Hangings(PropTracker):
 
 
 def fit_octagon(
-    pictures: list[Track], shapes: list[float], table: Pose | None, radius: float
+    pictures: list[Track],
+    shapes: list[float],
+    table: Pose | None,
+    radius: float,
+    now: Moment | None = None,
 ) -> Pose | None:
     """The octagon's middle, ``[x, y]`` and covariance, by weighing the places it may be: every
     picture is ``radius`` from it and faces it, and the table stands under it. ``shapes`` are the
     pictures' widths by their heights. How narrow one looked tells how far it faces past where it was
-    seen from, though not to which side: that shows from another place, or by another picture."""
+    seen from, though not to which side: that shows from another place, or by another picture. All is
+    as of ``now``, None: as of when each picture was last seen."""
     if not pictures:
         return None if table is None else (table[0][:2], _around(table))
     middle, reach = np.mean([p.mean[:2] for p in pictures], axis=0), 1.3 * radius
     for _ in range(2):
         places = middle + reach * GRID
         cost = sum(
-            _unlike(p, shape, places, radius) for p, shape in zip(pictures, shapes, strict=True)
+            _unlike(p, p.covariance(now), shape, places, radius)
+            for p, shape in zip(pictures, shapes, strict=True)
         )
         if table is not None:
             off = places - table[0][:2]
@@ -146,13 +155,15 @@ def _around(table: Pose) -> np.ndarray:
     return table[1][:2, :2] + TABLE_SIGMA**2 * np.eye(2)
 
 
-def _unlike(picture: Track, shape: float, places: np.ndarray, radius: float) -> np.ndarray:
-    """How little like a picture of an octagon with its middle at each of ``places`` it is (chi²)."""
+def _unlike(
+    picture: Track, own: np.ndarray, shape: float, places: np.ndarray, radius: float
+) -> np.ndarray:
+    """How little like a picture of an octagon with its middle at each of ``places`` it is (chi²),
+    with its ``own`` covariance."""
     away = places - picture.mean[:2]
     distance = np.maximum(np.hypot(*away.T), 1e-3)
     faces = away / distance[:, None]
-    own = picture.covariance(picture.stamp)[:2, :2]
-    variance = np.einsum("ni,ij,nj->n", faces, own, faces) + SIDE_SIGMA**2
+    variance = np.einsum("ni,ij,nj->n", faces, own[:2, :2], faces) + SIDE_SIGMA**2
     cost = (distance - radius) ** 2 / variance
     seen_from = [at for at, _ in picture.views] or [picture.seen_from]
     towards = np.array(seen_from)[:, :2] - picture.mean[:2]
@@ -167,6 +178,25 @@ def _unlike(picture: Track, shape: float, places: np.ndarray, radius: float) -> 
         # What a detector is off by is much the same in every view
         cost += off.mean(axis=1) * min(2, len(picture.views))
     return cost
+
+
+def last_picture(
+    middle: np.ndarray, pictures: dict[str, np.ndarray], octagon: dict
+) -> tuple[str, np.ndarray] | None:
+    """Which picture of the ``octagon`` is not among those seen, and its ``[x, y, z, yaw]``, if there
+    is only one: it hangs at the side that those leave free, in whatever order they do."""
+    missing = set(octagon["pictures"]) - pictures.keys()
+    if len(missing) != 1:
+        return None
+    towards = np.array([at - middle for at in pictures.values()])
+    towards /= np.linalg.norm(towards, axis=1, keepdims=True)
+    free = -towards.sum(axis=0)
+    # Two of them opposite each other and one between, or they are not all where they seem to be
+    if not 1.0 - FREE_OFF < np.hypot(*free) < 1.0 + FREE_OFF:
+        return None
+    yaw = math.atan2(free[1], free[0])
+    at = middle + octagon["radius"] * np.array([math.cos(yaw), math.sin(yaw)])
+    return missing.pop(), np.array([*at, octagon["picture"]["z"], yaw])
 
 
 def octagon_yaw(middle: np.ndarray, pictures: dict[str, np.ndarray], order: list[str]) -> float:

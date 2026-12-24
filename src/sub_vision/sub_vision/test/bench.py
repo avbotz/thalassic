@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import cv2
@@ -489,6 +489,36 @@ class Bench:
             bias[key] = keep * bias[key] + fresh * self.rng.normal(size=np.shape(bias[key]))
         bias["stamp"] = stamp
         return bias
+
+
+class Odometry:
+    """What a vehicle takes its way for whose gyro is off by a ``scale`` of every turn and by a
+    ``drift`` [rad/s]."""
+
+    def __init__(self, scale: float = 0.0, drift: float = 0.0):
+        self.scale, self.drift = scale, drift
+        self.off, self.shift = 0.0, np.zeros(3)  # from the pool to odom: a turn, then this
+        self._last: tuple[float, np.ndarray] | None = None
+
+    def go(self, stamp: float, truth: np.ndarray) -> None:
+        """On to where base_link truly is ``[x, y, z, yaw]`` at ``stamp``."""
+        if self._last is not None:
+            before, last = self._last
+            there = self.pose(truth * (1.0, 1.0, 1.0, 0.0))
+            self.off += self.scale * wrap(truth[3] - last[3]) + self.drift * (stamp - before)
+            # It turns about the vehicle
+            self.shift += there[:3] - self.pose(truth * (1.0, 1.0, 1.0, 0.0))[:3]
+        self._last = stamp, np.array(truth)
+
+    def pose(self, truth: np.ndarray) -> np.ndarray:
+        """Where something that is at ``truth`` is in odom, by a look at it now."""
+        at = rot_z(self.off) @ truth[:3] + self.shift
+        return np.array([*at, wrap(truth[3] + self.off)])
+
+    def view(self, view: View) -> View:
+        turned = rot_z(self.off)
+        rotation, position = turned @ view.rotation, turned @ view.position + self.shift
+        return replace(view, rotation=rotation, position=position)
 
 
 def error(pose, truth) -> np.ndarray:

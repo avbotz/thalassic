@@ -144,12 +144,10 @@ def test_the_labels_are_the_simulators(tmp_path):
                 continue
             off = [np.abs(d.box * scale - label.box).max() for d in same]
             there = same[int(np.argmin(off))]
-            if label.on in ("bins", "table") and label.label in game.role_of:
-                # The simulator's box is around the rectangle that the art fits into, lying turned
-                assert (there.box[:2] * scale < label.box[:2] + 1.0).all(), label
-                assert (there.box[2:] * scale > label.box[2:] - 1.0).all(), label
-            else:
-                assert min(off) < 3.0, label
+            # A picture that lies turned has a shape of its own, which the simulator only comes near
+            turned = label.on in ("bins", "table") and label.label in game.role_of
+            size = np.ptp(np.reshape(label.box, (2, 2)), axis=0).max()
+            assert min(off) < (0.1 * size if turned else 3.0), label
             compared.add(label.label)
             if label.keypoints is None or there.keypoints is None:
                 continue

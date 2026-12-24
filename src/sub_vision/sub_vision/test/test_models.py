@@ -17,6 +17,7 @@ from sub_vision.schedule import Schedule
 
 PACKAGE = Path(__file__).resolve().parents[1]
 SHIPPED = PACKAGE / "config" / "models.yaml"
+WEIGHTS = PACKAGE.parents[2] / "weights"
 CUDA = "CUDAExecutionProvider"
 PICTURE = Picture(np.zeros((48, 64, 3), dtype=np.uint8))
 SPEC = Spec("fire.onnx", ("down",), (Class("fire", "fire", 0.5),))
@@ -24,12 +25,25 @@ SPEC = Spec("fire.onnx", ("down",), (Class("fire", "fire", 0.5),))
 
 def test_the_shipped_networks_have_weights_and_name_props_of_the_game():
     config = Config.load(SHIPPED)
-    manifest = tomllib.loads((PACKAGE.parents[2] / "weights" / "manifest.toml").read_text())
+    manifest = tomllib.loads((WEIGHTS / "manifest.toml").read_text())
     assert {spec.file for spec in config.networks} <= set(manifest)
     networks = [SimpleNamespace(name=s.file, spec=s, cost=0.01) for s in config.networks]
     Schedule(networks, load_game())
     in_view = {c: {n.spec.file for n in networks if c in n.spec.cameras} for c in models.CAMERAS}
     assert in_view["front"] and in_view["down"]
+
+
+@pytest.mark.parametrize("spec", Config.load(SHIPPED).networks, ids=lambda spec: spec.file)
+def test_a_released_network_is_what_its_entry_says(monkeypatch, spec):
+    """A class of another name is refused, but first on the vehicle, which then has no vision."""
+    if not (WEIGHTS / spec.file).is_file():
+        pytest.skip("not here: pixi run fetch-weights")
+    monkeypatch.setattr(models, "WARM_UP_RUNS", 1)
+    network = Network(spec, WEIGHTS, "cpu", {}, lambda _: None)
+    try:
+        assert network.provider and network.infer(PICTURE) == []
+    finally:
+        network.close()
 
 
 ENTRY = {"file": "a.onnx", "cameras": ["front"], "classes": [["fire", "fire", 0.5]]}

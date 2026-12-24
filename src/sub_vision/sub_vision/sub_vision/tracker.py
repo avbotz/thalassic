@@ -13,12 +13,10 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from sub_vision.drift import Fix, Moment
 from sub_vision.frame import BOX_AXES, BOX_PX, Features, Frame, Sighting
 from sub_vision.pose import HUBER, Camera, apart, project, relative, rot_z, solve, wrap
 
-# Odometry drift: variance growth of x, y, z [m²/s] and yaw [rad²/s]
-DRIFT = np.array([0.015**2, 0.015**2, 0.005**2, np.radians(0.06) ** 2])
-DIAGONAL = np.arange(4), np.arange(4)
 # Detections of one thing are off by much the same in every frame, which no number of frames
 # averages away: all its points by a shift [px] and a stretch along each image axis (the camera's
 # attitude and focal length, a detector's loose boxes), and each point by an offset of its own,
@@ -39,6 +37,10 @@ FOLLOWED = 1.7
 SETTLED, LOOKS = 0.02, 8
 # A detection's edge belongs to a thing within this many sigma
 GATE = 4.0
+# What was called one name by so many votes more than another is that. A detection with another name
+# may be of it all the same, as networks take one for another now and then, but something else that is
+# up to 2.6 sigma aside, which two edges show, is the likelier one [chi²]
+CALLED, MISCALLED = 3.0, 14.0
 # Confirming takes this long [s], this many sightings, and either viewpoints this far apart [m, rad]
 # or longer still
 CONFIRM_AFTER, CONFIRM_SIGHTINGS, CONFIRM_STILL = 1.0, 5, 3.0
@@ -288,6 +290,7 @@ class Track:
         self.id = number
         self.estimates = estimates
         self.stamp = frame.stamp
+        self.moment = frame.moment  # when it was last seen
         self.camera = frame.view.camera
         self.seen_from = frame.camera.position
         self.first = (frame.stamp, frame.camera.position, frame.camera.rotation[:, 2])
@@ -316,9 +319,10 @@ class Track:
     def mean(self) -> np.ndarray:
         return self.estimates[0].mean
 
-    def covariance(self, stamp: float) -> np.ndarray:
-        """Of ``mean``, grown to ``stamp``. Measurements that scatter more than their sigmas say
-        widen it, and so does another estimate."""
+    def covariance(self, now: Moment | None = None) -> np.ndarray:
+        """Of ``mean``, as odometry has drifted by ``now``; None: as of when it was last seen.
+        Measurements that scatter more than their sigmas say widen it, and so does another
+        estimate."""
         best, spread = self.estimates[0], max(1.0, self.scatter)
         covariance = best.covariance * spread
         for other in self.estimates[1:]:
@@ -326,8 +330,11 @@ class Track:
             away[3] = math.remainder(away[3], math.tau)
             covariance = (1.0 - odds) * covariance
             covariance += odds * (other.covariance * spread + np.outer(away, away))
-        covariance[DIAGONAL] += DRIFT * max(0.0, stamp - self.stamp)
-        return covariance
+        return covariance if now is None else covariance + now.drift(self.moment, best.mean)
+
+    def fix(self) -> Fix:
+        """As of when it was last seen."""
+        return Fix(self.mean.copy(), self.covariance(), self.moment)
 
     def reading(self, margin: float) -> str | None:
         """What the votes are for, once that leads by ``margin``."""
@@ -365,12 +372,11 @@ class Track:
         fade = np.full(self.estimates[0].along.shape[1], own)
         fade[:SHARED] = same * math.exp(-elapsed / SHARED_FADE)
         fade[SHARED + kind.offsets :] = 1.0  # how a part hangs stays
+        drifted = frame.moment.drift(self.moment, self.mean)
         aged = [
-            Estimate(e.mean, e.covariance.copy(), e.along * fade, e.cost)
+            Estimate(e.mean, e.covariance + drifted, e.along * fade, e.cost)
             for e in afresh or self.estimates
         ]
-        for e in aged:
-            e.covariance[DIAGONAL] += DRIFT * elapsed
         rivals, starts = len(aged) > 1, starts or [None] * len(aged)
         scatter = 1.0 if afresh else max(1.0, self.scatter)
         made = []
@@ -406,7 +412,7 @@ class Track:
             or math.dist(frame.camera.position, position) >= CONFIRM_APART[0]
             or frame.camera.rotation[:, 2] @ axis < math.cos(CONFIRM_APART[1])
         )
-        self.stamp = max(self.stamp, frame.stamp)
+        self.stamp, self.moment = max(self.stamp, frame.stamp), frame.moment
         self.camera, self.seen_from = frame.view.camera, frame.camera.position
         self.sightings.append(frame.stamp)
         self.times_seen += 1
@@ -416,7 +422,7 @@ class Track:
         for what, weight in votes.items():
             self.votes[what] += share * weight
         if self.times_seen == CONFIRM_SIGHTINGS:
-            spread = float(np.trace(self.covariance(self.stamp)[:2, :2]))
+            spread = float(np.trace(self.covariance()[:2, :2]))
             self.fixed = self.mean.copy(), math.sqrt(spread)
         long_enough = self.stamp - stamp >= (CONFIRM_AFTER if self.apart else CONFIRM_STILL)
         enough = self.times_seen >= CONFIRM_SIGHTINGS and len(self.shown) >= needs
@@ -454,6 +460,7 @@ class Track:
     def become(self, other: Track) -> None:
         """The same prop as ``other``, which is where it is seen."""
         self.estimates, self.stamp, self.fixed = other.estimates, other.stamp, other.fixed
+        self.moment = other.moment
         self.camera, self.seen_from = other.camera, other.seen_from
         self.sightings = deque(
             sorted([*self.sightings, *other.sightings]), maxlen=self.sightings.maxlen
@@ -471,6 +478,7 @@ class Track:
     def rebase(self, origin) -> None:
         """Into an odom frame whose origin is at ``origin`` (x, y, yaw) in the present one."""
         turn, shift = rot_z(-origin[2]), np.array([origin[0], origin[1], 0.0])
+        self.moment = self.moment.rebased(origin)
         for e in self.estimates:
             e.mean = relative(e.mean, origin)
             e.covariance[:3] = turn @ e.covariance[:3]
@@ -517,15 +525,16 @@ def misfit(edges, variance, frame: Frame, among: np.ndarray) -> tuple[np.ndarray
     return ((frame.edges[among][:, None] - edges) * frame.camera.focal) ** 2 / total, total
 
 
-def assign(edges, variance, possible, frame: Frame, among: np.ndarray) -> list[tuple[int, int]]:
+def assign(
+    edges, variance, possible, frame: Frame, among: np.ndarray, against=0.0
+) -> list[tuple[int, int]]:
     """Pairs the detections ``among`` the frame's with the boxes expected at ``edges``, each at most
-    once, likeliest first."""
+    once, likeliest first. ``against`` is what speaks against each pair but the places [chi²]."""
     if len(among) == 0 or not possible.any():
         return []
     off, total = misfit(edges, variance, frame, among)
-    cost = np.where(
-        possible & (off.max(axis=2) < GATE**2), (off + np.log(total)).sum(axis=2), np.inf
-    )
+    near = off.max(axis=2) < GATE**2
+    cost = np.where(possible & near, (off + np.log(total)).sum(axis=2) + against, np.inf)
     pairs = []
     for flat in np.argsort(cost, axis=None):
         i, m = np.unravel_index(flat, cost.shape)
@@ -822,7 +831,7 @@ class PropTracker:
         first = np.cumsum([0, *counts])
         which = np.repeat(np.arange(len(sets)), counts)
         states = np.array([t.mean for t in tracks])
-        covariances = np.array([t.covariance(frame.stamp) for t in tracks])
+        covariances = np.array([t.covariance(frame.moment) for t in tracks])
         edges, variance, points, ahead = expect(
             states[which],
             covariances[which],
@@ -843,7 +852,8 @@ class PropTracker:
         variance[hung, ::2] += aside[:, None] ** 2
         shown = np.concatenate([s.codes for s in sets])
         alike = self.votes_by_label | (frame.codes[among][:, None] == shown)
-        pairs = assign(edges, variance, possible & alike, frame, among)
+        against = self._miscalled(tracks, frame, among)[:, which] if self.votes_by_label else 0.0
+        pairs = assign(edges, variance, possible & alike, frame, among, against)
 
         measurements, updated = [], set()
         for t, track in enumerate(tracks):
@@ -878,6 +888,15 @@ class PropTracker:
                     track.missed(frame)
         return measurements
 
+    def _miscalled(self, tracks: list[Track], frame: Frame, among: np.ndarray) -> np.ndarray:
+        """What speaks against each of the detections being each of the tracks for being called
+        otherwise. It is all that tells two things apart that stand no farther from each other than
+        odometry has drifted."""
+        names = [track.reading(CALLED) for track in tracks]
+        labels = [frame.detections[d].label for d in among]
+        against = [[MISCALLED * (name not in (None, label)) for name in names] for label in labels]
+        return np.reshape(against, (len(among), len(tracks)))
+
     def _unexplained(self, frame: Frame, among: np.ndarray, whole: np.ndarray) -> int:
         """How many detections there are inside the prop's outline, where it has several of a kind.
         If it explains few of them it is a step to the side of where they are."""
@@ -900,7 +919,7 @@ class PropTracker:
         if fit is None:
             return None
         states = [fit.state] if fit.other is None else [fit.state, fit.other]
-        sigma = math.sqrt(fit.covariance[3, 3] + track.covariance(frame.stamp)[3, 3])
+        sigma = math.sqrt(fit.covariance[3, 3] + track.covariance(frame.moment)[3, 3])
         most = CONTRADICTED + 2.0 * sigma
         against = [abs(wrap(state[3] - track.mean[3])) > most for state in states]
         # Half a one if it is the less likely of the two ways
@@ -993,7 +1012,7 @@ class PropTracker:
             return made
         track = Track(next(self._numbers), self._anywhere(states, frame), frame)
         made = self._measure(track, found, frame, states)
-        unsure = math.sqrt(np.trace(track.covariance(frame.stamp)[:2, :2]))
+        unsure = math.sqrt(np.trace(track.covariance()[:2, :2]))
         if made is None or unsure > 0.4 * distance + 0.2:
             return None
         self.tracks.append(track)

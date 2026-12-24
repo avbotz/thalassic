@@ -166,7 +166,8 @@ def test_accuracy(name):
 def test_the_covariance_covers_the_error(tau):
     """However many frames there are: what every frame is off by does not average away. The
     normalized error squared is about its degrees of freedom, for detections that are off by the
-    same the whole way, and by something else every few seconds."""
+    same the whole way, and by something else every few seconds, from a camera that is mounted about
+    as far off as may be."""
     names = (
         "gate from 5 to 2.5 m",
         "slalom row from 3.5 to 1.2 m",
@@ -174,7 +175,7 @@ def test_the_covariance_covers_the_error(tau):
         "board from the side",
         "path marker below",
     )
-    noise = Noise(tau=tau, false=0.0)
+    noise = Noise(tau=tau, false=0.0, tilt=0.6)
     surprise = [measure(APPROACHES[name], range(20, 28), noise).surprise for name in names]
     assert 0.3 < np.mean([s.mean() for s in surprise]) < 1.7
     # A row with one white pole in view also allows for a red one that was misread

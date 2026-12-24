@@ -23,7 +23,6 @@ def picture(i, votes=12.0, seen=20, off=(0.0, 0.0, 0.0), called=None, sigma=(0.0
     return SimpleNamespace(
         id=100 + i,
         mean=np.array([*at, 0.0]),
-        stamp=0.0,
         covariance=lambda _: np.diag([sigma[0] ** 2, sigma[0] ** 2, sigma[1] ** 2, 0.1]),
         times_seen=seen,
         votes=Counter({called or crate.art: votes}),

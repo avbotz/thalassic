@@ -82,7 +82,7 @@ def test_a_box_places_it_roughly(gates, yaw):
     [track] = gates.tracks
     off = track.mean - gate
     assert np.hypot(*off[:2]) < 0.3 and abs(off[3]) < 0.3
-    assert track.covariance(0.4)[3, 3] > 0.05**2
+    assert track.covariance()[3, 3] > 0.05**2
 
 
 def test_a_box_does_not_say_which_way_the_gate_is_turned():
@@ -101,7 +101,7 @@ def test_a_box_does_not_say_which_way_the_gate_is_turned():
             gates.process(Frame(now, [Detection("gate", 0.9, box)], period=0.2))
         for track in gates.tracks:
             error = np.remainder(track.mean[3] - gate[3] + np.pi, 2.0 * np.pi) - np.pi
-            off.append(abs(error) / np.sqrt(track.covariance(track.stamp)[3, 3]))
+            off.append(abs(error) / np.sqrt(track.covariance()[3, 3]))
     assert len(off) >= 12 and max(off) < 3.0
 
 
@@ -224,14 +224,14 @@ def test_right_behind_it_the_panels_alone_say_nothing(gates, front_layout):
         painted(gates, "survey", "search"),
     )
     [track] = gates.tracks
-    known = track.covariance(20.0), dict(track.votes)
+    known = track.covariance(), dict(track.votes)
     for i in range(8):
         back = view(20.0 + 0.2 * i, (6.6 - 0.05 * i, 0.6, -0.8), np.pi + GATE[3])
         found = detection(pixels(behind(gates, front_layout), back))
         assert (found.keypoints[:4, 0] < 0).sum() + (found.keypoints[:4, 0] > 1920).sum() == 4
         gates.process(Frame(back, [found]))
     np.testing.assert_allclose(track.mean, GATE, atol=0.02)
-    np.testing.assert_allclose(track.covariance(20.0), known[0])
+    np.testing.assert_allclose(track.covariance(), known[0])
     assert dict(track.votes) == known[1] and gates.roles_on(track)["left"] == "SURVEY"
 
 
@@ -360,7 +360,7 @@ def test_one_side_alone_does_not_say_which_way_it_is_turned(gates):
         gates.process(Frame(now, [detection(points, 0.1 + 0.8 * inside)]))
         for track in gates.tracks:
             error = track.mean - gate
-            off.append(error @ np.linalg.solve(track.covariance(0.0), error) / len(error))
+            off.append(error @ np.linalg.solve(track.covariance(), error) / len(error))
     assert len(off) > 80 and np.mean(off) < 2.0
 
 

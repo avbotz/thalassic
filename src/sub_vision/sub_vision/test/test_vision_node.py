@@ -1,8 +1,6 @@
 """The node around stand-ins for the networks and Perception."""
 
-import random
 import signal
-import socket
 import subprocess
 import sys
 import threading
@@ -29,10 +27,12 @@ from rclpy.parameter import (
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Range
+from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 from tf2_ros import TransformBroadcaster
 
 from sub_control_interfaces.msg import PoseReset
+from sub_description.domain import own_domain
 from sub_mission_interfaces.msg import MissionStatus
 from sub_vision import vision_node
 from sub_vision.course import CourseMap
@@ -79,8 +79,11 @@ class FakeNetwork:
 class FakePerception:
     def __init__(self, _game, course_map=None, gate_within=0.0):
         self.map, self.floor, self.fail, self.skipped = course_map, None, None, {"view": 2}
-        self.gate_within, self.heading = gate_within, None
+        self.gate_within, self.heading, self.map_refuted = gate_within, None, False
         self.frames, self.resets = [], []
+
+    def heard_dvl(self, stamp):
+        self.dvl = stamp
 
     def set_start_heading(self, heading):
         self.heading = heading
@@ -113,26 +116,10 @@ class FakePerception:
         return {"sigma": 0.3, "props": {"slalom_1": {"x": 3.0, "y": 0.0, "z": -1.2, "yaw": 0.0}}}
 
 
-def free_domain() -> int:
-    """A ROS domain that nothing else on this computer is on, as sub_bringup's tests take theirs."""
-
-    def taken(port: int) -> bool:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            try:
-                probe.bind(("0.0.0.0", port))
-            except OSError:
-                return True
-        return False
-
-    offsets = (0, *range(10, 80, 2))  # of the ports of discovery and of each participant
-    domains = random.sample(range(60, 102), 42)  # beyond, their ports are among those handed out
-    return next(d for d in domains if not any(taken(7400 + 250 * d + o) for o in offsets))
-
-
 @pytest.fixture(scope="module", autouse=True)
 def ros():
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("ROS_DOMAIN_ID", str(free_domain()))
+    with own_domain() as domain, pytest.MonkeyPatch.context() as patch:
+        patch.setenv("ROS_DOMAIN_ID", str(domain))
         rclpy.init()
         yield
         rclpy.shutdown()
@@ -146,6 +133,7 @@ def make(monkeypatch, tmp_path):
     monkeypatch.setattr(vision_node, "Network", FakeNetwork)
     monkeypatch.setattr(vision_node, "Perception", FakePerception)
     monkeypatch.setattr(vision_node.Config, "load", lambda _: Config(networks, {}))
+    monkeypatch.setattr(vision_node.tempfile, "tempdir", str(tmp_path))
     nodes = []
 
     def make(capture=True, **parameters):
@@ -540,6 +528,51 @@ def test_the_map_is_saved_on_request_and_when_a_run_ends(make, tmp_path):
     assert not response.success and "no course map was saved" in response.message
 
 
+def test_a_drive_by_hand_is_saved_at_the_kill(make):
+    node, saved = make(), []
+    node._save_map = lambda _, response: saved.append(node._props) or response
+
+    def switch(*killed):
+        for state in killed:
+            node._on_kill_switch(Bool(data=state))
+
+    def found(*names):
+        node._props = [SimpleNamespace(name=name, times_seen=9) for name in names]
+
+    # The board says it ten times a second. On deck there was nothing to see
+    switch(True, True, False, False, True)
+    found("gate")
+    switch(False, True)
+    assert not saved
+    found("gate", "slalom_1")
+    switch(False)
+    assert not saved
+    switch(True, True)
+    assert len(saved) == 1
+
+
+@pytest.mark.parametrize("ends", [True, False], ids=["it ends", "it is killed"])
+def test_a_missions_run_is_saved_once(make, ends):
+    """And not again after the way to the dock."""
+    node, saved = make(), []
+    node._save_map = lambda _, response: saved.append(1) or response
+    node._props = [SimpleNamespace(name=name, times_seen=9) for name in ("gate", "table")]
+
+    def says(state):
+        node._on_mission_status(MissionStatus(state=state))
+
+    node._on_kill_switch(Bool(data=False))
+    says(MissionStatus.RUNNING)
+    if ends:
+        says(MissionStatus.SUCCEEDED)
+    node._on_kill_switch(Bool(data=True))
+    # It may only hear of the kill now
+    says(MissionStatus.RUNNING)
+    says(MissionStatus.STOPPED)
+    node._on_pose_reset(PoseReset(new_run=True))
+    assert len(saved) == 1
+
+
 def test_the_floor_comes_from_the_dvl(make):
     node = make()
     stamp = now(node)
@@ -553,6 +586,7 @@ def test_the_floor_comes_from_the_dvl(make):
         q.x, q.y, q.z, q.w = np.cos(0.1), 0.0, np.sin(0.1), 0.0
         node._tf.set_transform(dvl, "test")
         altitude.range = height / np.cos(0.2)
+        altitude.header.stamp.sec += 1
         node._on_altitude(altitude)
         return node._perception.floor
 
@@ -566,6 +600,8 @@ def test_the_floor_comes_from_the_dvl(make):
     for i, height in enumerate((9.0, 9.0, float("nan"), 0.0)):
         measure(6.0 + 0.12 * i, height)
     assert node._perception.floor == pytest.approx(-2.15, abs=1e-3)
+    # An altitude says that it measures the way, too, but not the last two
+    assert node._perception.dvl == altitude.header.stamp.sec - 2
 
 
 def test_another_course_map_between_runs(make, tmp_path):
@@ -606,6 +642,36 @@ def test_what_is_chosen_during_a_run_is_for_the_next(make, tmp_path):
     node._on_pose_reset(PoseReset(new_run=True))
     begun = node._perception
     assert (begun.map.sigma, begun.heading, begun.floor) == (0.3, 3.14, -2.0)
+
+
+def test_what_was_chosen_survives_a_crash(make, tmp_path):
+    """Launch gives the next process its own arguments again. It has the same parent."""
+    chosen, launched = tmp_path / "chosen.yaml", tmp_path / "launched.yaml"
+    chosen.write_text("sigma: 0.3\nprops: {}\n")
+    launched.write_text("sigma: 0.6\nprops: {}\n")
+    arguments = {"course_map": str(launched), "start_heading": 0.0}
+    names = list(arguments)
+
+    def has(node):
+        """What it goes by, and what run_config reads back."""
+        by = node._perception.map.sigma, node._perception.heading
+        return by, [parameter.value for parameter in node.get_parameters(names)]
+
+    crashed = make(**arguments)
+    assert has(crashed) == ((0.6, 0.0), [str(launched), 0.0])
+    assert crashed.set_parameters([Parameter("course_map", value=str(chosen))])[0].successful
+    assert crashed.set_parameters([Parameter("start_heading", value=1.57)])[0].successful
+    again = make(**arguments)
+    assert has(again) == ((0.3, 1.57), [str(chosen), 1.57])
+    again._on_pose_reset(PoseReset(new_run=True))
+    assert has(again) == ((0.3, 1.57), [str(chosen), 1.57])
+    # A map that is gone is no reason not to start
+    chosen.unlink()
+    assert has(make(**arguments)) == ((0.6, 0.0), [str(launched), 0.0])
+    # One that was told to end has no successor
+    again.destroy_node()
+    chosen.write_text("sigma: 0.3\nprops: {}\n")
+    assert has(make(**arguments)) == ((0.6, 0.0), [str(launched), 0.0])
 
 
 def test_which_gate_is_ours_is_told_by_parameters(make, tmp_path):
@@ -688,6 +754,9 @@ def test_diagnostics_name_what_is_wrong(make):
     network.seconds = None  # a report that fails is one, too
     assert level() == DiagnosticStatus.ERROR and "no report" in report(node, "both").message
     assert "1 seen" in report(node, "props").message
+    node._perception.map_refuted = True
+    status = report(node, "props")
+    assert status.level == DiagnosticStatus.WARN and "another course's" in status.message
 
 
 def test_a_camera_that_is_not_needed_is_not_blind(make):
@@ -786,7 +855,8 @@ def test_with_the_real_perception(make, monkeypatch, tmp_path):
     response = node._save_map(None, Trigger.Response())
     assert response.success, response.message
     [path] = (tmp_path / "maps").glob("*.yaml")
-    np.testing.assert_allclose(CourseMap.load(path).gate, [4.0, 0.3, 0.0], atol=0.1)
+    # From the release, x straight towards it
+    np.testing.assert_allclose(CourseMap.load(path).gate, [4.0, 0.0, -0.075], atol=0.1)
 
     reset = PoseReset(new_run=False, x=1.0, y=0.0, yaw=0.0)
     reset.header.stamp = now(node).to_msg()

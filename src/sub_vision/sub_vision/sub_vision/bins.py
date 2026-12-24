@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from sub_description.game import Crate
+from sub_vision.drift import Moment
 from sub_vision.pose import apart, rot_z, wrap
 from sub_vision.tracker import Track
 
@@ -82,14 +83,15 @@ class Bins:
         self._ids: dict[int, int] = {}  # the crates' own
 
     def place(
-        self, tracks: list[Track], feet: tuple[float, float]
+        self, tracks: list[Track], feet: tuple[float, float], now: Moment | None = None
     ) -> tuple[list[Placed], dict[int, str | None]]:
         """All four crates, or none while it is not clear which pictures these are; and what each
         picture shows, by its track's number, if all likely ways to place them agree on it, else
         None: how far apart two are tells whether they show the same. ``feet`` is the height that
-        the pipeline stands at, and its sigma."""
+        the pipeline stands at, and its sigma. The covariances are as of ``now``, None: as of when
+        each was last seen."""
         tracks = sorted(tracks, key=lambda t: -t.times_seen)[:MOST]
-        if not (fits := self._fits(tracks, feet)):
+        if not (fits := self._fits(tracks, feet, now)):
             return [], {}
         best = min(fits, key=lambda f: f.cost)
         shown: dict[int, str | None] = {}
@@ -119,9 +121,11 @@ class Bins:
         which = best.tracks | self._pushed(best, [t for t in tracks if t.id not in of])
         for crate, track in which.items():
             track.settled, track.confirmed = self._crates[crate].art, True
-        return self._placed(best, which), shown
+        return self._placed(best, which, now), shown
 
-    def _fits(self, tracks: list[Track], feet: tuple[float, float]) -> list[_Fit]:
+    def _fits(
+        self, tracks: list[Track], feet: tuple[float, float], now: Moment | None
+    ) -> list[_Fit]:
         """The ways to place two or more of the pictures that are not much worse than the best."""
         ways = []
         for n in range(2, min(len(tracks), len(self._crates)) + 1):
@@ -136,7 +140,7 @@ class Bins:
         # Of each picture its place, and the weights of that across the water and upwards
         seen = {}
         for track in tracks:
-            x, y, z, _ = np.diag(track.covariance(track.stamp)) + PLACE_SIGMA**2
+            x, y, z, _ = np.diag(track.covariance(now)) + PLACE_SIGMA**2
             seen[track.id] = (*track.mean[:3], 2.0 / (x + y), 1.0 / z)
         for cost, some, crates in sorted(ways, key=lambda way: way[0]):
             if cost > least + CLEARLY:
@@ -202,7 +206,7 @@ class Bins:
                     pushed.setdefault(i, track)
         return pushed
 
-    def _placed(self, fit: _Fit, tracks: dict[int, Track]) -> list[Placed]:
+    def _placed(self, fit: _Fit, tracks: dict[int, Track], now: Moment | None) -> list[Placed]:
         placed, own = [], np.diag([PLACE_SIGMA**2] * 3 + [0.0])
         for i, crate in enumerate(self._crates):
             x, y = rot_z(fit.pose[3])[:2, :2] @ crate.at
@@ -214,7 +218,7 @@ class Bins:
             if track is not None:
                 # Where it was seen beats where it should be
                 pose[:2], covariance[:2], covariance[:, :2] = track.mean[:2], 0.0, 0.0
-                covariance[:2, :2] = track.covariance(track.stamp)[:2, :2]
+                covariance[:2, :2] = track.covariance(now)[:2, :2]
             number = self._ids.setdefault(i, track.id if track is not None else next(self._numbers))
             placed.append(Placed(crate, number, pose, covariance, track))
         return placed

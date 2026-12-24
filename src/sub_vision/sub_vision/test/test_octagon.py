@@ -43,7 +43,7 @@ def test_a_picture_turned_aside_is_as_far_away_as_it_is(turned, square):
     a fifth nearer for being larger."""
     images, _ = look(turned, square)
     [track] = images.tracks
-    off, covariance = track.mean[:2] - PICTURE[:2], track.covariance(track.stamp)[:2, :2]
+    off, covariance = track.mean[:2] - PICTURE[:2], track.covariance()[:2, :2]
     assert np.hypot(*off) < 0.22 and off @ np.linalg.solve(covariance, off) < 4.0
 
 
@@ -74,7 +74,6 @@ def test_two_pictures_and_the_table_find_the_middle():
         return SimpleNamespace(
             mean=np.array([*at, -0.2, 0.0]),
             covariance=lambda _: np.diag([0.03**2] * 4),
-            stamp=0.0,
             views=[],
             seen_from=np.array([5.0, 2.0, -0.5]) - (0.4 * np.cos(turn), 0.4 * np.sin(turn), 0.0),
         )

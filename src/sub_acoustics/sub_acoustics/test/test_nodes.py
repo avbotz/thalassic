@@ -1,6 +1,5 @@
 """The two nodes, in this process, fed by the simulator."""
 
-import os
 import signal
 import time
 
@@ -24,12 +23,14 @@ from sub_acoustics.pinger_locator import SETTLE, PingerLocator
 from sub_acoustics.simulate import SQUARE, Bearings, Hydrophones, Pinger
 from sub_acoustics_interfaces.msg import HydrophoneBlock, Ping
 from sub_control_interfaces.msg import PoseReset
+from sub_description.domain import own_domain
+from sub_description.game import load_game
 from sub_vision_interfaces.msg import Prop, PropArray
 
 # odom of these tests, x ahead, y left, z up, in the pool's frame
 ODOM = np.diag([1.0, -1.0, -1.0])
+GAME = load_game()
 TASKS = {"torpedo_board": (6.0, 3.0), "octagon": (6.0, -4.0)}  # x, y in odom
-DOMAIN = str(60 + os.getpid() % 40)
 LISTENING = {
     "frequency": 35000.0,
     "period": 1.0,
@@ -128,8 +129,14 @@ class Bench(Node):
             node.destroy_node()
 
 
+@pytest.fixture(scope="module")
+def domain():
+    with own_domain() as number:
+        yield number
+
+
 @pytest.fixture
-def bench(monkeypatch):
+def bench(monkeypatch, domain):
     """Starts nodes with ``parameters`` next to a Bench; they go away with the test."""
     monkeypatch.setenv("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST")
     benches = []
@@ -138,7 +145,7 @@ def bench(monkeypatch):
         arguments = ["--ros-args", "-r", "__ns:=/auv"]
         for name, value in parameters.items():
             arguments += ["-p", f"{name}:={value}"]
-        rclpy.init(args=arguments, domain_id=int(DOMAIN))
+        rclpy.init(args=arguments, domain_id=domain)
         benches.append(Bench(node_types))
         return benches[-1]
 
@@ -198,7 +205,7 @@ def test_samples_become_pings_and_then_the_task_the_pinger_is_at(bench):
     assert [(label.key, label.value) for label in found.labels] == [("at", "torpedo_board")]
     position = found.pose.pose.position
     assert (position.x, position.y) == TASKS["torpedo_board"]
-    assert position.z == pytest.approx(-1.9, abs=0.01)
+    assert position.z == pytest.approx(GAME.pinger["height"] - GAME.pool_depth, abs=0.01)
     detector, locator = stack.nodes
     level, message, values = diagnose(detector, end)
     assert (level, message) == (DiagnosticStatus.WARN, "not calibrated at 35.0 kHz")
@@ -379,7 +386,7 @@ def test_pings_that_cannot_be_used_are_left_out(bench):
     assert stack.nodes[0]._locator.times_heard == 0
 
 
-def test_no_exception_ends_a_node(monkeypatch, capfd):
+def test_no_exception_ends_a_node(monkeypatch, capfd, domain):
     class Fragile(Node):
         def __init__(self):
             super().__init__("fragile")
@@ -398,7 +405,7 @@ def test_no_exception_ends_a_node(monkeypatch, capfd):
         nodes.append(Fragile())
         return nodes[0]
 
-    monkeypatch.setenv("ROS_DOMAIN_ID", DOMAIN)
+    monkeypatch.setenv("ROS_DOMAIN_ID", str(domain))
     monkeypatch.setenv("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST")
     interrupted = signal.getsignal(signal.SIGINT)
     try:
@@ -440,13 +447,29 @@ def test_a_ping_waits_for_odometry_to_reach_it(bench):
 def test_the_floor_is_where_the_dvl_finds_it(bench):
     stack = bench(PingerLocator)
     now = time.time()
-    # Banked, the DVL's axis meets the floor further away
-    for k in range(60):
-        stack.pose(now - 5.5 + 0.1 * k, rpy=(np.radians(20.0), 0.0, 0.0))
+
+    def go(k: int) -> None:
+        """Banked, the DVL's axis meets the floor further away."""
+        stack.pose(now - 5.5 + 0.1 * k, x=0.12 * k, rpy=(np.radians(20.0), 0.0, 0.0))
+
+    def floor() -> float:
+        return float(diagnose(stack.nodes[0], now)[2]["floor_z"])
+
+    go(0)
     stack.see(**TASKS)
-    assert float(diagnose(stack.nodes[0], now)[2]["floor_z"]) == pytest.approx(-2.15)
-    for height in (3.0,) * 5 + (2.25,) * 10 + (60.0,):  # then the table, and out of its reach
-        stack.altitude(height / np.cos(np.radians(20.0)))
+    assert floor() == pytest.approx(-GAME.pool_depth, abs=0.01)
+    for k in range(20):
+        go(k)
+        stack.altitude(3.0 / np.cos(np.radians(20.0)))
+    assert floor() == pytest.approx(-4.0, abs=0.01)
+    # Two minutes over the table, and now and then out of the DVL's reach
+    over_it = Range(min_range=0.05, max_range=50.0)
+    over_it.header.frame_id = "auv/base_link"
+    for k in range(1200):
+        over_it.range = 60.0 if k % 10 == 0 else 2.25 / np.cos(np.radians(20.0))
+        stack.nodes[0]._on_altitude(over_it)
+    for k in range(20, 60):
+        go(k)
     stack.hear(*pings_from("octagon", now - 5.0, 4))
     assert stack.spin(2.0, lambda: stack.pinger is not None)
-    assert stack.pinger.pose.pose.position.z == pytest.approx(-1.0 - 3.0 + 0.65, abs=0.01)
+    assert stack.pinger.pose.pose.position.z == pytest.approx(GAME.pinger["height"] - 4.0, abs=0.01)

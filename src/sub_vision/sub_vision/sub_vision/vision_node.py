@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import signal
+import tempfile
 import threading
 import time
 import traceback
-from collections import deque
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -22,13 +23,16 @@ from diagnostic_updater import DiagnosticStatusWrapper, Updater
 from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Range
+from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
 
 from sub_control_interfaces.msg import PoseReset
+from sub_description.floor import Floor
 from sub_description.game import DEFAULT_GAME, load_game
 from sub_mission_interfaces.msg import MissionStatus
 from sub_vision import detector, look
@@ -37,7 +41,7 @@ from sub_vision.course import CourseMap
 from sub_vision.detection import View
 from sub_vision.messages import detection_array, prop_array, rotation_matrix
 from sub_vision.models import CAMERAS, Config, Network, workspace_path
-from sub_vision.perception import Perception
+from sub_vision.perception import MAPPED, WRONG_MAP, Perception
 from sub_vision.schedule import Schedule
 from sub_vision_interfaces.msg import DetectionArray, Focus, PropArray
 
@@ -49,10 +53,6 @@ LATCHED = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 PROPS_PERIOD = 0.3
 # Odometry between the last sample of the old frame and the first of the new one means nothing [s]
 RESET_MARGIN = 0.1
-# The floor is what most of the DVL's altitudes say, counting from the deep end: over the bins or the
-# table it measures those. As the vehicle hovers there for minutes, one counts for each step of so
-# many metres; it takes so many of them, and the last ones up to so many
-FLOOR_STEP, FLOOR_PERCENTILE, FLOOR_SAMPLES, MOST_SAMPLES = 0.1, 20, 10, 300
 # A camera is silent, or blind, after this long [s], and a mission gone, which speaks every second
 SILENT_AFTER, BLIND_AFTER, GONE_AFTER = 1.0, 5.0, 3.0
 # A frame that takes this long [s] never ends, not even if it has to open every network again
@@ -95,6 +95,10 @@ class VisionNode(Node):
             self.declare_parameter("start_heading", math.nan).value,
         )
         self._perception = self._blank(*self._chosen)
+        # Their choice, for the process that launch starts if this one dies: it has the same parent,
+        # and another launch's has not
+        space = self.get_namespace().replace("/", "_")
+        self._choice = Path(tempfile.gettempdir()) / f"sub_vision_{os.getppid()}{space}.json"
 
         # Before subscribing: opening and warming up takes seconds
         self._networks: list[Network] = []
@@ -116,12 +120,14 @@ class VisionNode(Node):
         self._props = self._perception.props()
         self._valid_from = 0  # [ns], when the pose was last zeroed
         self._ran = -math.inf  # monotonic [s], when the mission last said that it runs
-        self._floors: deque[tuple[float, float, float]] = deque(maxlen=MOST_SAMPLES)  # x, y, z
+        self._killed = self._saved = False  # and whether this run's map was written
+        self._floor = Floor()
         # The cameras' frames, and notified of new ones
         self._arrival = threading.Condition()
         self._stopping = False
         self._looking_since = math.inf  # monotonic [s], when the worker began with a frame
         self._last_camera: Camera | None = None
+        self._mapless: Perception | None = None  # the last one that was reported to have no map
         self._last_props = -math.inf
 
         namespace = self.get_namespace().strip("/")
@@ -153,11 +159,13 @@ class VisionNode(Node):
             (Focus, "vision/focus", self._on_focus, LATCHED),
             (PoseReset, "control/pose_reset", self._on_pose_reset, LATCHED),
             (MissionStatus, "mission/status", self._on_mission_status, LATCHED),
+            (Bool, "kill_switch", self._on_kill_switch, LATCHED),
             (Range, "altitude", self._on_altitude, qos_profile_sensor_data),
         ):
             self.create_subscription(kind, topic, self._guarded(callback), qos)
         self.create_service(Trigger, "vision/save_map", self._save_map)
         self.add_on_set_parameters_callback(self._on_set_parameters)
+        self._take_up()
         self.create_timer(PROPS_PERIOD / 2, self._guarded(self._on_timer))
 
         self._diagnostics = Updater(self, period=2.0)
@@ -178,6 +186,20 @@ class VisionNode(Node):
     def _fixed(self, name: str, default):
         """A parameter that only a restart can change."""
         return self.declare_parameter(name, default, ParameterDescriptor(read_only=True)).value
+
+    def _take_up(self) -> None:
+        """What was chosen before a crash, instead of what the launch began with."""
+        if not self._choice.is_file():
+            return
+        try:
+            kept = json.loads(self._choice.read_text())
+            changes = [Parameter(name, value=value) for name, value in kept.items()]
+            result = self.set_parameters_atomically(changes)
+            if not result.successful:  # such as a map that is gone
+                raise ValueError(result.reason)
+            self.get_logger().warn(f"back after a crash, with what was chosen before it: {kept}")
+        except Exception as error:
+            self.get_logger().error(f"what was chosen before a crash is lost: {error}")
 
     @staticmethod
     def _load(course_map: str) -> CourseMap | None:
@@ -256,16 +278,27 @@ class VisionNode(Node):
         if math.isfinite(msg.start_heading):  # the mission turns to it, whatever our parameter says
             with self._lock:
                 self._perception.set_start_heading(msg.start_heading)
-        if msg.state == MissionStatus.RUNNING:
-            self._ran = time.monotonic()
-        else:
+        if msg.state != MissionStatus.RUNNING:
             self._end_run()
+        elif not self._killed:  # else its last word is still on the way
+            self._ran = time.monotonic()
 
-    def _end_run(self) -> None:
-        """Keeps what it found, if there was one."""
-        if self._ran == -math.inf:
+    def _on_kill_switch(self, msg: Bool) -> None:
+        """A drive by hand ends with a kill, and nobody else says so."""
+        if msg.data and not self._killed:
+            self._end_run(killed=True)
+        elif self._killed and not msg.data:
+            self._saved = False
+        self._killed = msg.data
+
+    def _end_run(self, killed: bool = False) -> None:
+        """Keeps what a mission's run found, or a drive by hand that was past our gate and more.
+        Once: what is seen after a mission is over may be the way to the dock."""
+        seen = {prop.name for prop in self._props if prop.times_seen}
+        driven = "gate" in seen and any(name.startswith(MAPPED) for name in seen)
+        if self._ran == -math.inf and not (killed and driven and not self._saved):
             return
-        self._ran = -math.inf
+        self._ran, self._saved = -math.inf, True
         saved = self._save_map(None, Trigger.Response())
         if saved.success:
             self.get_logger().info(saved.message)
@@ -280,17 +313,10 @@ class VisionNode(Node):
             return
         dvl = self._tf.lookup_transform(self._odom_frame, frame, Time()).transform
         at = dvl.translation
-        if self._floors:
-            x, y, _ = self._floors[-1]
-            if math.hypot(at.x - x, at.y - y) < FLOOR_STEP:
-                return
-        # Along the DVL's own axis
-        height = abs(rotation_matrix(dvl.rotation)[2, 2]) * msg.range
-        self._floors.append((at.x, at.y, at.z - height))
-        if len(self._floors) >= FLOOR_SAMPLES:
-            floor = float(np.percentile([z for *_, z in self._floors], FLOOR_PERCENTILE))
-            with self._lock:
-                self._perception.floor = floor
+        self._floor.measure((at.x, at.y, at.z), rotation_matrix(dvl.rotation)[2, 2], msg.range)
+        with self._lock:
+            self._perception.floor = self._floor.z
+            self._perception.heard_dvl(Time.from_msg(msg.header.stamp).nanoseconds * 1e-9)
 
     def _save_map(self, _request, response: Trigger.Response) -> Trigger.Response:
         try:
@@ -307,7 +333,8 @@ class VisionNode(Node):
     def _on_set_parameters(self, parameters) -> SetParametersResult:
         """Another map or heading is for the next run: that is now, unless a mission is running."""
         told = {parameter.name: parameter.value for parameter in parameters}
-        if told.keys() & {"course_map", "start_heading"}:
+        names = "course_map", "start_heading"
+        if told.keys() & set(names):
             course, heading = self._chosen
             try:
                 if "course_map" in told:
@@ -317,6 +344,11 @@ class VisionNode(Node):
             except Exception as error:
                 return SetParametersResult(successful=False, reason=str(error))
             self._chosen = chosen
+            now = {name: told.get(name, self.get_parameter(name).value) for name in names}
+            try:
+                self._choice.write_text(json.dumps(now))
+            except OSError as error:  # it is only for after a crash
+                self.get_logger().error(f"a crash would lose this choice: {error}")
             if not self._mission_runs():
                 with self._lock:
                     self._begin(blank)
@@ -327,6 +359,9 @@ class VisionNode(Node):
             # In a driver that does not return, which nothing can end but this. Launch starts it anew
             self.get_logger().fatal(f"stuck in a frame for {STUCK_AFTER:.0f} s: giving up")
             os._exit(1)
+        if self._perception.map_refuted and self._mapless is not self._perception:
+            self._mapless = self._perception  # this run's: the next has another
+            self.get_logger().error(f"{WRONG_MAP}: going on without it")
         if time.monotonic() - self._last_props < PROPS_PERIOD * 0.75:
             return
         with self._lock:
@@ -499,12 +534,15 @@ class VisionNode(Node):
     def _diagnose_props(self, stat: DiagnosticStatusWrapper) -> None:
         seen = [prop for prop in self._props if prop.times_seen]
         stat.summary(OK, f"{len(seen)} seen, {len(self._props) - len(seen)} from the course map")
+        if self._perception.map_refuted:
+            stat.summary(WARN, WRONG_MAP)
         for prop in seen:
             stat.add(prop.name, str(prop.times_seen))
         for reason, count in dict(self._perception.skipped).items():
             stat.add(f"skipped: {reason}", str(count))
 
     def destroy_node(self) -> None:
+        self._choice.unlink(missing_ok=True)
         self._stopping = True
         with self._arrival:
             self._arrival.notify()

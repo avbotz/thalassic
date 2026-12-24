@@ -267,7 +267,7 @@ class Tables(Lying):
 
     def way_round(self, track: Track, votes: float) -> bool:
         """Whether it is known which basket is at which end, by so many votes."""
-        return track.covariance(track.stamp)[3, 3] < 0.3**2 and track.votes[RIGHT] >= votes
+        return track.covariance()[3, 3] < 0.3**2 and track.votes[RIGHT] >= votes
 
     def find(self, frame) -> Iterator[tuple[np.ndarray, Found]]:
         for d in frame.left(("table",)):

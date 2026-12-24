@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from sub_vision.detection import KEYPOINTS, LABELS, Detection, View
+from sub_vision.drift import Moment
 from sub_vision.pose import Camera
 
 # A box's edge or a keypoint this near the image's border may be cut off [px]
@@ -42,6 +43,12 @@ def usable(view: View) -> bool:
     )
 
 
+def heading(view: View) -> float:
+    """The yaw of what is ahead in a front camera's image, or up in a down camera's."""
+    ahead = view.rotation @ ((0, 0, 1) if view.camera == "front" else (0, -1, 0))
+    return math.atan2(ahead[1], ahead[0])
+
+
 @dataclass(frozen=True)
 class Sighting:
     """Points of a prop found in an image, a row for each image coordinate: where it is on the prop,
@@ -70,15 +77,16 @@ class Frame:
         turning: float = 0.0,
         period: float = 1.0,
         floor: float = -2.15,
+        moment: Moment | None = None,
     ):
+        """Without a ``moment`` the vehicle has been at odom's origin, and not turned."""
         self.view, self.image, self.period, self.floor = view, image, period, floor
         self.stamp = view.stamp
+        self.moment = moment or Moment(view.stamp, 0.0, 0.0)
         self.camera = Camera(view.rotation, view.position, float(view.matrix[0, 0]))
         self.jitter = turning * LATENCY * self.camera.focal
         self.looked_for = frozenset(LABELS if looked_for is None else looked_for)
-        # The yaw of what is ahead in a front camera's image, or up in a down camera's
-        ahead = view.rotation @ ((0, 0, 1) if view.camera == "front" else (0, -1, 0))
-        self.heading = math.atan2(ahead[1], ahead[0])
+        self.heading = heading(view)
 
         detections = list(detections)
         kept = [i for i, d in enumerate(detections) if self._usable(d)]

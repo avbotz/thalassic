@@ -64,7 +64,7 @@ def test_random_errors_average_away_but_a_lasting_one_does_not(poles):
     rng, sigma = np.random.default_rng(0), []
     for i in range(100):
         see(poles, 0.05 * i, box(POLE, off=rng.normal(size=4) * 4.0), period=0.05)
-        sigma.append(np.sqrt(np.diag(poles.tracks[0].covariance(0.05 * i))[:3]))
+        sigma.append(np.sqrt(np.diag(poles.tracks[0].covariance())[:3]))
     assert np.abs(poles.tracks[0].mean[:3] - POLE).max() < 0.03
     assert (sigma[-1] > 0.5 * sigma[0]).all() and (sigma[-1] < sigma[0]).all()
 
@@ -218,7 +218,7 @@ def test_a_pole_cut_by_the_image_still_tells_where_it_is(poles):
     see(poles, 0.0, box(near))
     [track] = poles.tracks
     assert np.linalg.norm(track.mean[:3] - near) < 0.15
-    assert track.covariance(0.0)[0, 0] > 0.05**2
+    assert track.covariance()[0, 0] > 0.05**2
     # From the side the two rays cross, however little each says of the distance
     side = (0.1, 0.8, -1.1)
     see(poles, 1.0, box(near, side), camera=side)
@@ -254,18 +254,38 @@ def test_a_pole_that_passes_behind_a_gates_leg_is_still_there(seed):
 
 def test_views_while_turning_say_less(poles):
     see(poles, 0.0, box(POLE))
-    still = poles.tracks[0].covariance(0.0)
+    still = poles.tracks[0].covariance()
     turning = Poles(GAME.props["slalom"], Gates(GAME, TEMPLATES))
     see(turning, 0.0, box(POLE), turning=2.0)
-    assert (np.diag(turning.tracks[0].covariance(0.0))[1:3] > 1.5 * np.diag(still)[1:3]).all()
+    assert (np.diag(turning.tracks[0].covariance())[1:3] > 1.5 * np.diag(still)[1:3]).all()
+
+
+def test_after_a_long_way_its_name_tells_which_pole_it_is(poles):
+    """Odometry has drifted by about as much as they stand apart: the white one is where the red one
+    was."""
+
+    x, y, z = POLE
+
+    def approached(start, aside):
+        for i in range(20):
+            camera = (0.04 * i, 0.0, -1.1)
+            red = box((x, y + aside, z), camera)
+            white = box((x, y + aside + 1.5, z), camera, "white_pole")
+            see(poles, start + 0.1 * i, red, white, camera=camera)
+
+    approached(0.0, 0.0)
+    red, white = sorted(poles.tracks, key=lambda track: track.votes["white_pole"])
+    approached(900.0, -1.4)
+    assert abs(red.mean[1] - y + 1.4) < 0.1 and abs(white.mean[1] - y - 0.1) < 0.1
+    assert poles.tracks == [red, white] and not red.votes["white_pole"]
 
 
 def test_what_is_not_seen_drifts(poles):
     stamp, _ = approach(poles, POLE)
     track = poles.tracks[0]
     now, later = (
-        np.sqrt(np.diag(track.covariance(stamp))),
-        np.sqrt(np.diag(track.covariance(stamp + 300.0))),
+        np.sqrt(np.diag(track.covariance(track.moment.later(stamp + seconds))))
+        for seconds in (0.0, 300.0)
     )
     assert (later[:3] > now[:3] + 0.05).all() and 0.15 < later[0] < 0.5
 

@@ -9,9 +9,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from sub_vision.drift import Fix, latest
 from sub_vision.frame import Features, Frame, Thing, rectangle
 from sub_vision.gate import Gates
-from sub_vision.pose import wrap
+from sub_vision.pose import apart, spread, wrap
 from sub_vision.tracker import Measurement, PropTracker, Track
 
 # How well a row keeps its spacing, and the most a white pole of it may be off that [m]
@@ -113,29 +114,41 @@ def red_ones(
 
 @dataclass(frozen=True)
 class Row:
-    """A red pole and the white ones beside it. ``pose`` is the red pole's middle and the way
+    """A red pole and the white ones beside it. ``fix`` is the red pole's middle and the way
     through."""
 
-    pose: np.ndarray
-    covariance: np.ndarray
+    fix: Fix
     red: Track
     whites: int
+
+    @property
+    def pose(self) -> np.ndarray:
+        return self.fix.pose
+
+
+def _drifted(one: Track, other: Track) -> float:
+    """How far odometry has drifted between when the two were last seen [m], one sigma."""
+    earlier, later = sorted((one.moment, other.moment), key=lambda moment: moment.stamp)
+    return spread(later.drift(earlier, one.mean))
 
 
 def row(red: Track, whites: list[Track], way: tuple[float, float], spacing: float) -> Row:
     """The row that ``red`` stands in, ``whites`` being all that are not red. ``way`` is the yaw
     expected of it and its sigma. The rows are 2 m apart and set off sideways: a white pole is this
-    row's if it is ``spacing`` from the red one, and about square to the way."""
-    middle, covariance = red.mean, red.covariance(red.stamp)[:3, :3]
+    row's if it is ``spacing`` from the red one, and about square to the way; unless odometry may
+    have drifted from one pole to the next between the two."""
+    middle = red.mean
+    whites = [w for w in whites if abs(apart(w.mean, middle) - spacing) <= MAX_OFF]
+    whites = [w for w in whites if _drifted(w, red) <= MAX_OFF]
+    moment = latest(t.moment for t in (red, *whites))
+    covariance = red.covariance(moment)[:3, :3]
     beside: dict[int, tuple[float, np.ndarray, np.ndarray, float]] = {}
     for white in whites:
         at = white.mean
         x, y = float(at[0] - middle[0]), float(at[1] - middle[1])
         distance = math.hypot(x, y)
         off = abs(distance - spacing)
-        if off > MAX_OFF:
-            continue
-        own = white.covariance(white.stamp)[:2, :2]
+        own = white.covariance(moment)[:2, :2]
         side = 1 if wrap(math.atan2(y, x) - way[0]) > 0.0 else -1
         yaw = wrap(math.atan2(y, x) - side * math.pi / 2.0)
         along = np.array([x, y]) / distance
@@ -168,11 +181,18 @@ def row(red: Track, whites: list[Track], way: tuple[float, float], spacing: floa
             normal += weighted @ jacobian
             gradient += weighted @ (at[0] - x + left * s, at[1] - y - left * c)
         state = state + np.linalg.solve(normal, gradient)
+    # All of them are off by much the same: by the focal length, by what odometry has drifted. So
+    # together they are no surer of the place than one, only of the yaw
+    said = [float(np.trace(weight)) for *_, weight in poles]
+    alike = math.sqrt(sum(said) ** 2 / sum(s * s for s in said))
+    wider = np.diag([alike, alike, 1.0])
     full = np.zeros((4, 4))
-    full[np.ix_((0, 1, 3), (0, 1, 3))], full[2, 2] = np.linalg.inv(normal), covariance[2, 2]
+    full[np.ix_((0, 1, 3), (0, 1, 3))] = wider @ np.linalg.inv(normal) @ wider
+    full[2, 2] = covariance[2, 2]
     if len(beside) < 2:
         # It may be a white one after all, and the row a spacing to the side
         lead = red.votes["red_pole"] - red.votes["white_pole"]
         left = np.array([-math.sin(state[2]), math.cos(state[2])])
         full[:2, :2] += spacing**2 * math.exp(-max(0.0, lead) / DOUBT) * np.outer(left, left)
-    return Row(np.array([*state[:2], middle[2], wrap(state[2])]), full, red, len(beside))
+    pose = np.array([*state[:2], middle[2], wrap(state[2])])
+    return Row(Fix(pose, full, moment), red, len(beside))

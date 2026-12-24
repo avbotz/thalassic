@@ -31,15 +31,13 @@ from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 
+from sub_description.floor import Floor
 from sub_description.vehicle import Transform, Vehicle, load_vehicle
 from sub_sim.ros import seconds, transform
 from sub_vision.camera import intrinsics
 from sub_vision.detection import View
 
 APART = 0.2  # [s] poses farther apart than this say nothing of the time in between
-# As sub_vision's node does it, the floor is what most of the DVL's altitudes say, counting from the
-# deep end, one for every step of so many metres
-FLOOR_STEP, FLOOR_PERCENTILE, FLOOR_SAMPLES = 0.1, 20, 10
 
 
 @dataclass(frozen=True)
@@ -85,9 +83,8 @@ def shots(
 
     dvl = vehicle.pose(vehicle.devices["dvl"].frame.removeprefix(start[1:]))
     poses: list[tuple[float, np.ndarray]] = []
-    floors: list[np.ndarray] = []
     waiting: list[tuple[str, float, bytes]] = []
-    last, run = dict.fromkeys(synth.SIZES, -math.inf), 0
+    last, run, floor = dict.fromkeys(synth.SIZES, -math.inf), 0, Floor()
     while reader.has_next():
         topic, data, _ = reader.read_next()
         message = deserialize_message(data, kinds[topic])
@@ -98,10 +95,7 @@ def shots(
                 camera, taken, jpeg = waiting.pop(0)
                 if (pose := between(poses, taken)) is not None:
                     pose = pose @ vehicle.pose(f"{camera}_camera_optical")
-                    floor = None
-                    if len(floors) >= FLOOR_SAMPLES:
-                        floor = float(np.percentile([z for *_, z in floors], FLOOR_PERCENTILE))
-                    yield Shot(camera, taken, jpeg, pose, infos[camera], run, floor)
+                    yield Shot(camera, taken, jpeg, pose, infos[camera], run, floor.z)
             del poses[:-50]
         elif topic in images:
             camera, stamp = images[topic], seconds(message.header.stamp)
@@ -111,13 +105,11 @@ def shots(
         elif topic == altitude:
             if poses and message.min_range <= message.range <= message.max_range:
                 there = (Transform(poses[-1][1]) @ dvl).M
-                at = there[:3, 3] - (0.0, 0.0, abs(there[2, 2]) * message.range)
-                if not floors or math.dist(at[:2], floors[-1][:2]) >= FLOOR_STEP:
-                    floors.append(at)
+                floor.measure(there[:3, 3], there[2, 2], message.range)
         elif topic == reset:
-            for some in (poses, waiting, floors):
+            for some in (poses, waiting):
                 some.clear()
-            run += 1
+            run, floor = run + 1, Floor()
         else:
             for name, take in others.items():
                 if topic.startswith(name):

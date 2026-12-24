@@ -60,7 +60,7 @@ def test_a_marker_cut_at_both_ends_still_tells_where_it_is_across(yaw):
     def spread() -> np.ndarray:
         """Sigmas along the marker and across it."""
         turn = rot_z(MARKER[3])[:2, :2]
-        return np.sqrt(np.diag(turn.T @ track.covariance(track.stamp)[:2, :2] @ turn))
+        return np.sqrt(np.diag(turn.T @ track.covariance()[:2, :2] @ turn))
 
     before = spread()
     for i in range(15):
@@ -140,6 +140,6 @@ def test_a_crates_wall_does_not_seem_to_raise_the_pictures():
             [track] = crates.tracks
             off = track.mean[:3] - CRATE - (0, 0, crate.picture)
             assert np.hypot(*off[:2]) < 0.03
-            assert abs(off[2]) < 2.0 * np.sqrt(track.covariance(track.stamp)[2, 2])
+            assert abs(off[2]) < 2.0 * np.sqrt(track.covariance()[2, 2])
             higher.append(off[2])
     assert abs(np.mean(higher)) < 0.02

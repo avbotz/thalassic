@@ -3,12 +3,14 @@ import pytest
 import yaml
 
 from sub_vision.course import CourseMap
-from sub_vision.pose import rot_z, wrap
+from sub_vision.pose import rot_z, spread, wrap
 
 TEXT = """
 gate: {x: 4.0, y: 0.5, yaw: 0.1}
+left_role: SEARCH
 sigma: 0.5
 props:
+  path_1: {x: 1.8, y: 0.2, z: -1.7, yaw: 0.1, sigma: 0.3}
   slalom_1: {x: 3.5, y: 0.4, z: -1.2, yaw: 0.0}
   torpedo_board: {x: 12.0, y: 4.0, z: -1.2, yaw: 0.3}
   octagon: {x: 14.5, y: -2.0, z: 0.0, yaw: 0.0}
@@ -32,6 +34,7 @@ def test_a_map_survives_being_written(tmp_path):
     course = load(tmp_path)
     again = load(tmp_path, yaml.safe_dump(course.to_dict(), sort_keys=False))
     assert again.sigma == course.sigma and set(again.props) == set(course.props)
+    assert again.left_role == "SEARCH" and again.sigmas == {"path_1": 0.3}
     np.testing.assert_allclose(again.gate, course.gate)
     for name, pose in course.props.items():
         np.testing.assert_allclose(again.props[name], pose)
@@ -50,6 +53,7 @@ def test_a_map_survives_being_written(tmp_path):
         ("sigma: 1\nprops: {table: {x: 1, y: 2, z: .inf, yaw: 0}}", "table is not finite"),
         ("sigma: 1\nprops: {table: {x: 1, y: 2, z: 0, yaw: 0, roll: 1}}", "unknown roll"),
         ("sigma: 1\nsigmas: 1\nprops: {}", "unknown sigmas"),
+        ("sigma: 1\nprops: {table: {x: 1, y: 2, z: 0, yaw: 0, sigma: 0}}", "table's sigma must be"),
         ("sigma: [", "expected the node content"),
     ],
 )
@@ -66,11 +70,12 @@ def test_a_missing_map_is_an_error(tmp_path):
 
 def test_the_gate_places_everything(tmp_path):
     course, at = load(tmp_path), (5.0, -1.0, 0.7)
-    placed = course.place({"gate": put(course, "gate", at)})
+    placed, off = course.place({"gate": put(course, "gate", at)})
+    assert off == {}
     assert set(placed) == set(course.props)
     for name, (pose, covariance) in placed.items():
         np.testing.assert_allclose(pose, put(course, name, at)[0], atol=1e-9)
-        assert covariance[0, 0] >= course.sigma**2
+        assert covariance[0, 0] >= course.sigma_of(name) ** 2
     # The farther from the gate, the more its yaw matters
     assert np.trace(placed["octagon"][1]) > np.trace(placed["slalom_1"][1])
 
@@ -85,8 +90,8 @@ def test_the_others_turn_the_map_better_than_the_gates_yaw_does(tmp_path):
         "torpedo_board": put(course, "torpedo_board", at, yaw_sigma=1.0),
     }
     truth = put(course, "octagon", at)[0]
-    alone = course.place({"gate": gate})["octagon"]
-    placed = course.place(seen)["octagon"]
+    alone = course.place({"gate": gate})[0]["octagon"]
+    placed = course.place(seen)[0]["octagon"]
     assert np.hypot(*(alone[0] - truth)[:2]) > 1.0 > 0.6 > np.hypot(*(placed[0] - truth)[:2])
     assert np.trace(placed[1]) < np.trace(alone[1])
 
@@ -95,10 +100,10 @@ def test_without_yaws_two_places_turn_it(tmp_path):
     course, at = load(tmp_path), (5.0, -1.0, 2.5)
     seen = {name: put(course, name, at, yaw_sigma=2.0) for name in ("gate", "torpedo_board")}
     np.testing.assert_allclose(
-        course.place(seen)["octagon"][0][:2], put(course, "octagon", at)[0][:2], atol=0.02
+        course.place(seen)[0]["octagon"][0][:2], put(course, "octagon", at)[0][:2], atol=0.02
     )
-    assert course.place({"gate": seen["gate"]}) == {}
-    assert course.place({}) == {} and course.place({"pinger": seen["gate"]}) == {}
+    for too_little in ({"gate": seen["gate"]}, {}, {"pinger": seen["gate"]}):
+        assert course.place(too_little) == ({}, {})
 
 
 def test_a_wrong_prop_does_not_drag_the_map_along(tmp_path):
@@ -106,7 +111,8 @@ def test_a_wrong_prop_does_not_drag_the_map_along(tmp_path):
     seen = {name: put(course, name, at) for name in ("gate", "slalom_1", "octagon")}
     wrong = put(course, "torpedo_board", at)
     wrong[0][:2] += (5.0, -4.0)
-    placed = course.place(seen | {"torpedo_board": wrong})
+    placed, off = course.place(seen | {"torpedo_board": wrong})
+    assert off["torpedo"] > 5.0 > 1.5 > max(off["slalom"], off["octagon"])
     assert np.hypot(*(placed["torpedo_board"][0] - put(course, "torpedo_board", at)[0])[:2]) < 0.6
 
 
@@ -115,3 +121,61 @@ def test_the_gate_is_expected_where_the_start_heading_says(tmp_path):
     pose, covariance = course.gate_at(np.array([1.0, 2.0, 0.0]), np.pi / 2)
     np.testing.assert_allclose(pose[[0, 1, 3]], [1.0 - 0.5, 2.0 + 4.0, np.pi / 2 + 0.1], atol=1e-12)
     assert covariance[0, 0] > course.sigma**2
+
+
+def said(placed, name="octagon") -> float:
+    """How far off it says that a prop may be [m]."""
+    return spread(placed[name][1])
+
+
+def test_a_run_changes_no_more_of_a_map_than_it_saw(tmp_path):
+    course, gate = load(tmp_path), (0.0, 0.0, 0.0)
+    before = {name: (*pose, course.sigma_of(name)) for name, pose in course.props.items()}
+
+    def after(seen):
+        again = course.corrected(seen, 0.3)
+        return {name: (*pose, again.sigma_of(name)) for name, pose in again.props.items()}
+
+    # Nothing; or the board, with no more than a guess of where the gate is
+    for seen in ({}, {"torpedo_board": put(course, "torpedo_board", gate, sigma=4.0)}):
+        now = after(seen)
+        assert now.keys() == before.keys()
+        for name, numbers in now.items():
+            np.testing.assert_allclose(numbers, before[name], atol=1e-6)
+
+    # The slalom a metre to the side turns what is behind it, too, but the path before it is known
+    slalom = put(course, "slalom_1", gate, sigma=0.1, yaw_sigma=1.0)
+    slalom[0][1] += 1.0
+    now = after({"slalom_1": slalom, "gate_2": put(course, "gate", gate)})
+    np.testing.assert_allclose(now["slalom_1"], (*slalom[0], np.hypot(0.1, 0.3)), atol=1e-6)
+    assert now["octagon"][1] - before["octagon"][1] > 0.5 and now["octagon"][4] > 0.55
+    assert "gate_2" in now
+
+
+def test_a_map_is_as_sure_of_the_others_as_it_fits_those_seen(tmp_path):
+    course, at = load(tmp_path), (5.0, -1.0, 0.7)
+    seen = {name: put(course, name, at) for name in ("gate", "path_1", "slalom_1")}
+    right, off = course.place(seen)
+    assert set(off) == {"path_1", "slalom"} and max(off.values()) < 0.01
+    # Far away the map's turn counts for as much, and near the gate a prop's own sigma does
+    assert course.sigma < said(right) < 2.5 * course.sigma
+    assert 0.3 < said(right, "path_1") < 0.8 * course.sigma
+
+    # Half a sigma is what the map allows for, four are not
+    for miss, least, most in ((0.25, 0.9, 1.1), (2.0, 3.0, 8.0)):
+        moved = {name: (pose.copy(), covariance) for name, (pose, covariance) in seen.items()}
+        moved["slalom_1"][0][:2] += miss * np.array([0.6, 0.8])
+        moved["path_1"][0][:2] += miss * np.array([-0.8, 0.6])
+        assert least < said(course.place(moved)[0]) / said(right) < most
+        # The one that was seen where the map has it does not make up for that
+        assert said(course.place(moved | {"slalom_1": seen["slalom_1"]})[0]) >= 0.99 * said(right)
+
+
+def test_one_false_prop_does_not_make_a_map_doubtful(tmp_path):
+    course, at = load(tmp_path), (5.0, -1.0, 0.7)
+    seen = {name: put(course, name, at) for name in ("gate", "path_1", "slalom_1")}
+    false = put(course, "torpedo_board", at)
+    false[0][:2] += (4.0, -3.0)
+    placed, off = course.place(seen | {"torpedo_board": false})
+    assert off["torpedo"] > 5.0
+    assert said(placed) < 1.3 * said(course.place(seen)[0])
