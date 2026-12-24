@@ -95,6 +95,10 @@ jobs:
       - name: ROS keeps to this computer
         run: test "$(pixi run printenv ROS_AUTOMATIC_DISCOVERY_RANGE)" = LOCALHOST
 
+      # It fails with a domain that is empty, which no node minds and no test noticed.
+      - name: The ros2 command works
+        run: pixi run ros2 topic list
+
       # With the released networks there, sub_vision's tests open each and compare it with models.yaml: a class of another
       # name would otherwise first show on the vehicle, which then has no vision. 70 MB, the same until the manifest changes.
       - uses: actions/cache@v6
