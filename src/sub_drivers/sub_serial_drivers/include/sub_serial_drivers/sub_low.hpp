@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -109,12 +110,13 @@ std::string grabber_frame(bool open);
 // Thrusters are stopped whenever the port (re)opens and on exit, and a command older than `command_timeout` is not
 // acted on. When commands stop, the board's own watchdog stops the thrusters. An ESC that is commanded before it has
 // armed may never arm, so after a release kill_switch stays true until `esc_startup` has passed. While it is true every
-// command is sent on as a stop.
+// command is sent on as a stop. So is every one after it, if none of those was a stop by itself: a sub_control that
+// stood still all through a kill does not know of it, and goes on with the run from before.
 //
-// A lost link does not fake a kill: the run goes on when it is back. But after a silence in which the switch can have
-// been engaged and released, someone may be at the propellers, and they stay off: kill_switch is true until the switch
-// has been engaged and released again. A driver that has just started knows of no silence before that, so one that
-// crashed has to be back sooner (the launch file's respawn_delay).
+// A lost link does not fake a kill: the run goes on once the board has been heard again. But after a silence in which
+// the switch can have been engaged and released, someone may be at the propellers, and they stay off: kill_switch is
+// true until the switch has been engaged and released again. A driver that takes the place of one that crashed finds
+// what that one heard last, so its absence counts as such a silence.
 //
 // Depth is from the surface, whatever the board counts from: `depth_afloat` is added, and so is how deep the board's
 // zero is if it was taken under water. Older firmware takes one at every release, any firmware when it powers up. It is
@@ -136,6 +138,10 @@ class SubLow : public SerialNode {
     void handle_state(const maritime::State& state);
     // A shorter silence of the board hides no kill together with its release.
     std::chrono::milliseconds kill_and_release() const;
+    // Leaves what this process knows of the switch and of the board's zero to the next one, should it crash, and takes
+    // up what the last one left.
+    void remember() const;
+    void recall();
     // How deep `state` puts the sensor below where it is afloat.
     double corrected_depth(const maritime::State& state);
     // Where the sensor was at `uptime_ms` by the board's clock, if there has been a depth lately: the middle one of the
@@ -159,6 +165,8 @@ class SubLow : public SerialNode {
     void diagnose_board(diagnostic_updater::DiagnosticStatusWrapper& status);
 
     const sub_low::Params params_;
+    // For remember(). An orderly exit removes it, and so does a reboot, with which the clock starts anew.
+    const std::filesystem::path memory_;
 
     // What the board last said.
     std::optional<int> board_protocol_;
@@ -172,6 +180,8 @@ class SubLow : public SerialNode {
     // As last published: the board says so, or was silent for too long, or the ESCs are still starting. No thrust
     // meanwhile.
     bool killed_{false};
+    // sub_control knows of the last kill: control/thrusters said stop while it lasted, as it does at once.
+    bool kill_answered_{true};
     // For how long it was silent, if a kill and its release may have passed in that. Until the next kill.
     std::optional<std::chrono::duration<double>> missed_;
     // The board has reported a release without ESC_INIT.

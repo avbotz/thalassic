@@ -9,6 +9,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <format>
 #include <functional>
 #include <future>
 #include <iterator>
@@ -19,6 +21,8 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <unistd.h>
 
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
@@ -213,6 +217,26 @@ class SubLowTest : public ::testing::Test {
         board.clear();
     }
 
+    // Where the driver keeps what it heard last, for one that takes its place.
+    std::string memory() const {
+        std::string device = board.path();
+        std::ranges::replace(device, '/', '.');
+        return std::format("/dev/shm/sub_low{}.{}", device, getuid());
+    }
+
+    // All that a crash leaves is that, which an orderly end removes. Another one starts.
+    void crash() {
+        const std::string left = memory();
+        std::filesystem::create_hard_link(left, left + ".kept");
+        TearDown();
+        ASSERT_FALSE(std::filesystem::exists(left));
+        std::filesystem::rename(left + ".kept", left);
+        // The stop of the orderly end
+        board.read_for(50ms);
+        board.clear();
+        start();
+    }
+
     void command(const Commands& values, double age = 0.0) {
         ThrusterCommand msg;
         msg.header.stamp = rig->peer->now() - rclcpp::Duration::from_seconds(age);
@@ -251,6 +275,13 @@ class SubLowTest : public ::testing::Test {
         request->torpedo_id = static_cast<std::uint8_t>(id);
         request->open = open;
         return std::move(torpedoes->async_send_request(request).future);
+    }
+
+    // As sub_control does at every kill that it hears of.
+    void stop() {
+        board.clear();
+        command(all(0.0));
+        EXPECT_TRUE(board.wait_for(STOP));
     }
 
     // What reaches the board of a command to thrust.
@@ -304,6 +335,7 @@ std::vector<float> between(float from, float to) {
 
 TEST_F(SubLowTest, CommandsAreOneSanitizedFrame) {
     ASSERT_NO_FATAL_FAILURE(start());
+    EXPECT_FALSE(state(0));
     command({0.2, -0.2, 0, 0, 0, 0, NAN, 9.0});
     ASSERT_TRUE(board.wait_for([](const std::string& record) { return thrusts(record).has_value(); }));
     const std::vector<std::string> records = sent();
@@ -313,6 +345,7 @@ TEST_F(SubLowTest, CommandsAreOneSanitizedFrame) {
 
 TEST_F(SubLowTest, StaleCommandsAreIgnored) {
     ASSERT_NO_FATAL_FAILURE(start());
+    EXPECT_FALSE(state(0));
     command(all(0.3), 2.0);
     board.read_for(300ms);
     EXPECT_TRUE(sent().empty());
@@ -355,6 +388,7 @@ TEST_F(SubLowTest, OlderFirmwareDoesNotWaitForTheEscsSoTheDriverDoes) {
     // It reports the release 0.75 s after it, so this leaves 1 s to wait.
     ASSERT_NO_FATAL_FAILURE(start({{"esc_startup", 1.75}}));
     EXPECT_TRUE(state(KILLED));
+    stop();
     const auto released = std::chrono::steady_clock::now();
     EXPECT_TRUE(state(0));
     // An ESC that sees anything but neutral before it has armed never arms.
@@ -383,8 +417,9 @@ TEST_F(SubLowTest, NewerFirmwareWaitsForTheEscsItself) {
     EXPECT_FALSE(state(0));
 }
 
-TEST_F(SubLowTest, ADriverThatStartsAfterTheReleaseDoesNotWait) {
+TEST_F(SubLowTest, ADriverThatStartsAfterTheReleaseWaitsOnlyForTheBoard) {
     ASSERT_NO_FATAL_FAILURE(start({{"esc_startup", 5.0}}));
+    EXPECT_FALSE(thrusts_now());
     EXPECT_FALSE(state(0));
     command(all(0.3));
     EXPECT_TRUE(board.wait_for(thrusting(0.3)));
@@ -401,6 +436,7 @@ TEST_F(SubLowTest, AMomentWithoutPowerIsNoKill) {
 TEST_F(SubLowTest, AfterASilenceThatMayHideAKillTheSwitchHasToBeCycled) {
     ASSERT_NO_FATAL_FAILURE(start());
     EXPECT_TRUE(state(KILLED));
+    stop();
     EXPECT_TRUE(state(KILLED | ESC_INIT));
     EXPECT_FALSE(state(0));
     // A kill in this one would still show: the board says killed for 3 s after the release.
@@ -409,6 +445,7 @@ TEST_F(SubLowTest, AfterASilenceThatMayHideAKillTheSwitchHasToBeCycled) {
     EXPECT_TRUE(state(0, 0.0f, 3000));
     EXPECT_TRUE(state(0));
     EXPECT_FALSE(thrusts_now());
+    stop();
     // Nor does a bounce end it.
     EXPECT_TRUE(state(ESC_INIT));
     EXPECT_TRUE(state(KILLED));
@@ -442,6 +479,60 @@ TEST_F(SubLowTest, NoThrustAfterALongOutageBeforeTheBoardHasBeenHeard) {
     uptime_ms = 2000;
     EXPECT_FALSE(state(ESC_INIT));
     EXPECT_TRUE(thrusts_now());
+}
+
+TEST_F(SubLowTest, NoThrustForOneThatHasNotHeardOfTheKill) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    EXPECT_FALSE(state(0));
+    EXPECT_TRUE(thrusts_now());
+    // sub_control stands still from here
+    EXPECT_TRUE(state(KILLED));
+    EXPECT_TRUE(state(KILLED | ESC_INIT));
+    EXPECT_FALSE(state(0));
+    // to here, where it finds its pose old, but then goes on with what it was at.
+    stop();
+    EXPECT_FALSE(thrusts_now());
+    EXPECT_FALSE(state(0));
+    EXPECT_FALSE(thrusts_now());
+    // The next kill it hears.
+    EXPECT_TRUE(state(KILLED));
+    stop();
+    EXPECT_FALSE(state(0));
+    EXPECT_TRUE(thrusts_now());
+}
+
+TEST_F(SubLowTest, OneThatTakesThePlaceOfACrashedOneKnowsHowLongNobodyListened) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    EXPECT_TRUE(state(KILLED));
+    stop();
+    EXPECT_TRUE(state(KILLED | ESC_INIT));
+    EXPECT_FALSE(state(0));
+    ASSERT_NO_FATAL_FAILURE(crash());
+    EXPECT_FALSE(thrusts_now());
+    // Back in time, it goes on.
+    EXPECT_FALSE(state(0, 0.0f, 2900));
+    EXPECT_TRUE(thrusts_now());
+    ASSERT_NO_FATAL_FAILURE(crash());
+    EXPECT_TRUE(state(0, 0.0f, 3000));
+    EXPECT_FALSE(thrusts_now());
+    // Nor is it forgotten that the switch has to be cycled,
+    ASSERT_NO_FATAL_FAILURE(crash());
+    EXPECT_TRUE(state(0, 0.0f, 2000));
+    // or that sub_control has not answered a kill.
+    EXPECT_TRUE(state(KILLED));
+    stop();
+    EXPECT_FALSE(state(0));
+    EXPECT_TRUE(state(KILLED));
+    EXPECT_FALSE(state(0));
+    ASSERT_NO_FATAL_FAILURE(crash());
+    EXPECT_FALSE(state(0, 0.0f, 1900));
+    EXPECT_FALSE(thrusts_now());
+    // Once /dev/shm is full, what was last written there stands.
+    std::filesystem::create_symlink("/dev/full", memory() + ".new");
+    EXPECT_FALSE(state(0));
+    ASSERT_NO_FATAL_FAILURE(crash());
+    EXPECT_TRUE(state(0, 0.0f, 3000));
+    std::filesystem::remove(memory() + ".new");
 }
 
 TEST_F(SubLowTest, AKillIsNotReportedAsAContactBounce) {
@@ -517,6 +608,10 @@ TEST_F(SubLowTest, AReleaseUnderWaterDoesNotMoveTheSurface) {
     EXPECT_NEAR(height(KILLED, {0.0f}), -0.8, 1e-6);
     EXPECT_NEAR(height(KILLED, std::vector<float>(7, 0.0f)), -0.8, 1e-6);
     EXPECT_NEAR(height(0, {0.0f}), -0.8, 1e-6);
+    EXPECT_NEAR(height(0, {0.2f}), -1.0, 1e-6);
+    // The driver crashes.
+    ASSERT_NO_FATAL_FAILURE(crash());
+    uptime_ms += 1800;
     EXPECT_NEAR(height(0, {0.2f}), -1.0, 1e-6);
     // Again, a little higher: too small a step to stand out, but the zero has moved all the same.
     height(0, between(0.2f, -0.2f));
@@ -681,12 +776,12 @@ TEST_F(SubLowTest, ReconnectsAfterTheLinkDrops) {
     board.unplug();
     std::this_thread::sleep_for(1s);
     board.plug();
-    // Reopened, and the thrusters stopped first. Then the run goes on at once.
+    // Reopened, and the thrusters stopped first. The run goes on as soon as the board says that it is released.
     ASSERT_TRUE(board.wait_for(STOP));
-    command(all(0.1));
-    EXPECT_TRUE(board.wait_for(thrusting(0.1)));
+    EXPECT_FALSE(thrusts_now());
     connected();
     EXPECT_FALSE(state(0, 0.0f, 1500));
+    EXPECT_TRUE(thrusts_now());
 }
 
 TEST_F(SubLowTest, WhatTheBoardKeptWhileClosedIsDropped) {
@@ -733,12 +828,22 @@ TEST_F(SubLowTest, DiagnosticsSayWhatIsWrongWithTheBoard) {
     EXPECT_TRUE(
         board_status(state_frame(0, 0.0f, 9000), DiagnosticStatus::ERROR, "killed, as the link was out for 6.0 s"));
     EXPECT_TRUE(board_status(state_frame(KILLED, 0.0f, 10000), DiagnosticStatus::OK, "killed"));
+    EXPECT_TRUE(board_status(state_frame(0, 0.0f, 10050), DiagnosticStatus::ERROR, "no thrust: sub_control did not"));
+    EXPECT_TRUE(board_status(state_frame(KILLED, 0.0f, 10060), DiagnosticStatus::WARN, "older firmware"));
+    stop();
     // Released without a word about the ESCs
     EXPECT_TRUE(board_status(state_frame(0, 0.0f, 10100), DiagnosticStatus::WARN, "older firmware"));
     EXPECT_TRUE(board_status(state_frame(KILLED, 0.0f, 10200), DiagnosticStatus::WARN, "older firmware"));
     // Flashed since
     EXPECT_TRUE(board_status(state_frame(KILLED | ESC_INIT, 0.0f, 10300), DiagnosticStatus::OK, "released: the ESCs"));
-    EXPECT_TRUE(board_status(state_frame(0, 0.0f, 10400), DiagnosticStatus::OK, "released"));
+    stop();
+    // And no more than that
+    EXPECT_TRUE(eventually(
+        [&]() {
+            board.send(state_frame(0, 0.0f, 10400));
+            return statuses.items().back().message == "released";
+        },
+        5s));
 }
 
 TEST_F(SubLowTest, ASilentBoardIsReopened) {

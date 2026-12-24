@@ -77,6 +77,8 @@ class FakeDevice {
 
     void unplug() {
         if (master_ >= 0) {
+            // As udev does. Its number may be another process's terminal next, which the driver would then take.
+            std::filesystem::remove(directory_ / "device");
             ::close(master_);
             master_ = -1;
         }

@@ -5,7 +5,11 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <fstream>
+#include <system_error>
 #include <vector>
+
+#include <unistd.h>
 
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <diagnostic_updater/update_functions.hpp>
@@ -171,6 +175,12 @@ constexpr int NEUTRAL_STATES = 5;
 // A hand takes about this long to engage the switch and release it again, and older firmware then to report it [ms].
 constexpr std::uint32_t OLD_KILL_AND_RELEASE_MS = 1250 + maritime::OLD_ESC_INIT_MS;
 
+// One per device and user, in RAM.
+std::filesystem::path memory(std::string device) {
+    std::ranges::replace(device, '/', '.');
+    return std::format("/dev/shm/sub_low{}.{}", device, getuid());
+}
+
 // Answers the request `header` came with, whenever it is called.
 template <class Service>
 auto respond_to(const std::shared_ptr<rclcpp::Service<Service>>& service,
@@ -188,7 +198,9 @@ auto respond_to(const std::shared_ptr<rclcpp::Service<Service>>& service,
 SubLow::SubLow(const rclcpp::NodeOptions& options)
     : SerialNode("sub_low", options, '\0'),
       // Read-only, so the listener is not needed after this.
-      params_(sub_low::ParamListener(get_node_parameters_interface(), get_logger()).get_params()) {
+      params_(sub_low::ParamListener(get_node_parameters_interface(), get_logger()).get_params()),
+      memory_(memory(get_parameter("device").as_string())) {
+    recall();
     kill_pub_ = create_publisher<std_msgs::msg::Bool>("kill_switch", rclcpp::QoS(1).transient_local());
     depth_pub_ = create_publisher<nav_msgs::msg::Odometry>("odometry/depth", rclcpp::SensorDataQoS());
     thruster_sub_ = create_subscription<sub_control_interfaces::msg::ThrusterCommand>(
@@ -232,6 +244,8 @@ SubLow::SubLow(const rclcpp::NodeOptions& options)
 SubLow::~SubLow() {
     // Rather than leave the thrusters on their last command until the board's watchdog notices.
     write(STOP);
+    std::error_code error;
+    std::filesystem::remove(memory_, error);
 }
 
 void SubLow::on_connect() {
@@ -249,7 +263,48 @@ bool SubLow::handle_record(std::string_view record) {
     handle_state(*state);
     last_state_ = std::chrono::steady_clock::now();
     reconnected_ = false;
+    if (state_) {
+        remember();
+    }
     return true;
+}
+
+void SubLow::remember() const {
+    // Renamed into place once it is all there: a crash leaves the last one, and so does a full /dev/shm.
+    const std::filesystem::path next = memory_.string() + ".new";
+    std::ofstream file(next);
+    file << last_state_->time_since_epoch().count() << ' ' << state_->uptime_ms << ' ' << state_->killed << ' '
+         << state_->esc_init << ' ' << state_->stops << ' ' << state_->rx_errors << ' ' << old_firmware_ << ' '
+         << kill_answered_ << ' ' << (missed_ ? missed_->count() : 0.0) << ' ' << zero_depth_ << '\n';
+    if (file.flush()) {
+        std::error_code error;
+        std::filesystem::rename(next, memory_, error);
+    }
+}
+
+void SubLow::recall() {
+    std::ifstream file(memory_);
+    SteadyTime::rep heard = 0;
+    maritime::State state{};
+    state.protocol = maritime::PROTOCOL;
+    bool old_firmware = false;
+    bool kill_answered = false;
+    double missed = 0.0;
+    file >> heard >> state.uptime_ms >> state.killed >> state.esc_init >> state.stops >> state.rx_errors >>
+        old_firmware >> kill_answered >> missed >> zero_depth_;
+    if (!file) {
+        return;
+    }
+    last_state_ = SteadyTime(SteadyTime::duration(heard));
+    state_ = state;
+    old_firmware_ = old_firmware;
+    kill_answered_ = kill_answered;
+    if (missed > 0.0) {
+        missed_ = std::chrono::duration<double>(missed);
+    }
+    killed_ = state.killed || missed_;
+    RCLCPP_WARN(get_logger(), "started in place of one that crashed, which last heard the board %s",
+                since(last_state_).c_str());
 }
 
 void SubLow::handle_state(const maritime::State& state) {
@@ -332,7 +387,10 @@ void SubLow::handle_state(const maritime::State& state) {
         publish_depth(corrected_depth(state));
         depth_diagnostic_->tick();
     }
-    killed_ = state.killed || escs_starting || missed_;
+    const bool was_killed = std::exchange(killed_, state.killed || escs_starting || missed_);
+    if (killed_ && !was_killed) {
+        kill_answered_ = false;
+    }
     std_msgs::msg::Bool msg;
     msg.data = killed_;
     kill_pub_->publish(msg);
@@ -440,9 +498,14 @@ void SubLow::thrusters_callback(const sub_control_interfaces::msg::ThrusterComma
         RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 1000, "ignoring a thruster command %.2f s old", age);
         return;
     }
-    // After a silence, what the board says next decides whether there is thrust.
-    const bool silent = last_state_ && std::chrono::steady_clock::now() - *last_state_ >= kill_and_release();
-    if (killed_ || silent) {
+    // Not later: one that has just woken up also stops, for want of a pose, before it goes on.
+    if (killed_ && std::ranges::all_of(msg.command, [](double c) { return c == 0.0; })) {
+        kill_answered_ = true;
+    }
+    // Once the port is open again, and after a silence, what the board says next decides whether there is thrust.
+    const bool silent =
+        reconnected_ || (last_state_ && std::chrono::steady_clock::now() - *last_state_ >= kill_and_release());
+    if (killed_ || silent || !kill_answered_) {
         write(STOP);
         return;
     }
@@ -554,6 +617,10 @@ void SubLow::diagnose_board(diagnostic_updater::DiagnosticStatusWrapper& status)
         status.summary(DiagnosticStatus::ERROR,
                        std::format("killed, as the link was out for {:.1f} s: engage the kill switch and release it",
                                    missed_->count()));
+    } else if (!killed_ && !kill_answered_) {
+        status.summary(DiagnosticStatus::ERROR,
+                       "no thrust: sub_control did not answer the last kill, and may not know of it: engage the kill "
+                       "switch and release it");
     } else if (neutral_states_ >= NEUTRAL_STATES) {
         status.summary(DiagnosticStatus::WARN,
                        "no thrust: the kill switch opened for a moment, or the board reset, and the ESCs are starting");
