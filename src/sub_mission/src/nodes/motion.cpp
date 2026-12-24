@@ -723,15 +723,27 @@ class Spiral : public MissionAction<BT::StatefulActionNode> {
         return {
             BT::InputPort<double>("spacing", 0.25, "Meters between its turns"),
             BT::InputPort<double>("speed", 1.0, "Fraction of sub_control's speed limits"),
+            BT::InputPort<std::string>("over", "",
+                                       "What to stay over for a while once sub_vision has seen it: maybe_bin"),
+            BT::InputPort<std::string>("tool", "", "Frame of the vehicle to bring there in place of base_link"),
             timeoutPort(45000, "FAILURE after this long"),
         };
     }
 
     BT::NodeStatus onStart() override {
         int timeout_msec = 0;
-        if (!read("spacing", spacing) || !read("speed", speed) || !read("timeout_msec", timeout_msec)) {
+        std::string tool;
+        if (!read("spacing", spacing) || !read("speed", speed) || !read("over", over) || !read("tool", tool) ||
+            !read("timeout_msec", timeout_msec)) {
             return BT::NodeStatus::FAILURE;
         }
+        const tf2::Transform *mount = tool.empty() ? nullptr : mission.tool(tool);
+        if (!tool.empty() && mount == nullptr) {
+            return BT::NodeStatus::FAILURE;
+        }
+        offset = mount != nullptr ? Point{mount->getOrigin().x(), mount->getOrigin().y()} : Point{};
+        candidate = sightings = 0;
+        staying = false;
         if (!(spacing > 0.0 && speed > 0.0 && speed <= 1.0)) {
             return refuse("spacing must be above 0 and speed in (0, 1]");
         }
@@ -744,6 +756,20 @@ class Spiral : public MissionAction<BT::StatefulActionNode> {
 
     BT::NodeStatus onRunning() override {
         const auto now = MissionClock::now();
+        if (const auto there = toStayOver(now)) {
+            if (!staying || distance(*there, going) > MOVED) {
+                id = vehicle.moveTo({there->x, there->y, UNSET, UNSET, UNSET, UNSET}, false, STAYING_SPEED);
+                going = *there;
+            }
+            staying = true;
+            return BT::NodeStatus::RUNNING;
+        }
+        if (std::exchange(staying, false)) {
+            // On from where it was.
+            id = vehicle.moveTo({corner[X], corner[Y], UNSET, UNSET, UNSET, UNSET}, false, speed);
+            nearest = FAR;
+            progressed = now;
+        }
         const auto progress = vehicle.progress(id, HORIZONTAL, CORNER);
         if (progress == Vehicle::Progress::REJECTED || progress == Vehicle::Progress::LOST || now >= deadline) {
             return end();
@@ -770,6 +796,32 @@ class Spiral : public MissionAction<BT::StatefulActionNode> {
    private:
     // Turned at this distance, without stopping.
     static constexpr double CORNER = 0.15;  // m
+    // By estimate with networks that find a crate once in 15 to 30 looks, five a second, and once in 10 s one that is
+    // not there: staying over what was seen once, for so long, and for so much longer each time that it is seen again,
+    // finds a crate within a minute in 7 to 9 of 10 searches; just going on, in 3 to 5.
+    static constexpr auto STAY = 6s;
+    static constexpr auto STAY_LONGER = 3s;
+    static constexpr double STAYING_SPEED = 0.5;
+    static constexpr double MOVED = 0.05;  // m
+
+    // Where the vehicle has to be with the tool over what may be there, unless that was not seen again for too long.
+    std::optional<Point> toStayOver(const MissionClock::time_point now) {
+        const Prop *found = over.empty() ? nullptr : mission.prop(over);
+        if (found == nullptr) {
+            return std::nullopt;
+        }
+        if (found->id != candidate || found->times_seen > sightings) {
+            candidate = found->id;
+            sightings = found->times_seen;
+            sighted = now;
+        }
+        if (now - sighted > STAY + (std::min(sightings, 5U) - 1) * STAY_LONGER) {
+            return std::nullopt;
+        }
+        const Pose at = origin(*found);
+        const double c = std::cos(vehicle.target(YAW)), s = std::sin(vehicle.target(YAW));
+        return Point{at[X] - c * offset.x + s * offset.y, at[Y] - s * offset.x - c * offset.y};
+    }
 
     // To the next corner that nothing stands in the way to. Forward, left, back, right, each length twice: 1, 1, 2, 2,
     // 3, 3, ...
@@ -812,6 +864,13 @@ class Spiral : public MissionAction<BT::StatefulActionNode> {
     std::vector<Point> bumps;  // what was in its way
     MissionClock::time_point progressed;
     MissionClock::time_point deadline;
+
+    std::string over;  // what may be there
+    Point offset{};    // of the tool, from base_link
+    unsigned candidate = 0, sightings = 0;
+    MissionClock::time_point sighted;  // when it was last seen once more
+    bool staying = false;
+    Point going{};  // to be over it
 };
 
 // Rises until the water ends, then keeps pressing up gently so that it is seen to be up. Only here may the vehicle go

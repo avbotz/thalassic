@@ -27,7 +27,8 @@ bool matches(const std::string &pattern, const std::string &name) {
 void PropSet::update(const std::vector<Prop> &props, const Publisher &from) {
     if (from != publisher) {
         for (const auto &[name, prop] : latest) {
-            if (prop.times_seen > 0) {
+            // What it was not sure of itself (maybe_bin) is nothing to go by.
+            if (prop.times_seen > 0 && !name.starts_with("maybe_")) {
                 remembered[name] = prop;
             }
         }

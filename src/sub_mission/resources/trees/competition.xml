@@ -116,7 +116,7 @@
         <Sequence name="markers_left">
           <Has device="droppers"/>
           <PropSeen prop="bin_*" min_seen="0"/>
-          <Task name="bins_again" budget_sec="120" reserve_sec="110" props="bin_*" points="1600">
+          <Task name="bins_again" budget_sec="200" reserve_sec="110" props="bin_*" points="1600">
             <SubTree ID="FillBins"/>
           </Task>
         </Sequence>

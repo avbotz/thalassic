@@ -1276,6 +1276,35 @@ TEST_F(MissionTest, SpiralGoesOutwardsUntilItsTimeIsUp) {
     EXPECT_EQ(sent().mode[X], SetpointMsg::HOLD);
 }
 
+TEST_F(MissionTest, SpiralStaysOverWhatMayBeThere) {
+    auto t = tree(R"(<Spiral spacing="0.7" over="maybe_bin" tool="down_camera_link" timeout_msec="60000"/>)");
+    const auto at = [&] { return Point{sent().position[X], sent().position[Y]}; };
+    const auto taken_up = [&] { vehicle().onError(report(2.0)); };  // and on the way
+    EXPECT_EQ(run(t, taken_up, 1s), Status::RUNNING);
+    const Point corner = at();
+    EXPECT_NEAR(corner.x, 0.7, 1e-9);
+    // Seen once: the camera goes over it, and stays for a while.
+    see(makeProp("maybe_bin", 0.3, 0.5, -1.7, 0.0, 1, 7));
+    EXPECT_EQ(run(t, taken_up, 5s), Status::RUNNING);
+    EXPECT_NEAR(at().x, 0.3 + 0.22841, 1e-6);
+    EXPECT_NEAR(at().y, 0.5 - 0.078914, 1e-6);
+    // Longer, if it is seen again.
+    see(makeProp("maybe_bin", 0.3, 0.6, -1.7, 0.0, 2, 7));
+    EXPECT_EQ(run(t, taken_up, 8s), Status::RUNNING);
+    EXPECT_NEAR(at().y, 0.6 - 0.078914, 1e-6);
+    // And else on to where it was going.
+    EXPECT_EQ(run(t, taken_up, 2s), Status::RUNNING);
+    EXPECT_NEAR(distance(at(), corner), 0.0, 1e-9);
+    // Another one may be right.
+    see(makeProp("maybe_bin", -0.4, 0.0, -1.7, 0.0, 1, 8));
+    EXPECT_EQ(run(t, taken_up, 1s), Status::RUNNING);
+    EXPECT_NEAR(at().x, -0.4 + 0.22841, 1e-6);
+    // sub_vision has given it up.
+    see(std::vector<Prop>{});
+    EXPECT_EQ(run(t, taken_up, 1s), Status::RUNNING);
+    EXPECT_NEAR(distance(at(), corner), 0.0, 1e-9);
+}
+
 TEST_F(MissionTest, StopAndSavePose) {
     vehicle().targets = {1.0, 2.0, -1.0, UNSET, UNSET, 0.5};
     auto t = tree(R"(<Sequence><SavePose yaw="{@entry_yaw}"/><Stop/></Sequence>)");
@@ -1427,7 +1456,8 @@ TEST_F(MissionTest, PropsOutliveTheVisionProcess) {
     message.props = {makeProp("gate", 5.0, 0.0, -0.2), makeProp("path_1", 7.0, 0.0, -1.7),
                      makeProp("octagon", 15.0, 0.0, 0.0, 0.0, 0)};
     node->props_callback(node->vision, message, first);
-    message.props = {makeProp("gate", 5.0, 0.0, -0.2)};  // it dropped the path marker itself
+    // It dropped the path marker itself, and is not sure of something.
+    message.props = {makeProp("gate", 5.0, 0.0, -0.2), makeProp("maybe_bin", 9.0, 0.0, -1.7, 0.0, 3)};
     node->props_callback(node->vision, message, first);
     EXPECT_EQ(node->prop("path_1"), nullptr);
     EXPECT_EQ(node->prop("octagon"), nullptr);
@@ -1436,6 +1466,7 @@ TEST_F(MissionTest, PropsOutliveTheVisionProcess) {
     node->props_callback(node->vision, message, second);
     ASSERT_NE(node->prop("gate", 5), nullptr);
     EXPECT_DOUBLE_EQ(node->prop("gate")->pose.pose.position.x, 5.0);
+    EXPECT_EQ(node->prop("maybe_bin"), nullptr);
     message.props = {makeProp("gate", 5.1, 0.0, -0.2, 0.0, 2)};
     node->props_callback(node->vision, message, second);
     EXPECT_DOUBLE_EQ(node->prop("gate")->pose.pose.position.x, 5.1);

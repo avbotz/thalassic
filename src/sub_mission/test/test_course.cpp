@@ -890,20 +890,23 @@ TEST_F(CourseTest, CratesLostFromSightAreLookedForAgain) {
 }
 
 TEST_F(CourseTest, CratesThatAreHardlyRecognizedAreLookedAtForLonger) {
-    // One look in five finds one, and the gate and the slalom were not even that.
+    // One look in sixteen finds one, as by the networks of 2026, and the gate and the slalom were not even that. Alone,
+    // it is taken for its role's other one in every third flight.
     double markers = 0.0;
     for (unsigned seed = 1; seed <= 24; ++seed) {
         Scenario scenario;
         scenario.mission = R"(<Sequence><Script code="@home_x := 3.0"/><SubTree ID="Bins"/></Sequence>)";
         scenario.layout = LAYOUTS[seed % LAYOUTS.size()].name;
         scenario.seed = seed;
-        scenario.recall = {{"bin_", 0.2}};
+        scenario.recall = {{"bin_", 0.06}};
         scenario.unseen = {"gate", "slalom_", "path_"};
-        scenario.moved = 0.3;
+        scenario.map_error = 0.0;  // the map has them right to each other, but not where they are
+        scenario.moved = 0.7;
+        scenario.misnamed = seed % 3 == 0;
         scenario.meanwhile = [&](double) { course->role_taken = scenario.role; };
         markers += fly(scenario).points("marker");
     }
-    EXPECT_GE(markers / 24.0, 800.0);
+    EXPECT_GE(markers / 24.0, 1150.0);
 }
 
 TEST_F(CourseTest, ACrateRecognizedForAMomentGetsAMarker) {

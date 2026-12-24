@@ -158,6 +158,7 @@ struct Scenario {
     bool next_gate = false;     // another course's gate is in view, and ours is not until close by
     bool next_octagon = false;  // another course's octagon has been seen, and ours not yet
     std::string mistaken;       // a crate that vision puts where bin_SEARCH_2 is, until it looks from there
+    bool misnamed = false;      // vision takes a crate alone for its role's other one, and places all of them by that
     double too_high = 0.0;      // m; that vision takes the objects on the table to be
     double drift = 0.01;        // of the distance travelled
     double speed = 0.55;        // m/s; and the other axes in proportion
@@ -203,6 +204,8 @@ inline Scenario pool(const unsigned seed) {
                        .late = std::fabs(within(0.05)),
                        .tubes = {within(1.0 * DEGREE), within(1.0 * DEGREE)},
                        .scatter = 2.0 * DEGREE};
+    // By sub_vision's code, from where the map was known to be in 71 recorded searches.
+    scenario.misnamed = within(1.0) > 0.7;
     return scenario;
 }
 
@@ -847,6 +850,21 @@ class Course {
         return track != tracks.end() && track->second.times_seen >= CONFIRMED && !track->second.lost;
     }
 
+    // From two crates on it is clear which is which.
+    bool toldApart() const {
+        return std::ranges::count_if(tracks, [](const auto &entry) {
+                   return entry.first.starts_with("bin_") && entry.second.times_seen > 1 && !entry.second.lost;
+               }) > 1;
+    }
+
+    // What vision calls it. Called so, that one is the first again.
+    std::string called(const std::string &name) const {
+        if (!scenario.misnamed || !name.starts_with("bin_") || toldApart()) {
+            return name;
+        }
+        return name.substr(0, name.size() - 1) + (name.ends_with('1') ? "2" : "1");
+    }
+
     // Distance, if a point is in the front camera's view.
     std::optional<double> ahead(const Pose &point) const {
         const Pose at = into(pose, point);
@@ -960,14 +978,32 @@ class Course {
             }
             // Without a map the rows are numbered as they are met, those that were seen.
             const bool row = name.starts_with("slalom_") && scenario.map_error < 0.0;
-            Prop prop = makeProp(row ? "slalom_" + std::to_string(++rows) : name, track.odom[X], track.odom[Y],
+            Prop prop = makeProp(row ? "slalom_" + std::to_string(++rows) : called(name), track.odom[X], track.odom[Y],
                                  track.odom[Z], track.odom[YAW], track.times_seen, track.id);
+            if (name.starts_with("bin_") && toldApart()) {
+                addLabel(prop, "which", "known");
+            }
             prop.pose.covariance[0] = prop.pose.covariance[7] = track.sigma * track.sigma;
             if (name == "gate" && panels_read >= VOTES) {
                 addLabel(prop, "left_panel", scenario.swapped ? "SEARCH" : "SURVEY");
                 addLabel(prop, "right_panel", scenario.swapped ? "SURVEY" : "SEARCH");
             }
             message.push_back(prop);
+        }
+        // What may be a crate, as long as none is known.
+        const std::pair<const std::string, Track> *maybe = nullptr;
+        for (const auto &entry : tracks) {
+            const Track &track = entry.second;
+            if (entry.first.starts_with("bin_") && track.times_seen > 0 &&
+                (maybe == nullptr ||
+                 std::pair(track.times_seen, track.last) > std::pair(maybe->second.times_seen, maybe->second.last))) {
+                maybe = &entry;
+            }
+        }
+        if (maybe != nullptr && !known(maybe->first)) {
+            const Track &track = maybe->second;
+            message.push_back(makeProp("maybe_bin", track.odom[X], track.odom[Y], track.odom[Z], track.odom[YAW],
+                                       track.times_seen, track.id));
         }
         layMap(message);
         if (!blind) {
@@ -1001,8 +1037,8 @@ class Course {
             anchors.push_back({map, odom, 1.0 / (sigma * sigma), 1.0 / (yaw_sigma * yaw_sigma)});
         };
         for (const auto &[name, map] : mapped) {
-            if (known(name)) {
-                const Track &track = tracks.at(name);
+            if (known(called(name))) {
+                const Track &track = tracks.at(called(name));
                 fit(map, track.odom, std::hypot(name == "gate" ? 0.0 : scenario.map_sigma, track.sigma), YAW_SIGMA);
             }
         }
@@ -1036,8 +1072,8 @@ class Course {
         double misses = 0.0;
         int seen = 0;
         for (const auto &[name, map] : mapped) {
-            if (known(name) && name != "gate") {
-                const Pose off = into(outOf(here, into(there, map)), tracks.at(name).odom);
+            if (known(called(name)) && name != "gate") {
+                const Pose off = into(outOf(here, into(there, map)), tracks.at(called(name)).odom);
                 misses += (off[X] * off[X] + off[Y] * off[Y]) / (scenario.map_sigma * scenario.map_sigma);
                 ++seen;
             }
@@ -1054,12 +1090,12 @@ class Course {
         for (const auto &[name, map] : mapped) {
             const Pose from = into(there, map);
             Pose odom = placed[name] = outOf(here, from);
-            if (!known(name)) {
+            if (!known(called(name))) {
                 double variance = worse * (scenario.map_sigma * scenario.map_sigma + 1.0 / weight);
                 Point around{here[Y] - odom[Y], odom[X] - here[X]};  // where a turn of the map would shift it, m/rad
                 if (crate != nullptr && name.starts_with("bin_")) {
                     const Track &seen = tracks.at(*crate);
-                    odom = outOf(seen.odom, into(mapped.at(*crate), map));
+                    odom = outOf(seen.odom, into(mapped.at(called(*crate)), map));
                     variance = seen.sigma * seen.sigma + 0.1 * 0.1;
                     around = {0.0, 0.0};
                 }

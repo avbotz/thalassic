@@ -81,7 +81,8 @@
   </BehaviorTree>
 
   <!-- With the down camera, until it is seen: from high up, where it sees most, spiraling outwards from here. Networks that
-       recognize a thing only once in many looks need them all where it most likely is: then it hardly moves. -->
+       recognize a thing only once in many looks need them all where it most likely is: then it hardly moves, or if sub_vision
+       says where there may be one ({maybe}), it stays over that. -->
   <BehaviorTree ID="FindBelow">
     <Fallback name="find_below">
       <PropSeen prop="{prop}"/>
@@ -97,9 +98,9 @@
               <SubTree ID="SeesWell"/>
               <Script code="speed := 1.0"/>
             </Sequence>
-            <Script code="speed := 0.1"/>
+            <Script code="speed := maybe == 'none' ? 0.1 : 0.35"/>
           </Fallback>
-          <Spiral spacing="0.7" speed="{speed}" timeout_msec="{timeout_msec}"/>
+          <Spiral spacing="0.7" speed="{speed}" over="{maybe}" tool="down_camera_link" timeout_msec="{timeout_msec}"/>
         </Sequence>
       </ReactiveFallback>
     </Fallback>
@@ -144,6 +145,7 @@
     </SubTree>
     <SubTree ID="FindBelow">
       <input_port name="prop">Prop name, or a prefix ending in *</input_port>
+      <input_port name="maybe" default="none">What sub_vision calls what may be one: maybe_bin</input_port>
       <input_port name="timeout_msec" default="45000">How long to spiral</input_port>
     </SubTree>
   </TreeNodesModel>

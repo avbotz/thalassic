@@ -64,6 +64,7 @@
         </SubTree>
         <SubTree ID="FindBelow">
             <input_port name="prop">Prop name, or a prefix ending in *</input_port>
+            <input_port name="maybe" default="none">What sub_vision calls what may be one: maybe_bin</input_port>
             <input_port name="timeout_msec" default="45000">How long to spiral</input_port>
         </SubTree>
         <SubTree ID="FindBins"/>
@@ -211,6 +212,7 @@
             <output_port name="y">Odom y, m</output_port>
             <output_port name="yaw">Odom yaw, rad</output_port>
         </Action>
+        <SubTree ID="SearchCrates"/>
         <SubTree ID="SecondChances"/>
         <SubTree ID="SeesWell"/>
         <SubTree ID="Shoot">
@@ -229,6 +231,8 @@
             <input_port name="spacing" default="0.250000">Meters between its turns</input_port>
             <input_port name="speed" default="1.000000">Fraction of sub_control's speed limits</input_port>
             <input_port name="timeout_msec" default="45000">FAILURE after this long</input_port>
+            <input_port name="tool" default="">Frame of the vehicle to bring there in place of base_link</input_port>
+            <input_port name="over" default="">What to stay over for a while once sub_vision has seen it: maybe_bin</input_port>
         </Action>
         <SubTree ID="StandBeforeBoard"/>
         <SubTree ID="StandInOctagon"/>
@@ -251,6 +255,7 @@
             <input_port name="points" default="0">The most it can score, for the log</input_port>
         </Decorator>
         <SubTree ID="TellTheLane"/>
+        <SubTree ID="TellThemApart"/>
         <SubTree ID="ThatWasIt"/>
         <SubTree ID="Torpedoes"/>
         <Action ID="Velocity">

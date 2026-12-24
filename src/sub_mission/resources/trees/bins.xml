@@ -8,7 +8,7 @@
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Bins">
-    <Task name="bins" budget_sec="180" reserve_sec="90" props="bin_*;path_2" points="1600">
+    <Task name="bins" budget_sec="210" reserve_sec="90" props="bin_*;path_2" points="1600">
       <SubTree ID="FillBins"/>
     </Task>
   </BehaviorTree>
@@ -17,6 +17,7 @@
   <BehaviorTree ID="FillBins">
     <Sequence name="fill_bins">
       <SubTree ID="FindBins"/>
+      <SubTree ID="TellThemApart"/>
       <Script code="own := 'bin_' .. @role .. '_*'; one := 'bin_' .. @role .. '_1'; two := 'bin_' .. @role .. '_2'"/>
       <ForceSuccess _skipIf="@marker &gt; 0">
         <Fallback name="first_marker">
@@ -37,6 +38,32 @@
       </ForceSuccess>
       <ScriptCondition name="any_dropped" code="@marker &gt; 0"/>
     </Sequence>
+  </BehaviorTree>
+
+  <!-- A crate alone may be either of its role's two. The course map and its height say which, and by simulation they are wrong
+       in one case of six; but all the others are placed by that, and a marker would fall a meter beside them. A second one
+       settles it: from over the middle of the four, or if none is there, from the other side of the first. Never fails. -->
+  <BehaviorTree ID="TellThemApart">
+    <ForceSuccess>
+      <Sequence name="tell_them_apart">
+        <PropSeen prop="bin_*" found="{first}"/>
+        <ReactiveFallback name="until_known">
+          <ReadLabel prop="{first}" label="which" value="{which}"/>
+          <Sequence name="from_both_sides">
+            <Script code="twin := first == 'bin_SURVEY_1' ? 'bin_SURVEY_2' : first == 'bin_SURVEY_2' ? 'bin_SURVEY_1' :
+                                  first == 'bin_SEARCH_1' ? 'bin_SEARCH_2' : 'bin_SEARCH_1'"/>
+            <Locate prop="{twin}" frame="{first}" x="{x}" y="{y}"/>
+            <Script code="x := x / 2; y := y / 2"/>
+            <Move name="over_their_middle" frame="{first}" tool="down_camera_link" x="{x}" y="{y}" blind="true"/>
+            <Wait msec="12000"/>
+            <Script code="x := -x; y := -y"/>
+            <Move name="other_side" frame="{first}" tool="down_camera_link" x="{x}" y="{y}" blind="true"/>
+            <Wait msec="12000"/>
+            <AlwaysFailure name="only_one"/>
+          </Sequence>
+        </ReactiveFallback>
+      </Sequence>
+    </ForceSuccess>
   </BehaviorTree>
 
   <!-- Over the crates: seen, or at least where the course map has them. On the way there the hull is above their rims and
@@ -64,8 +91,11 @@
             <ReactiveFallback name="until_seen">
               <PropSeen prop="bin_*"/>
               <Sequence>
-                <SubTree ID="GoTo" prop="{mapped}" x="0.0" y="0.0"/>
-                <SubTree ID="FindBelow" prop="bin_*"/>
+                <!-- Without a search both markers would go by the map, and hardly ever does one hit. -->
+                <RetryUntilSuccessful name="twice" num_attempts="2">
+                  <SubTree ID="GoTo" prop="{mapped}" x="0.0" y="0.0"/>
+                </RetryUntilSuccessful>
+                <SubTree ID="SearchCrates"/>
               </Sequence>
             </ReactiveFallback>
             <!-- Then the path marker is no help either. -->
@@ -126,6 +156,25 @@
       <ForceSuccess>
         <Move name="rise" z="-0.65" tolerance="0.1"/>
       </ForceSuccess>
+    </Sequence>
+  </BehaviorTree>
+
+  <!-- Around the middle of the four, which is between two of the same role: the map may be a meter off to any side. So half a
+       turn of the spiral before that. -->
+  <BehaviorTree ID="SearchCrates">
+    <Sequence name="search_crates">
+      <ForceSuccess>
+        <Move name="rise" z="-0.65" tolerance="0.1"/>
+      </ForceSuccess>
+      <ForceSuccess>
+        <Sequence name="over_their_middle">
+          <Locate prop="bin_SURVEY_2" frame="bin_SURVEY_1" x="{x}" y="{y}"/>
+          <Script code="x := x / 2; y := y / 2"/>
+          <Move name="over_their_middle" frame="bin_SURVEY_1" tool="down_camera_link" x="{x}" y="{y}" blind="true"/>
+          <Move name="half_a_turn_before" frame="relative" x="-0.35" y="-0.35" blind="true"/>
+        </Sequence>
+      </ForceSuccess>
+      <SubTree ID="FindBelow" prop="bin_*" maybe="maybe_bin" timeout_msec="75000"/>
     </Sequence>
   </BehaviorTree>
 
