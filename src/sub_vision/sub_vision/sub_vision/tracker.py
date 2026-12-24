@@ -87,9 +87,9 @@ DISPUTE_AFTER, DISPUTES, DISPUTE_GAP = 0.5, 4, 5.0
 # ways. A look at that every so many seconds, and it starts again once so many more were against it
 # than for it, off by more than so much [rad]
 CHECK_THINGS, CHECK_EVERY, CONTRADICTIONS, CONTRADICTED = 3, 0.25, 3.0, 0.35
-# Of a prop put together from single things, at most so many other places are looked into. If it is of
-# two, these are off by less than this [chi²] together, each in the edge that is off the most
-RIVALS, WELL = 6, 8.0
+# Of a prop put together from single things, at most so many other places are looked into. On average
+# its things are off by less than this [chi²] if they are two, or more, each in its worst edge
+RIVALS, TWO_FIT, MORE_FIT = 6, 4.0, 6.0
 # Of two tracks nearer than two props can be, the one unseen for this many sightings of the other is
 # wrong
 PASSED_OVER = 5
@@ -341,6 +341,7 @@ class Track:
         self.disputes: list[tuple[float, np.ndarray, int]] = []
         self.supported = 0
         self.shown: frozenset[int] = frozenset()  # things on it seen while it is not confirmed
+        self.explained = 0  # image coordinates in the last frame that it was seen in
         self.labels: set[str] = set()  # by which it was found
         self.passed_over = 0  # sightings of another track in the same place since it was seen
         self.checked, self.contradicted = -math.inf, 0.0  # when last, and how much
@@ -425,7 +426,7 @@ class Track:
             self._forget()
             self.begun = frame.moment
         best, fitted, seen = min(made, key=lambda m: m[0].cost)
-        self.estimates = [best]
+        self.estimates, self.explained = [best], len(seen.rays)
         for other, *_ in made:
             differ = abs(math.remainder(other.mean[3] - best.mean[3], math.tau)) > 0.02
             if other is not best and differ and other.odds(best) > UNLIKELY:
@@ -795,9 +796,12 @@ class PropTracker:
         far = (m[2] for m in others if math.dist(m[0][:3], state[:3]) > loose)
         if min(far, default=math.inf) < cost + GATE**2 / 2.0:
             return None
-        # That two fit better there than anywhere else is not enough: two lamps on a wall do so, too
-        if len(found) == 2 and cost - GATE**2 * (len(among) - 2) > WELL:
-            return None
+        # That several fit better there than anywhere else is not enough: two lamps on a wall do so,
+        # too, and the wheels of the vehicles that are printed on the board
+        if (things := len(found)) > 1:
+            own = cost - GATE**2 * (len(among) - things)
+            if own > things * (TWO_FIT if things == 2 else MORE_FIT):
+                return None
         return state, found
 
     def _exactly(
@@ -1095,19 +1099,22 @@ class PropTracker:
         states = self._both_ways(state, frame)
         track = min(self.tracks, key=lambda t: apart(t.mean, state), default=None)
         if track is not None and apart(track.mean, state) < self.spacing:
-            if track.stamp == frame.stamp:
-                return None
-            if not self.turns:
-                track.mean[3] = state[3]
-            # Each estimate as it is turned
-            starts = [
-                min(states, key=lambda s: abs(wrap(s[3] - e.mean[3]))) for e in track.estimates
-            ]
-            made = self._measure(track, found, frame, starts)
-            # From farther away than its model works well it says nothing against a nearer look
+            made, taken = None, track.stamp == frame.stamp
+            if not taken:
+                if not self.turns:
+                    track.mean[3] = state[3]
+                # Each estimate as it is turned
+                starts = [
+                    min(states, key=lambda s: abs(wrap(s[3] - e.mean[3]))) for e in track.estimates
+                ]
+                made = self._measure(track, found, frame, starts)
+            # From farther away than its model works well it says nothing against a nearer look. Nor if
+            # the track explains as much of this frame
             if made is None and distance < self.reach:
                 seen = len(self.sighting(frame, state, found).rays)
-                if track.disputed(state, self.spacing / 3.0, seen, frame.stamp):
+                if (not taken or seen > track.explained) and track.disputed(
+                    state, self.spacing / 3.0, seen, frame.stamp
+                ):
                     made = self._measure(track, found, frame, states, afresh=True)
             return made
         track = Track(next(self._numbers), self._anywhere(states, frame), frame)

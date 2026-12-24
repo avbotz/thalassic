@@ -1679,6 +1679,26 @@ def test_two_lamps_are_no_board(size, apart, turn, up):
     assert not where_the_map_has_a_board(lamps)
 
 
+@pytest.mark.parametrize("wheels", [2, 3, 4])
+def test_the_wheels_printed_on_a_board_do_not_move_it(wheels):
+    """Networks take those of the fire engine and of the ambulance for openings, from close by, where
+    of the real ones there are few in the image. Two of them are to each other as two openings are
+    that stand 1.4 m behind the board."""
+    course = Course(layout="v1")
+    perception = Perception(GAME, a_map(course))
+    perception.set_start_heading(0.0)
+    way = [near("torpedo_board", -2.5, 0.0, 0.0), near("torpedo_board", -1.1, 0.0, 0.0)]
+    before, view = last(drive(perception, [course], way, Noise(false=0.0)))
+    board, there = course.props["torpedo_board"], before["torpedo_board"]
+    assert there.times_seen > 5 and off(there, course) < 0.05
+    printed = Bench([Course({"gate": COURSE["gate"]})], Noise(false=0.0))
+    for at in ((-0.131, 0.124), (-0.2385, 0.124), (0.234, -0.256), (0.1215, -0.257))[:wheels]:
+        printed.add_false("opening", board.world((0.0, *at)), (0.05, 0.05))
+    still = [way[1], (*way[1], 3.0)]
+    for props, _ in drive(perception, printed, still, start=view.stamp + 0.1):
+        assert np.linalg.norm(props["torpedo_board"].pose[:3] - there.pose[:3]) < 0.05
+
+
 def test_a_network_misses_only_what_it_finds():
     """The openings' was the only one that found the board. That the pictures' does not is no
     news."""
