@@ -35,6 +35,18 @@
         </ForceSuccess>
         <Fallback name="pass">
           <SubTree ID="PassGate" reach="{reach}"/>
+          <!-- From across the pool a few degrees are more than the gate is wide. -->
+          <Sequence name="far_away">
+            <PropSeen name="on_the_map" prop="gate" min_seen="0" within="{reach}"/>
+            <Inverter>
+              <PropSeen name="well_known" prop="gate" min_seen="0" max_sigma="1.2"/>
+            </Inverter>
+            <ForceSuccess>
+              <SubTree ID="PassUnseen" frame="gate" before="-2.0" beyond="1.5" reach="{reach}"/>
+            </ForceSuccess>
+            <SubTree ID="ThatWasIt"/>
+            <SubTree ID="PassBeside" reach="{reach}"/>
+          </Sequence>
           <Sequence name="unseen">
             <Fallback name="where_it_should_be">
               <Sequence name="by_the_map">
@@ -145,6 +157,63 @@
     </Fallback>
   </BehaviorTree>
 
+  <!-- Unless it has been seen by now: once more on either side of where the vehicle passed, which makes 7 m of 2; and there
+       first, if something kept it from that. If the gate comes into view meanwhile, by sight after all. -->
+  <BehaviorTree ID="PassBeside">
+    <Fallback name="pass_beside">
+      <PropSeen name="seen_by_now" prop="gate" within="{reach}"/>
+      <Sequence name="seen_late">
+        <ReactiveFallback name="until_seen">
+          <PropSeen prop="gate" within="{reach}"/>
+          <Sequence name="on_either_side">
+            <ForceSuccess>
+              <Move name="under_the_divider" z="-1.35"/>
+            </ForceSuccess>
+            <Locate frame="gate" x="{past}" y="{lane}"/>
+            <Script code="first := lane; next := 2.2 * @side"/>
+            <ForceSuccess _skipIf="past &gt; 0.5">
+              <Move name="through" frame="gate" x="1.5" y="{lane}" yaw="0.0" blind="true"/>
+            </ForceSuccess>
+            <Repeat num_cycles="2">
+              <Sequence>
+                <!-- The way it came, or a little beside that, where it has slipped past a leg. -->
+                <Fallback name="back">
+                  <Move name="straight" frame="gate" x="-1.6" y="{lane}" yaw="0.0" blind="true"/>
+                  <Sequence>
+                    <Move name="to_the_left" frame="relative" y="0.5" blind="true"/>
+                    <Move name="straight" frame="relative" x="-3.1" blind="true"/>
+                  </Sequence>
+                  <Sequence>
+                    <Move name="to_the_right" frame="relative" y="-1.0" blind="true"/>
+                    <Move name="straight" frame="relative" x="-3.1" blind="true"/>
+                  </Sequence>
+                  <AlwaysSuccess/>
+                </Fallback>
+                <Script code="lane := first + next; next := -next"/>
+                <ForceSuccess>
+                  <Move name="aside" frame="gate" x="-1.6" y="{lane}" yaw="0.0" blind="true"/>
+                </ForceSuccess>
+                <Fallback name="either_way">
+                  <Move name="through" frame="gate" x="1.5" y="{lane}" yaw="0.0" blind="true"/>
+                  <!-- Stuck: at the nearer leg, as the pass before went by the other side of it. -->
+                  <Sequence name="further_out">
+                    <Script code="lane := lane &gt; first ? lane + 1 : lane - 1"/>
+                    <Move name="aside" frame="gate" x="-1.6" y="{lane}" yaw="0.0" blind="true"/>
+                    <Move name="through" frame="gate" x="1.5" y="{lane}" yaw="0.0" blind="true"/>
+                  </Sequence>
+                  <AlwaysSuccess/>
+                </Fallback>
+              </Sequence>
+            </Repeat>
+            <AlwaysFailure name="nowhere"/>
+          </Sequence>
+        </ReactiveFallback>
+        <SubTree ID="PassGate" reach="{reach}"/>
+      </Sequence>
+      <AlwaysSuccess name="passed_somewhere"/>
+    </Fallback>
+  </BehaviorTree>
+
   <!-- As far as anybody can tell: the gate is right behind, or nowhere to be seen. -->
   <BehaviorTree ID="ThatWasIt">
     <Fallback name="that_was_it">
@@ -224,6 +293,9 @@
       <input_port name="reach">Meters from here that ours is within</input_port>
     </SubTree>
     <SubTree ID="PassGate">
+      <input_port name="reach">Meters from here that ours is within</input_port>
+    </SubTree>
+    <SubTree ID="PassBeside">
       <input_port name="reach">Meters from here that ours is within</input_port>
     </SubTree>
   </TreeNodesModel>

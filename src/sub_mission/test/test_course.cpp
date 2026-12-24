@@ -233,6 +233,41 @@ TEST_F(CourseTest, AStartFromAcrossThePoolIsWorthAsMuch) {
     EXPECT_TRUE(flown.hits.empty()) << flown.report();
 }
 
+TEST_F(CourseTest, FromAcrossThePoolAFewDegreesDoNotMissTheGate) {
+    // Which at 18 m are up to 2.8 m, and the gate is 3 m wide. Nobody sees it, blank as it is from behind.
+    for (const double off : {-9.0, -6.0, -3.0, 0.0, 3.0, 6.0, 9.0}) {
+        Scenario scenario;
+        scenario.layout = ACROSS.name;
+        scenario.unseen = {"gate"};
+        scenario.errors.bearing = off * M_PI / 180.0;
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(std::to_string(off) + " degrees\n" + flown.report());
+        EXPECT_GE(flown.points("gate"), 100);
+        // And it is not looked for in vain for long.
+        EXPECT_LT(node->task("gate").duration, 200.0);
+    }
+}
+
+TEST_F(CourseTest, WhatNobodySeesWaitsForTheBoard) {
+    // As with the networks of 2026: they recognize neither the gate nor the poles or the crates, and all the map is off
+    // by is the bearing that the crew typed in, until the board is seen.
+    for (const auto &[layout, off] : {std::pair{"M2", 8.0}, {"D", -8.0}, {"M3", 7.0}, {"semi_A", -7.0}}) {
+        Scenario scenario;
+        scenario.layout = layout;
+        scenario.unseen = {"gate", "slalom_", "bin_", "path_"};
+        scenario.map_error = 0.0;
+        scenario.drift = 0.0;
+        scenario.errors.bearing = off * M_PI / 180.0;
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(std::string(layout) + "\n" + flown.report());
+        EXPECT_GE(flown.points("torpedo"), 2000);
+        // They would have fallen, and the rows been passed, 1 to 2 m off.
+        EXPECT_LT(flown.awards.at("torpedo 1").time, flown.awards.at("marker 0").time);
+        EXPECT_GE(flown.points("slalom_"), 1200);
+        EXPECT_GE(flown.points("surface"), 800);
+    }
+}
+
 TEST_F(CourseTest, WithoutAMapEverythingIsFound) {
     for (const Layout &layout : LAYOUTS) {
         Scenario scenario;
@@ -330,6 +365,8 @@ TEST_F(CourseTest, ARoughMapIsBetOnLast) {
         SCOPED_TRACE(flown.report());
         EXPECT_EQ(task("octagon"), TaskMsg::FAILED);
         EXPECT_GE(flown.points("home"), 300);
+        // The breach ends the run in the middle of it.
+        EXPECT_EQ(task("octagon_last"), aside > 0.0 ? TaskMsg::PENDING : TaskMsg::SUCCEEDED);
         EXPECT_EQ(flown.breached, aside > 0.0);
         EXPECT_EQ(flown.lost_in, "");
         EXPECT_EQ(flown.points("surface") >= 400, aside == 0.0);
@@ -830,6 +867,25 @@ TEST_F(CourseTest, ACrateNobodySeesIsKnownByItsNeighbours) {
             EXPECT_POINTS(flown, "marker", 1600);
         }
     }
+}
+
+TEST_F(CourseTest, TheSecondTorpedoWaitsUntilTheBoardIsInSight) {
+    // Which stands 1.8 m from where the map has it, and is lost for a while between the shots.
+    Scenario scenario;
+    scenario.map_error = 0.0;
+    scenario.meanwhile = [&, moved = false, fired = 1e9](const double t) mutable {
+        for (auto &[name, prop] : course->props) {
+            const bool on_it = name == "torpedo_board" || name.starts_with("opening_");
+            prop[Y] += on_it && !moved ? 1.8 : 0.0;
+        }
+        moved = true;
+        fired = node->progress.spent.contains("torpedo_0") ? std::min(fired, t) : fired;
+        course->overlooked =
+            t > fired && t < fired + 6.0 ? std::set<std::string>{"torpedo_board", "opening_"} : std::set<std::string>{};
+    };
+    const Course &flown = fly(scenario);
+    EXPECT_POINTS(flown, "torpedo", 2000);
+    EXPECT_POINTS(flown, "sequence", 200);
 }
 
 TEST_F(CourseTest, OnlyTheOtherRolesCratesWillDo) {

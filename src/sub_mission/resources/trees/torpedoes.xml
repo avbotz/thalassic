@@ -34,11 +34,17 @@
         <SubTree ID="Shoot" opening="{large}" y="{@hole_large_y}" z="{@hole_large_z}" tolerance="0.025"/>
       </ForceSuccess>
       <ForceSuccess>
-        <SubTree ID="Shoot" opening="{small}" y="{@hole_small_y}" z="{@hole_small_z}" tolerance="0.015"/>
+        <Sequence name="next_one">
+          <SubTree ID="StillInSight" insist="{insist}"/>
+          <SubTree ID="Shoot" opening="{small}" y="{@hole_small_y}" z="{@hole_small_z}" tolerance="0.015"/>
+        </Sequence>
       </ForceSuccess>
       <!-- One is left if it could not be lined up with one of them. -->
       <ForceSuccess _skipIf="@torpedo &gt; 1">
-        <SubTree ID="Shoot" opening="{large}" y="{@hole_large_y}" z="{@hole_large_z}" tolerance="0.05"/>
+        <Sequence name="last_one">
+          <SubTree ID="StillInSight" insist="{insist}"/>
+          <SubTree ID="Shoot" opening="{large}" y="{@hole_large_y}" z="{@hole_large_z}" tolerance="0.05"/>
+        </Sequence>
       </ForceSuccess>
       <!-- Far enough to turn and go past it. -->
       <ForceSuccess>
@@ -46,6 +52,15 @@
       </ForceSuccess>
       <ScriptCondition name="any_fired" code="@torpedo &gt; 0"/>
     </Sequence>
+  </BehaviorTree>
+
+  <!-- Once it is lost from sight it is where the course map has it, which may be a meter off. Then the torpedo is better kept
+       for later, unless there is no later. -->
+  <BehaviorTree ID="StillInSight">
+    <Fallback name="still_in_sight">
+      <WaitForProp prop="torpedo_board" max_sigma="0.15" timeout_msec="8000"/>
+      <ScriptCondition name="or_never" code="insist &gt; 0"/>
+    </Fallback>
   </BehaviorTree>
 
   <!-- And go in front of it, no deeper on the way than over the crates or the table. Without a map: in every course of 2026
@@ -155,6 +170,9 @@
   <TreeNodesModel>
     <SubTree ID="FireTorpedoes">
       <input_port name="insist">1 to fire even if the board is out of sight by then</input_port>
+    </SubTree>
+    <SubTree ID="StillInSight">
+      <input_port name="insist">1 to go on even if it is not</input_port>
     </SubTree>
     <SubTree ID="Shoot">
       <input_port name="opening">Prop name of the opening</input_port>

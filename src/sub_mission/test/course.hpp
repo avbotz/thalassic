@@ -968,7 +968,7 @@ class Course {
     }
 
     // The map's props that were not seen, as sub_vision places them: turned and shifted to fit those that were best.
-    // The gate, until it is seen itself, goes by the start and the bearing typed in.
+    // Until the gate is seen itself, the start and the bearing typed in are one of those.
     void layMap(std::vector<Prop> &message) {
         constexpr double YAW_SIGMA = 0.15;  // rad; of the map's yaws, and of a vehicle that was pointed by hand
         if (mapped.empty() || !(known("gate") || scenario.heading_known)) {
@@ -989,10 +989,7 @@ class Course {
             }
         }
         if (!known("gate")) {
-            const Pose &gate = mapped.at("gate");
-            const double aside = YAW_SIGMA * std::hypot(gate[X], gate[Y]);
-            fit(gate, outOf({0.0, 0.0, 0.0, 0.0, 0.0, bearing}, gate), std::hypot(scenario.map_sigma, aside),
-                std::sqrt(3.0) * YAW_SIGMA);
+            fit({0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0, 0.0, bearing}, scenario.map_sigma, YAW_SIGMA);
         }
 
         double weight = 0.0;
@@ -1275,7 +1272,9 @@ class Course {
         if (submerged && !under && !inside && !breached) {
             breached = true;
             for (const TaskRecord &task : node->progress.tasks) {
-                lost_in = task.state == MissionNode::TaskMsg::RUNNING ? task.name : lost_in;
+                // The last one is a bet with nothing left to lose
+                const bool lost = task.state == MissionNode::TaskMsg::RUNNING && task.name != "octagon_last";
+                lost_in = lost ? task.name : lost_in;
             }
         }
     }

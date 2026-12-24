@@ -20,6 +20,9 @@
     <include path="trees/torpedoes.xml"/>
     <!-- Description of Node Models (used by Groot) -->
     <TreeNodesModel>
+        <SubTree ID="AsSureAsItGets">
+            <input_port name="prop">What to go for</input_port>
+        </SubTree>
         <SubTree ID="BackTheWayItCame"/>
         <SubTree ID="BackThroughGate"/>
         <SubTree ID="Bins"/>
@@ -158,6 +161,9 @@
             <input_port name="within">Meters from the vehicle; 0 is any</input_port>
         </SubTree>
         <SubTree ID="OursKnown"/>
+        <SubTree ID="PassBeside">
+            <input_port name="reach">Meters from here that ours is within</input_port>
+        </SubTree>
         <SubTree ID="PassGate">
             <input_port name="reach">Meters from here that ours is within</input_port>
         </SubTree>
@@ -214,6 +220,9 @@
         </Action>
         <SubTree ID="StandBeforeBoard"/>
         <SubTree ID="StandInOctagon"/>
+        <SubTree ID="StillInSight">
+            <input_port name="insist">1 to go on even if it is not</input_port>
+        </SubTree>
         <Action ID="Stop"/>
         <SubTree ID="Style"/>
         <Action ID="Surface">

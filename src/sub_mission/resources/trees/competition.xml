@@ -4,6 +4,8 @@
   stops the clock for the time bonus. Each task has a budget, and those before the octagon leave 90 s for it, which with
   the time bonus is worth more than the way home. A task that fails, or has no time left, costs the others nothing, and
   gets a second chance if there is one.
+  With networks that recognize little but the torpedo board, all else goes by the course map, which until then is as far off
+  as the bearing that the crew typed in: a meter for every 7 of the way. So what nobody has seen waits for the board.
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Competition">
@@ -13,12 +15,17 @@
       </ForceSuccess>
       <!-- The whole course is ahead: let every model have a look at it. -->
       <Wait name="look_down_the_course" msec="2000"/>
+      <!-- Or on the way home, as one of the second chances. -->
       <ForceSuccess>
-        <SubTree ID="Slalom"/>
+        <Sequence name="not_in_the_dark">
+          <SubTree ID="AsSureAsItGets" prop="slalom_1"/>
+          <SubTree ID="Slalom"/>
+        </Sequence>
       </ForceSuccess>
       <ForceSuccess _skipIf="@marker &gt; 1">
         <Sequence name="with_markers">
           <Has device="droppers"/>
+          <SubTree ID="AsSureAsItGets" prop="bin_*"/>
           <SubTree ID="Bins"/>
         </Sequence>
       </ForceSuccess>
@@ -40,7 +47,13 @@
           <SubTree ID="Torpedoes"/>
         </Sequence>
       </ForceSuccess>
-      <!-- A Task is done once in a run, by its name: this passes at once if it came first. -->
+      <!-- A Task is done once in a run, by its name: these pass at once if they came first. -->
+      <ForceSuccess _skipIf="@marker &gt; 1">
+        <Sequence name="with_markers">
+          <Has device="droppers"/>
+          <SubTree ID="Bins"/>
+        </Sequence>
+      </ForceSuccess>
       <ForceSuccess>
         <SubTree ID="Octagon"/>
       </ForceSuccess>
@@ -53,11 +66,13 @@
       <Fallback name="finish">
         <!-- With nothing left to lose, in the octagon, however uncertain its place is: it is worth 1200, and the time bonus.
              But not in the next course's, where another team's vehicle may be. -->
-        <Sequence name="in_the_octagon" _failureIf="@surfaced &gt; 0 || @time_left &lt; 60">
-          <SubTree ID="OursKnown"/>
-          <SubTree ID="StandInOctagon"/>
-          <SubTree ID="SurfaceInside" max_sigma="0.0"/>
-        </Sequence>
+        <Task name="octagon_last" props="octagon;image_*;table" points="1200" _failureIf="@surfaced &gt; 0 || @time_left &lt; 60">
+          <Sequence>
+            <SubTree ID="OursKnown"/>
+            <SubTree ID="StandInOctagon"/>
+            <SubTree ID="SurfaceInside" max_sigma="0.0"/>
+          </Sequence>
+        </Task>
         <Surface anywhere="true"/>
         <!-- Something was above it. -->
         <Sequence name="further_on">
@@ -66,6 +81,20 @@
         </Sequence>
       </Fallback>
     </Sequence>
+  </BehaviorTree>
+
+  <!-- Whether to go for {prop} now: the networks will find it, it was seen, it is known to a meter, or waiting for the board
+       makes it no better. -->
+  <BehaviorTree ID="AsSureAsItGets">
+    <Fallback name="as_sure_as_it_gets">
+      <SubTree ID="SeesWell"/>
+      <PropSeen name="seen" prop="{prop}"/>
+      <PropSeen name="well_known" prop="{prop}" min_seen="0" max_sigma="1.0"/>
+      <PropSeen name="board_seen" prop="torpedo_board"/>
+      <Inverter name="no_board">
+        <PropSeen prop="torpedo_board" min_seen="0"/>
+      </Inverter>
+    </Fallback>
   </BehaviorTree>
 
   <!-- A run takes about half its time. What could not be found, or done, when it was its turn may have come into view
@@ -119,4 +148,9 @@
       </ForceSuccess>
     </Sequence>
   </BehaviorTree>
+  <TreeNodesModel>
+    <SubTree ID="AsSureAsItGets">
+      <input_port name="prop">What to go for</input_port>
+    </SubTree>
+  </TreeNodesModel>
 </root>
