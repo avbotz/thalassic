@@ -75,8 +75,11 @@ VIEWS, VIEWS_APART = 8, 0.25
 # A track nobody confirmed is forgotten when it was not seen for this long [s]: longer than a turn
 # takes to bring the camera back to it. One that is missing where it should be is LOST_AFTER sooner
 FORGET_AFTER = 15.0
-# What a frame says of what a prop shows is one vote, in full only this long [s] after the last
-VOTE_EVERY = 0.25
+# What a frame says of what a prop shows is one vote, in full only this long [s] after the last. After a
+# longer silence it is more, up to so many: a network takes one thing for another for a second or two at
+# a time, so one that finds a crate every other second is no worse a witness than one that finds it all
+# the time. Not so many that a single one could decide anything, which takes three
+VOTE_EVERY, SELDOM = 0.25, 3.0
 # Sightings near a track that do not fit it are errors, until for this long [s] so many of them, none
 # longer apart than so long [s], are at one place and show more than those that fit meanwhile
 DISPUTE_AFTER, DISPUTES, DISPUTE_GAP = 0.5, 4, 5.0
@@ -443,13 +446,14 @@ class Track:
             or math.dist(frame.camera.position, position) >= CONFIRM_APART[0]
             or frame.camera.rotation[:, 2] @ axis < math.cos(CONFIRM_APART[1])
         )
+        silent = frame.stamp - self.stamp if self.times_seen else 0.0
         self.stamp, self.moment = max(self.stamp, frame.stamp), frame.moment
         self.camera, self.seen_from = frame.view.camera, frame.camera.position
         self.sightings.append(frame.stamp)
         self.times_seen += 1
         self.passed_over = 0
         self.unseen = max(0.0, self.unseen - FOUND_FASTER * frame.period / LOST_AFTER)
-        share = min(1.0, frame.period / VOTE_EVERY) / max(1.0, sum(votes.values()))
+        share = min(SELDOM, max(silent, frame.period) / VOTE_EVERY) / max(1.0, sum(votes.values()))
         for what, weight in votes.items():
             self.votes[what] += share * weight
         if self.times_seen == CONFIRM_SIGHTINGS:

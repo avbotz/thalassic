@@ -1,5 +1,7 @@
 """How tracks come, settle and go, on poles in front of a level camera."""
 
+from dataclasses import replace
+
 import cv2
 import numpy as np
 import pytest
@@ -188,6 +190,22 @@ def test_a_colour_seen_from_afar_counts_for_less(poles):
             see(tracker, 0.1 * i, box((away, 0.4, -1.2)))
         votes.append(tracker.tracks[0].votes["red_pole"])
     assert votes[1] == pytest.approx(votes[0] * 4.0 / 9.0, rel=0.02)
+
+
+def test_a_seldom_sighting_counts_for_more(poles):
+    """By frames alone it took a weak network half a minute to say what it had found, though it never
+    said anything else."""
+    for i in range(8):
+        see(poles, 1.5 * i, box(POLE))
+    [track] = poles.tracks
+    assert track.reading(6.0) == "red_pole"
+    seldom = track.votes["red_pole"]
+    for i in range(1, 11):  # and for a second all the time
+        see(poles, 10.5 + 0.1 * i, box(POLE))
+    assert track.votes["red_pole"] - seldom == pytest.approx(10 * 0.4 * 0.8, rel=0.05)
+    # No single one decides anything, however sure the network is of it
+    see(poles, 20.0, replace(box(POLE, label="white_pole"), score=0.95))
+    assert 2.0 < track.votes["white_pole"] < 3.0
 
 
 def test_a_curved_lens_sees_less_than_its_corners_do():
