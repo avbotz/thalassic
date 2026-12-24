@@ -132,6 +132,7 @@ class MissionNode : public rclcpp::Node {
     std::vector<Point> bumps;
     // The way it has come in this run, as odom had it at the time.
     std::vector<Point> way;
+    double way_step = 0.1;  // m between two points of it
     std::map<std::string, tf2::Transform> tools;
     Checkpoint progress;
     std::uint8_t state = StatusMsg::WAITING;

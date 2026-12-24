@@ -31,6 +31,8 @@ constexpr auto REBASE_SETTLE = 1s;
 constexpr auto RESUME_PROPS = 2s;
 // A sub_control that crashed takes commands again after some 3 s.
 constexpr auto LET_GO_WAIT = 10s;
+// Points: the way it has come is written down with every checkpoint.
+constexpr std::size_t MOST_OF_THE_WAY = 400;
 
 double seconds(const MissionClock::duration duration) { return std::chrono::duration<double>(duration).count(); }
 
@@ -361,6 +363,7 @@ void MissionNode::save_progress() {
     }
     progress.odom = {vehicle.origin[X], vehicle.origin[Y], vehicle.origin[YAW]};
     progress.bumps = bumps;
+    progress.way = way;
     const auto blackboard = tree->rootBlackboard();
     progress.blackboard.clear();
     for (const auto &key : blackboard->getKeys()) {
@@ -508,6 +511,7 @@ bool MissionNode::restore() {
     progress = *saved;
     vehicle.origin = {progress.odom[0], progress.odom[1], 0.0, 0.0, 0.0, progress.odom[2]};
     bumps = progress.bumps;
+    way = progress.way;
     resume = true;
     return true;
 }
@@ -638,9 +642,15 @@ bool MissionNode::step() {
 
     collect();
     refresh_blackboard();
-    constexpr double STEP = 0.1;  // m
-    if (const Point at{vehicle.measured()[X], vehicle.measured()[Y]}; way.empty() || distance(way.back(), at) > STEP) {
-        way.push_back(at);
+    const auto note = [this](const Point &at) {
+        if (way.empty() || distance(way.back(), at) > way_step) {
+            way.push_back(at);
+        }
+    };
+    note({vehicle.measured()[X], vehicle.measured()[Y]});
+    if (way.size() > MOST_OF_THE_WAY) {
+        way_step *= 2.0;
+        std::ranges::for_each(std::exchange(way, {}), note);
     }
     try {
         // Exactly once: tickOnce() would let a node that asks to be woken, as each retry does, keep the lock.

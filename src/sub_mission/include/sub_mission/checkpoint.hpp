@@ -39,6 +39,7 @@ struct Checkpoint {
     std::deque<TaskRecord> tasks;        // in the order they were first met
     std::set<std::string> spent;         // payload that is gone: torpedo_0
     std::vector<Point> bumps;            // where moves got stuck, in the run's first frame
+    std::vector<Point> way;              // that the vehicle has come, in the same
     std::map<std::string, std::variant<double, std::string>> blackboard;
 
     // Throws std::runtime_error.

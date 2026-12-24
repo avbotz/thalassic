@@ -1037,15 +1037,19 @@ class Course {
             const Pose from = into(there, map);
             Pose odom = placed[name] = outOf(here, from);
             if (!known(name)) {
-                const double arm = from[X] * from[X] + from[Y] * from[Y];
-                double variance = worse * (scenario.map_sigma * scenario.map_sigma + 1.0 / weight + arm / stiff);
+                double variance = worse * (scenario.map_sigma * scenario.map_sigma + 1.0 / weight);
+                Point around{here[Y] - odom[Y], odom[X] - here[X]};  // where a turn of the map would shift it, m/rad
                 if (crate != nullptr && name.starts_with("bin_")) {
                     const Track &seen = tracks.at(*crate);
                     odom = outOf(seen.odom, into(mapped.at(*crate), map));
                     variance = seen.sigma * seen.sigma + 0.1 * 0.1;
+                    around = {0.0, 0.0};
                 }
                 Prop prop = makeProp(name, odom[X], odom[Y], odom[Z], odom[YAW], 0);
-                prop.pose.covariance[0] = prop.pose.covariance[7] = variance;
+                auto &covariance = prop.pose.covariance;
+                covariance[0] = variance + worse * around.x * around.x / stiff;
+                covariance[7] = variance + worse * around.y * around.y / stiff;
+                covariance[1] = covariance[6] = worse * around.x * around.y / stiff;
                 message.push_back(prop);
             }
         }

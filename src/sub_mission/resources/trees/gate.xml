@@ -93,7 +93,6 @@
             </Sequence>
           </RetryUntilSuccessful>
           <SavePose name="save_home" x="{@home_x}" y="{@home_y}" yaw="{@home_yaw}"/>
-          <Script code="@passed_unseen := 0"/>
         </Sequence>
       </Task>
     </Sequence>
@@ -127,7 +126,7 @@
         <ReactiveFallback name="until_seen">
           <PropSeen prop="gate" within="{reach}"/>
           <Sequence>
-            <Move name="before_it" frame="{frame}" x="{before}" y="0.0" yaw="0.0" around="true" blind="true"/>
+            <Move name="before_it" frame="{frame}" x="{before}" y="{aside}" yaw="0.0" around="true" blind="true"/>
             <ForceFailure>
               <Wait msec="3000"/>
             </ForceFailure>
@@ -136,7 +135,7 @@
         <SubTree ID="PassGate" reach="{reach}"/>
       </Sequence>
       <Sequence name="unseen">
-        <Script code="side := @left_role == '' || @left_role == @role ? 1 : -1; lane := 0.3 * side"/>
+        <Script code="side := @left_role == '' || @left_role == @role ? 1 : -1; lane := aside + 0.3 * side"/>
         <ForceSuccess>
           <Move name="line_up" frame="{frame}" x="{before}" y="{lane}" yaw="0.0" around="true" blind="true"/>
         </ForceSuccess>
@@ -159,28 +158,28 @@
     </Fallback>
   </BehaviorTree>
 
-  <!-- Unless it has been seen by now: once more on either side of where the vehicle passed, which makes 7 m of 2; and there
-       first, if something kept it from that. If the gate comes into view meanwhile, by sight after all. -->
+  <!-- Unless it has been seen by now: through where else it most likely stands, by how far off it may be, by where the vehicle
+       has passed and by what it ran into, until one of the passes has most likely led through. If the gate comes into view
+       meanwhile, by sight after all. -->
   <BehaviorTree ID="PassBeside">
     <Fallback name="pass_beside">
       <PropSeen name="seen_by_now" prop="gate" within="{reach}"/>
       <Sequence name="seen_late">
         <ReactiveFallback name="until_seen">
           <PropSeen prop="gate" within="{reach}"/>
-          <Sequence name="on_either_side">
+          <Sequence name="elsewhere">
             <ForceSuccess>
               <Move name="under_the_divider" z="-1.35"/>
             </ForceSuccess>
-            <Locate frame="gate" x="{past}" y="{lane}"/>
-            <Script code="first := lane; next := 2.2 * @side"/>
-            <ForceSuccess _skipIf="past &gt; 0.5">
-              <Move name="through" frame="gate" x="1.5" y="{lane}" yaw="0.0" blind="true"/>
-            </ForceSuccess>
-            <Repeat num_cycles="2">
+            <Locate frame="gate" x="{past}" y="{from_y}"/>
+            <Script code="from_x := -1.6; lane := @left_role == '' || @left_role == @role ? 0.3 : -0.3"/>
+            <Repeat num_cycles="4">
               <Sequence>
+                <LaneTaken through="{through}" x="{x}" y="{y}"/>
+                <ScriptCondition name="not_yet" code="through &lt; 0.85"/>
                 <!-- The way it came, or a little beside that, where it has slipped past a leg. -->
                 <Fallback name="back">
-                  <Move name="straight" frame="gate" x="-1.6" y="{lane}" yaw="0.0" blind="true"/>
+                  <Move name="straight" frame="gate" x="{from_x}" y="{from_y}" yaw="0.0" blind="true"/>
                   <Sequence>
                     <Move name="to_the_left" frame="relative" y="0.5" blind="true"/>
                     <Move name="straight" frame="relative" x="-3.1" blind="true"/>
@@ -191,33 +190,34 @@
                   </Sequence>
                   <AlwaysSuccess/>
                 </Fallback>
-                <Script code="lane := first + next; next := -next"/>
+                <Script code="from_x := x - 1.6; from_y := y + lane; to_x := x + 1.5"/>
                 <ForceSuccess>
-                  <Move name="aside" frame="gate" x="-1.6" y="{lane}" yaw="0.0" blind="true"/>
+                  <Move name="aside" frame="gate" x="{from_x}" y="{from_y}" yaw="0.0" blind="true"/>
                 </ForceSuccess>
-                <Fallback name="either_way">
-                  <Move name="through" frame="gate" x="1.5" y="{lane}" yaw="0.0" blind="true"/>
-                  <!-- Stuck: at the nearer leg, as the pass before went by the other side of it. -->
-                  <Sequence name="further_out">
-                    <Script code="lane := lane &gt; first ? lane + 1 : lane - 1"/>
-                    <Move name="aside" frame="gate" x="-1.6" y="{lane}" yaw="0.0" blind="true"/>
-                    <Move name="through" frame="gate" x="1.5" y="{lane}" yaw="0.0" blind="true"/>
-                  </Sequence>
-                  <AlwaysSuccess/>
-                </Fallback>
+                <ForceSuccess>
+                  <Move name="through" frame="gate" x="{to_x}" y="{from_y}" yaw="0.0" blind="true"/>
+                </ForceSuccess>
               </Sequence>
             </Repeat>
             <AlwaysFailure name="nowhere"/>
           </Sequence>
         </ReactiveFallback>
+        <!-- One of those before may have led through, and then that is the one that counts. -->
+        <Script code="@passed_unseen := 1"/>
         <SubTree ID="PassGate" reach="{reach}"/>
       </Sequence>
-      <AlwaysSuccess name="passed_somewhere"/>
+      <!-- If the first pass got stuck, nobody has noted anything yet. -->
+      <Sequence name="passed_somewhere" _skipIf="@passed_unseen &gt; 0">
+        <Script code="@side := @left_role == '' || @left_role == @role ? 1 : -1; @passed_unseen := 1"/>
+        <SavePose name="save_home" x="{@home_x}" y="{@home_y}" yaw="{@home_yaw}"/>
+      </Sequence>
+      <AlwaysSuccess/>
     </Fallback>
   </BehaviorTree>
 
-  <!-- Passed unseen, it may have been the other lane, and with it the other role. That shows once the gate has been seen after
-       all, or what puts the map right: from the way that the vehicle took. Never fails. -->
+  <!-- Passed unseen, it may have been the other lane, and with it the other role, or by beside the gate, and then nothing has
+       counted. That shows once the gate has been seen after all, or what puts the map right: from the way that the vehicle
+       took. Never fails. -->
   <BehaviorTree ID="TellTheLane">
     <ForceSuccess _skipIf="@passed_unseen &lt; 1">
       <Sequence name="tell_the_lane">
@@ -226,7 +226,20 @@
           <PropSeen prop="slalom_*"/>
           <PropSeen prop="torpedo_board"/>
         </Fallback>
-        <LaneTaken left="{left}"/>
+        <LaneTaken left="{left}" through="{through}" x="{x}" y="{y}"/>
+        <!-- A pass more than there had to be costs a tenth of what a run is worth that was not through. -->
+        <Repeat num_cycles="2">
+          <Sequence name="once_more" _skipIf="through &gt; 0.6">
+            <Script code="@rows := 0; before := x - 2.0; beyond := x + 1.5"/>
+            <ForceSuccess>
+              <SubTree ID="GoTo" prop="gate" x="{before}" y="{y}"/>
+            </ForceSuccess>
+            <ForceSuccess>
+              <SubTree ID="PassUnseen" frame="gate" before="{before}" beyond="{beyond}" aside="{y}" reach="9.0"/>
+            </ForceSuccess>
+            <LaneTaken left="{left}" through="{through}" x="{x}" y="{y}"/>
+          </Sequence>
+        </Repeat>
         <Script code="@passed_unseen := 0"/>
         <ScriptCondition name="the_other_one" code="(@side &gt; 0 ? 1 - left : left) &gt; 0.6"/>
         <Script code="@side := -@side"/>
@@ -312,6 +325,7 @@
       <input_port name="frame">gate, by the course map; or start, by guess</input_port>
       <input_port name="before">x to line up at, 2 m before the gate</input_port>
       <input_port name="beyond">x to go on to, past it</input_port>
+      <input_port name="aside" default="0.0">y that its middle is at</input_port>
       <input_port name="reach">Meters from here that ours is within</input_port>
     </SubTree>
     <SubTree ID="PassGate">

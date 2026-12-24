@@ -3,10 +3,12 @@
 #include <cmath>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "nodes.hpp"
@@ -239,7 +241,7 @@ class Locate : public MissionAction<BT::SyncActionNode> {
     using MissionAction::MissionAction;
 
     static BT::PortsList providedPorts() {
-        return {BT::InputPort<std::string>("prop", "vehicle", "vehicle, or a prop's name"),
+        return {BT::InputPort<std::string>("prop", "vehicle", "vehicle, start, or a prop's name"),
                 BT::InputPort<std::string>("frame", "A prop's name"),
                 BT::OutputPort<double>("x", "Meters along the frame"), BT::OutputPort<double>("y", "Meters left")};
     }
@@ -251,25 +253,31 @@ class Locate : public MissionAction<BT::SyncActionNode> {
         }
         const Prop *prop = mission.prop(wanted);
         const Prop *frame = mission.prop(where);
-        if (frame == nullptr || (prop == nullptr && wanted != "vehicle")) {
+        if (frame == nullptr || (prop == nullptr && wanted != "vehicle" && wanted != "start")) {
             return BT::NodeStatus::FAILURE;
         }
-        const Pose at = into(origin(*frame), prop != nullptr ? origin(*prop) : vehicle.measured());
+        const Pose at = into(origin(*frame), prop != nullptr     ? origin(*prop)
+                                             : wanted == "start" ? Pose{}
+                                                                 : vehicle.measured());
         setOutput("x", at[X]);
         setOutput("y", at[Y]);
         return BT::NodeStatus::SUCCESS;
     }
 };
 
-// Which of the gate's lanes the vehicle took, by the way it came and by where the gate is known to be now. When it
-// passed nobody may have seen it, and it may have tried several ways: the first that led through counts, wherever
-// within its sigma the gate is. FAILURE if hardly any place of it has one.
+// By the way that the vehicle came: whether it has been through the gate, by which of its lanes, and where to try next.
+// When it passed nobody may have seen the gate, and it may have tried several ways: the first that led through counts,
+// wherever the gate may be by its covariance and by what the vehicle ran into. That was a leg of it, most likely, or
+// another pole, which the map has as far off as the gate until it has been seen.
 class LaneTaken : public MissionAction<BT::SyncActionNode> {
    public:
     using MissionAction::MissionAction;
 
     static BT::PortsList providedPorts() {
-        return {BT::OutputPort<double>("left", "How likely it was the left one, 0 to 1")};
+        return {BT::OutputPort<double>("through", "How likely it has been through the gate: 0 to 1"),
+                BT::OutputPort<double>("left", "How likely that was by the left lane, if it was"),
+                BT::OutputPort<double>("x", "Meters further on that the gate most likely stands, if it was not"),
+                BT::OutputPort<double>("y", "Meters further to the left")};
     }
 
     BT::NodeStatus tick() override {
@@ -277,45 +285,147 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
         if (gate == nullptr) {
             return BT::NodeStatus::FAILURE;
         }
-        std::vector<double> passes;  // m left of its middle, first to last
-        std::optional<Pose> before;
-        for (const auto &[x, y] : mission.way) {
-            const Pose at = into(origin(*gate), {x, y, 0.0, 0.0, 0.0, 0.0});
-            if (before && (*before)[X] < 0.0 && at[X] >= 0.0) {
-                const double part = -(*before)[X] / (at[X] - (*before)[X]);
-                passes.push_back((*before)[Y] + part * (at[Y] - (*before)[Y]));
+        const Pose at = origin(*gate);
+        const auto fromIt = [&](const Point &point) -> Point {
+            const Pose there = into(at, {point.x, point.y, 0.0, 0.0, 0.0, 0.0});
+            return {there[X], there[Y]};
+        };
+        std::vector<Point> way, bumps;
+        std::ranges::transform(mission.way, std::back_inserter(way), fromIt);
+        for (const Point &bump : mission.bumps) {
+            // Once for each place, however often it tried that.
+            const Point there = fromIt(bump);
+            if (std::ranges::all_of(bumps, [&](const Point &other) { return distance(there, other) > NEAR; })) {
+                bumps.push_back(there);
             }
-            before = at;
         }
+        const std::vector<Pole> poles = polesFrom(at);
+        // Its covariance through it and to its left: how far off it may be that way, and to the side by that and
+        // besides.
+        const auto &odom = gate->pose.covariance;  // of x, y, z, roll, pitch, yaw, by rows
+        const double cosine = std::cos(at[YAW]), sine = std::sin(at[YAW]);
+        const double xx = cosine * cosine * odom[0] + 2.0 * cosine * sine * odom[1] + sine * sine * odom[7] + EXACT;
+        const double yy = sine * sine * odom[0] - 2.0 * cosine * sine * odom[1] + cosine * cosine * odom[7] + EXACT;
+        const double xy = cosine * sine * (odom[7] - odom[0]) + (cosine * cosine - sine * sine) * odom[1];
+        const double besides = std::sqrt(std::max(yy - xy * xy / xx, EXACT));
+
         const double leg = 2.0 * mission.parameters.measures().at("gate_lane");
-        const double unsure = std::max(sigma(*gate), 0.05);
         double all = 0.0, left = 0.0, right = 0.0;
-        for (double off = -4.0; off <= 4.0; off += 0.05) {  // sigmas
-            const double weight = std::exp(-off * off / 2.0);
-            all += weight;
-            const auto first =
-                std::ranges::find_if(passes, [&](const double pass) { return std::fabs(pass + off * unsure) < leg; });
-            if (first != passes.end()) {
-                (*first + off * unsure > 0.0 ? left : right) += weight;
+        std::vector<std::pair<Point, double>> elsewhere;  // where it may stand if no pass led through, by how likely
+        for (double i = -2.95; i < 3.0; i += 0.1) {       // sigmas
+            const double further = i * std::sqrt(xx);
+            const std::vector<double> passed = passes(way, further);
+            for (double j = -2.95; j < 3.0; j += 0.1) {
+                const double aside = xy / xx * further + j * besides;
+                double weight = std::exp(-(i * i + j * j) / 2.0);
+                for (const Point &bump : bumps) {
+                    weight *= ranInto(bump, poles, {further, aside});
+                }
+                all += weight;
+                const auto first =
+                    std::ranges::find_if(passed, [&](const double pass) { return std::fabs(pass - aside) < leg; });
+                if (first != passed.end()) {
+                    (*first > aside ? left : right) += weight;
+                } else {
+                    elsewhere.push_back({{further, aside}, weight});
+                }
             }
         }
-        if (left + right < BARELY * all) {
-            RCLCPP_WARN(logger(), "%s: not through the gate, by where it is now.", name().c_str());
-            return BT::NodeStatus::FAILURE;
+        const double through = (left + right) / all;
+        const double chance = through > 0.0 ? left / (left + right) : 0.5;
+        constexpr double HULL = 0.3;  // m to either side
+        const Point next = whereMost(elsewhere, leg - HULL);
+        std::string went;
+        for (const double pass : passes(way, 0.0)) {
+            went += std::format("{}{:.2f}", went.empty() ? "" : ", ", pass);
         }
-        const double chance = left / (left + right);
-        std::string where;
-        for (const double pass : passes) {
-            where += std::format("{}{:.2f}", where.empty() ? "" : ", ", pass);
-        }
-        RCLCPP_INFO(logger(), "%s: the left one by %.0f %% (went %s m left of its middle, which is %.2f m sure).",
-                    name().c_str(), 100.0 * chance, where.c_str(), unsure);
+        RCLCPP_INFO(logger(),
+                    "%s: through it by %.0f %%, and then the left one by %.0f %% (went %s m left of its middle, "
+                    "which is %.2f m sure, and %.2f m through it; bumps: %zu); else try %.2f, %.2f.",
+                    name().c_str(), 100.0 * through, 100.0 * chance, went.empty() ? "nowhere" : went.c_str(),
+                    std::sqrt(yy), std::sqrt(xx), bumps.size(), next.x, next.y);
+        setOutput("through", through);
         setOutput("left", chance);
+        setOutput("x", next.x);
+        setOutput("y", next.y);
         return BT::NodeStatus::SUCCESS;
     }
 
    private:
-    static constexpr double BARELY = 0.1;
+    struct Pole {
+        Point at;      // from the gate
+        double sigma;  // m, of a bump to it
+        bool shifts;   // it is off as the gate is
+    };
+
+    std::vector<Pole> polesFrom(const Pose &gate) const {
+        constexpr double MAPPED = 0.4;  // m, one sigma: of the map in the places of two props to each other
+        std::vector<Pole> poles;
+        for (const Solid &solid : mission.parameters.solids()) {
+            for (const std::string &name : mission.prop_names()) {
+                const Prop *known = matches(solid.prop, name) ? mission.prop(name) : nullptr;
+                if (known != nullptr) {
+                    const Pose at = into(gate, outOf(origin(*known), {0.0, solid.left, 0.0, 0.0, 0.0, 0.0}));
+                    const bool seen = known->id != 0;
+                    const double own = name == "gate" ? 0.0 : seen ? sigma(*known) : MAPPED;
+                    poles.push_back({{at[X], at[Y]}, std::hypot(NEAR, own), name == "gate" || !seen});
+                }
+            }
+        }
+        return poles;
+    }
+
+    // How likely the vehicle got stuck there, if the gate stands `off` where it should be.
+    static double ranInto(const Point &bump, const std::vector<Pole> &poles, const Point &off) {
+        constexpr double ANYTHING = 0.1;  // of a bump into a pole
+        double likely = ANYTHING;
+        for (const Pole &pole : poles) {
+            const Point at = pole.shifts ? Point{pole.at.x + off.x, pole.at.y + off.y} : pole.at;
+            const double sigmas = distance(bump, at) / pole.sigma;
+            likely += std::pow(NEAR / pole.sigma, 2) * std::exp(-sigmas * sigmas / 2.0);
+        }
+        return likely;
+    }
+
+    // How far left of its middle the `way` led past `x` in the gate's direction, first to last.
+    static std::vector<double> passes(const std::vector<Point> &way, const double x) {
+        std::vector<double> passes;
+        for (std::size_t i = 1; i < way.size(); ++i) {
+            const Point &from = way[i - 1], &to = way[i];
+            if (from.x < x && to.x >= x) {
+                passes.push_back(from.y + (x - from.x) / (to.x - from.x) * (to.y - from.y));
+            }
+        }
+        return passes;
+    }
+
+    // The middle of what one more pass would lead through most of, `aside` to either side of it.
+    static Point whereMost(const std::vector<std::pair<Point, double>> &places, const double aside) {
+        constexpr double ALONG = 1.5;  // m: as far as a pass goes on either side of it
+        Point best{};
+        double most = 0.0;
+        for (std::size_t i = 0; i < places.size(); i += 7) {
+            const Point &aim = places[i].first;
+            double sum = 0.0, x = 0.0, y = 0.0;
+            for (const auto &[at, weight] : places) {
+                if (std::fabs(at.x - aim.x) < ALONG && std::fabs(at.y - aim.y) < aside) {
+                    sum += weight;
+                    x += weight * at.x;
+                    y += weight * at.y;
+                }
+            }
+            if (sum > most) {
+                most = sum;
+                best = {x / sum, y / sum};
+            }
+        }
+        return best;
+    }
+
+    // As exact as it can be known by now where the vehicle passed, m².
+    static constexpr double EXACT = 0.05 * 0.05;
+    // From the hull's end to what stopped it, one sigma, m.
+    static constexpr double NEAR = 0.4;
 };
 
 // Which of several props another one is by: what the pinger marks. What it says of that itself, its label `at`, comes

@@ -15,22 +15,11 @@
   <!-- Those there are left. -->
   <BehaviorTree ID="FireTorpedoes">
     <Sequence name="fire_torpedoes">
-      <SubTree ID="FindBoard"/>
-      <ForceSuccess>
-        <SubTree ID="ReadBoard"/>
-      </ForceSuccess>
-      <ForceSuccess>
-        <Move name="square_up" frame="torpedo_board" tool="front_camera_link" x="-1.1" y="0.0" z="0.0" yaw="0.0"
-              tolerance="0.1" angle_tolerance="0.035" timeout_msec="20000" blind="true"/>
-      </ForceSuccess>
-      <!-- What was seen from the side or from further away is not exact enough. A sub_vision that just died is back within
-           that time; if there is nothing to be seen from here all the same, better come back later. -->
-      <Fallback name="fresh_look">
-        <WaitForProp prop="torpedo_board" fresh="10" timeout_msec="20000"/>
-        <ScriptCondition name="or_never" code="insist &gt; 0"/>
-      </Fallback>
-      <!-- The role may turn out to be the other one now. -->
+      <SubTree ID="FaceBoard" insist="{insist}"/>
+      <!-- The role may turn out to be the other one now, or that it has to go back to the gate first. -->
       <SubTree ID="TellTheLane"/>
+      <Locate frame="torpedo_board" x="{away}"/>
+      <SubTree ID="FaceBoard" insist="{insist}" _skipIf="away &gt; -4"/>
       <Script code="large := 'opening_' .. @role .. '_large'; small := 'opening_' .. @role .. '_small'"/>
       <ForceSuccess _skipIf="@torpedo &gt; 0">
         <SubTree ID="Shoot" opening="{large}" y="{@hole_large_y}" z="{@hole_large_z}" tolerance="0.025"/>
@@ -53,6 +42,26 @@
         <Move name="back_off" frame="relative" x="-2.0" blind="true"/>
       </ForceSuccess>
       <ScriptCondition name="any_fired" code="@torpedo &gt; 0"/>
+    </Sequence>
+  </BehaviorTree>
+
+  <!-- From in front of it, near, and just now. -->
+  <BehaviorTree ID="FaceBoard">
+    <Sequence name="face_board">
+      <SubTree ID="FindBoard"/>
+      <ForceSuccess>
+        <SubTree ID="ReadBoard"/>
+      </ForceSuccess>
+      <ForceSuccess>
+        <Move name="square_up" frame="torpedo_board" tool="front_camera_link" x="-1.1" y="0.0" z="0.0" yaw="0.0"
+              tolerance="0.1" angle_tolerance="0.035" timeout_msec="20000" blind="true"/>
+      </ForceSuccess>
+      <!-- What was seen from the side or from further away is not exact enough. A sub_vision that just died is back within
+           that time; if there is nothing to be seen from here all the same, better come back later. -->
+      <Fallback name="fresh_look">
+        <WaitForProp prop="torpedo_board" fresh="10" timeout_msec="20000"/>
+        <ScriptCondition name="or_never" code="insist &gt; 0"/>
+      </Fallback>
     </Sequence>
   </BehaviorTree>
 
@@ -193,6 +202,9 @@
   <TreeNodesModel>
     <SubTree ID="FireTorpedoes">
       <input_port name="insist">1 to fire even if the board is out of sight by then</input_port>
+    </SubTree>
+    <SubTree ID="FaceBoard">
+      <input_port name="insist">1 to go on even if it is out of sight then</input_port>
     </SubTree>
     <SubTree ID="StillInSight">
       <input_port name="insist">1 to go on even if it is not</input_port>

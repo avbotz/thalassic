@@ -50,6 +50,9 @@
             <input_port name="id">0 or 1, and 0 first; {@torpedo} and {@marker} are the next</input_port>
             <input_port name="dwell_msec" default="0">Keep still this much longer than the servo takes</input_port>
         </Action>
+        <SubTree ID="FaceBoard">
+            <input_port name="insist">1 to go on even if it is out of sight then</input_port>
+        </SubTree>
         <SubTree ID="FillBins"/>
         <SubTree ID="Find">
             <input_port name="prop">Prop name, or a prefix ending in *</input_port>
@@ -95,10 +98,13 @@
         </Condition>
         <SubTree ID="Home"/>
         <Action ID="LaneTaken">
-            <output_port name="left">How likely it was the left one, 0 to 1</output_port>
+            <output_port name="through">How likely it has been through the gate: 0 to 1</output_port>
+            <output_port name="left">How likely that was by the left lane, if it was</output_port>
+            <output_port name="x">Meters further on that the gate most likely stands, if it was not</output_port>
+            <output_port name="y">Meters further to the left</output_port>
         </Action>
         <Action ID="Locate">
-            <input_port name="prop" default="vehicle">vehicle, or a prop's name</input_port>
+            <input_port name="prop" default="vehicle">vehicle, start, or a prop's name</input_port>
             <input_port name="frame">A prop's name</input_port>
             <output_port name="x">Meters along the frame</output_port>
             <output_port name="y">Meters left</output_port>
@@ -177,6 +183,7 @@
             <input_port name="frame">gate, by the course map; or start, by guess</input_port>
             <input_port name="before">x to line up at, 2 m before the gate</input_port>
             <input_port name="beyond">x to go on to, past it</input_port>
+            <input_port name="aside" default="0.0">y that its middle is at</input_port>
             <input_port name="reach">Meters from here that ours is within</input_port>
         </SubTree>
         <Condition ID="PropSeen">

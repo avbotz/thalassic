@@ -7,6 +7,26 @@
 
 #include <nlohmann/json.hpp>
 
+namespace {
+
+nlohmann::json listed(const std::vector<Point> &points) {
+    auto list = nlohmann::json::array();
+    for (const Point &point : points) {
+        list.push_back({point.x, point.y});
+    }
+    return list;
+}
+
+std::vector<Point> points(const nlohmann::json &list) {
+    std::vector<Point> points;
+    for (const auto &point : list) {
+        points.push_back({point.at(0).get<double>(), point.at(1).get<double>()});
+    }
+    return points;
+}
+
+}  // namespace
+
 void replaceFile(const std::string &path, const std::string &text) {
     const std::string partial = path + ".tmp";
     std::ofstream file(partial, std::ios::trunc);
@@ -25,10 +45,8 @@ void Checkpoint::save(const std::string &path) const {
         json["tasks"].push_back(
             {{"name", task.name}, {"state", task.state}, {"duration", task.duration}, {"crashes", task.crashes}});
     }
-    json["bumps"] = nlohmann::json::array();
-    for (const Point &bump : bumps) {
-        json["bumps"].push_back({bump.x, bump.y});
-    }
+    json["bumps"] = listed(bumps);
+    json["way"] = listed(way);
     json["blackboard"] = nlohmann::json::object();
     for (const auto &[key, value] : blackboard) {
         std::visit([&](const auto &held) { json["blackboard"][key] = held; }, value);
@@ -55,9 +73,8 @@ std::optional<Checkpoint> Checkpoint::load(const std::string &path) {
             checkpoint.tasks.push_back({task.at("name").get<std::string>(), task.at("state").get<std::uint8_t>(),
                                         task.at("duration").get<double>(), task.at("crashes").get<int>()});
         }
-        for (const auto &bump : json.at("bumps")) {
-            checkpoint.bumps.push_back({bump.at(0).get<double>(), bump.at(1).get<double>()});
-        }
+        checkpoint.bumps = points(json.at("bumps"));
+        checkpoint.way = points(json.at("way"));
         for (const auto &[key, value] : json.at("blackboard").items()) {
             // NaN, which JSON has no word for, comes back as null: as good as unset.
             if (value.is_number()) {

@@ -1553,30 +1553,107 @@ TEST_F(MissionTest, LocateGivesAPlaceInAPropsFrame) {
     EXPECT_NEAR(at("gy"), 0.0, 1e-9);
     EXPECT_NEAR(at("vx"), -2.0, 1e-9);
     EXPECT_NEAR(at("vy"), 5.0, 1e-9);
+    // The start is where the run began, wherever the vehicle is by now.
+    vehicle().pose[X] = 3.0;
+    auto start = tree(R"(<Locate prop="start" frame="slalom_1" x="{vx}" y="{vy}"/>)");
+    EXPECT_EQ(start.tickExactlyOnce(), Status::SUCCESS);
+    EXPECT_NEAR(start.rootBlackboard()->get<double>("vx"), -2.0, 1e-9);
+    EXPECT_NEAR(start.rootBlackboard()->get<double>("vy"), 5.0, 1e-9);
     auto unknown = tree(R"(<Locate prop="table" frame="slalom_1" x="{gx}" y="{gy}"/>)");
     EXPECT_EQ(unknown.tickExactlyOnce(), Status::FAILURE);
 }
 
 TEST_F(MissionTest, TheLaneTakenIsByWhereTheGateIsKnownToBeNow) {
-    // Past where it should be, back the same way, and once more 2.3 m to the right.
-    node->way = {{0.0, 0.0}, {3.0, 0.3}, {6.0, 0.3}, {3.0, 0.3}, {3.0, -2.0}, {6.0, -2.0}};
-    const auto left = [&](const double y, const double sigma = 0.02) {
-        Prop gate = makeProp("gate", 5.0, y, -0.2, 0.0, 0);
-        gate.pose.covariance[0] = gate.pose.covariance[7] = sigma * sigma;
-        see(gate);
-        auto t = tree(R"(<LaneTaken left="{left}"/>)");
-        return t.tickExactlyOnce() == Status::SUCCESS ? t.rootBlackboard()->get<double>("left") : NAN;
+    struct Odds {
+        double left, through, x, y;
     };
-    EXPECT_GT(left(0.0), 0.99);
-    EXPECT_LT(left(0.7), 0.01);
-    EXPECT_GT(left(-2.4), 0.99) << "the first time it went by beside it";
-    EXPECT_TRUE(std::isnan(left(5.0))) << "it went through neither lane";
+    // Past where it should be, back the same way, and once more 2.3 m to the right.
+    std::vector<Point> way = {{0.0, 0.0}, {3.0, 0.3}, {6.0, 0.3}, {3.0, 0.3}, {3.0, -2.0}, {6.0, -2.0}}, bumps;
+    std::vector<Point> poles;  // that have been seen
+    node->parameters.obstacles = {"gate 1.5 0.05", "gate -1.5 0.05", "slalom_* 0.0 0.02"};
+    // The gate is at 5 m and `y`, but for `sigma` either way: further to the left when it is further on, if `both` is
+    // 1, and further to the right if it is -1. How all of it is turned in odom makes no difference.
+    const auto odds = [&](const double y, const double sigma = 0.02, const double both = 0.0) {
+        std::vector<Odds> turned;
+        for (const double turn : {0.0, 2.0}) {
+            const Pose frame{1.0, -3.0, 0.0, 0.0, 0.0, turn};
+            const auto inOdom = [&](std::vector<Point> points) {
+                for (Point &point : points) {
+                    const Pose at = outOf(frame, {point.x, point.y, 0.0, 0.0, 0.0, 0.0});
+                    point = {at[X], at[Y]};
+                }
+                return points;
+            };
+            node->way = inOdom(way);
+            node->bumps = inOdom(bumps);
+            const Pose at = outOf(frame, {5.0, y, -0.2, 0.0, 0.0, 0.0});
+            Prop gate = makeProp("gate", at[X], at[Y], at[Z], at[YAW], 0);
+            gate.pose.covariance[0] = sigma * sigma * (1.0 - both * std::sin(2.0 * turn));
+            gate.pose.covariance[7] = sigma * sigma * (1.0 + both * std::sin(2.0 * turn));
+            gate.pose.covariance[1] = gate.pose.covariance[6] = sigma * sigma * both * std::cos(2.0 * turn);
+            std::vector<Prop> seen = {gate};
+            for (const auto &[x, y] : inOdom(poles)) {
+                seen.push_back(makeProp("slalom_" + std::to_string(seen.size()), x, y, -1.2));
+            }
+            see(seen);
+            auto t = tree(R"(<LaneTaken left="{left}" through="{through}" x="{x}" y="{y}"/>)");
+            EXPECT_EQ(t.tickExactlyOnce(), Status::SUCCESS);
+            const auto told = [&](const char *key) { return t.rootBlackboard()->get<double>(key); };
+            turned.push_back({told("left"), told("through"), told("x"), told("y")});
+        }
+        EXPECT_NEAR(turned[0].left, turned[1].left, 1e-6);
+        EXPECT_NEAR(turned[0].through, turned[1].through, 1e-6);
+        EXPECT_NEAR(turned[0].x, turned[1].x, 1e-6);
+        EXPECT_NEAR(turned[0].y, turned[1].y, 1e-6);
+        return turned[0];
+    };
+    EXPECT_GT(odds(0.0).left, 0.99);
+    EXPECT_LT(odds(0.7).left, 0.01);
+    EXPECT_GT(odds(-2.4).left, 0.99) << "the first time it went by beside it";
     // Both ways led through, by where it is now: the first counts, though the second was nearer to its middle.
-    EXPECT_GT(left(-0.9), 0.99);
-    // The less sure the gate's place is, the less sure that is.
-    EXPECT_NEAR(left(0.0, 0.6), 0.67, 0.02);
-    EXPECT_NEAR(left(0.3, 0.6), 0.50, 0.02);
-    EXPECT_NEAR(left(-0.9, 0.6), 0.69, 0.02);
+    EXPECT_GT(odds(-0.9).left, 0.99);
+    EXPECT_GT(odds(0.0).through, 0.99);
+    EXPECT_LT(odds(5.0).through, 0.01) << "it went by beside it both times";
+    // The less sure the gate's place is, the less sure is all of that. By throwing it about 200,000 times.
+    EXPECT_NEAR(odds(0.0, 0.6).left, 0.67, 0.02);
+    EXPECT_NEAR(odds(0.3, 0.6).left, 0.50, 0.02);
+    EXPECT_NEAR(odds(-0.9, 0.6).left, 0.70, 0.02);
+    EXPECT_NEAR(odds(0.0, 0.6).through, 0.95, 0.02);
+    EXPECT_NEAR(odds(1.8, 0.6).through, 0.48, 0.02);
+    // By sight of what is far away it is known which ways the gate may be off: here it is the last of the way that led
+    // through, if it is further on.
+    way = {{0.0, 0.0}, {6.0, 0.0}, {6.0, 2.0}, {8.0, 2.0}};
+    EXPECT_NEAR(odds(0.0, 2.0, 0.97).through, 0.69, 0.02);
+    EXPECT_NEAR(odds(0.0, 2.0, -0.97).through, 0.46, 0.02);
+    // So that it is worth trying further on and to the left, or to the right.
+    way = {{0.0, 0.0}, {6.5, 0.0}};
+    for (const double both : {0.97, -0.97}) {
+        const Odds next = odds(0.0, 2.0, both);
+        EXPECT_GT(std::fabs(next.x), 1.5);
+        EXPECT_GT(std::fabs(next.y), 1.5);
+        EXPECT_GT(both * next.x * next.y, 0.0);
+    }
+    // Known well one way, it is a pass's width beside the last, on either side.
+    EXPECT_NEAR(odds(0.0, 0.02).y, 0.0, 0.2);
+    const double beside = std::fabs(odds(0.0, 1.5).y);
+    EXPECT_GT(beside, 1.8);
+    EXPECT_LT(beside, 3.2);
+    // Stuck 1 m to the left: that was a leg, most likely the one on that side, so it has been through on the left; and
+    // on the right the other one. If it has not, it was on the outside of that leg.
+    bumps = {{5.0, 1.0}, {5.1, 1.1}};
+    EXPECT_GT(odds(0.0, 1.0).left, 0.7);
+    EXPECT_GT(odds(0.0, 1.0).y, 1.8);
+    bumps = {{5.0, -1.0}};
+    EXPECT_LT(odds(0.0, 1.0).left, 0.3);
+    EXPECT_LT(odds(0.0, 1.0).y, -1.8);
+    // Where nothing of the course stands it says nothing.
+    bumps = {{-20.0, 3.0}};
+    EXPECT_NEAR(odds(0.0, 1.0).left, 0.5, 0.01);
+    // And a pole that has been seen there explains it as well as a leg would.
+    bumps = {{5.0, 1.0}};
+    const double without = odds(0.0, 1.0).left;
+    poles = bumps;
+    EXPECT_LT(odds(0.0, 1.0).left, without - 0.1);
 }
 
 TEST_F(MissionTest, TreesCanBranchOnTheRole) {
@@ -2449,6 +2526,45 @@ TEST_F(ExecuteTest, WhatItRanIntoIsGoneAroundByTheNextProcessToo) {
     EXPECT_GT(std::fabs(node->vehicle.targets[Y]), 0.8);
 }
 
+TEST_F(ExecuteTest, TheWayItHasComeIsKnownToTheNextProcessToo) {
+    const std::string body = R"(<Wait msec="10000000"/>)";
+    const std::string file = scratch("checkpoint.json");
+    std::filesystem::remove(file);
+    load(body);
+    node->checkpoint = file;
+    node->begin();
+    double far = 0.0;
+    const auto swim = [&](const double length) {
+        for (const double to = far + length; far < to; far += 0.05) {
+            node->vehicle.pose[X] = far;
+            ASSERT_TRUE(go(50ms));
+        }
+    };
+    // From the start on and without gaps, but no longer than it needs to be: a line of the file for each point of it.
+    const auto expectTheWay = [&] {
+        const auto &way = node->way;
+        ASSERT_GT(way.size(), 150u);
+        EXPECT_LE(way.size(), 400u);
+        EXPECT_EQ(way.front().x, 0.0);
+        EXPECT_NEAR(way.back().x, far, 0.7);
+        for (std::size_t i = 1; i < way.size(); ++i) {
+            ASSERT_GT(way[i].x, way[i - 1].x);
+            ASSERT_LT(way[i].x - way[i - 1].x, 0.7);
+        }
+    };
+    swim(100.0);
+    expectTheWay();
+    node->report();
+    node.reset();
+    load(body);
+    node->checkpoint = file;
+    node->progress = {};
+    ASSERT_TRUE(node->restore());
+    node->begin();
+    swim(50.0);
+    expectTheWay();
+}
+
 TEST_F(ExecuteTest, TheCheckpointIsNoOlderThanASecond) {
     load(R"(<Sequence><Script code="@objects += 1"/><Wait msec="60000"/></Sequence>)");
     node->checkpoint = scratch("checkpoint.json");
@@ -2503,6 +2619,7 @@ TEST(Checkpoints, SurviveTheDisk) {
     saved.tasks = {{"gate", TaskMsg::SUCCEEDED, 61.5, 0}, {"slalom", TaskMsg::RUNNING, 3.0, 1}};
     saved.spent = {"torpedo_0"};
     saved.bumps = {{2.5, 0.0}, {-1.0, 3.25}};
+    saved.way = {{0.0, 0.0}, {0.1, 0.02}, {0.2, 0.04}};
     saved.blackboard = {{"role", "SEARCH"}, {"side", -1.0}, {"start_heading", UNSET}};
     saved.save(file);
     const auto loaded = Checkpoint::load(file);
@@ -2518,6 +2635,9 @@ TEST(Checkpoints, SurviveTheDisk) {
     ASSERT_EQ(loaded->bumps.size(), 2u);
     EXPECT_EQ(loaded->bumps[1].x, -1.0);
     EXPECT_EQ(loaded->bumps[1].y, 3.25);
+    ASSERT_EQ(loaded->way.size(), 3u);
+    EXPECT_EQ(loaded->way[2].x, 0.2);
+    EXPECT_EQ(loaded->way[2].y, 0.04);
     EXPECT_EQ(std::get<std::string>(loaded->blackboard.at("role")), "SEARCH");
     EXPECT_EQ(std::get<double>(loaded->blackboard.at("side")), -1.0);
     EXPECT_FALSE(loaded->blackboard.contains("start_heading"));  // nan is as good as unset

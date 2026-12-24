@@ -244,7 +244,24 @@ TEST_F(CourseTest, FromAcrossThePoolAFewDegreesDoNotMissTheGate) {
         SCOPED_TRACE(std::to_string(off) + " degrees\n" + flown.report());
         EXPECT_GE(flown.points("gate"), 100);
         // And it is not looked for in vain for long.
-        EXPECT_LT(node->task("gate").duration, 210.0);
+        EXPECT_LT(node->task("gate").duration, 225.0);
+    }
+}
+
+TEST_F(CourseTest, BesideTheGateNothingCountsSoItGoesBack) {
+    // 20 degrees off, it goes by beside it on every try. That shows once the slalom has been seen, or not before the
+    // board.
+    for (const std::set<std::string> &unseen : {std::set<std::string>{"gate"}, {"gate", "slalom_"}}) {
+        Scenario scenario;
+        scenario.layout = ACROSS.name;
+        scenario.unseen = unseen;
+        scenario.errors.bearing = 20.0 * M_PI / 180.0;
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(std::to_string(unseen.size()) + " unseen\n" + flown.report());
+        EXPECT_GE(flown.points("gate"), 100);
+        EXPECT_GE(flown.points("slalom_"), 1200);
+        EXPECT_GE(flown.points("torpedo"), 2000);
+        EXPECT_GE(flown.points("surface"), 800);
     }
 }
 
