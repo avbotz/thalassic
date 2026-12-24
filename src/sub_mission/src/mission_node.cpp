@@ -29,6 +29,8 @@ constexpr auto PROPS_FRESH = 2s;
 constexpr auto REBASE_SETTLE = 1s;
 // How long a resumed mission waits for the props the last process knew.
 constexpr auto RESUME_PROPS = 2s;
+// A sub_control that crashed takes commands again after some 3 s.
+constexpr auto LET_GO_WAIT = 10s;
 
 double seconds(const MissionClock::duration duration) { return std::chrono::duration<double>(duration).count(); }
 
@@ -167,7 +169,7 @@ void MissionNode::kill_callback(const std_msgs::msg::Bool &msg) {
     if (killed) {
         RCLCPP_WARN(get_logger(), "Kill switch engaged.");
         // The next release begins another run, and no propeller of that one may start by this one's commands.
-        vehicle.silent = vehicle.silent || state == StatusMsg::RUNNING;
+        vehicle.silent = vehicle.silent || state != StatusMsg::WAITING;
     } else {
         RCLCPP_INFO(get_logger(), "Kill switch released.");
     }
@@ -190,7 +192,7 @@ void MissionNode::reset_callback(const PoseReset &msg) {
     progress.resets = msg.count;
     if (msg.new_run || (first && !resume)) {
         // Nothing in odom from before still holds: no target, prop or place.
-        vehicle.silent = vehicle.silent || state == StatusMsg::RUNNING;
+        vehicle.silent = vehicle.silent || state != StatusMsg::WAITING;
         vehicle.onNewRun();
         vision.clear();
         acoustics.clear();
@@ -227,6 +229,11 @@ void MissionNode::props_callback(PropSet &props, const PropArray &msg, const Pro
 const Prop *MissionNode::prop(const std::string &name, const unsigned min_seen) const {
     const Prop *seen = vision.find(name, min_seen);
     return seen != nullptr ? seen : acoustics.find(name, min_seen);
+}
+
+std::string MissionNode::leftRole() const {
+    const Prop *gate = prop("gate");
+    return !parameters.left_role.empty() ? parameters.left_role : gate != nullptr ? label(*gate, "left_role") : "";
 }
 
 std::vector<std::string> MissionNode::prop_names() const {
@@ -330,6 +337,7 @@ void MissionNode::refresh_blackboard() {
     blackboard->set("time_left", time_left());
     blackboard->set("torpedo", next("torpedo"));
     blackboard->set("marker", next("marker"));
+    blackboard->set("left_role", leftRole());
 }
 
 void MissionNode::save_progress() {
@@ -338,6 +346,7 @@ void MissionNode::save_progress() {
         return;
     }
     progress.odom = {vehicle.origin[X], vehicle.origin[Y], vehicle.origin[YAW]};
+    progress.bumps = bumps;
     const auto blackboard = tree->rootBlackboard();
     progress.blackboard.clear();
     for (const auto &key : blackboard->getKeys()) {
@@ -358,7 +367,7 @@ void MissionNode::save_progress() {
 std::vector<std::string> MissionNode::warnings() const {
     std::vector<std::string> warnings;
     if (!paused.empty()) {
-        warnings.push_back("paused, waiting for " + paused);
+        warnings.push_back((state == StatusMsg::WAITING ? "waiting for " : "paused, waiting for ") + paused);
     }
     if (state == StatusMsg::RUNNING) {
         if (!vision.heard) {
@@ -404,7 +413,11 @@ void MissionNode::registerNodes(BT::BehaviorTreeFactory &factory) {
 }
 
 void MissionNode::initBlackboard(BT::Blackboard &blackboard) const {
+    for (const auto &[name, value] : parameters.measures()) {
+        blackboard.set(name, value);
+    }
     blackboard.set("role", parameters.role);
+    blackboard.set("left_role", parameters.left_role);
     blackboard.set("side", 1.0);
     blackboard.set("objects", 0.0);
     blackboard.set("surfaced", 0);
@@ -479,13 +492,14 @@ bool MissionNode::restore() {
     }
     progress = *saved;
     vehicle.origin = {progress.odom[0], progress.odom[1], 0.0, 0.0, 0.0, progress.odom[2]};
+    bumps = progress.bumps;
     resume = true;
     return true;
 }
 
 std::string MissionNode::missing() const {
     if (killed) {
-        return "the kill switch release";
+        return std::string(RELEASE);
     }
     if (!armed) {
         return "sub_control to arm (control/status)";
@@ -521,6 +535,7 @@ bool MissionNode::activate() {
                        std::chrono::steady_clock::now() - asked < RESUME_PROPS) {
                 waiting = "sub_vision (vision/props)";
             }
+            paused = waiting;
         }
         if (waiting.empty()) {
             ready = ready.value_or(MissionClock::now());
@@ -657,6 +672,18 @@ void MissionNode::finish() {
     vehicle.flush();
 }
 
+bool MissionNode::lettingGo() {
+    const std::lock_guard<std::mutex> lock(state_mutex);
+    if (!vehicle.limp || vehicle.silent || vehicle.answered()) {
+        return false;
+    }
+    // Not while a pose reset is on its way, which may have begun another run.
+    if (vehicle.unanswered() && !reset_to_come()) {
+        vehicle.resend();
+    }
+    return true;
+}
+
 void MissionNode::execute() {
     if (!tree) {
         RCLCPP_ERROR(get_logger(), "No mission tree loaded.");
@@ -668,6 +695,16 @@ void MissionNode::execute() {
         std::this_thread::sleep_for(TICK);
     }
     finish();
+    // Somebody reaches for the vehicle next. A sub_control that is coming back from a crash would take hold of it, if
+    // nobody told that one to let go.
+    const auto deadline = std::chrono::steady_clock::now() + LET_GO_WAIT;
+    while (rclcpp::ok() && !interrupted && lettingGo()) {
+        if (std::chrono::steady_clock::now() > deadline) {
+            RCLCPP_ERROR(get_logger(), "sub_control does not say that it let go of the vehicle: kill it first.");
+            break;
+        }
+        std::this_thread::sleep_for(TICK);
+    }
 }
 
 bool MissionNode::run() {

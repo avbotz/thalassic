@@ -7,29 +7,34 @@
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Slalom">
-    <Task name="slalom" budget_sec="120" reserve_sec="130" props="slalom_*;path_1" points="1800">
-      <Sequence>
-        <ForceSuccess>
-          <Move name="depth" z="-1.2"/>
-        </ForceSuccess>
-        <Script code="rows := 0"/>
-        <ForceSuccess>
-          <SubTree ID="FindSlalom"/>
-        </ForceSuccess>
-        <ForceSuccess>
-          <Move name="depth" z="-1.2"/>
-        </ForceSuccess>
-        <!-- One more than there are, as one may turn out to be none. -->
-        <Repeat num_cycles="4">
-          <SubTree ID="Row" rows="{rows}" _skipIf="rows &gt; 2"/>
-        </Repeat>
-        <!-- The bins may lie back beside the slalom: far enough past it to turn that way clear of the last poles. -->
-        <ForceSuccess _skipIf="rows &lt; 1">
-          <Move name="clear_of_it" frame="relative" x="1.0" blind="true"/>
-        </ForceSuccess>
-        <ScriptCondition name="any_passed" code="rows &gt; 0"/>
-      </Sequence>
+    <Task name="slalom" budget_sec="120" reserve_sec="90" props="slalom_*;path_1" points="1800">
+      <SubTree ID="PassRows"/>
     </Task>
+  </BehaviorTree>
+
+  <!-- @rows counts them. -->
+  <BehaviorTree ID="PassRows">
+    <Sequence name="pass_rows">
+      <ForceSuccess>
+        <Move name="depth" z="-1.2"/>
+      </ForceSuccess>
+      <Script code="@rows := 0; beside := 0; further := 0.0"/>
+      <ForceSuccess>
+        <SubTree ID="FindSlalom"/>
+      </ForceSuccess>
+      <ForceSuccess>
+        <Move name="depth" z="-1.2"/>
+      </ForceSuccess>
+      <!-- One more than there are, as one may turn out to be none. -->
+      <Repeat num_cycles="4">
+        <SubTree ID="Row" beside="{beside}" further="{further}" _skipIf="@rows &gt; 2"/>
+      </Repeat>
+      <!-- The bins may lie back beside the slalom: far enough past it to turn that way clear of the last poles. -->
+      <ForceSuccess _skipIf="@rows &lt; 1">
+        <Move name="clear_of_it" frame="relative" x="1.0" blind="true"/>
+      </ForceSuccess>
+      <ScriptCondition name="any_passed" code="@rows &gt; 0"/>
+    </Sequence>
   </BehaviorTree>
 
   <!-- Until all three are known, by sight or by the map: from just past the gate the first may be too far to the side to
@@ -60,18 +65,20 @@
     </Fallback>
   </BehaviorTree>
 
-  <!-- The next row ahead: {row}, whatever its number is. In the handbook's drawing the second is 2 m behind the first and
-       1 m further left, and the third 2 m behind that and 0.6 m back to the right. At the venue it has been anything from
-       0.3 to 1.4 m to the side. -->
+  <!-- The next row ahead: {row}, whatever its number is. The handbook's drawing has the second one @slalom_2_x behind the
+       first and @slalom_2_y to the left of it, and the third at @slalom_3_x, @slalom_3_y. At the venue it has been anything
+       from 0.3 to 1.4 m to the side of the one before. -->
   <BehaviorTree ID="Row">
     <Fallback name="row">
       <Sequence name="known">
-        <!-- After the first, one more than 3 m away would be the third. -->
-        <Script code="reach := rows == 1 ? 3.0 : 0.0; left := rows == 1 ? 1.0 : -0.6; strayed := 0"/>
+        <Script code="on := @rows == 1 ? @slalom_2_x : @slalom_3_x - @slalom_2_x;
+                      left := @rows == 1 ? @slalom_2_y : @slalom_3_y - @slalom_2_y"/>
+        <!-- After the first, one half as far again would be the third. -->
+        <Script code="reach := @rows == 1 ? 1.5 * on : 0.0; strayed := 0"/>
         <Fallback name="which">
           <PropSeen name="next" prop="slalom_*" min_seen="0" ahead="true" within="{reach}" found="{row}"/>
           <!-- The search may have led past the first one. -->
-          <PropSeen name="gone_past" prop="slalom_*" found="{row}" _failureIf="rows &gt; 0"/>
+          <PropSeen name="gone_past" prop="slalom_*" found="{row}" _failureIf="@rows &gt; 0"/>
           <ReactiveFallback name="look_to_both_sides">
             <PropSeen name="next" prop="slalom_*" ahead="true" within="{reach}" found="{row}"/>
             <Sequence>
@@ -82,24 +89,41 @@
             </Sequence>
           </ReactiveFallback>
         </Fallback>
-        <Script code="gap := @side * 0.762; strayed := 1"/>
+        <Script code="gap := @side * @slalom_half_gap; strayed := 1"/>
         <RetryUntilSuccessful name="twice" num_attempts="2">
           <Sequence>
             <ForceSuccess>
-              <SubTree ID="LookAtRow" row="{row}" gap="{gap}" rows="{rows}"/>
+              <SubTree ID="LookAtRow" row="{row}" gap="{gap}" further="{further}"/>
             </ForceSuccess>
-            <Move name="line_up" frame="{row}" x="-1.0" y="{gap}" yaw="0.0" around="true" tolerance="0.15" blind="true"/>
-            <Move name="pass" frame="{row}" x="0.8" y="{gap}" yaw="0.0" blind="true"/>
+            <ForceSuccess>
+              <Sequence name="in_sight">
+                <PropSeen prop="{row}"/>
+                <Script code="beside := 0; further := 0.0"/>
+              </Sequence>
+            </ForceSuccess>
+            <Script code="line := beside &gt; 0 ? 0 : gap; before := further - 1; behind := further + 0.8"/>
+            <Fallback name="through">
+              <Sequence name="on_that_line">
+                <Move name="line_up" frame="{row}" x="{before}" y="{line}" yaw="0.0" around="true" tolerance="0.15" blind="true"/>
+                <Move name="pass" frame="{row}" x="{behind}" y="{line}" yaw="0.0" blind="true"/>
+              </Sequence>
+              <!-- One of its poles is in the way: so the rows are not where the map has them. Half a gap further, where the
+                   red one ought to be, is clear of them all and between the white ones, whichever it was. -->
+              <ForceFailure>
+                <Script code="beside := 1 - beside"/>
+              </ForceFailure>
+            </Fallback>
           </Sequence>
         </RetryUntilSuccessful>
-        <Script code="rows += 1"/>
+        <Script code="@rows += 1"/>
       </Sequence>
       <!-- From 0.8 m past the last row, in the middle of its gap. From anywhere else there is no telling where they are, and
            nothing to be had from running into them. -->
-      <Sequence name="by_the_drawing" _failureIf="rows &lt; 1 || strayed &gt; 0">
+      <Sequence name="by_the_drawing" _failureIf="@rows &lt; 1 || strayed &gt; 0">
+        <Script code="on := on - 0.2"/>
         <Move name="line_up" frame="relative" x="0.2" y="{left}" blind="true"/>
-        <Move name="pass" frame="relative" x="1.8" y="0.0" blind="true"/>
-        <Script code="rows += 1"/>
+        <Move name="pass" frame="relative" x="{on}" y="0.0" blind="true"/>
+        <Script code="@rows += 1"/>
       </Sequence>
       <AlwaysSuccess name="next_row"/>
     </Fallback>
@@ -112,10 +136,20 @@
       <PropSeen prop="{row}"/>
       <Sequence name="look">
         <Locate frame="{row}" x="{before}"/>
-        <Script code="before := rows &gt; 0 ? -1.2 : ((before &lt; -2 || before &gt; 0) ? -2.0 : (before &gt; -1 ? -1.0 : before))"/>
+        <Script code="before := @rows &gt; 0 ? -1.2 : ((before &lt; -2 || before &gt; 0) ? -2.0 : (before &gt; -1 ? -1.0 : before))"/>
         <Script code="towards := gap &gt; 0 ? -0.7 : 0.7; away := -2 * towards"/>
+        <Script code="before := before + further"/>
         <ForceSuccess>
-          <Move name="in_front" frame="{row}" x="{before}" y="{gap}" yaw="0.0" around="true" blind="true"/>
+          <Fallback name="in_front">
+            <Move name="there" frame="{row}" x="{before}" y="{gap}" yaw="0.0" around="true" blind="true"/>
+            <!-- Right after a row, what is beside the hull must be that one's poles still: so the rows stand further on than
+                 the map has them. -->
+            <Sequence name="further_on" _failureIf="@rows &lt; 1 || further &gt; 0">
+              <Script code="further := 0.6; before := before + further"/>
+              <Move name="clear_of_them" frame="relative" x="0.6" blind="true"/>
+              <Move name="there" frame="{row}" x="{before}" y="{gap}" yaw="0.0" blind="true"/>
+            </Sequence>
+          </Fallback>
         </ForceSuccess>
         <Wait msec="1000"/>
         <Spin name="towards" yaw="{towards}"/>
@@ -127,12 +161,13 @@
 
   <TreeNodesModel>
     <SubTree ID="Row">
-      <inout_port name="rows">Rows passed so far</inout_port>
+      <inout_port name="beside">1 to pass where the map has the red poles, as they are not there; else 0</inout_port>
+      <inout_port name="further">Meters that the rows stand further on than the map has them</inout_port>
     </SubTree>
     <SubTree ID="LookAtRow">
       <input_port name="row">Prop name of the row</input_port>
       <input_port name="gap">Meters left of its red pole to pass at</input_port>
-      <input_port name="rows">Rows passed so far</input_port>
+      <inout_port name="further">Meters that the rows stand further on than the map has them</inout_port>
     </SubTree>
   </TreeNodesModel>
 </root>

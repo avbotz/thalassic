@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -31,7 +32,11 @@ using StatusMsg = sub_mission_interfaces::msg::MissionStatus;
 
 class RosEnvironment : public ::testing::Environment {
    public:
-    void SetUp() override { rclcpp::init(0, nullptr); }
+    void SetUp() override {
+        // As launch starts it.
+        const std::array arguments = {"restart", "--ros-args", "-p", "mission:=gate"};
+        rclcpp::init(static_cast<int>(arguments.size()), arguments.data());
+    }
     void TearDown() override { rclcpp::shutdown(); }
 };
 
@@ -65,6 +70,7 @@ while :; do sleep 0.02; done
                                                                                      rclcpp::QoS(1).transient_local());
         status = world->create_subscription<StatusMsg>("mission/status", rclcpp::QoS(10).transient_local(),
                                                        [this](const StatusMsg &msg) { told.push_back(msg); });
+        reports = world->create_publisher<StatusMsg>("mission/status", rclcpp::QoS(1).transient_local());
         start();
     }
 
@@ -131,11 +137,20 @@ while :; do sleep 0.02; done
 
     void setRole(const std::string &role) { supervisor->set_parameter(rclcpp::Parameter("role", role)); }
 
+    // The mission's own word, which a shell script has no way to give.
+    void report(const std::vector<std::string> &warnings = {}) const {
+        StatusMsg msg;
+        msg.state = StatusMsg::RUNNING;
+        msg.warnings = warnings;
+        reports->publish(msg);
+    }
+
     std::filesystem::path directory;
     std::shared_ptr<rclcpp::Node> world;
     rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr kill_switch;
     rclcpp::Publisher<sub_control_interfaces::msg::PoseReset>::SharedPtr pose_reset;
     rclcpp::Subscription<StatusMsg>::SharedPtr status;
+    rclcpp::Publisher<StatusMsg>::SharedPtr reports;
     std::vector<StatusMsg> told;
     std::shared_ptr<Supervisor> supervisor;
 };
@@ -167,13 +182,13 @@ TEST_F(RestartTest, TheStatusSaysWhatTheNextReleaseRuns) {
     EXPECT_TRUE(std::isnan(told[0].start_heading));
     ASSERT_TRUE(
         supervisor
-            ->set_parameters_atomically({rclcpp::Parameter("role", "SEARCH"), rclcpp::Parameter("mission", "gate"),
+            ->set_parameters_atomically({rclcpp::Parameter("role", "SEARCH"), rclcpp::Parameter("mission", "bins"),
                                          rclcpp::Parameter("start_heading", 1.5)})
             .successful);
     setRole("PILOT");  // refused, and no news
     ASSERT_TRUE(until([&] { return told.size() == 2; }));
     EXPECT_EQ(told[1].role, "SEARCH");
-    EXPECT_EQ(told[1].mission, "gate");
+    EXPECT_EQ(told[1].mission, "bins");
     EXPECT_FLOAT_EQ(told[1].start_heading, 1.5);
     // While one runs it is that one's to tell; after it, the next one's turn.
     std::ofstream(directory / "after_start") << "while [ ! -e done ]; do sleep 0.02; done; exit 0\n";
@@ -201,11 +216,11 @@ TEST_F(RestartTest, BadParametersAreRefusedAndTheLastGoodOnesKept) {
     EXPECT_FALSE(set(rclcpp::Parameter("run_time", -5.0)).successful);
     EXPECT_FALSE(set(rclcpp::Parameter("ceiling", 0.5)).successful);
     EXPECT_FALSE(set(rclcpp::Parameter("mission", "broken")).successful);  // it was tried
-    EXPECT_TRUE(set(rclcpp::Parameter("mission", "gate")).successful);
+    EXPECT_TRUE(set(rclcpp::Parameter("mission", "bins")).successful);
     release(100);
     ASSERT_TRUE(started(1));
     EXPECT_TRUE(has(lines("starts")[0], "role:=SURVEY"));
-    EXPECT_TRUE(has(lines("starts")[0], "mission:=gate"));
+    EXPECT_TRUE(has(lines("starts")[0], "mission:=bins"));
     EXPECT_TRUE(has(lines("starts")[0], "run_time:=900"));
 }
 
@@ -251,6 +266,64 @@ TEST_F(RestartTest, AMissionThatDiesIsReplaced) {
     EXPECT_FALSE(std::filesystem::exists(checkpoint()));
 }
 
+TEST_F(RestartTest, AMissionThatHangsIsReplaced) {
+    supervisor->hangs_after = 1s;
+    release(100);
+    ASSERT_TRUE(started(1));
+    const int hung = std::stoi(lines("pid").at(0));
+    save(100);
+    // What it waits for may take as long as it likes. Each of the two things that it does every second says that it is
+    // only waiting: the other one may not get through.
+    for (const auto &sign : std::vector<std::function<void()>>{[&] { report(); }, [&] { save(100); }}) {
+        for (int i = 0; i < 20; ++i) {
+            sign();
+            ASSERT_FALSE(until([&] { return lines("starts").size() > 1; }, 100ms));
+        }
+    }
+    ASSERT_TRUE(started(2));
+    EXPECT_TRUE(has(lines("starts")[1], "resume:=true"));
+    EXPECT_NE(::kill(hung, 0), 0);
+    EXPECT_TRUE(lines("stops").empty()) << "there was nobody left to ask";
+}
+
+TEST_F(RestartTest, SlowIsNotHung) {
+    supervisor->hangs_after = 1s;
+    const auto replaced = [&] { return lines("starts").size() > 1; };
+    release(100);
+    ASSERT_TRUE(started(1));
+    EXPECT_FALSE(until(replaced, 2s)) << "it is still starting";
+    report();
+    EXPECT_FALSE(until(replaced, 100ms));
+    std::this_thread::sleep_for(2s);
+    EXPECT_FALSE(until(replaced, 200ms)) << "the supervisor stood still too";
+    EXPECT_TRUE(until(replaced));
+}
+
+TEST_F(RestartTest, OneThatDoesNotHearOfItsReleaseIsReplaced) {
+    supervisor->hangs_after = 1s;
+    supervisor->starts_within = 2s;
+    const auto replaced_while_waiting_for = [&](const std::string &what) {
+        std::filesystem::remove(directory / "starts");
+        release(static_cast<int>(what.size()));  // another each time
+        const auto replaced = [&] { return lines("starts").size() > 1; };
+        for (int i = 0; i < 30 && !replaced(); ++i) {
+            report({"waiting for " + what});
+            until(replaced, 100ms);
+        }
+        return replaced();
+    };
+    EXPECT_FALSE(replaced_while_waiting_for("sub_control to arm (control/status)"));
+    EXPECT_TRUE(replaced_while_waiting_for(std::string(RELEASE)));
+}
+
+TEST_F(RestartTest, OneThatNothingWouldFollowIsLeftAlone) {
+    supervisor->hangs_after = supervisor->starts_within = 200ms;
+    release(100);
+    ASSERT_TRUE(started(1 + Supervisor::MAX_RELAUNCHES));
+    until([] { return false; }, 1s);
+    EXPECT_EQ(::kill(std::stoi(lines("pid").at(0)), 0), 0);
+}
+
 TEST_F(RestartTest, OneThatFallsOnItsWayOutIsNotReplaced) {
     release(100);
     ASSERT_TRUE(started(1));
@@ -268,7 +341,7 @@ TEST_F(RestartTest, ARunGoesOnWithTheParametersOfItsRelease) {
     ASSERT_EQ(::kill(std::stoi(lines("pid").at(0)), SIGKILL), 0);
     ASSERT_TRUE(started(2));
     EXPECT_TRUE(has(lines("starts")[1], "role:=SEARCH"));
-    // The new supervisor only knows what it was launched with.
+    // Also under a new supervisor.
     supervisor->stop();
     supervisor.reset();
     start();
@@ -332,18 +405,74 @@ TEST_F(RestartTest, ARespawnedSupervisorCarriesOnWithTheRun) {
     EXPECT_TRUE(has(lines("starts")[3], "resume:=false"));
 }
 
-TEST(MissionParametersTest, AVehicleWithNothingFittedCanBeSaidOnACommandLine) {
+TEST_F(RestartTest, WhatWasSetOutlivesThisProcess) {
+    const auto role = [&] { return supervisor->get_parameter("role").as_string(); };
+    ASSERT_TRUE(
+        supervisor
+            ->set_parameters_atomically({rclcpp::Parameter("role", "SEARCH"), rclcpp::Parameter("left_role", "SURVEY"),
+                                         rclcpp::Parameter("mission", "bins"), rclcpp::Parameter("run_time", 720.0),
+                                         rclcpp::Parameter("start_heading", 1.5)})
+            .successful);
+    setRole("PILOT");  // refused
+    supervisor.reset();
+    start();
+    EXPECT_EQ(role(), "SEARCH") << "as run_config reads it back";
+    release(100);
+    ASSERT_TRUE(started(1));
+    for (const char *said :
+         {"role:=SEARCH", "left_role:=SURVEY", "mission:=bins", "run_time:=720", "start_heading:=1.5"}) {
+        EXPECT_TRUE(has(lines("starts")[0], said)) << said;
+    }
+    // But not the end of the launch.
+    supervisor->stop();
+    supervisor->forget();
+    supervisor.reset();
+    start();
+    EXPECT_EQ(role(), "SURVEY");
+}
+
+TEST_F(RestartTest, WithoutAMissionAReleaseDoesNothing) {
+    const auto choose = [&](const char *mission) {
+        return supervisor->set_parameter(rclcpp::Parameter("mission", mission)).successful;
+    };
+    const auto ran = [&] { return !lines("starts").empty(); };
+    ASSERT_TRUE(choose(""));
+    ASSERT_TRUE(until([&] { return !told.empty() && told.back().mission.empty(); }));
+    EXPECT_EQ(told.back().state, StatusMsg::WAITING);
+    ASSERT_EQ(told.back().warnings.size(), 1u);
+    EXPECT_TRUE(has(told.back().warnings[0], "a release does nothing"));
+    supervisor.reset();
+    start();
+    release(100);
+    EXPECT_FALSE(until(ran, 500ms));
+    // What is chosen now is for the next release, also for a new supervisor that hears of the last one.
+    ASSERT_TRUE(choose("gate"));
+    supervisor.reset();
+    start();
+    EXPECT_FALSE(until(ran, 500ms));
+    release(200);
+    ASSERT_TRUE(started(1));
+    EXPECT_TRUE(has(lines("starts")[0], "mission:=gate"));
+}
+
+TEST(MissionParametersTest, NothingCanBeSaidOnACommandLine) {
     MissionParameters parameters;
-    parameters.mission = "gate";
     parameters.capabilities = {};
-    std::vector<std::string> arguments = parameters.arguments();
-    arguments.insert(arguments.begin(), "--ros-args");
-    rclcpp::Node node("bare", rclcpp::NodeOptions().arguments(arguments));
-    MissionParameters taken;
-    taken.declare(node);
-    EXPECT_NO_THROW(taken.validate());
-    EXPECT_EQ(std::ranges::count(taken.capabilities, "torpedoes"), 0);
-    EXPECT_TRUE(std::isnan(taken.start_heading));
+    parameters.sizes[0] = "gate_lane 0.9";
+    for (const char *left_role : {"SURVEY", ""}) {
+        parameters.left_role = left_role;
+        std::vector<std::string> arguments = parameters.arguments();
+        arguments.insert(arguments.begin(), "--ros-args");
+        rclcpp::Node node("bare", rclcpp::NodeOptions().arguments(arguments));
+        MissionParameters taken;
+        taken.declare(node);
+        EXPECT_NO_THROW(taken.validate());
+        EXPECT_EQ(taken.mission, "");
+        EXPECT_EQ(taken.left_role, left_role);
+        EXPECT_EQ(std::ranges::count(taken.capabilities, "torpedoes"), 0);
+        EXPECT_TRUE(std::isnan(taken.start_heading));
+        EXPECT_EQ(taken.measures(), parameters.measures());
+    }
 }
 
 TEST(MissionParametersTest, NameWhatIsWrong) {
@@ -357,6 +486,19 @@ TEST(MissionParametersTest, NameWhatIsWrong) {
     parameters = {};
     parameters.start_heading = INFINITY;
     EXPECT_THROW(parameters.validate(), std::invalid_argument);
+    parameters = {};
+    parameters.left_role = "LEFT";
+    EXPECT_THROW(parameters.validate(), std::invalid_argument);
+    parameters = {};
+    parameters.sizes[0] = "gate_lane wide";
+    EXPECT_THROW(parameters.validate(), std::invalid_argument);
+    parameters.sizes.erase(parameters.sizes.begin());
+    try {
+        parameters.validate();
+        ADD_FAILURE() << "a tree would miss it in the water";
+    } catch (const std::invalid_argument &error) {
+        EXPECT_TRUE(has(error.what(), "gate_lane")) << error.what();
+    }
 }
 
 }  // namespace

@@ -15,13 +15,7 @@
           <ForceSuccess>
             <Sequence name="on_the_map">
               <PropSeen name="mapped" prop="{prop}" min_seen="0"/>
-              <ForceSuccess>
-                <Move name="view" frame="{prop}" x="{view_x}" y="0.0" yaw="0.0" around="true"/>
-              </ForceSuccess>
-              <Wait msec="2000"/>
-              <Spin name="left" yaw="0.7854"/>
-              <Spin name="right" yaw="-1.5708"/>
-              <Spin name="back" yaw="0.7854"/>
+              <SubTree ID="LookAt" prop="{prop}" view_x="{view_x}"/>
             </Sequence>
           </ForceSuccess>
           <ForceSuccess>
@@ -43,23 +37,48 @@
     </Fallback>
   </BehaviorTree>
 
-  <!-- For what no map tells: all the way round at {x}, {y} of {from}'s frame, and on the way there. That is over the crates
-       and the table and under the octagon's pictures, but not clear of the torpedo board or the slalom. -->
-  <BehaviorTree ID="LookFrom">
-    <ReactiveFallback name="until_seen">
-      <PropSeen prop="{prop}" within="8.0"/>
-      <Sequence name="look">
-        <ForceSuccess>
-          <Move name="depth" z="-0.8" tolerance="0.05"/>
-        </ForceSuccess>
-        <SubTree ID="GoTo" prop="{from}" x="{x}" y="{y}"/>
-        <Spin name="around"/>
-        <AlwaysFailure name="not_found"/>
-      </Sequence>
-    </ReactiveFallback>
+  <!-- To both sides, from {view_x} in front of where the course map has {prop}. -->
+  <BehaviorTree ID="LookAt">
+    <Sequence name="look_at">
+      <ForceSuccess>
+        <Move name="view" frame="{prop}" x="{view_x}" y="0.0" yaw="0.0" around="true"/>
+      </ForceSuccess>
+      <Wait msec="2000"/>
+      <Spin name="left" yaw="0.7854"/>
+      <Spin name="right" yaw="-1.5708"/>
+      <Spin name="back" yaw="0.7854"/>
+    </Sequence>
   </BehaviorTree>
 
-  <!-- With the down camera, until it is seen: from high up, where it sees most, spiraling outwards from here. -->
+  <!-- For what no map tells: goes to {x}, {y} of {from}'s frame, or as near as it gets, and turns all the way round there.
+       That is over the crates and the table and under the octagon's pictures, but not clear of the torpedo board or the
+       slalom. Never fails: whoever looks for something stops it once that is seen. -->
+  <BehaviorTree ID="LookFrom">
+    <Sequence name="look_from">
+      <ForceSuccess>
+        <Move name="depth" z="-0.8" tolerance="0.05"/>
+      </ForceSuccess>
+      <ForceSuccess>
+        <SubTree ID="GoTo" prop="{from}" x="{x}" y="{y}"/>
+      </ForceSuccess>
+      <ForceSuccess>
+        <Spin name="around"/>
+      </ForceSuccess>
+    </Sequence>
+  </BehaviorTree>
+
+  <!-- Whether the networks recognize much in this water: they had the gate, or a row of the slalom, for a few seconds. Or
+       nobody can tell, as it did not come that way: then @home_x and @home_y are still the start's. -->
+  <BehaviorTree ID="SeesWell">
+    <Fallback name="sees_well">
+      <PropSeen prop="gate" min_seen="40"/>
+      <PropSeen prop="slalom_*" min_seen="40"/>
+      <ScriptCondition name="who_knows" code="@home_x == 0 &amp;&amp; @home_y == 0"/>
+    </Fallback>
+  </BehaviorTree>
+
+  <!-- With the down camera, until it is seen: from high up, where it sees most, spiraling outwards from here. Networks that
+       recognize a thing only once in many looks need them all where it most likely is: then it hardly moves. -->
   <BehaviorTree ID="FindBelow">
     <Fallback name="find_below">
       <PropSeen prop="{prop}"/>
@@ -70,7 +89,14 @@
             <Move name="depth" z="-0.65"/>
           </ForceSuccess>
           <Wait msec="2000"/>
-          <Spiral spacing="0.7" timeout_msec="{timeout_msec}"/>
+          <Fallback name="how_fast">
+            <Sequence>
+              <SubTree ID="SeesWell"/>
+              <Script code="speed := 1.0"/>
+            </Sequence>
+            <Script code="speed := 0.1"/>
+          </Fallback>
+          <Spiral spacing="0.7" speed="{speed}" timeout_msec="{timeout_msec}"/>
         </Sequence>
       </ReactiveFallback>
     </Fallback>
@@ -102,8 +128,11 @@
       <input_port name="steps" default="1">Times to go on and look again</input_port>
       <input_port name="step" default="1.5">Meters to go on each time</input_port>
     </SubTree>
+    <SubTree ID="LookAt">
+      <input_port name="prop">Prop name</input_port>
+      <input_port name="view_x">Meters from it to look from, along its x</input_port>
+    </SubTree>
     <SubTree ID="LookFrom">
-      <input_port name="prop">Prop name, or a prefix ending in *</input_port>
       <input_port name="from">Name of a prop that is known</input_port>
       <input_port name="x">Meters along its frame</input_port>
       <input_port name="y">Meters left</input_port>

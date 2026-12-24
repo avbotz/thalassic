@@ -22,6 +22,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <typeinfo>
 #include <utility>
 #include <variant>
@@ -381,6 +382,8 @@ TEST_F(MissionTest, DepthStaysBetweenCeilingAndFloor) {
     EXPECT_FALSE(sent().surfacing);
     vehicle().moveTo({UNSET, UNSET, 0.05, UNSET, UNSET, UNSET}, true);
     EXPECT_DOUBLE_EQ(sent().position[Z], Vehicle::MIN_ALTITUDE);
+    // Closing, the jaws reach 4 cm further down than where they grasp.
+    EXPECT_GT(Vehicle::MIN_ALTITUDE + node->tool("grasp_link")->getOrigin().z() - 0.04, 0.05);
 
     vehicle().pose[Z] = -0.5;
     vehicle().drive({UNSET, UNSET, 0.2, UNSET, UNSET, UNSET});
@@ -530,6 +533,11 @@ TEST_F(MissionTest, BlockedMoveFailsLongBeforeItsDeadline) {
     // Nor is one that is nearly there and settling.
     auto fine = tree(R"(<Move x="10.0" y="0.0" tolerance="0.02" timeout_msec="30000"/>)");
     EXPECT_EQ(stuck(fine, 29s, 0.05), Status::RUNNING);
+    // Held 20 cm short of it, it would push for as long as that.
+    auto held = tree(R"(<Move x="10.0" y="0.0" tolerance="0.15" timeout_msec="30000"/>)");
+    const double sent_at = clock->seconds();
+    EXPECT_EQ(stuck(held, 29s, 0.2), Status::FAILURE);
+    EXPECT_NEAR(clock->seconds() - sent_at, 8.0, 1.0);
 }
 
 TEST_F(MissionTest, SlidingAlongSomethingIsNoProgress) {
@@ -1372,6 +1380,7 @@ TEST_F(MissionTest, VisionComesBeforeAcoustics) {
 }
 
 TEST_F(MissionTest, ChooseGateLaneTakesTheRolesSide) {
+    node->parameters.sizes[0] = "gate_lane 0.8";
     for (const auto &[role, side] : {std::pair{"SURVEY", 1.0}, std::pair{"SEARCH", -1.0}}) {
         for (const std::string panel : {"left_panel", "right_panel"}) {  // either will do
             node->parameters.role = role;
@@ -1383,16 +1392,47 @@ TEST_F(MissionTest, ChooseGateLaneTakesTheRolesSide) {
             addLabel(gate, panel, panel == "left_panel" ? "SURVEY" : "SEARCH");
             see(gate);
             EXPECT_EQ(t.tickExactlyOnce(), Status::SUCCESS);
-            EXPECT_DOUBLE_EQ(t.rootBlackboard()->get<double>("lane"), side * 0.74) << role << panel;
+            EXPECT_DOUBLE_EQ(t.rootBlackboard()->get<double>("lane"), side * 0.8) << role << panel;
             EXPECT_DOUBLE_EQ(t.rootBlackboard()->get<double>("side"), side) << role << panel;
         }
     }
 }
 
-TEST_F(MissionTest, ChooseGateLaneFailsIfThePanelsAreNotRead) {
-    see(makeProp("gate", 5.0, 0.0, -0.2));
-    auto t = tree(R"(<ChooseGateLane y="{lane}" timeout_msec="1000"/>)");
-    EXPECT_EQ(stuck(t, 2s), Status::FAILURE);
+TEST_F(MissionTest, ChooseGateLaneGoesByWhatTheCrewSaidIfThePanelsAreNotRead) {
+    node->parameters.sizes[0] = "gate_lane 0.8";
+    for (const auto &[left, role, side] : {std::tuple{"SURVEY", "SURVEY", 1.0},
+                                           {"SURVEY", "SEARCH", -1.0},
+                                           {"SEARCH", "SEARCH", 1.0},
+                                           {"", "SURVEY", 1.0},
+                                           {"", "SEARCH", 1.0}}) {
+        node->parameters.left_role = left;
+        node->parameters.role = role;
+        Prop gate = makeProp("gate", 5.0, 0.0, -0.2);
+        see(gate);
+        auto t = tree(R"(<ChooseGateLane y="{lane}" side="{@side}" timeout_msec="1000"/>)");
+        EXPECT_EQ(stuck(t, 900ms), Status::RUNNING) << "sight comes first";
+        EXPECT_EQ(stuck(t, 200ms), Status::SUCCESS);
+        EXPECT_DOUBLE_EQ(t.rootBlackboard()->get<double>("lane"), side * 0.8) << left << role;
+        EXPECT_DOUBLE_EQ(t.rootBlackboard()->get<double>("side"), side) << left << role;
+        addLabel(gate, "right_panel", role);  // whatever the crew said
+        see(gate);
+        auto read = tree(R"(<ChooseGateLane y="{lane}" side="{@side}"/>)");
+        EXPECT_EQ(read.tickExactlyOnce(), Status::SUCCESS);
+        EXPECT_DOUBLE_EQ(read.rootBlackboard()->get<double>("side"), -1.0) << left << role;
+    }
+}
+
+TEST_F(MissionTest, TheCourseMapMaySayWhosePicturesHangOnTheLeft) {
+    Prop gate = makeProp("gate", 5.0, 0.0, -0.2);
+    gate.times_seen = 0;
+    addLabel(gate, "left_role", "SEARCH");
+    see(gate);
+    for (const auto &[crew, side] : {std::pair{"", -1.0}, std::pair{"SURVEY", 1.0}}) {
+        node->parameters.left_role = crew;  // which has looked since
+        auto t = tree(R"(<Sequence><ChooseGateLane y="{lane}" side="{@side}" timeout_msec="0"/></Sequence>)");
+        EXPECT_EQ(stuck(t, 100ms), Status::SUCCESS);
+        EXPECT_DOUBLE_EQ(t.rootBlackboard()->get<double>("side"), side) << crew;
+    }
 }
 
 TEST_F(MissionTest, ReadLabelWritesWhatItSays) {
@@ -1449,6 +1489,22 @@ TEST_F(MissionTest, TreesCanBranchOnTheRole) {
         auto t = tree(R"(<ScriptCondition code="@role == 'SEARCH'"/>)");
         EXPECT_EQ(t.tickExactlyOnce(), status) << role;
     }
+}
+
+TEST_F(MissionTest, TreesHaveTheSeasonsMeasures) {
+    const auto measures = node->parameters.measures();
+    ASSERT_GT(measures.size(), 10u);
+    std::string sum = "0";
+    double expected = 0.0;
+    for (const auto &[name, size] : measures) {
+        sum += " + @" + name;
+        expected += size;
+    }
+    node->parameters.left_role = "SEARCH";
+    auto t = tree("<Sequence><Script code=\"sum := " + sum + R"("/>
+                   <ScriptCondition code="@left_role == 'SEARCH'"/></Sequence>)");
+    EXPECT_EQ(t.tickExactlyOnce(), Status::SUCCESS);
+    EXPECT_NEAR(t.rootBlackboard()->get<double>("sum"), expected, 1e-9);
 }
 
 TEST_F(MissionTest, HasIsWhatIsFitted) {
@@ -1899,6 +1955,26 @@ TEST_F(ExecuteTest, NothingStartsBeforeThereIsATime) {
     waiting.join();
 }
 
+TEST_F(ExecuteTest, StatusSaysWhatTheMissionWaitsFor) {
+    load(R"(<Wait msec="1000"/>)");
+    kill(true);
+    std::vector<std::string> warnings;
+    const auto subscription = node->create_subscription<StatusMsg>(
+        "mission/status", rclcpp::QoS(1).transient_local(), [&](const StatusMsg &msg) { warnings = msg.warnings; });
+    std::thread waiting([&] { node->activate(); });
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node);
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while (warnings.empty() && std::chrono::steady_clock::now() < deadline) {
+        executor.spin_some();
+        std::this_thread::sleep_for(5ms);
+    }
+    node->interrupt();
+    waiting.join();
+    // By which the supervisor knows one that hears nothing.
+    EXPECT_EQ(warnings, std::vector<std::string>{"waiting for " + std::string(RELEASE)});
+}
+
 TEST_F(ExecuteTest, AKillWhileTheDiverLetsGoStartsTheDelayAgain) {
     load(R"(<Wait msec="1000"/>)");
     node->parameters.start_delay = 5.0;
@@ -1941,6 +2017,78 @@ TEST_F(ExecuteTest, AMissionThatEndsAtTheSurfaceFloatsThere) {
             EXPECT_EQ(sent().mode[axis], up ? SetpointMsg::EFFORT : SetpointMsg::HOLD);
             EXPECT_EQ(sent().effort[axis], 0.0) << "no propeller turns while the divers come";
         }
+    }
+}
+
+TEST_F(ExecuteTest, TheBlackboardSaysWhosePicturesHangOnTheLeft) {
+    load(R"(<Wait msec="1000"/>)");
+    node->begin();
+    EXPECT_TRUE(go(100ms));
+    EXPECT_EQ(node->tree->rootBlackboard()->get<std::string>("left_role"), "");
+    MissionNode::PropArray map;
+    map.props = {makeProp("gate", 5.0, 0.0, -0.2)};
+    addLabel(map.props[0], "left_role", "SEARCH");
+    node->props_callback(node->vision, map);
+    EXPECT_TRUE(go(100ms));
+    EXPECT_EQ(node->tree->rootBlackboard()->get<std::string>("left_role"), "SEARCH");
+}
+
+TEST_F(ExecuteTest, LettingGoIsSaidUntilItIsHeard) {
+    const auto limp = [](const SetpointMsg &msg) {
+        return std::ranges::all_of(msg.mode, [](const auto mode) { return mode == SetpointMsg::EFFORT; }) &&
+               std::ranges::all_of(msg.effort, [](const auto effort) { return effort == 0.0; });
+    };
+    // sub_control, that has taken up nothing since it came back.
+    const auto deaf = [&](const std::chrono::milliseconds time) {
+        for (auto left = time; left > 0ms; left -= 50ms) {
+            Vehicle::ErrorMsg error;
+            error.command_id = 0;
+            node->vehicle.onError(error);
+            EXPECT_TRUE(node->lettingGo());
+            clock->advance(50ms);
+        }
+    };
+    const auto end = [&] {
+        load(R"(<Surface anywhere="true" hold_msec="100"/>)");
+        node->vehicle.pose[Z] = -0.31;
+        node->begin();
+        EXPECT_FALSE(go(10s));
+        node->finish();
+        EXPECT_TRUE(limp(sent()));
+    };
+
+    end();
+    heartbeat();
+    EXPECT_FALSE(node->lettingGo()) << "heard at once, as nearly always";
+
+    end();
+    std::uint64_t last = sent().id;
+    deaf(2s);
+    EXPECT_GE(sent().id, last + 3);
+    // It announces itself, which sends the targets again: that must not stand for having heard it.
+    node->resets = resets + 1;
+    last = sent().id;
+    deaf(2s);
+    EXPECT_EQ(sent().id, last) << "the reset that is to come may have begun another run";
+    reset(false);
+    EXPECT_GT(sent().id, last);
+    EXPECT_TRUE(limp(sent()));
+    heartbeat();
+    EXPECT_FALSE(node->lettingGo());
+
+    // Another run's vehicle is not to be let go.
+    for (const bool killed_first : {true, false}) {
+        end();
+        last = sent().id;
+        if (killed_first) {
+            kill(true);
+            kill(false);
+        } else {
+            reset(true);
+        }
+        clock->advance(1s);
+        EXPECT_FALSE(node->lettingGo());
+        EXPECT_EQ(sent().id, last);
     }
 }
 
@@ -2142,6 +2290,29 @@ TEST_F(ExecuteTest, AProcessThatDiedIsReplaced) {
     EXPECT_TRUE(Checkpoint::load(file)->over);
 }
 
+TEST_F(ExecuteTest, WhatItRanIntoIsGoneAroundByTheNextProcessToo) {
+    const std::string body = R"(<RetryUntilSuccessful num_attempts="9"><Move x="6.0" y="0.0" around="true"/>
+                                </RetryUntilSuccessful>)";
+    const std::string file = scratch("checkpoint.json");
+    std::filesystem::remove(file);
+    load(body);
+    node->checkpoint = file;
+    node->vehicle.pose[X] = 2.0;
+    node->begin();
+    EXPECT_TRUE(go(9s, 2.0));
+    ASSERT_EQ(node->bumps.size(), 1u);
+    node->report();
+    node.reset();
+    load(body);
+    node->checkpoint = file;
+    node->progress = {};
+    ASSERT_TRUE(node->restore());
+    node->vehicle.pose[X] = 1.5;
+    node->begin();
+    EXPECT_TRUE(go(100ms, 2.0));
+    EXPECT_GT(std::fabs(node->vehicle.targets[Y]), 0.8);
+}
+
 TEST_F(ExecuteTest, TheCheckpointIsNoOlderThanASecond) {
     load(R"(<Sequence><Script code="@objects += 1"/><Wait msec="60000"/></Sequence>)");
     node->checkpoint = scratch("checkpoint.json");
@@ -2195,6 +2366,7 @@ TEST(Checkpoints, SurviveTheDisk) {
     saved.arguments = {"-p", "role:=SEARCH"};
     saved.tasks = {{"gate", TaskMsg::SUCCEEDED, 61.5, 0}, {"slalom", TaskMsg::RUNNING, 3.0, 1}};
     saved.spent = {"torpedo_0"};
+    saved.bumps = {{2.5, 0.0}, {-1.0, 3.25}};
     saved.blackboard = {{"role", "SEARCH"}, {"side", -1.0}, {"start_heading", UNSET}};
     saved.save(file);
     const auto loaded = Checkpoint::load(file);
@@ -2207,6 +2379,9 @@ TEST(Checkpoints, SurviveTheDisk) {
     EXPECT_EQ(loaded->tasks[1].name, "slalom");
     EXPECT_EQ(loaded->tasks[1].crashes, 1);
     EXPECT_EQ(loaded->spent, saved.spent);
+    ASSERT_EQ(loaded->bumps.size(), 2u);
+    EXPECT_EQ(loaded->bumps[1].x, -1.0);
+    EXPECT_EQ(loaded->bumps[1].y, 3.25);
     EXPECT_EQ(std::get<std::string>(loaded->blackboard.at("role")), "SEARCH");
     EXPECT_EQ(std::get<double>(loaded->blackboard.at("side")), -1.0);
     EXPECT_FALSE(loaded->blackboard.contains("start_heading"));  // nan is as good as unset

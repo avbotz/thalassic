@@ -29,29 +29,41 @@ class CourseTest : public ::testing::Test {
    protected:
     void SetUp() override {
         drivers = rclcpp::Node::make_shared("drivers");
-        services.push_back(drivers->create_service<MissionNode::LaunchTorpedo>(
-            "launch_torpedo", [this](const std::shared_ptr<MissionNode::LaunchTorpedo::Request> request,
-                                     const std::shared_ptr<MissionNode::LaunchTorpedo::Response> response) {
-                if (request->open) {
-                    course->fire(request->torpedo_id);
-                }
-                response->success = true;
-            }));
-        services.push_back(drivers->create_service<MissionNode::SetDropper>(
-            "set_dropper", [this](const std::shared_ptr<MissionNode::SetDropper::Request> request,
-                                  const std::shared_ptr<MissionNode::SetDropper::Response> response) {
-                if (request->open) {
-                    course->drop(request->dropper_id);
-                }
-                response->success = true;
-            }));
-        services.push_back(drivers->create_service<MissionNode::SetGrabber>(
-            "set_grabber", [this](const std::shared_ptr<MissionNode::SetGrabber::Request> request,
-                                  const std::shared_ptr<MissionNode::SetGrabber::Response> response) {
-                course->grab(request->open);
-                response->success = true;
-            }));
+        serve<MissionNode::LaunchTorpedo>("launch_torpedo", [this](const auto &request) {
+            const bool jams = jammed.contains("torpedo_" + std::to_string(request.torpedo_id));
+            if (request.open && !jams) {
+                course->fire(request.torpedo_id);
+            }
+            return !jams;
+        });
+        serve<MissionNode::SetDropper>("set_dropper", [this](const auto &request) {
+            const bool jams = jammed.contains("marker_" + std::to_string(request.dropper_id));
+            if (request.open && !jams) {
+                course->drop(request.dropper_id);
+            }
+            return !jams;
+        });
+        serve<MissionNode::SetGrabber>("set_grabber", [this](const auto &request) {
+            course->grab(request.open);
+            return true;
+        });
         executor.add_node(drivers);
+    }
+
+    // As sub_low does it: the servo moves at once, and the answer comes when it has had its time. `move` says whether
+    // it does.
+    template <class Service, class Move>
+    void serve(const std::string &name, const Move &move) {
+        services.push_back(drivers->create_service<Service>(
+            name, [this, move](const std::shared_ptr<rclcpp::Service<Service>> service,
+                               const std::shared_ptr<rmw_request_id_t> header,
+                               const std::shared_ptr<typename Service::Request> request) {
+                typename Service::Response response;
+                response.success = move(*request);
+                answers.push_back({course->time + 1.0, [service, header, response]() mutable {
+                                       service->send_response(*header, response);
+                                   }});
+            }));
     }
 
     // A mission process, as far as there is one here.
@@ -64,11 +76,12 @@ class CourseTest : public ::testing::Test {
         MissionClock::follow(clock->shared(), true);
         addTools(*node);
         node->parameters.role = scenario.role;
+        node->parameters.left_role = scenario.left_role;
         node->parameters.capabilities = scenario.capabilities;
         node->parameters.obstacles = OBSTACLES;
         node->parameters.run_time = scenario.run_time;
         if (scenario.heading_known) {
-            node->parameters.start_heading = scenario.turned;
+            node->parameters.start_heading = course->bearing;
         }
         node->checkpoint = scratch("course.json");
 
@@ -77,8 +90,14 @@ class CourseTest : public ::testing::Test {
         registerTrees(factory);
         auto blackboard = BT::Blackboard::create();
         node->initBlackboard(*blackboard);
-        node->tree =
-            factory.createTreeFromFile(RESOURCES / "missions" / (scenario.mission + ".xml"), std::move(blackboard));
+        if (scenario.mission.starts_with('<')) {
+            factory.registerBehaviorTreeFromText(R"(<root BTCPP_format="4"><BehaviorTree ID="Alone">)" +
+                                                 scenario.mission + "</BehaviorTree></root>");
+            node->tree = factory.createTree("Alone", std::move(blackboard));
+        } else {
+            node->tree =
+                factory.createTreeFromFile(RESOURCES / "missions" / (scenario.mission + ".xml"), std::move(blackboard));
+        }
         actuators.clear();
         for (const auto &subtree : node->tree->subtrees) {
             for (const auto &part : subtree->nodes) {
@@ -102,11 +121,13 @@ class CourseTest : public ::testing::Test {
     }
 
     void tick() {
-        // The drivers answer in wall time.
+        for (; !answers.empty() && answers.front().first <= course->time; answers.pop_front()) {
+            answers.front().second();
+        }
+        // Requests and answers are on their way in wall time, while the course's stands still.
         if (std::ranges::any_of(actuators,
                                 [](const auto *part) { return part->status() == BT::NodeStatus::RUNNING; })) {
             executor.spin_some();
-            std::this_thread::sleep_for(3ms);
         }
         clock->advance(50ms);
         course->step();
@@ -133,6 +154,7 @@ class CourseTest : public ::testing::Test {
     Course &fly(const Scenario &scenario, const std::function<bool()> &dies = [] { return false; }) {
         clock = std::make_unique<TestClock>();
         course = std::make_unique<Course>(scenario);
+        answers.clear();
         launch();
         node->begin();
         while (course->time < scenario.run_time && node->step() && !course->breached) {
@@ -141,7 +163,9 @@ class CourseTest : public ::testing::Test {
                 relaunch();
             }
         }
+        course->end();
         node->finish();
+        executor.spin_some();  // the last servo was sent back, and nobody waited for that
         executor.remove_node(node);
         return *course;
     }
@@ -160,7 +184,9 @@ class CourseTest : public ::testing::Test {
     std::unique_ptr<TestClock> clock;
     std::unique_ptr<Course> course;
     std::shared_ptr<MissionNode> node;
-    std::vector<const BT::TreeNode *> actuators;  // in its tree
+    std::vector<const BT::TreeNode *> actuators;                   // in its tree
+    std::set<std::string> jammed;                                  // what does not let go: torpedo_0, marker_1
+    std::deque<std::pair<double, std::function<void()>>> answers;  // the drivers', and when, s of the run
 };
 
 #define EXPECT_POINTS(course, prefix, expected) EXPECT_GE((course).points(prefix), expected) << (course).report()
@@ -257,7 +283,7 @@ TEST_F(CourseTest, TheCoinFlipCostsNothing) {
     }
 }
 
-TEST_F(CourseTest, BlindItStillPassesTheGateAndWhatTheMapKnows) {
+TEST_F(CourseTest, BlindItPassesTheGateAndTheRowsAndBetsNothingOnTheRest) {
     for (const Layout &layout : LAYOUTS) {
         Scenario scenario;
         scenario.layout = layout.name;
@@ -267,7 +293,10 @@ TEST_F(CourseTest, BlindItStillPassesTheGateAndWhatTheMapKnows) {
         SCOPED_TRACE(layout.name + "\n" + flown.report());
         EXPECT_GE(flown.points("gate"), 100);
         EXPECT_GE(flown.points("slalom_"), 1200);
-        EXPECT_GE(flown.points("surface"), 400);
+        // By the bearing and the map alone nobody knows where the octagon is to a few meters.
+        EXPECT_EQ(flown.lost_in, "");
+        // And whoever has not recognized a pole yet will not find the crates.
+        EXPECT_LT(node->task("bins").duration, 100.0);
     }
 }
 
@@ -286,15 +315,26 @@ TEST_F(CourseTest, AWrongMapIsNoWorseThanNone) {
 }
 
 TEST_F(CourseTest, ARoughMapIsBetOnLast) {
-    Scenario scenario;
-    scenario.unseen = {""};
-    scenario.map_sigma = 1.2;
-    const Course &flown = fly(scenario);
-    SCOPED_TRACE(flown.report());
-    EXPECT_EQ(task("octagon"), TaskMsg::FAILED);
-    EXPECT_EQ(task("octagon_again"), TaskMsg::SUCCEEDED);
-    EXPECT_GE(flown.points("surface"), 400);
-    EXPECT_GE(flown.points("home"), 300);
+    // Where the octagon is, or 2 m beside it: a breach there costs nothing any more.
+    for (const double aside : {0.0, 2.0}) {
+        Scenario scenario;
+        scenario.unseen = {"octagon", "image_", "table"};
+        scenario.map_sigma = 1.2;
+        scenario.meanwhile = [&, moved = false](double) mutable {
+            for (auto &[name, prop] : course->props) {
+                prop[Y] += !moved && (name == "octagon" || name.starts_with("image_")) ? aside : 0.0;
+            }
+            moved = true;
+        };
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(flown.report());
+        EXPECT_EQ(task("octagon"), TaskMsg::FAILED);
+        EXPECT_GE(flown.points("home"), 300);
+        EXPECT_EQ(flown.breached, aside > 0.0);
+        EXPECT_EQ(flown.lost_in, "");
+        EXPECT_EQ(flown.points("surface") >= 400, aside == 0.0);
+        EXPECT_EQ(flown.points("time") > 200, flown.points("surface") >= 800);
+    }
 }
 
 TEST_F(CourseTest, BlindAndWithoutAMapItGoesWhereTheGateShouldBe) {
@@ -333,6 +373,79 @@ TEST_F(CourseTest, AGateSeenLateIsPassedBySight) {
     EXPECT_TRUE(flown.hits.empty()) << flown.report();
 }
 
+TEST_F(CourseTest, AGateFurtherAwayIsOursIfItIsSeen) {
+    // Without a map, from a dock further back: sub_vision is only told how far away ours may be.
+    for (const double away : {7.5, 11.0, 14.0}) {
+        Scenario scenario;
+        scenario.gate = {away, 0.5, 0.0};
+        scenario.gate_range = 20.0;
+        scenario.map_error = -1.0;
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(flown.report());
+        EXPECT_EQ(task("pass_gate"), TaskMsg::SUCCEEDED) << away;
+        EXPECT_EQ(task("look_for_gate"), TaskMsg::PENDING) << "not only after a pass where it is not";
+        EXPECT_GE(flown.points("slalom_"), 1800) << away;
+        EXPECT_TRUE(flown.hits.empty()) << away;
+    }
+}
+
+TEST_F(CourseTest, AGateThatWasMissedIsPassedAfterAll) {
+    // Nobody recognizes it at first, and it is not where the crew said: to the side of that, or much further on.
+    for (const auto &[bearing, away] : {std::pair{0.55, 2.85}, {-0.7, 2.85}, {0.0, 9.0}}) {
+        Scenario scenario;
+        scenario.gate = {away, 0.0, 0.0};
+        scenario.turned = M_PI;
+        scenario.errors.bearing = bearing;
+        scenario.map_error = -1.0;
+        scenario.meanwhile = [this](const double t) {
+            course->overlooked = t < 60.0 ? std::set<std::string>{"gate"} : std::set<std::string>{};
+        };
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(std::to_string(bearing) + " rad off, " + std::to_string(away) + " m away\n" + flown.report());
+        EXPECT_GE(flown.points("gate"), 100);
+        EXPECT_GE(flown.points("slalom_"), 1800);
+        EXPECT_GE(flown.points("home"), 300);
+    }
+}
+
+TEST_F(CourseTest, ALegInTheWayIsPassedFurtherIn) {
+    // Nobody ever sees the gate, and the bearing leads into one of its legs, on the side of whichever lane it means to
+    // take.
+    for (const std::string left_role : {"SURVEY", "SEARCH"}) {
+        for (const double bearing : {0.2, 0.25, 0.3}) {
+            Scenario scenario;
+            scenario.mission = "gate";
+            scenario.gate = {4.5, 0.0, 0.0};
+            scenario.left_role = left_role;
+            scenario.unseen = {"gate"};
+            scenario.map_error = -1.0;
+            scenario.errors.bearing = left_role == scenario.role ? bearing : -bearing;
+            const Course &flown = fly(scenario);
+            SCOPED_TRACE(left_role + " on the left, " + std::to_string(bearing) + " rad off\n" + flown.report());
+            EXPECT_TRUE(flown.hits.contains("the gate's leg"));
+            EXPECT_GE(flown.points("gate"), 100);
+        }
+    }
+}
+
+TEST_F(CourseTest, WhatTheCrewSaysOfTheGateIsAsGoodAsReadingIt) {
+    // Its panels cannot be read, or nobody sees it at all.
+    for (const std::set<std::string> &unseen : {std::set<std::string>{}, {"gate"}}) {
+        for (const bool swapped : {false, true}) {
+            Scenario scenario;
+            scenario.mission = "gate";
+            scenario.map_error = -1.0;
+            scenario.panels = false;
+            scenario.unseen = unseen;
+            scenario.swapped = swapped;
+            scenario.left_role = swapped ? "SEARCH" : "SURVEY";
+            const Course &flown = fly(scenario);
+            SCOPED_TRACE(scenario.left_role + " on the left\n" + flown.report());
+            EXPECT_EQ(flown.role_taken, scenario.role);
+        }
+    }
+}
+
 TEST_F(CourseTest, TheNextCoursesGateIsNotOurs) {
     for (const double map_error : {0.25, -1.0}) {
         Scenario scenario;
@@ -347,14 +460,33 @@ TEST_F(CourseTest, TheNextCoursesGateIsNotOurs) {
 }
 
 TEST_F(CourseTest, TheNextCoursesOctagonIsNotOurs) {
+    for (const Layout &layout : LAYOUTS) {
+        Scenario scenario;
+        scenario.layout = layout.name;
+        scenario.map_error = -1.0;
+        scenario.clarity = 0.5;
+        scenario.next_octagon = true;
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(layout.name + "\n" + flown.report());
+        EXPECT_EQ(flown.lost_in, "");
+        EXPECT_GE(flown.points("surface"), 800);
+        EXPECT_GE(flown.points("home"), 300);
+    }
+}
+
+TEST_F(CourseTest, AnotherCoursesOctagonIsTheLastResort) {
+    // With ours nowhere to be seen: it is not searched for all over again, and home comes first.
     Scenario scenario;
     scenario.layout = "M2";
     scenario.map_error = -1.0;
-    scenario.clarity = 0.5;
+    scenario.unseen = {"octagon", "image_", "table"};
     scenario.next_octagon = true;
     const Course &flown = fly(scenario);
-    EXPECT_POINTS(flown, "surface", 800);
-    EXPECT_POINTS(flown, "home", 300);
+    SCOPED_TRACE(flown.report());
+    EXPECT_EQ(task("octagon"), TaskMsg::FAILED);
+    EXPECT_EQ(task("octagon_again"), TaskMsg::PENDING);
+    EXPECT_GE(flown.points("home"), 300);
+    EXPECT_EQ(flown.lost_in, "");
 }
 
 TEST_F(CourseTest, AGuessedLaneMakesTheRole) {
@@ -416,6 +548,23 @@ TEST_F(CourseTest, WhatIsNotThereDoesNotHoldUpTheRest) {
     }
 }
 
+TEST_F(CourseTest, ABoardNobodyRecognizesIsNotRunInto) {
+    // It is a meter from where the map has it, and by then the gyro has turned the course a little.
+    for (unsigned seed = 1; seed <= 24; ++seed) {
+        Scenario scenario;
+        scenario.layout = LAYOUTS[seed % LAYOUTS.size()].name;
+        scenario.seed = seed;
+        scenario.unseen = {"torpedo_board", "opening_"};
+        scenario.moved = 0.5;
+        scenario.errors.gyro_scale = 0.003;
+        scenario.errors.gyro_drift = 0.0003;
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(scenario.layout + ", seed " + std::to_string(seed) + "\n" + flown.report());
+        EXPECT_FALSE(flown.hits.contains("the board") || flown.hits.contains("the pinger's post"));
+        EXPECT_GE(flown.points("gate"), 100);
+    }
+}
+
 TEST_F(CourseTest, WhatTurnsOutToBeNothingIsSearchedForAgain) {
     // In turn something on the way there, and something well off it.
     const Pose near = {5.5, -1.5, -1.2, 0.0, 0.0, 0.0};
@@ -450,6 +599,66 @@ TEST_F(CourseTest, WhatWasMissedGetsASecondChance) {
     }
 }
 
+TEST_F(CourseTest, RowsNotFoundAtFirstArePassedOnTheWayHome) {
+    Scenario scenario;
+    scenario.map_error = -1.0;
+    scenario.meanwhile = [this](const double t) {
+        course->overlooked = t < 150.0 ? std::set<std::string>{"slalom_"} : std::set<std::string>{};
+    };
+    const Course &flown = fly(scenario);
+    SCOPED_TRACE(flown.report());
+    EXPECT_EQ(task("slalom"), TaskMsg::FAILED);
+    EXPECT_GE(flown.points("slalom_"), 1800);
+    EXPECT_GE(flown.points("home"), 300);
+    EXPECT_GE(flown.points("time"), 200);
+}
+
+TEST_F(CourseTest, ARowBesideItsPlaceIsPassedHalfAGapFurther) {
+    // Nobody sees the rows, and they are to one side of where the map has them: at first a pole is in the way.
+    for (const double aside : {-0.9, -0.6, 0.6, 0.9}) {
+        Scenario scenario;
+        scenario.mission = "slalom";
+        scenario.layout = "M4";
+        scenario.gate = {-1.5, 0.0, 0.0};  // passed already
+        scenario.map_error = 0.0;
+        scenario.unseen = {"slalom_", "path_"};
+        scenario.meanwhile = [&](double) {
+            if (std::exchange(course->role_taken, scenario.role).empty()) {
+                for (const char *row : {"slalom_1", "slalom_2", "slalom_3"}) {
+                    course->props.at(row)[Y] += aside;
+                }
+            }
+        };
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(std::to_string(aside) + " m\n" + flown.report());
+        EXPECT_EQ(task("slalom"), TaskMsg::SUCCEEDED);
+        EXPECT_EQ(flown.passed.size(), 3u);
+        EXPECT_EQ(flown.hits.size(), 1u);
+    }
+}
+
+TEST_F(CourseTest, ARowFurtherOnIsNotLeftSidewaysTooSoon) {
+    // Nobody sees them again: when the first is passed by the map, the hull is still between its poles.
+    Scenario scenario;
+    scenario.mission = "slalom";
+    scenario.layout = "M4";
+    scenario.gate = {-1.5, 0.0, 0.0};
+    scenario.map_error = 0.0;
+    scenario.unseen = {"slalom_", "path_"};
+    scenario.meanwhile = [&](double) {
+        if (std::exchange(course->role_taken, scenario.role).empty()) {
+            for (const char *row : {"slalom_1", "slalom_2", "slalom_3"}) {
+                course->props.at(row)[X] += 0.7;
+            }
+        }
+    };
+    const Course &flown = fly(scenario);
+    SCOPED_TRACE(flown.report());
+    EXPECT_EQ(flown.passed.size(), 3u);
+    EXPECT_EQ(flown.hits.size(), 1u);
+    EXPECT_LT(flown.time, 90.0);
+}
+
 TEST_F(CourseTest, SurfacingIsTriedAgain) {
     Scenario scenario;
     bool pushed = false;
@@ -474,6 +683,30 @@ TEST_F(CourseTest, WithNothingToLetGoItDoesTheRest) {
     EXPECT_GE(flown.points("surface"), 800);
     EXPECT_GE(flown.points("home"), 300);
     EXPECT_LT(flown.time, 200.0);
+}
+
+TEST_F(CourseTest, WhatDoesNotLetGoCostsNothingElse) {
+    for (const std::string stuck : {"torpedo_0", "torpedo_1", "marker_0", "marker_1"}) {
+        jammed = {stuck};
+        const Course &flown = fly(Scenario());
+        SCOPED_TRACE(stuck + "\n" + flown.report());
+        EXPECT_GE(flown.points("slalom_"), 1800);
+        EXPECT_GE(flown.points("marker") + flown.points("torpedo"), 1600);
+        EXPECT_GE(flown.points("surface"), 800);
+        EXPECT_GE(flown.points("home"), 300);
+    }
+}
+
+TEST_F(CourseTest, APictureNobodyRecognizesIsNotTheOnlyOne) {
+    // The role's other one, any of them, or all in turn.
+    for (const auto &[unseen, points] :
+         {std::pair{std::set<std::string>{"image_SURVEY_1"}, 400.0}, {{"image_SURVEY_"}, 200.0}, {{"image_"}, 400.0}}) {
+        Scenario scenario;
+        scenario.unseen = unseen;
+        const Course &flown = fly(scenario);
+        EXPECT_POINTS(flown, "image", points);
+        EXPECT_POINTS(flown, "home", 300);
+    }
 }
 
 TEST_F(CourseTest, ABoardThatCannotBeReadIsShotAtAnyway) {
@@ -507,6 +740,36 @@ TEST_F(CourseTest, CratesLostFromSightAreLookedForAgain) {
     const Course &flown = fly(scenario);
     EXPECT_LT(lost, 1e9);
     EXPECT_POINTS(flown, "marker", 1600);
+}
+
+TEST_F(CourseTest, CratesThatAreHardlyRecognizedAreLookedAtForLonger) {
+    // One look in five finds one, and the gate and the slalom were not even that.
+    double markers = 0.0;
+    for (unsigned seed = 1; seed <= 24; ++seed) {
+        Scenario scenario;
+        scenario.mission = R"(<Sequence><Script code="@home_x := 3.0"/><SubTree ID="Bins"/></Sequence>)";
+        scenario.layout = LAYOUTS[seed % LAYOUTS.size()].name;
+        scenario.seed = seed;
+        scenario.recall = {{"bin_", 0.2}};
+        scenario.unseen = {"gate", "slalom_", "path_"};
+        scenario.moved = 0.3;
+        scenario.meanwhile = [&](double) { course->role_taken = scenario.role; };
+        markers += fly(scenario).points("marker");
+    }
+    EXPECT_GE(markers / 24.0, 800.0);
+}
+
+TEST_F(CourseTest, ACrateRecognizedForAMomentGetsAMarker) {
+    // By networks that had nothing else before, nor have it again. The map is no help.
+    Scenario scenario;
+    scenario.mission = R"(<Sequence><Script code="@home_x := 3.0"/><SubTree ID="Bins"/></Sequence>)";
+    scenario.map_error = 0.5;
+    scenario.unseen = {"gate", "slalom_", "path_"};
+    scenario.meanwhile = [&](double) {
+        course->role_taken = scenario.role;
+        course->overlooked = running("DropInto") ? std::set<std::string>{"bin_"} : course->overlooked;
+    };
+    EXPECT_POINTS(fly(scenario), "marker", 800);
 }
 
 TEST_F(CourseTest, OnlyTheOtherRolesCratesWillDo) {
@@ -622,6 +885,20 @@ TEST_F(CourseTest, AGrabberDeliversObjects) {
     EXPECT_GE(flown.points("turns"), 1000);
     EXPECT_GE(flown.points("image"), 700);
     EXPECT_GE(flown.points("home"), 300);
+    // Nobody knows what the jaws were left at, but after that they are not opened when they are open.
+    EXPECT_LE(flown.opened_again, 1);
+    EXPECT_LT(node->task("octagon").duration, 190.0);
+}
+
+TEST_F(CourseTest, OnAShortClockThereIsTimeForSomeOfThem) {
+    Scenario scenario;
+    scenario.capabilities = {"torpedoes", "droppers", "grabber"};
+    scenario.run_time = 420.0;
+    const Course &flown = fly(scenario);
+    SCOPED_TRACE(flown.report());
+    EXPECT_GE(flown.points("basket"), 1400);
+    EXPECT_GE(flown.points("turns"), 1000);
+    EXPECT_GE(flown.points("home"), 300);
 }
 
 TEST_F(CourseTest, ItSitsDownToGrabAtWhateverHeightItSeesTheObjects) {
@@ -732,6 +1009,90 @@ TEST_F(CourseTest, AnObjectOutOfReachDoesNotKeepItFromTheOthers) {
     EXPECT_GE(flown.points("basket object_SURVEY_1"), 700);
     EXPECT_GE(flown.points("basket object_SEARCH"), 1400);
     EXPECT_GE(flown.points("home"), 300);
+}
+
+TEST_F(CourseTest, HeldWithNoWayOutItNoticesSoonerThanItsTimeIsUp) {
+    // In a square of the rows and the gate: the way is planned anew again and again, and leads nowhere.
+    Scenario scenario;
+    scenario.mission = R"(<Sequence><Wait msec="10000"/><Move x="10.0" y="0.0" around="true"/></Sequence>)";
+    scenario.map_error = -1.0;
+    scenario.meanwhile = [this](const double t) {
+        double side = 0.0;
+        for (const char *wall : {"slalom_1", "slalom_2", "slalom_3", "gate"}) {
+            Pose &prop = course->props.at(wall);
+            prop = outOf({4.0, 0.0, prop[Z], 0.0, 0.0, side}, {1.6, 0.0, 0.0, 0.0, 0.0, 0.0});
+            side += M_PI_2;
+        }
+        course->pose = {4.0, 0.0, -1.0, 0.0, 0.0, std::min(t, 10.0)};
+    };
+    fly(scenario);
+    EXPECT_EQ(node->state, StatusMsg::FAILED);
+    EXPECT_LT(course->time, 45.0);
+    EXPECT_EQ(node->bumps.size(), 1u);
+}
+
+TEST_F(CourseTest, HeldNearItsGoalItNoticesToo) {
+    // Near enough to be there, if there were not the poles to go around.
+    Scenario scenario;
+    scenario.mission = R"(<Move x="6.0" y="0.0" around="true" tolerance="4.5"/>)";
+    scenario.map_error = -1.0;
+    scenario.meanwhile = [this, held = std::optional<Pose>()](double) mutable {
+        course->props.at("slalom_1") = {5.0, 0.0, -1.2, 0.0, 0.0, 0.0};
+        held = course->pose[X] > 2.5 ? std::optional(held.value_or(course->pose)) : std::nullopt;
+        course->pose = held.value_or(course->pose);
+    };
+    fly(scenario);
+    EXPECT_EQ(node->state, StatusMsg::FAILED);
+    EXPECT_LT(course->time, 30.0);
+}
+
+TEST_F(CourseTest, ASpiralLeavesOutWhatIsInItsWay) {
+    // The poles are 2 m ahead: known, or found by running into them.
+    for (const bool known : {true, false}) {
+        Scenario scenario;
+        scenario.mission = R"(<Sequence><Wait msec="3000"/><Spiral spacing="0.7" timeout_msec="60000"/></Sequence>)";
+        scenario.map_error = -1.0;
+        scenario.unseen = known ? std::set<std::string>{} : std::set<std::string>{"slalom_"};
+        scenario.meanwhile = [this](double) {
+            course->pose[Z] = -1.2;
+            course->props.at("slalom_1") = {2.0, 0.0, -1.2, 0.0, 0.0, 0.0};
+        };
+        double left = 0.0, right = 0.0;
+        fly(scenario, [&] {
+            left = std::max(left, course->pose[Y]);
+            right = std::min(right, course->pose[Y]);
+            return false;
+        });
+        EXPECT_LT(course->touched["slalom_1"], known ? 0.1 : 20.0);
+        EXPECT_GT(left, 1.3);
+        EXPECT_LT(right, -1.3) << "it goes on to the sides";
+    }
+}
+
+TEST_F(CourseTest, ASpinThatHardlyTurnsIsStuck) {
+    Scenario scenario;
+    scenario.mission = "<Spin/>";
+    scenario.meanwhile = [this, before = 0.0](double) mutable {
+        // As one that slides along something.
+        const double turned = normalizeAngle(course->pose[YAW] - before);
+        course->pose[YAW] = before += std::fabs(before) > 1.0 ? std::clamp(turned, -5e-4, 5e-4) : turned;
+    };
+    fly(scenario);
+    EXPECT_EQ(node->state, StatusMsg::FAILED);
+    EXPECT_LT(course->time, 15.0);
+}
+
+TEST_F(CourseTest, WhatItLiesOnIsLeftUpwards) {
+    // Something under it that it does not slide over as long as it presses down on it.
+    Scenario scenario;
+    scenario.mission = R"(<Sequence><Move z="-0.9"/><SubTree ID="GoTo" prop="gate" x="-1.5" y="0.0"/></Sequence>)";
+    scenario.meanwhile = [this, held = std::optional<Pose>()](double) mutable {
+        const bool lies = course->pose[Z] < -0.7 && course->pose[X] < 0.5;
+        held = lies ? std::optional(held.value_or(course->pose)) : std::nullopt;
+        course->pose = held.value_or(course->pose);
+    };
+    fly(scenario);
+    EXPECT_EQ(node->state, StatusMsg::SUCCEEDED);
 }
 
 TEST_F(CourseTest, QualificationEndsAtTheSurface) {

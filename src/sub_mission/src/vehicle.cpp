@@ -76,6 +76,7 @@ std::uint64_t Vehicle::send(SetpointMsg msg) {
     if (msg.mode[Z] != SetpointMsg::KEEP) {
         staying_up = msg.mode[Z] == SetpointMsg::EFFORT && msg.effort[Z] > 0.0;
     }
+    limp = false;
     if (silent) {
         return msg.id;
     }
@@ -86,7 +87,7 @@ std::uint64_t Vehicle::send(SetpointMsg msg) {
     msg.position[Y] = xy ? odom[Y] : 0.0;
     msg.position[YAW] = yaw ? normalizeAngle(odom[YAW]) : 0.0;
     last_sent = msg;
-    answered = MissionClock::unpaused();
+    in_step = MissionClock::unpaused();
     publisher->publish(msg);
     if (on_sent) {
         on_sent(msg);
@@ -156,7 +157,9 @@ std::uint64_t Vehicle::goLimp() {
     msg.mode.fill(SetpointMsg::EFFORT);
     targets = UNSET_POSE;
     altitude = false;
-    return send(msg);
+    const std::uint64_t id = send(msg);
+    limp = true;
+    return id;
 }
 
 std::uint64_t Vehicle::drive(const Pose &velocities) {
@@ -211,6 +214,10 @@ std::uint64_t Vehicle::hold(const Axes &axes) {
 std::uint64_t Vehicle::stop() { return hold({true, true, true, true, true, true}); }
 
 void Vehicle::resend() {
+    if (limp) {
+        resent = goLimp();
+        return;
+    }
     SetpointMsg msg = command();
     msg.speed = pace;
     msg.altitude = altitude;
@@ -228,9 +235,7 @@ void Vehicle::resend() {
     resent = send(msg);
 }
 
-bool Vehicle::unanswered() const {
-    return error && error->command_id < last_sent.id && MissionClock::unpaused() - answered > ANSWER_WAIT;
-}
+bool Vehicle::unanswered() const { return error && !answered() && MissionClock::unpaused() - in_step > ANSWER_WAIT; }
 
 bool Vehicle::refused(const std::uint64_t id) const {
     return std::ranges::any_of(refusals, [&](const Refusal &r) { return r.first <= id && id <= r.last; });
@@ -305,7 +310,7 @@ void Vehicle::onOdometry(const nav_msgs::msg::Odometry &msg) {
 void Vehicle::onError(const ErrorMsg &msg) {
     heard = MissionClock::unpaused();
     if (msg.command_id >= last_sent.id) {
-        answered = heard;
+        in_step = heard;
     }
     // Every command since the last error up to the one rejected may be it. That errs on the safe side: a move that is
     // called rejected holds, one that is not would take the old target's small error for arrival.
@@ -325,6 +330,7 @@ void Vehicle::onNewRun() {
     targets = UNSET_POSE;
     altitude = false;
     staying_up = false;
+    limp = false;
     origin = {};
 }
 

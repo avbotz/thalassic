@@ -173,7 +173,8 @@ class ReadLabel : public MissionAction<BT::StatefulActionNode> {
     MissionClock::time_point deadline;
 };
 
-// Waits for sub_vision to read a panel of the gate, then gives the lane under the role's.
+// Gives the lane under the role's pictures: as sub_vision reads a panel of the gate, else as the crew said (left_role),
+// or as the course map has it, else the left one, as either scores.
 class ChooseGateLane : public MissionAction<BT::StatefulActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -182,13 +183,12 @@ class ChooseGateLane : public MissionAction<BT::StatefulActionNode> {
         return {BT::OutputPort<double>("y", "The lane's y in the gate's frame (left positive)"),
                 BT::OutputPort<double>("side", "+1 for the left lane, -1 for the right"),
                 BT::InputPort<std::string>("role", "{@role}", "SURVEY or SEARCH"),
-                BT::InputPort<double>("offset", 0.74, "Meters from the middle to a lane's center"),
-                BT::InputPort<int>("timeout_msec", 8000, "FAILURE after this long")};
+                BT::InputPort<int>("timeout_msec", 8000, "How long a panel may take to be read")};
     }
 
     BT::NodeStatus onStart() override {
         int timeout_msec = 0;
-        if (!read("role", role) || !read("offset", offset) || !read("timeout_msec", timeout_msec)) {
+        if (!read("role", role) || !read("timeout_msec", timeout_msec)) {
             return BT::NodeStatus::FAILURE;
         }
         deadline = MissionClock::now() + std::chrono::milliseconds(timeout_msec);
@@ -201,27 +201,32 @@ class ChooseGateLane : public MissionAction<BT::StatefulActionNode> {
                 const bool left = label.key == "left_panel";
                 if ((left || label.key == "right_panel") && (label.value == "SURVEY" || label.value == "SEARCH")) {
                     // One panel is enough: the other role's is on the other side.
-                    const double side = (label.value == role) == left ? 1.0 : -1.0;
-                    setOutput("y", side * offset);
-                    setOutput("side", side);
-                    RCLCPP_INFO(logger(), "%s: %s is on the %s.", name().c_str(), role.c_str(),
-                                side > 0.0 ? "left" : "right");
-                    return BT::NodeStatus::SUCCESS;
+                    return choose((label.value == role) == left, "as read off the gate");
                 }
             }
         }
-        if (MissionClock::now() >= deadline) {
-            RCLCPP_WARN(logger(), "%s: the gate's panels were not read.", name().c_str());
-            return BT::NodeStatus::FAILURE;
+        if (MissionClock::now() < deadline) {
+            return BT::NodeStatus::RUNNING;
         }
-        return BT::NodeStatus::RUNNING;
+        const std::string told = mission.leftRole();
+        return told.empty() ? choose(true, "by guess: the gate's panels were not read")
+                            : choose(told == role, mission.parameters.left_role.empty()
+                                                       ? "as the course map has it: the gate's panels were not read"
+                                                       : "as the crew said: the gate's panels were not read");
     }
 
     void onHalted() override {}
 
    private:
+    BT::NodeStatus choose(const bool left, const char *why) {
+        const double side = left ? 1.0 : -1.0;
+        setOutput("y", side * mission.parameters.measures().at("gate_lane"));
+        setOutput("side", side);
+        RCLCPP_INFO(logger(), "%s: %s is on the %s, %s.", name().c_str(), role.c_str(), left ? "left" : "right", why);
+        return BT::NodeStatus::SUCCESS;
+    }
+
     std::string role;
-    double offset = 0.0;
     MissionClock::time_point deadline;
 };
 

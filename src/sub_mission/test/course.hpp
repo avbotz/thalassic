@@ -113,36 +113,91 @@ inline const Layout ACROSS = {"across",
                               {-11.12, 3.31, 2.84},
                               {-15.81, -4.02, M_PI}};
 
+// What is off in a pool, whoever looks: the vehicle's own numbers and the crew's. See pool() below.
+struct Errors {
+    Place start;                                // the vehicle's at the release, from where it was meant to be
+    double bearing = 0.0;                       // rad; of what the crew types in as the gate's
+    double gyro_scale = 0.0, gyro_drift = 0.0;  // of a turn; rad/s
+    double dvl_scale = 0.0, dvl_turn = 0.0;     // of the way; rad, of its mount
+    double gaps = 0.0, gap = 3.0;               // 1/min and s: the DVL loses the bottom
+    std::array<double, 3> cameras{};            // rad about x, y and z, of their mounts
+    double focal = 0.0, late = 0.0;             // of their focal length; s, of their stamps
+    std::array<double, 2> tubes{};              // rad to the left and up
+    double scatter = 0.0;                       // rad at most, of each shot, on top of that
+};
+
 struct Scenario {
     std::string mission = "competition";
     std::string role = "SURVEY";
+    std::string left_role;  // whose pictures hang on the gate's left, if the crew says so
     std::string layout = "D";
-    bool swapped = false;  // SEARCH is on the left of the gate, and the board is its second version
-    double turned = 0.0;   // by the coin flip: the gate's bearing from the heading at the release
+    std::optional<Place> gate;  // from the start, in place of the layout's
+    bool swapped = false;       // SEARCH is on the left of the gate, and the board is its second version
+    double turned = 0.0;        // by the coin flip: the gate's bearing from the heading at the release
     bool heading_known = true;
     double map_error = 0.25;  // m; no map if negative
     double map_sigma = 0.5;   // m; what it admits to
-    double moved = 0.0;       // m at most, on each axis, that things stand from where the map was made
+    // How far things stand from where the map has them, at most: m across the water, m up and rad.
+    double moved = 0.0, moved_up = 0.0, moved_yaw = 0.0;
     unsigned seed = 1;
     std::set<std::string> unseen;  // prefixes of what vision never sees; "" is everything
-    double gate_range = 10.0;      // from which the gate is recognized, m
-    double clarity = 1.0;          // of the water: how much it leaves of this and the other ranges
-    bool panels = true;            // the gate's can be read
-    bool board_read = true;        // the board's version can
-    bool next_gate = false;        // another course's gate is in view, and ours is not until close by
-    bool next_octagon = false;     // another course's octagon has been seen, and ours not yet
-    std::string mistaken;          // a crate that vision puts where bin_SEARCH_2 is, until it looks from there
-    double too_high = 0.0;         // m; that vision takes the objects on the table to be
-    double drift = 0.01;           // of the distance travelled
-    double speed = 0.55;           // m/s; and the other axes in proportion
+    // The chance to recognize a thing in one look (LOOK), by prefixes of its name, the longest counts. "panel" is a
+    // picture on the gate, "print" those on the board.
+    std::map<std::string, double> recall;
+    double gate_range = 10.0;   // from which the gate is recognized, m
+    double clarity = 1.0;       // of the water: how much it leaves of this and the other ranges
+    bool panels = true;         // the gate's can be read
+    bool board_read = true;     // the board's version can
+    bool next_gate = false;     // another course's gate is in view, and ours is not until close by
+    bool next_octagon = false;  // another course's octagon has been seen, and ours not yet
+    std::string mistaken;       // a crate that vision puts where bin_SEARCH_2 is, until it looks from there
+    double too_high = 0.0;      // m; that vision takes the objects on the table to be
+    double drift = 0.01;        // of the distance travelled
+    double speed = 0.55;        // m/s; and the other axes in proportion
     double run_time = 900.0;
     std::vector<std::string> capabilities = {"torpedoes", "droppers"};
     std::string pinger;  // which of torpedo_board and octagon it is by
     // What vision takes for a prop until it looks from close by: x and y past the gate, z, and the way it faces.
     std::map<std::string, Pose> ghosts;
+    Errors errors;
     // At `t` seconds of the run, e.g. to break something.
     std::function<void(double t)> meanwhile;
 };
+
+// A run as it may turn out at the pool, by what sub_sim's conditions/pool.yaml has for it: each error somewhere within
+// its limit, either way, and networks that recognize little but the board's openings.
+inline Scenario pool(const unsigned seed) {
+    constexpr double DEGREE = M_PI / 180.0;
+    std::mt19937 random(~seed);  // another stream than the course's own
+    const auto within = [&](const double limit) { return std::uniform_real_distribution(-limit, limit)(random); };
+    Scenario scenario;
+    scenario.seed = seed;
+    scenario.layout = LAYOUTS[seed % LAYOUTS.size()].name;
+    scenario.role = random() % 2 == 0 ? "SURVEY" : "SEARCH";
+    scenario.swapped = random() % 2 == 0;
+    scenario.turned = std::array{M_PI_2, -M_PI_2, M_PI, M_PI}[random() % 4];
+    scenario.map_error = 0.0;
+    scenario.moved = 0.5;
+    scenario.moved_up = scenario.moved_yaw = 0.15;
+    // Of a look, in which the front camera takes 1.6 frames. The four pictures on the gate, or the board, each count.
+    scenario.recall = {{"", 0.03},        {"gate", 0.15},  {"panel", 0.12}, {"torpedo_board", 0.24},
+                       {"opening_", 0.5}, {"print", 0.12}, {"bin_", 0.06}};
+    scenario.drift = 0.0;
+    scenario.errors = {.start = {within(0.3), within(0.3), within(10.0 * DEGREE)},
+                       .bearing = within(10.0 * DEGREE),
+                       .gyro_scale = within(0.003),
+                       .gyro_drift = within(1.0 * DEGREE / 60.0),
+                       .dvl_scale = within(0.01),
+                       .dvl_turn = within(1.0 * DEGREE),
+                       .gaps = 1.0,
+                       .gap = 3.0,
+                       .cameras = {within(1.0 * DEGREE), within(1.0 * DEGREE), within(1.0 * DEGREE)},
+                       .focal = within(0.02),
+                       .late = std::fabs(within(0.05)),
+                       .tubes = {within(1.0 * DEGREE), within(1.0 * DEGREE)},
+                       .scatter = 2.0 * DEGREE};
+    return scenario;
+}
 
 struct Award {
     std::string what;
@@ -175,15 +230,22 @@ class Course {
    public:
     using SetpointMsg = Vehicle::SetpointMsg;
 
-    static constexpr double DT = 0.05;       // s, a tick
-    static constexpr double AFLOAT = -0.31;  // m, base_link's z
+    static constexpr double DT = 0.05;         // s, a tick
+    static constexpr int LOOK = 4;             // ticks from one look of the networks to the next
+    static constexpr unsigned CONFIRMED = 5;   // sightings, before which sub_vision says nothing of a thing
+    static constexpr double LOST_AFTER = 1.0;  // s
+    static constexpr double AFLOAT = -0.31;    // m, base_link's z
     static constexpr double FRAME_BOTTOM = 0.181;
     static constexpr double HULL_FRONT = 0.49, HULL_REAR = 0.46, HULL_SIDE = 0.36, HULL_TOP = 0.38, HULL_BOTTOM = 0.21;
 
-    explicit Course(const Scenario &scenario)
-        : scenario(scenario), layout(find(scenario.layout)), random(scenario.seed) {
+    explicit Course(const Scenario &scenario) : scenario(scenario), layout(find(scenario)), random(scenario.seed) {
+        const Place &start = scenario.errors.start;
+        pose = {start.x, start.y, AFLOAT, 0.0, 0.0, normalizeAngle(start.yaw - scenario.turned)};
+        reckoned = pose;
+        targets_odom = estimate = {0.0, 0.0, AFLOAT, 0.0, 0.0, 0.0};
+        mode.fill(SetpointMsg::POSITION);
         place();
-        mapped = props;
+        drawMap();
         move_props();
         for (const auto &[name, there] : scenario.ghosts) {
             ghosts[name] =
@@ -192,10 +254,11 @@ class Course {
         if (octagon_is_next) {
             tracks["octagon"] = {20, toOdom(outOf(props.at("gate"), {13.4, -8.7, 0.0, 0.0, 0.0, 0.0})), 0.1, ++last_id};
         }
-        pose = {0.0, 0.0, AFLOAT, 0.0, 0.0, normalizeAngle(-scenario.turned)};
-        mode.fill(SetpointMsg::POSITION);
-        target = pose;
-        targetAt();
+        // From where it is put down, less how far to the side of x the drawing has the gate.
+        const Pose &gate = props.at("gate");
+        const double aside =
+            std::atan2(gate[Y] - start.y, gate[X] - start.x) - std::atan2(layout.gate.y, layout.gate.x);
+        bearing = normalizeAngle(aside + scenario.turned - start.yaw) + scenario.errors.bearing;
     }
 
     // What the mission is told and asks for goes through `node`. Several may fly one course, one after another.
@@ -212,11 +275,14 @@ class Course {
         if (scenario.meanwhile) {
             scenario.meanwhile(time);
         }
+        if (scenario.errors.gaps > 0.0 && time > bottom_lost && chance(scenario.errors.gaps / 60.0 * DT)) {
+            bottom_lost = time + scenario.errors.gap;
+        }
         const Pose before = pose;
         move();
         judge(before);
         sense();
-        if (++ticks % 4 == 0) {
+        if (++ticks % LOOK == 0) {
             look();
         }
     }
@@ -242,9 +308,12 @@ class Course {
     void fire(const int torpedo) {
         const Pose tube = outOf(pose, {0.35, torpedo == 0 ? -0.009676 : 0.010095, -0.05146, 0.0, 0.0, 0.0});
         const Pose at = into(props.at("torpedo_board"), tube);
-        const double range = -at[X] / std::cos(at[YAW]);
-        const double y = at[Y] + range * std::sin(at[YAW]);
-        const double z = at[Z];
+        const Errors &errors = scenario.errors;
+        const double left = at[YAW] + errors.tubes[0] + within(errors.scatter);
+        const double up = errors.tubes[1] + within(errors.scatter);
+        const double range = -at[X] / std::cos(left);
+        const double y = at[Y] + range * std::sin(left);
+        const double z = at[Z] + range * std::tan(up);
         const double hull = -into(props.at("torpedo_board"), outOf(pose, {HULL_FRONT, 0, 0, 0, 0, 0}))[X];
         std::string best = "past the board";
         double points = 0.0;
@@ -273,6 +342,7 @@ class Course {
     void grab(const bool open) {
         const Pose grasp = outOf(pose, {-0.350735, -0.073819, -0.241335, 0.0, 0.0, 0.0});
         const bool was_open = std::exchange(jaws_open, open);
+        opened_again += open && was_open ? 1 : 0;
         const Pose on_table = into(props.at("table"), grasp);
         if (!open) {
             // Closing they reach below the grasp point, and what is there lifts the vehicle: on its way down again it
@@ -307,6 +377,15 @@ class Course {
         }
     }
 
+    // The run is over: by a breach, with the mission, or when its time is up. What is left of that counts after a row,
+    // a marker or torpedo that hit, and surfacing with all of the hull inside.
+    void end() {
+        const auto surfaced = awards.find("surface");
+        const bool earned = points("slalom_") > 0.0 && (filled.size() + shots.size() > 0 || points("marker") > 0.0) &&
+                            surfaced != awards.end() && surfaced->second.points > 400.0;
+        award("time", "left", earned ? (scenario.run_time - time) / 60.0 * 100.0 : 0.0);
+    }
+
     // As a tracker does that has not seen something for a moment.
     void forget(const std::string &prefix) {
         std::erase_if(tracks, [&](const auto &track) { return track.first.starts_with(prefix); });
@@ -339,27 +418,37 @@ class Course {
         for (const auto &[hit, when] : hits) {
             text += "hit " + hit + " after " + std::to_string(static_cast<int>(when)) + " s\n";
         }
-        return text + (breached ? "breached outside the octagon\n" : "") + std::to_string(static_cast<int>(score())) +
-               " points in " + std::to_string(static_cast<int>(time)) + " s\n";
+        text += breached ? "breached outside the octagon" + (lost_in.empty() ? "" : " during " + lost_in) + "\n" : "";
+        return text + std::to_string(static_cast<int>(score())) + " points in " +
+               std::to_string(static_cast<int>(time)) + " s\n";
     }
 
     const Scenario scenario;
-    Pose pose{};  // the vehicle's, in truth
+    Pose pose{};           // the vehicle's, in truth
+    double bearing = 0.0;  // rad; the gate's from its heading at the release, as the crew sees it and types it in
     std::map<std::string, Pose> props, mapped;
     std::map<std::string, Award> awards;
-    std::map<std::string, double> hits;  // what it ran into, and when first
+    std::map<std::string, double> hits;     // what it ran into, and when first
+    std::map<std::string, double> touched;  // for how long in all, s
     std::string role_taken;
     bool breached = false;
+    std::string lost_in;  // the task that a breach put an end to; none if it was over and done
     bool dvl = true;
     bool blind = false;                // sub_vision has died
+    bool deaf = false;                 // and sub_acoustics hears nothing
     std::set<std::string> overlooked;  // prefixes of what it does not see now
     double time = 0.0;
-    double nearest_pole = 100.0;  // on the way home, m from the middle of the vehicle
-    int let_go = 0;               // how often the grabber opened with an object in it
+    double nearest_pole = 100.0;   // on the way home, m from the middle of the vehicle
+    int let_go = 0;                // how often the grabber opened with an object in it
+    int opened_again = 0;          // and how often it was open already
+    std::set<std::string> passed;  // rows, by either gap
 
    private:
-    static const Layout &find(const std::string &name) {
-        return name == ACROSS.name ? ACROSS : *std::ranges::find(LAYOUTS, name, &Layout::name);
+    static Layout find(const Scenario &scenario) {
+        Layout found =
+            scenario.layout == ACROSS.name ? ACROSS : *std::ranges::find(LAYOUTS, scenario.layout, &Layout::name);
+        found.gate = scenario.gate.value_or(found.gate);
+        return found;
     }
 
     static Pose at(const Place &place, const double z) { return {place.x, place.y, z, 0.0, 0.0, place.yaw}; }
@@ -415,16 +504,32 @@ class Course {
         }
     }
 
+    // Of all that is there a course map has these, each `map_error` off.
+    void drawMap() {
+        for (const auto &[name, where] : props) {
+            for (const char *kind : {"gate", "path_", "slalom_", "bin_", "torpedo_board", "octagon", "table"}) {
+                if (scenario.map_error >= 0.0 && name.starts_with(kind)) {
+                    const double angle = 2.3 * static_cast<double>(name.size()) + static_cast<double>(name.back());
+                    mapped[name] = where;
+                    mapped[name][X] += scenario.map_error * std::cos(angle);
+                    mapped[name][Y] += scenario.map_error * std::sin(angle);
+                }
+            }
+        }
+    }
+
     void move_props() {
-        const auto off = [this] { return std::uniform_real_distribution(-scenario.moved, scenario.moved)(random); };
         for (const std::vector<std::string> &together : {std::vector<std::string>{"path_1"},
                                                          {"path_2"},
                                                          {"slalom_"},
                                                          {"bin_"},
                                                          {"torpedo_board", "opening_"},
-                                                         {"octagon", "image_", "table", "basket_", "object_"}}) {
+                                                         {"octagon", "image_", "table", "basket_", "object_"},
+                                                         {"gate"}}) {
             const Pose from = props.lower_bound(together.front())->second;
-            const Pose by = {from[X] + off(), from[Y] + off(), 0.0, 0.0, 0.0, 0.4 * off()};
+            Pose by = {from[X] + within(scenario.moved), from[Y] + within(scenario.moved)};
+            by[YAW] = within(scenario.moved_yaw);
+            by[Z] = together.front() == "octagon" ? 0.0 : within(scenario.moved_up);
             for (auto &[name, prop] : props) {
                 if (std::ranges::any_of(together,
                                         [&, &name = name](const auto &part) { return name.starts_with(part); })) {
@@ -436,24 +541,27 @@ class Course {
 
     // sub_control
 
-    // The estimate's drift is the vehicle's own: what it is told to go to is off by it, and so is what it sees.
-    Pose toTruth(const Pose &odom) const {
-        // odom's origin is the start, turned as the coin flip left the vehicle.
-        Pose pose = outOf({0.0, 0.0, 0.0, 0.0, 0.0, -scenario.turned}, odom);
-        pose[X] -= off[0];
-        pose[Y] -= off[1];
-        return pose;
-    }
+    // The estimate's errors are the vehicle's own: what it is told to go to is off by them, and so is what it sees.
+    Pose toTruth(const Pose &odom) const { return outOf(pose, into(estimate, odom)); }
 
-    Pose toOdom(Pose truth) const {
-        truth[X] += off[0];
-        truth[Y] += off[1];
-        Pose odom = into({0.0, 0.0, 0.0, 0.0, 0.0, -scenario.turned}, truth);
+    Pose toOdom(const Pose &truth) const {
+        Pose odom = outOf(estimate, into(pose, truth));
         odom[YAW] = normalizeAngle(odom[YAW]);
         return odom;
     }
 
-    void targetAt() { targets_odom = toOdom(target); }
+    // What the DVL and the gyro make of the way since the last time.
+    void reckon() {
+        const Errors &errors = scenario.errors;
+        const Pose step = into(std::exchange(reckoned, pose), pose);
+        const double c = (1.0 + errors.dvl_scale) * std::cos(errors.dvl_turn);
+        const double s = (1.0 + errors.dvl_scale) * std::sin(errors.dvl_turn);
+        const double turn = (1.0 + errors.gyro_scale) * normalizeAngle(step[YAW]) + errors.gyro_drift * DT;
+        estimate = outOf(estimate, {c * step[X] - s * step[Y], s * step[X] + c * step[Y], step[Z], 0.0, 0.0, turn});
+        const double way = (measured() ? scenario.drift : 0.08) * std::hypot(step[X], step[Y]);
+        estimate[X] += 0.6 * way;
+        estimate[Y] += 0.8 * way;
+    }
 
     void obey(const SetpointMsg &msg) {
         taken_up = msg.id;
@@ -481,7 +589,7 @@ class Course {
                 mode[axis] = SetpointMsg::HOLD;
             }
         }
-        target = toTruth(targets_odom);
+        const Pose target = toTruth(targets_odom);
         const double faster = scenario.speed / 0.55;
         const auto towards = [](const double off, const double top) { return std::clamp(1.2 * off, -top, top); };
         const auto change = [](double &v, const double wanted, const double by) {
@@ -517,11 +625,10 @@ class Course {
         change(v[YAW], turn, 1.0 * faster * DT);
 
         // A held axis stays where it came to rest.
-        const Pose here = toOdom(pose);
         for (const std::size_t axis : {X, Y, Z, YAW}) {
             const double speed = axis <= Y ? std::hypot(v[X], v[Y]) : std::fabs(v[axis]);
             if (mode[axis] == SetpointMsg::HOLD && speed < 0.02) {
-                targets_odom[axis] = here[axis];
+                targets_odom[axis] = estimate[axis];
                 mode[axis] = SetpointMsg::POSITION;
             }
         }
@@ -534,20 +641,29 @@ class Course {
         pose[YAW] = normalizeAngle(pose[YAW]);
         if (const std::string hit = collision(); !hit.empty()) {
             hits.try_emplace(hit, time);
-            // What cannot turn there may still slide off, and what cannot move may turn.
-            const double turned = pose[YAW];
-            pose[YAW] = before[YAW];
-            v[YAW] = 0.0;
-            if (!collision().empty()) {
-                pose = before;
-                pose[YAW] = turned;
-                v = {};
-                pose = collision().empty() ? pose : before;
+            touched[hit] += DT;
+            giveWay(before);
+        }
+        reckon();
+    }
+
+    // Up against something the vehicle only goes on the ways that are free: it may still turn, dive or move sideways.
+    void giveWay(const Pose &before) {
+        using Ways = std::vector<std::size_t>;
+        const Pose wanted = pose;
+        for (const Ways &blocked :
+             {Ways{YAW}, Ways{Z}, Ways{X, Y}, Ways{Z, YAW}, Ways{X, Y, YAW}, Ways{X, Y, Z}, Ways{X, Y, Z, YAW}}) {
+            pose = wanted;
+            for (const std::size_t axis : blocked) {
+                pose[axis] = before[axis];
+            }
+            if (collision().empty()) {
+                break;
             }
         }
-        const double way = (dvl ? scenario.drift : 0.08) * std::hypot(pose[X] - before[X], pose[Y] - before[Y]);
-        off[0] += 0.6 * way;
-        off[1] += 0.8 * way;
+        for (const std::size_t axis : {X, Y, Z, YAW}) {
+            v[axis] = pose[axis] == wanted[axis] ? v[axis] : 0.0;
+        }
     }
 
     // What the hull is up against: poles, the gate's legs, the board. It passes under the gate's divider and pictures.
@@ -585,6 +701,10 @@ class Course {
                 return "the board";
             }
         }
+        const Pose post = outOf(props.at("torpedo_board"), {-0.3, -0.55, 0.0, 0.0, 0.0, 0.0});
+        if (touches(post[X], post[Y], 0.04) && bottom < -1.45) {
+            return "the pinger's post";
+        }
         for (const auto &[name, prop] : props) {
             if (name.starts_with("image_") && touches(prop[X], prop[Y], 0.1) && top > -0.36) {
                 return "a picture of the octagon";
@@ -620,8 +740,10 @@ class Course {
         return false;
     }
 
+    bool measured() const { return dvl && time >= bottom_lost && !amongCrates(); }
+
     void sense() {
-        const Pose odom = toOdom(pose);
+        const Pose &odom = estimate;
         nav_msgs::msg::Odometry odometry;
         odometry.child_frame_id = "marlin_v3/base_link";
         odometry.pose.pose.position.x = odom[X];
@@ -642,7 +764,7 @@ class Course {
         for (std::size_t axis = 0; axis < 6; ++axis) {
             error.mode[axis] = mode[axis];
         }
-        error.xy_measured = dvl && !amongCrates();
+        error.xy_measured = measured();
         error.z_measured = true;
         for (const std::size_t axis : {X, Y, Z}) {
             error.pos_error[axis] = mode[axis] == SetpointMsg::POSITION ? targets_odom[axis] - odom[axis] : 0.0;
@@ -656,11 +778,39 @@ class Course {
         Pose odom{};
         double sigma = 0.5;
         unsigned id = 0;
+        double last = 0.0;    // s, when it was seen
+        double unseen = 0.0;  // s that it was in view and not recognized, less what being seen makes up for
+        bool lost = false;    // and then sub_vision takes it to be gone
     };
 
     bool visible(const std::string &name) const {
         const auto it = [&](const std::string &prefix) { return name.starts_with(prefix); };
         return std::ranges::none_of(scenario.unseen, it) && std::ranges::none_of(overlooked, it);
+    }
+
+    bool chance(const double of) { return of >= 1.0 || std::uniform_real_distribution()(random) < of; }
+
+    double within(const double limit) { return std::uniform_real_distribution(-limit, limit)(random); }
+
+    // In this look.
+    bool recognized(const std::string &name) {
+        double recall = 1.0;
+        // The longer of two that begin the same way comes later.
+        for (const auto &[prefix, chance] : scenario.recall) {
+            recall = name.starts_with(prefix) ? chance : recall;
+        }
+        const bool found = visible(name) && chance(recall);
+        // Of the gate there is hardly ever all in the picture, and only then it would have to be found.
+        if (const auto track = tracks.find(name); !found && track != tracks.end() && name != "gate") {
+            track->second.unseen = std::min(LOST_AFTER, track->second.unseen + LOOK * DT);
+            track->second.lost = track->second.lost || track->second.unseen >= LOST_AFTER;
+        }
+        return found;
+    }
+
+    bool known(const std::string &name) const {
+        const auto track = tracks.find(name);
+        return track != tracks.end() && track->second.times_seen >= CONFIRMED && !track->second.lost;
     }
 
     // Distance, if a point is in the front camera's view.
@@ -681,15 +831,38 @@ class Course {
         return in_view ? std::optional(depth) : std::nullopt;
     }
 
+    // Where the cameras have a point, being turned on their mounts, not as long as they say, and late.
+    Pose pictured(const Pose &truth) const {
+        const auto &[roll, pitch, yaw] = scenario.errors.cameras;
+        const Pose at = into(pose, truth);
+        const double longer = 1.0 + scenario.errors.focal;
+        const double turned = yaw + scenario.errors.late * v[YAW];
+        Pose there = outOf(
+            pose, {longer * (at[X] - turned * at[Y] + pitch * at[Z]), longer * (at[Y] + turned * at[X] - roll * at[Z]),
+                   longer * (at[Z] + roll * at[Y] - pitch * at[X]), 0.0, 0.0, at[YAW] + turned});
+        there[X] += scenario.errors.late * v[X];
+        there[Y] += scenario.errors.late * v[Y];
+        return there;
+    }
+
     void sight(const std::string &name, const double distance, const double relative = 0.02,
                const double turned = 0.0) {
-        if (!visible(name)) {
-            return;
+        if (recognized(name)) {
+            measure(name, distance, relative, turned);
         }
+    }
+
+    void measure(const std::string &name, const double distance, const double relative = 0.02,
+                 const double turned = 0.0) {
         const bool misplaced = name == scenario.mistaken && !sorted_out;
-        Pose there = props.at(name == "gate" && gate_is_next ? "next_gate" : misplaced ? "bin_SEARCH_2" : name);
+        Pose there = pictured(props.at(name == "gate" && gate_is_next ? "next_gate"
+                                       : misplaced                    ? "bin_SEARCH_2"
+                                                                      : name));
         Track &track = tracks[name];
         ++track.times_seen;
+        track.last = time;
+        track.unseen = std::max(0.0, track.unseen - 3.0 * LOOK * DT);
+        track.lost = track.lost && track.unseen > 0.0;
         track.id = track.id != 0 ? track.id : ++last_id;
         // Off by a constant part of the distance, plus a little noise, which the track averages out.
         const double angle = 1.7 * static_cast<double>(name.size()) + track.id;
@@ -712,13 +885,14 @@ class Course {
             tracks.erase("octagon");
         }
         const auto known = std::ranges::count_if(tracks, [](const auto &track) {
-            return track.first.starts_with("image_") && track.second.times_seen >= 3;
+            return track.first.starts_with("image_") && track.second.times_seen >= CONFIRMED;
         });
         Track &track = tracks["octagon"];
         ++track.times_seen;
+        track.last = time;
         track.id = track.id != 0 ? track.id : ++last_id;
         const bool sure = known > 1 || tracks.contains("table");
-        Pose there = props.at("octagon");
+        Pose there = pictured(props.at("octagon"));
         there[X] += sure ? 0.05 : 0.3;
         there[Y] -= sure ? 0.05 : 0.3;
         track.odom = toOdom(there);
@@ -735,16 +909,19 @@ class Course {
         std::vector<Prop> message;
         std::erase_if(ghosts, [this](const auto &ghost) {
             const Pose off = into(pose, ghost.second);
-            return std::hypot(off[X] - 0.7, off[Y]) < 1.4 ||
-                   tracks.contains(ghost.first);  // looked at, or better known
+            return std::hypot(off[X] - 0.7, off[Y]) < 1.4 || known(ghost.first);  // looked at, or better known
         });
         for (const auto &[name, there] : ghosts) {
             const Pose odom = toOdom(there);
             message.push_back(makeProp(name, odom[X], odom[Y], odom[Z], odom[YAW], 10, 1000));
         }
+        // What was not confirmed in time is forgotten.
+        std::erase_if(tracks, [this](const auto &entry) {
+            return entry.second.times_seen < CONFIRMED && (entry.second.lost || time - entry.second.last > 15.0);
+        });
         int rows = 0;
         for (const auto &[name, track] : tracks) {
-            if (track.times_seen < 3) {
+            if (!known(name)) {
                 continue;
             }
             // Without a map the rows are numbered as they are met, those that were seen.
@@ -752,40 +929,19 @@ class Course {
             Prop prop = makeProp(row ? "slalom_" + std::to_string(++rows) : name, track.odom[X], track.odom[Y],
                                  track.odom[Z], track.odom[YAW], track.times_seen, track.id);
             prop.pose.covariance[0] = prop.pose.covariance[7] = track.sigma * track.sigma;
-            if (name == "gate" && scenario.panels && panels_read) {
+            if (name == "gate" && panels_read >= VOTES) {
                 addLabel(prop, "left_panel", scenario.swapped ? "SEARCH" : "SURVEY");
                 addLabel(prop, "right_panel", scenario.swapped ? "SURVEY" : "SEARCH");
             }
             message.push_back(prop);
         }
-        // Without a heading there is nowhere to put the map before the gate is seen.
-        const bool placed = scenario.heading_known || (tracks.contains("gate") && tracks.at("gate").times_seen >= 3);
-        if (scenario.map_error >= 0.0 && placed) {
-            for (const auto &[name, where] : mapped) {
-                const bool on_it = std::ranges::any_of(
-                    std::array{"gate", "path_", "slalom_", "bin_", "torpedo_board", "octagon", "table"},
-                    [&, &name = name](const char *prefix) { return name.starts_with(prefix); });
-                const auto track = tracks.find(name);
-                if (!on_it || (track != tracks.end() && track->second.times_seen >= 3)) {
-                    continue;
-                }
-                const double angle = 2.3 * static_cast<double>(name.size()) + static_cast<double>(name.back());
-                Pose there = where;
-                there[X] += scenario.map_error * std::cos(angle);
-                there[Y] += scenario.map_error * std::sin(angle);
-                // Placed from the gate, so it knows nothing of the drift since.
-                const Pose odom = into({0.0, 0.0, 0.0, 0.0, 0.0, -scenario.turned}, there);
-                Prop prop = makeProp(name, odom[X], odom[Y], odom[Z], odom[YAW], 0);
-                prop.pose.covariance[0] = prop.pose.covariance[7] = scenario.map_sigma * scenario.map_sigma;
-                message.push_back(prop);
-            }
-        }
+        layMap(message);
         if (!blind) {
             MissionNode::PropArray array;
             array.props = message;
             node->props_callback(node->vision, array);
         }
-        if (!scenario.pinger.empty()) {
+        if (!scenario.pinger.empty() && !deaf) {
             MissionNode::PropArray heard;
             const Pose by = toOdom(props.at(scenario.pinger));
             // Its bearings tell which task it is at long before where it is.
@@ -795,17 +951,94 @@ class Course {
         }
     }
 
+    // The map's props that were not seen, as sub_vision places them: turned and shifted to fit those that were best.
+    // The gate, until it is seen itself, goes by the start and the bearing typed in.
+    void layMap(std::vector<Prop> &message) const {
+        constexpr double YAW_SIGMA = 0.15;  // rad; of the map's yaws, and of a vehicle that was pointed by hand
+        if (mapped.empty() || !(known("gate") || scenario.heading_known)) {
+            return;  // nothing to place, or nowhere
+        }
+        struct Anchor {
+            Pose map, odom;
+            double weight, yaw_weight;
+        };
+        std::vector<Anchor> anchors;
+        const auto fit = [&](const Pose &map, const Pose &odom, const double sigma, const double yaw_sigma) {
+            anchors.push_back({map, odom, 1.0 / (sigma * sigma), 1.0 / (yaw_sigma * yaw_sigma)});
+        };
+        for (const auto &[name, map] : mapped) {
+            if (known(name)) {
+                const Track &track = tracks.at(name);
+                fit(map, track.odom, std::hypot(name == "gate" ? 0.0 : scenario.map_sigma, track.sigma), YAW_SIGMA);
+            }
+        }
+        if (!known("gate")) {
+            const Pose &gate = mapped.at("gate");
+            const double aside = YAW_SIGMA * std::hypot(gate[X], gate[Y]);
+            fit(gate, outOf({0.0, 0.0, 0.0, 0.0, 0.0, bearing}, gate), std::hypot(scenario.map_sigma, aside),
+                std::sqrt(3.0) * YAW_SIGMA);
+        }
+
+        double weight = 0.0;
+        Pose there{}, here{};  // the anchors' middle, on the map and in odom
+        for (const Anchor &one : anchors) {
+            weight += one.weight;
+            for (const std::size_t axis : {X, Y}) {
+                there[axis] += one.weight * one.map[axis];
+                here[axis] += one.weight * one.odom[axis];
+            }
+        }
+        for (const std::size_t axis : {X, Y}) {
+            there[axis] /= weight;
+            here[axis] /= weight;
+        }
+        double along = 0.0, across = 0.0, stiff = 0.0;
+        for (const Anchor &one : anchors) {
+            const Pose from = into(there, one.map), to = into(here, one.odom);
+            const double turn = one.odom[YAW] - one.map[YAW];
+            along += one.weight * (from[X] * to[X] + from[Y] * to[Y]) + one.yaw_weight * std::cos(turn);
+            across += one.weight * (from[X] * to[Y] - from[Y] * to[X]) + one.yaw_weight * std::sin(turn);
+            stiff += one.weight * (from[X] * from[X] + from[Y] * from[Y]) + one.yaw_weight;
+        }
+        here[YAW] = std::atan2(across, along);
+        // What was seen further from its place than the map admits to says the same of all the rest.
+        double misses = 0.0;
+        int seen = 0;
+        for (const auto &[name, map] : mapped) {
+            if (known(name) && name != "gate") {
+                const Pose off = into(outOf(here, into(there, map)), tracks.at(name).odom);
+                misses += (off[X] * off[X] + off[Y] * off[Y]) / (scenario.map_sigma * scenario.map_sigma);
+                ++seen;
+            }
+        }
+        const double worse = std::max(1.0, misses / std::max(1, seen));
+        for (const auto &[name, map] : mapped) {
+            if (!known(name)) {
+                const Pose from = into(there, map);
+                const Pose odom = outOf(here, from);
+                Prop prop = makeProp(name, odom[X], odom[Y], odom[Z], odom[YAW], 0);
+                const double arm = from[X] * from[X] + from[Y] * from[Y];
+                prop.pose.covariance[0] = prop.pose.covariance[7] =
+                    worse * (scenario.map_sigma * scenario.map_sigma + 1.0 / weight + arm / stiff);
+                message.push_back(prop);
+            }
+        }
+    }
+
     void lookAhead() {
         Pose gate = props.at("gate");
         gate[Z] -= 0.5;
         const auto gate_at = ahead(gate);
         if (gate_at && *gate_at < scenario.clarity * scenario.gate_range && (!scenario.next_gate || *gate_at < 1.8)) {
-            if (std::exchange(gate_is_next, false)) {
-                tracks.erase("gate");
+            if (recognized("gate")) {
+                if (std::exchange(gate_is_next, false)) {
+                    tracks.erase("gate");
+                }
+                measure("gate", *gate_at);
             }
-            sight("gate", *gate_at);
             // The back is blank.
-            panels_read = panels_read || (*gate_at < 4.5 && into(props.at("gate"), pose)[X] < 0.0);
+            const bool legible = scenario.panels && *gate_at < 4.5 && into(props.at("gate"), pose)[X] < 0.0;
+            panels_read += legible && recognized("panel") ? 1 : 0;
         } else if (scenario.next_gate) {
             Pose next = props.at("next_gate");
             next[Z] -= 0.5;
@@ -828,14 +1061,26 @@ class Course {
             } else if (name.starts_with("path_") && *distance < scenario.clarity * 4.0) {
                 sight(name, *distance, 0.02, 0.25);  // from so flat an angle nobody can tell its direction
             } else if (name == "torpedo_board" && facing > 0.4 && *distance < scenario.clarity * 7.0) {
-                sight(name, *distance);
-                if (scenario.board_read && *distance < 3.0 && facing > 0.7) {
-                    for (const char *opening : {"SURVEY_large", "SURVEY_small", "SEARCH_large", "SEARCH_small"}) {
-                        sight(std::string("opening_") + opening, *distance, 0.008);
+                // Its openings tell where it is as well, and the pictures beside them whose they are.
+                std::vector<std::string> openings;
+                for (const char *of : {"SURVEY_large", "SURVEY_small", "SEARCH_large", "SEARCH_small"}) {
+                    const std::string opening = std::string("opening_") + of;
+                    if (*distance < 3.0 && facing > 0.7 && recognized(opening)) {
+                        openings.push_back(opening);
                     }
                 }
-            } else if (name.starts_with("image_") && facing > 0.4 && *distance < scenario.clarity * 6.0) {
-                sight(name, *distance);
+                prints_read += scenario.board_read && !openings.empty() && recognized("print") ? 1 : 0;
+                if (recognized(name) || !openings.empty()) {
+                    measure(name, *distance);
+                }
+                for (const std::string &opening : openings) {
+                    if (prints_read >= VOTES) {
+                        measure(opening, *distance, 0.008);
+                    }
+                }
+            } else if (name.starts_with("image_") && facing > 0.4 && *distance < scenario.clarity * 6.0 &&
+                       recognized(name)) {
+                measure(name, *distance);
                 if (visible("octagon")) {
                     sightOctagon();
                 }
@@ -858,22 +1103,24 @@ class Course {
             if (!depth) {
                 continue;
             }
-            if (name.starts_with("path_") || name.starts_with("basket_") || name == "table" ||
-                (name.starts_with("object_") && name != held && there[Z] > -1.9)) {
-                sight(name, *depth);
-                if (name == "table" && visible("octagon")) {
-                    sightOctagon();  // which stands over it
-                }
-            } else if (name.starts_with("bin_") && visible(name)) {
+            const bool there_to_see = name.starts_with("path_") || name.starts_with("basket_") || name == "table" ||
+                                      name.starts_with("bin_") ||
+                                      (name.starts_with("object_") && name != held && there[Z] > -1.9);
+            if (!there_to_see || !recognized(name)) {
+                continue;
+            }
+            measure(name, *depth);
+            if (name == "table" && visible("octagon")) {
+                sightOctagon();  // which stands over it
+            } else if (name.starts_with("bin_")) {
                 crates.insert(name);
                 lowest = *depth;
-                sight(name, *depth);
             }
         }
         // Two crates give away the others.
         for (const char *name : {"bin_SURVEY_1", "bin_SURVEY_2", "bin_SEARCH_1", "bin_SEARCH_2"}) {
-            if (crates.size() >= 2 && !crates.contains(name)) {
-                sight(name, lowest, 0.05);
+            if (crates.size() >= 2 && !crates.contains(name) && visible(name)) {
+                measure(name, lowest, 0.05);
             }
         }
     }
@@ -881,9 +1128,26 @@ class Course {
     // The referee
 
     void award(const std::string &key, const std::string &what, const double points) {
+        if (role_taken.empty()) {
+            return;  // nothing scores before the gate
+        }
         const auto had = awards.find(key);
         if (had == awards.end() || had->second.points < points) {
             awards[key] = {what, points, time};
+        }
+        // A random pinger: what it is by has to score first, and then the other.
+        const std::string by = key.starts_with("torpedo") ? "torpedo_board" : key == "surface" ? "octagon" : "";
+        if (scenario.pinger.empty() || by.empty() || points <= 0.0 || pinger_missed) {
+            return;
+        }
+        if (awards.contains("pinger, first")) {
+            if (by != scenario.pinger) {
+                awards.try_emplace("pinger, second", Award{by, 1500.0, time});
+            }
+        } else if (by == scenario.pinger) {
+            awards["pinger, first"] = {by, 500.0, time};
+        } else {
+            pinger_missed = true;
         }
     }
 
@@ -932,6 +1196,7 @@ class Course {
             const Pose was = into(props.at(row), before);
             const Pose now = into(props.at(row), pose);
             if (was[X] < 0.0 && now[X] >= 0.0 && std::fabs(now[Y]) < 1.524) {
+                passed.insert(row);
                 const bool right = (now[Y] > 0.0) == left_lane;
                 award(row, right ? "the right side" : "the wrong side", right ? 400.0 : 200.0);
                 award(row + " depth", "", 200.0);
@@ -962,16 +1227,17 @@ class Course {
                 award("surface with " + held, "", 400.0);
             }
             for (const auto &[name, picture] : props) {
-                const double bearing = std::atan2(picture[Y] - pose[Y], picture[X] - pose[X]);
-                if (name.starts_with("image_") && std::fabs(normalizeAngle(bearing - pose[YAW])) < M_PI / 8.0) {
-                    faced_for[name] += DT;
-                    if (faced_for[name] > 1.5) {
-                        const std::string right = "image_" + role_taken + (objects > 1 ? "_2" : "_1");
-                        const bool ours = name.starts_with("image_" + role_taken);
-                        award("image", name, name == right && objects > 0 ? 700.0 : ours ? 400.0 : 200.0);
-                    }
+                const double off = std::atan2(picture[Y] - pose[Y], picture[X] - pose[X]) - pose[YAW];
+                // Not one that it only turns past.
+                const bool faces = std::fabs(v[YAW]) < 0.1 && std::fabs(normalizeAngle(off)) < M_PI / 8.0;
+                if (name.starts_with("image_") && (faced_for[name] = faces ? faced_for[name] + DT : 0.0) > 1.5) {
+                    const std::string right = "image_" + role_taken + (objects > 1 ? "_2" : "_1");
+                    const bool ours = name.starts_with("image_" + role_taken);
+                    award("image", name, name == right && objects > 0 ? 700.0 : ours ? 400.0 : 200.0);
                 }
             }
+        } else {
+            faced_for.clear();
         }
         checkBreach(under, inside);
     }
@@ -979,23 +1245,25 @@ class Course {
     void checkBreach(const bool under, const bool inside) {
         if (submerged && !under && !inside && !breached) {
             breached = true;
-            const bool earned = points("slalom_") > 0.0 &&
-                                (filled.size() + shots.size() > 0 || points("marker") > 0.0) &&
-                                awards.contains("surface");
-            award("time", "left", earned ? (scenario.run_time - time) / 60.0 * 100.0 : 0.0);
+            for (const TaskRecord &task : node->progress.tasks) {
+                lost_in = task.state == MissionNode::TaskMsg::RUNNING ? task.name : lost_in;
+            }
         }
     }
+
+    static constexpr int VOTES = 3;  // for what a picture shows, before sub_vision says it
 
     const Layout layout;
     MissionNode *node = nullptr;
 
-    Pose target{};        // in truth
+    Pose estimate{};      // the vehicle's in odom, whose origin is where it was released
+    Pose reckoned{};      // and in truth, when that was worked out
     Pose targets_odom{};  // as sub_control has them
     std::array<std::uint8_t, 6> mode{};
     std::array<double, 6> limit{1, 1, 1, 1, 1, 1};
     std::array<double, 6> streamed{};
     std::array<double, 6> v{};
-    std::array<double, 2> off{};  // the estimate's drift
+    double bottom_lost = 0.0;  // s of the run, until when the DVL has lost it
     bool surfacing = false;
     double stream_ends = 0.0;
     std::uint64_t taken_up = 0;
@@ -1006,7 +1274,8 @@ class Course {
     unsigned last_id = 0;
     bool gate_is_next = false;
     bool octagon_is_next = scenario.next_octagon;
-    bool panels_read = false;
+    int panels_read = 0;
+    int prints_read = 0;
     bool sorted_out = false;
     std::mt19937 random;
     std::normal_distribution<double> normal;
@@ -1023,4 +1292,5 @@ class Course {
     std::set<std::string> in_baskets;
     double turned_since = 0.0;
     std::map<std::string, double> faced_for;
+    bool pinger_missed = false;
 };

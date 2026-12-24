@@ -28,8 +28,12 @@ constexpr Axes HORIZONTAL = {true, true, false, false, false, false};
 constexpr double PROGRESS = 0.05;         // m
 constexpr double FAR_PROGRESS = 0.4;      // m, at full speed
 constexpr double FAR_OFF = 1.0;           // m
+constexpr double CLOSE_BY = 0.1;          // m: the last centimeters may take longer
 constexpr double ANGLE_PROGRESS = 0.052;  // rad, 3 deg
 constexpr auto STUCK_AFTER = 8s;
+// Room between the middle of the hull, which is 0.36 m to a side and 0.6 m to a corner, and what it goes around: this
+// does not fit between two poles of the slalom, nor through the gate.
+constexpr double NARROW = 0.8;  // m
 // Well before a streamed velocity runs out.
 constexpr auto RESEND = std::chrono::milliseconds(static_cast<int>(Vehicle::STREAM_TIMEOUT * 250));
 
@@ -37,10 +41,21 @@ BT::PortsList::value_type timeoutPort(const int default_msec, const char *descri
     return BT::InputPort<int>("timeout_msec", default_msec, description);
 }
 
+Point here(const Vehicle &vehicle) { return {vehicle.measured()[X], vehicle.measured()[Y]}; }
+
+// The hull's end on the way to `target`: what the vehicle is up against must be there.
+Point hullsEnd(const Vehicle &vehicle, const Point &target) {
+    constexpr double HULL = 0.5;  // m
+    const auto [x, y] = here(vehicle);
+    const double part = HULL / distance({x, y}, target);
+    return {x + part * (target.x - x), y + part * (target.y - y)};
+}
+
 // Goes to a pose given in a frame and waits until sub_control reaches it. Unset axes keep their targets; x and y go
 // together, so an unset one keeps where the target is along it in the frame. In a prop's frame it follows the prop's
 // estimate as it changes. Holds where it is if it fails or is halted; if it is stuck, a little back from where it was
-// going, or else straight astern, and without turning any further, so that what comes next is free to move.
+// going, or else straight astern, off what it lies on, and without turning any further, so that what comes next is free
+// to move.
 class Move : public MissionAction<BT::StatefulActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -154,6 +169,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         }
 
         heading = vehicle.target(YAW);
+        countAnew(MissionClock::now());
         send();
         RCLCPP_INFO(logger(), "%s: to xyz=(%.2f, %.2f, %.2f) yaw=%.2f in %s", name().c_str(), there[X], there[Y],
                     std::isfinite(altitude) ? altitude : there[Z], there[YAW], where.c_str());
@@ -168,7 +184,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         const double vertical = !axes[Z]                                       ? 0.0
                                 : std::isfinite(altitude) || relative_altitude ? 2.1
                                                                                : target[Z] - pose[Z];
-        const double horizontal = around    ? length(here(), way)
+        const double horizontal = around    ? length(here(vehicle), way)
                                   : axes[X] ? std::hypot(target[X] - pose[X], target[Y] - pose[Y])
                                             : 0.0;
         settle = std::chrono::milliseconds(settle_msec);
@@ -238,10 +254,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
 
    private:
     static constexpr double RETARGET = 0.1;  // m
-    // Room between the middle of the hull, which is 0.36 m to a side and 0.6 m to a corner, and what it goes around:
-    // this does not fit between two poles of the slalom, nor through the gate.
-    static constexpr double NARROW = 0.8;  // m
-    static constexpr double DOUBT = 0.5;   // m
+    static constexpr double DOUBT = 0.5;     // m
     static constexpr auto PLAN_EVERY = 250ms;
     // Closer than this there is no way to look along.
     static constexpr double FACE_FROM = 1.0;  // m
@@ -251,15 +264,14 @@ class Move : public MissionAction<BT::StatefulActionNode> {
     static constexpr double AIM_POSITION = 0.08;  // m
     // How long to wait for the DVL to find the bottom again.
     static constexpr auto DVL_WAIT = 8s;
-    static constexpr double BACK_OFF = 0.5;  // m
+    static constexpr double BACK_OFF = 0.5;   // m
+    static constexpr double RISE_OFF = 0.15;  // m
     static constexpr auto BACK_OFF_LIMIT = 5s;
 
     Pose offset() const {
         const tf2::Vector3 &tool = mount.getOrigin();
         return {tool.x(), tool.y(), tool.z(), 0.0, 0.0, 0.0};
     }
-
-    Point here() const { return {vehicle.measured()[X], vehicle.measured()[Y]}; }
 
     // The way there past what stands in between, with `beside` for room, or less where it ends. None if there is no
     // such way.
@@ -269,7 +281,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         for (Obstacle &one : obstacles) {
             one.berth = std::min(one.berth, std::max(one.radius + NARROW, 0.8 * distance(one.at, end)));
         }
-        return route(here(), end, obstacles);
+        return route(here(vehicle), end, obstacles);
     }
 
     // The widest berth that costs a small detour at most: by the way home, odometry may be half a meter off.
@@ -280,10 +292,10 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             way = {{there[X], there[Y]}};
             return;
         }
-        const double enough = 1.25 * length(here(), way) + 1.0;
+        const double enough = 1.25 * length(here(vehicle), way) + 1.0;
         for (const double wider : {3.0, 2.0, 1.4, 1.0}) {
             const std::vector<Point> found = wayWith(wider);
-            if (!found.empty() && length(here(), found) < enough) {
+            if (!found.empty() && length(here(vehicle), found) < enough) {
                 room = wider;
                 way = found;
                 return;
@@ -323,7 +335,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         }
         id = vehicle.moveTo(commanded, as_altitude, speed);
         still_since.reset();
-        nearest = nearest_angle = FAR;
+        to_go = to_turn = FAR;
     }
 
     BT::NodeStatus check() {
@@ -341,7 +353,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             // Its errors are guesses: neither arrived nor stuck.
             unmeasured += elapsed;
             deadline += elapsed;
-            progressed = now;
+            countAnew(now);
             still_since.reset();
             return unmeasured > DVL_WAIT ? fail("nothing measures where it is (no DVL, or no depth)")
                                          : BT::NodeStatus::RUNNING;
@@ -361,18 +373,23 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             still_since.reset();
         }
 
-        const double distance = vehicle.distance(axes);
-        const double angle = vehicle.angle(axes);
-        // Close by, the last centimeters may take longer: only the deadline ends those.
-        const bool close =
-            distance <= std::max(tolerance, POSITION_TOLERANCE) && angle <= std::max(angle_tolerance, ANGLE_TOLERANCE);
-        const double step = distance > FAR_OFF ? std::max(PROGRESS, FAR_PROGRESS * speed) : PROGRESS;
-        if (progress == Vehicle::Progress::PENDING || close || nearest - distance > step ||
-            nearest_angle - angle > ANGLE_PROGRESS) {
-            const bool taken_up = progress != Vehicle::Progress::PENDING;
-            nearest = taken_up ? std::min(nearest, distance) : FAR;
-            nearest_angle = taken_up ? std::min(nearest_angle, angle) : FAR;
-            progressed = now;
+        // Until a command is taken up, the errors are the last one's.
+        if (progress != Vehicle::Progress::PENDING) {
+            const double distance = vehicle.distance(axes);
+            const double angle = vehicle.angle(axes);
+            // What counts is how much closer it comes to wherever it was sent last. One that is held may be sent one
+            // way after another, as long as there is none out of there: that is no progress.
+            gone += std::isfinite(to_go) ? to_go - distance : 0.0;
+            turned += std::isfinite(to_turn) ? to_turn - angle : 0.0;
+            to_go = distance;
+            to_turn = angle;
+            // Only the deadline ends the last bit of it.
+            const bool close =
+                distance <= std::clamp(tolerance, CLOSE_BY, POSITION_TOLERANCE) && angle <= ANGLE_TOLERANCE;
+            const double step = distance > FAR_OFF ? std::max(PROGRESS, FAR_PROGRESS * speed) : PROGRESS;
+            if (close || gone > step || turned > ANGLE_PROGRESS) {
+                countAnew(now);
+            }
         }
         if (now - progressed > STUCK_AFTER) {
             const BT::NodeStatus result = giveUp("stuck");
@@ -386,13 +403,15 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         return now < deadline ? BT::NodeStatus::RUNNING : giveUp("timed out");
     }
 
-    // What it is up against is at the hull's end, the way it was going: moves that go around things will now go around
-    // this.
+    void countAnew(const MissionClock::time_point now) {
+        gone = turned = 0.0;
+        progressed = now;
+    }
+
+    // Moves that go around things will now go around this.
     void remember() {
-        constexpr double HULL = 0.5;  // m
-        const auto [x, y] = here();
-        if (const double left = distance(here(), {target[X], target[Y]}); left > POSITION_TOLERANCE) {
-            mission.bumps.push_back({x + HULL / left * (target[X] - x), y + HULL / left * (target[Y] - y)});
+        if (const Point end = {target[X], target[Y]}; distance(here(vehicle), end) > POSITION_TOLERANCE) {
+            mission.bumps.push_back(hullsEnd(vehicle, end));
         }
     }
 
@@ -402,6 +421,11 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         const double dy = axes[X] ? target[Y] - pose[Y] : 0.0;
         backing = true;
         astern = false;
+        // If something keeps it from its depth as well, that is what it lies on, or under.
+        const double kept = vehicle.target(Z) - pose[Z];
+        clear_z = std::fabs(kept) > PROGRESS && !vehicle.altitudeHeld() && !vehicle.surfacing()
+                      ? pose[Z] - std::copysign(RISE_OFF, kept)
+                      : UNSET;
         if (std::hypot(dx, dy) < tolerance) {
             return backAstern();  // it was the turn that something is in the way of
         }
@@ -416,7 +440,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
     }
 
     BT::NodeStatus backTo(const double x, const double y) {
-        id = vehicle.moveTo({x, y, UNSET, UNSET, UNSET, vehicle.measured()[YAW]});
+        id = vehicle.moveTo({x, y, clear_z, UNSET, UNSET, vehicle.measured()[YAW]});
         deadline = MissionClock::now() + BACK_OFF_LIMIT;
         return BT::NodeStatus::RUNNING;
     }
@@ -501,8 +525,11 @@ class Move : public MissionAction<BT::StatefulActionNode> {
     MissionClock::duration unmeasured{};
     bool backing = false;
     bool astern = false;
-    double nearest = FAR;
-    double nearest_angle = FAR;
+    double clear_z = UNSET;  // to back off to
+    // To the target as last sent, m and rad, and how much closer it came to this one and those before since
+    // `progressed`.
+    double to_go = FAR, to_turn = FAR;
+    double gone = 0.0, turned = 0.0;
 };
 
 // Drives at a velocity along the heading while it runs: for duration_msec, or until halted. Then holds.
@@ -599,6 +626,8 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
         turned = 0.0;
         furthest = 0.0;
         settling = false;
+        // One that slides along what it is up against still turns a little.
+        least = std::max(ANGLE_PROGRESS, std::fabs(rate) * std::chrono::duration<double>(STUCK_AFTER).count() / 4.0);
         progressed = resend = MissionClock::now();
         deadline =
             progressed + (timeout_msec > 0 ? std::chrono::milliseconds(timeout_msec) : moveTimeout(0.0, 0.0, turn));
@@ -611,7 +640,7 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
         const double yaw = vehicle.measured()[YAW];
         turned += std::copysign(1.0, turn) * normalizeAngle(yaw - last_yaw);
         last_yaw = yaw;
-        if (turned > furthest + ANGLE_PROGRESS) {
+        if (turned > furthest + (settling ? ANGLE_PROGRESS : least)) {
             furthest = turned;
             progressed = now;
         }
@@ -660,6 +689,7 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
     double last_yaw = 0.0;
     double turned = 0.0;  // in the spin's direction
     double furthest = 0.0;
+    double least = 0.0;  // to turn in STUCK_AFTER
     bool settling = false;
     std::uint64_t id = 0;
     MissionClock::time_point deadline;
@@ -668,7 +698,8 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
 };
 
 // Flies an outward square spiral around where the target is, heading unchanged, to look for something with the down
-// camera. It only ends by failing, after timeout_msec: a reactive parent stops it once the thing is seen.
+// camera, and leaves out the corners that something stands in the way to. It only ends by failing, after timeout_msec
+// or if there is no way on: a reactive parent stops it once the thing is seen.
 class Spiral : public MissionAction<BT::StatefulActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -691,20 +722,30 @@ class Spiral : public MissionAction<BT::StatefulActionNode> {
         }
         corner = {vehicle.target(X), vehicle.target(Y), 0.0, 0.0, 0.0, vehicle.target(YAW)};
         side = 0;
+        bumps.clear();
         deadline = MissionClock::now() + std::chrono::milliseconds(timeout_msec);
-        next();
-        return BT::NodeStatus::RUNNING;
+        return next();
     }
 
     BT::NodeStatus onRunning() override {
+        const auto now = MissionClock::now();
         const auto progress = vehicle.progress(id, HORIZONTAL, CORNER);
-        if (progress == Vehicle::Progress::REJECTED || progress == Vehicle::Progress::LOST ||
-            MissionClock::now() >= deadline) {
-            vehicle.hold(HORIZONTAL);
-            return BT::NodeStatus::FAILURE;
+        if (progress == Vehicle::Progress::REJECTED || progress == Vehicle::Progress::LOST || now >= deadline) {
+            return end();
         }
         if (progress == Vehicle::Progress::ARRIVED) {
-            next();
+            return next();
+        }
+        if (progress == Vehicle::Progress::PENDING || !vehicle.measures(HORIZONTAL)) {
+            progressed = now;  // its errors are about something else, or guesses
+        } else if (const double left = vehicle.distance(HORIZONTAL); left < nearest - PROGRESS) {
+            nearest = left;
+            progressed = now;
+        }
+        if (now - progressed > STUCK_AFTER) {
+            RCLCPP_WARN(logger(), "%s: something is in the way.", name().c_str());
+            bumps.push_back(hullsEnd(vehicle, {corner[X], corner[Y]}));
+            return next();
         }
         return BT::NodeStatus::RUNNING;
     }
@@ -715,13 +756,36 @@ class Spiral : public MissionAction<BT::StatefulActionNode> {
     // Turned at this distance, without stopping.
     static constexpr double CORNER = 0.15;  // m
 
-    // Forward, left, back, right, each length twice: 1, 1, 2, 2, 3, 3, ...
-    void next() {
-        const double length = spacing * (side / 2 + 1) * (side % 4 < 2 ? 1.0 : -1.0);
-        corner = side % 2 == 0 ? outOf(corner, {length, 0.0, 0.0, 0.0, 0.0, 0.0})
-                               : outOf(corner, {0.0, length, 0.0, 0.0, 0.0, 0.0});
-        ++side;
-        id = vehicle.moveTo({corner[X], corner[Y], UNSET, UNSET, UNSET, UNSET}, false, speed);
+    // To the next corner that nothing stands in the way to. Forward, left, back, right, each length twice: 1, 1, 2, 2,
+    // 3, 3, ...
+    BT::NodeStatus next() {
+        std::vector<Obstacle> obstacles = mission.obstacles(NARROW, 0.0);
+        for (const Point &bump : bumps) {
+            obstacles.push_back({bump, 0.0, NARROW});
+        }
+        const Point from = here(vehicle);
+        for (int tried = 0; tried < 4; ++tried) {
+            const double length = spacing * (side / 2 + 1) * (side % 4 < 2 ? 1.0 : -1.0);
+            corner = side % 2 == 0 ? outOf(corner, {length, 0.0, 0.0, 0.0, 0.0, 0.0})
+                                   : outOf(corner, {0.0, length, 0.0, 0.0, 0.0, 0.0});
+            ++side;
+            const Point to = {corner[X], corner[Y]};
+            const bool clear = std::ranges::all_of(obstacles, [&](const Obstacle &one) {
+                return distance(one.at, to) > std::min(one.berth, distance(one.at, from));
+            });
+            if (clear && route(from, to, obstacles).size() == 1) {
+                id = vehicle.moveTo({to.x, to.y, UNSET, UNSET, UNSET, UNSET}, false, speed);
+                nearest = FAR;
+                progressed = MissionClock::now();
+                return BT::NodeStatus::RUNNING;
+            }
+        }
+        return end();
+    }
+
+    BT::NodeStatus end() {
+        vehicle.hold(HORIZONTAL);
+        return BT::NodeStatus::FAILURE;
     }
 
     double spacing = 0.0;
@@ -729,6 +793,9 @@ class Spiral : public MissionAction<BT::StatefulActionNode> {
     Pose corner{};
     int side = 0;
     std::uint64_t id = 0;
+    double nearest = FAR;      // to the corner, m
+    std::vector<Point> bumps;  // what was in its way
+    MissionClock::time_point progressed;
     MissionClock::time_point deadline;
 };
 

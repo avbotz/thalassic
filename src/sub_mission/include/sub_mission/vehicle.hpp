@@ -50,8 +50,8 @@ class Vehicle {
 
     // sub_control holds a streamed velocity not resent within this long, so a stalled mission cannot drive away.
     static constexpr double STREAM_TIMEOUT = 1.0;  // s
-    // Lowest altitude target: the grabber hangs 0.2 m below base_link.
-    static constexpr double MIN_ALTITUDE = 0.3;  // m
+    // Lowest altitude target: closing, the gripper's jaws reach 0.28 m below base_link.
+    static constexpr double MIN_ALTITUDE = 0.35;  // m
 
     explicit Vehicle(rclcpp::Node &node);
 
@@ -80,9 +80,12 @@ class Vehicle {
     // The axes brake and hold where they come to rest; roll and pitch come level.
     std::uint64_t hold(const Axes &axes);
     std::uint64_t stop();
-    // Every standing target once more, after sub_control let go of them (a pose reset, its own crash).
+    // Every standing target once more, after sub_control let go of them (a pose reset, its own crash). Or goLimp()
+    // again, if that was the last command.
     void resend();
-    // Whether control/error has not caught up with the last command for half a second: it is lost.
+    // Whether sub_control has taken up the last command.
+    bool answered() const { return error && error->command_id >= last_sent.id; }
+    // Whether it has not for half a second: the command is lost.
     bool unanswered() const;
     // Whether sub_control listens yet.
     bool connected() const { return publisher->get_subscription_count() > 0; }
@@ -136,6 +139,7 @@ class Vehicle {
     Pose targets = UNSET_POSE;
     bool altitude = false;
     bool staying_up = false;
+    bool limp = false;
     std::optional<ErrorMsg> error;
     SetpointMsg last_sent;
     std::function<void(const SetpointMsg &)> on_sent;
@@ -167,5 +171,5 @@ class Vehicle {
     std::uint64_t judged = 0;
     MissionClock::time_point heard;
     // When control/error last had the last command, or that was sent.
-    MissionClock::time_point answered;
+    MissionClock::time_point in_step;
 };

@@ -58,6 +58,8 @@ class MissionNode : public rclcpp::Node {
     void begin();
     bool step();
     void finish();
+    // After finish(), until it returns false: lets go of the vehicle again if sub_control has not taken that up.
+    bool lettingGo();
     // Ends the run between ticks, stopping the vehicle. Async-signal-safe: mission.cpp's signal handler calls it.
     void interrupt() { interrupted = true; }
 
@@ -65,14 +67,18 @@ class MissionNode : public rclcpp::Node {
     void registerNodes(BT::BehaviorTreeFactory &factory);
     // Entries every tree can read:
     //   @role               SURVEY or SEARCH: the parameter's, then that of the side of the gate passed
+    //   @left_role          whose pictures hang on the gate's left, by leftRole(), set before every tick
     //   @side               +1 after the gate's left lane, -1 after its right
+    //   @rows               of the slalom passed
     //   @objects            in baskets
+    //   @shut               1 while the gripper's jaws may be shut
     //   @surfaced           1 once it was up in the octagon
     //   @start_heading      parameter, nan if unknown
     //   @home_x _y _yaw     the start, then just past the gate, facing down the course
     //   @torpedo @marker    the next one to let go, 2 when both are gone
     //   @filled             the crate with a marker in it
     //   @elapsed @time_left of the run, s, set before every tick
+    //   @gate_lane ...      the season's measures, m (parameter sizes)
     void initBlackboard(BT::Blackboard &blackboard) const;
 
     void kill_callback(const std_msgs::msg::Bool &msg);
@@ -81,6 +87,9 @@ class MissionNode : public rclcpp::Node {
 
     // A prop as sub_vision or else sub_acoustics has it; `min_seen` 0 takes one that is only on the course map.
     const Prop *prop(const std::string &name, unsigned min_seen = 0) const;
+    // Whose pictures hang on the gate's left as seen from the start: as the crew said, or else as the course map has
+    // it. Empty if neither does.
+    std::string leftRole() const;
     // The names either has heard of.
     std::vector<std::string> prop_names() const;
     // What is known to stand in the water, and where moves got stuck, with `room` around it, and up to `doubt` more
@@ -146,7 +155,7 @@ class MissionNode : public rclcpp::Node {
     std::optional<rclcpp::Time> zeroed;
     // The rebased pose's props are not to be told from the old ones, so none are taken for a moment.
     MissionClock::time_point rebased = MissionClock::time_point::min();
-    // What the run is paused for.
+    // What the run, or its beginning, waits for.
     std::string paused;
     // Payload and whether it is gone, once its driver has said so.
     std::vector<std::pair<std::string, std::function<std::optional<bool>()>>> expected;

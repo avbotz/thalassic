@@ -11,12 +11,12 @@ using namespace std::chrono_literals;
 
 namespace {
 
-BT::PortsList::value_type dwellPort(const int msec) {
-    return BT::InputPort<int>("dwell_msec", msec, "Keep still this long after it, for the servo and what it lets go");
+BT::PortsList::value_type dwellPort() {
+    return BT::InputPort<int>("dwell_msec", 0, "Keep still this much longer than the servo takes");
 }
 
-// Asks a driver to move a servo, without ever waiting inside a tick. SUCCESS once the driver has said yes and
-// dwell_msec has passed.
+// Asks a driver to move a servo, without ever waiting inside a tick. SUCCESS once the driver has said yes, which it
+// does when the servo has had its time and let go of what it held, and dwell_msec has passed.
 template <class Service>
 class ServoAction : public MissionAction<BT::StatefulActionNode> {
    public:
@@ -105,8 +105,7 @@ class LetGo : public ServoAction<Service> {
     using typename ServoAction<Service>::Answer;
 
     static BT::PortsList providedPorts() {
-        return {BT::InputPort<int>("id", "0 or 1, and 0 first; {@torpedo} and {@marker} are the next"),
-                dwellPort(1000)};
+        return {BT::InputPort<int>("id", "0 or 1, and 0 first; {@torpedo} and {@marker} are the next"), dwellPort()};
     }
 
    protected:
@@ -186,7 +185,7 @@ class Grabber : public ServoAction<MissionNode::SetGrabber> {
     using ServoAction::ServoAction;
 
     static BT::PortsList providedPorts() {
-        return {BT::InputPort<bool>("closed", "true grabs, false lets go"), dwellPort(1500)};
+        return {BT::InputPort<bool>("closed", "true grabs, false lets go"), dwellPort()};
     }
 
    protected:

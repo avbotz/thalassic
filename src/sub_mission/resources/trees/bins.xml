@@ -8,7 +8,7 @@
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Bins">
-    <Task name="bins" budget_sec="180" reserve_sec="130" props="bin_*;path_2" points="1600">
+    <Task name="bins" budget_sec="180" reserve_sec="90" props="bin_*;path_2" points="1600">
       <SubTree ID="FillBins"/>
     </Task>
   </BehaviorTree>
@@ -60,13 +60,19 @@
         </Sequence>
         <Sequence name="on_the_map">
           <PropSeen prop="bin_*" min_seen="0" found="{mapped}"/>
-          <ReactiveFallback name="until_seen">
-            <PropSeen prop="bin_*"/>
-            <Sequence>
-              <SubTree ID="GoTo" prop="{mapped}" x="0.0" y="0.0"/>
-              <SubTree ID="FindBelow" prop="bin_*"/>
-            </Sequence>
-          </ReactiveFallback>
+          <Fallback name="look">
+            <ReactiveFallback name="until_seen">
+              <PropSeen prop="bin_*"/>
+              <Sequence>
+                <SubTree ID="GoTo" prop="{mapped}" x="0.0" y="0.0"/>
+                <SubTree ID="FindBelow" prop="bin_*"/>
+              </Sequence>
+            </ReactiveFallback>
+            <!-- Then the path marker is no help either. -->
+            <Inverter name="by_the_map_alone">
+              <SubTree ID="SeesWell"/>
+            </Inverter>
+          </Fallback>
         </Sequence>
         <!-- The second path marker points at them, from up to 10 m away. If it points a little past them, they are to one side
              of the line, near its end. -->
@@ -169,10 +175,18 @@
     <Sequence name="drop_into">
       <Script code="dropper := 'dropper_' .. @marker .. '_link'"/>
       <Move name="up" z="-0.65" tolerance="0.1"/>
-      <Move name="above" frame="{bin}" tool="down_camera_link" x="0.0" y="0.0" tolerance="0.15" blind="true"/>
-      <ForceSuccess>
-        <WaitForProp prop="{bin}" fresh="3" timeout_msec="3000"/>
-      </ForceSuccess>
+      <Fallback name="look_again">
+        <!-- Networks that recognize it only now and then lose it at once: straight there, as long as it is known where. -->
+        <Inverter name="no_use">
+          <SubTree ID="SeesWell"/>
+        </Inverter>
+        <Sequence name="from_above">
+          <Move name="above" frame="{bin}" tool="down_camera_link" x="0.0" y="0.0" tolerance="0.15" blind="true"/>
+          <ForceSuccess>
+            <WaitForProp prop="{bin}" fresh="3" timeout_msec="3000"/>
+          </ForceSuccess>
+        </Sequence>
+      </Fallback>
       <PropSeen name="not_lost" prop="{bin}"/>
       <!-- A crate is 0.34 m wide: 12 cm off is still in it. -->
       <Move name="over" frame="{bin}" tool="{dropper}" x="0.0" y="0.0" z="0.39" speed="0.5" tolerance="0.05"
@@ -186,7 +200,14 @@
        so around one of those, and with none of them seen there is no sense in looking. -->
   <BehaviorTree ID="LookAndDrop">
     <Sequence name="look_and_drop">
-      <PropSeen prop="bin_*" found="{other}"/>
+      <!-- Lost from sight among them, they come back from above. -->
+      <Fallback name="any_of_them">
+        <PropSeen prop="bin_*" found="{other}"/>
+        <Sequence name="lost" _failureIf="@marker &lt; 1">
+          <Move name="up" z="-0.65" tolerance="0.1"/>
+          <WaitForProp prop="bin_*" found="{other}" timeout_msec="5000"/>
+        </Sequence>
+      </Fallback>
       <ReactiveFallback name="until_seen">
         <PropSeen prop="{bin}"/>
         <Sequence name="look_around_another">
@@ -216,7 +237,7 @@
         <SubTree ID="DropInto" bin="{any}"/>
       </Sequence>
       <Sequence name="unseen">
-        <PropSeen prop="{bin}" min_seen="0"/>
+        <SubTree ID="GoTo" prop="{bin}" x="0.0" y="0.0"/>
         <Script code="dropper := 'dropper_' .. @marker .. '_link'"/>
         <Move name="up" z="-0.65"/>
         <Move name="above" frame="{bin}" tool="{dropper}" x="0.0" y="0.0" blind="true"/>

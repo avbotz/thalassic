@@ -13,6 +13,7 @@ template <class Parameters, class Visit>
 void each(Parameters &parameters, const Visit &visit) {
     visit("mission", parameters.mission);
     visit("role", parameters.role);
+    visit("left_role", parameters.left_role);
     visit("start_heading", parameters.start_heading);
     visit("run_time", parameters.run_time);
     visit("start_delay", parameters.start_delay);
@@ -20,7 +21,13 @@ void each(Parameters &parameters, const Visit &visit) {
     visit("floor", parameters.floor);
     visit("capabilities", parameters.capabilities);
     visit("obstacles", parameters.obstacles);
+    visit("sizes", parameters.sizes);
     visit("groot_port", parameters.groot_port);
+}
+
+std::vector<std::string> words(const std::string &text) {
+    std::istringstream stream(text);
+    return {std::istream_iterator<std::string>(stream), {}};
 }
 
 // The whole word, or nan.
@@ -29,6 +36,13 @@ double number(const std::string &word) {
     const char *const end = word.data() + word.size();
     const auto [last, error] = std::from_chars(word.data(), end, value);
     return error == std::errc{} && last == end ? value : NAN;
+}
+
+// As both a command line and a parameter file take it. Neither takes an empty list, which has no type, or no value.
+template <class Value>
+std::string yamlOf(const char *name, const Value &value) {
+    const std::string text = rclcpp::Parameter(name, value).value_to_string();
+    return text == "[]" ? "['']" : text.empty() ? "''" : text;
 }
 
 }  // namespace
@@ -55,11 +69,14 @@ void MissionParameters::validate() const {
         }
     };
     require(role == "SURVEY" || role == "SEARCH", "role must be SURVEY or SEARCH");
+    require(left_role.empty() || left_role == "SURVEY" || left_role == "SEARCH",
+            "left_role must be SURVEY, SEARCH or empty");
     require(!std::isinf(start_heading), "start_heading must be an angle [rad], or nan if it is not known");
     require(std::isfinite(run_time) && run_time > 0.0, "run_time must be above 0 s");
     require(std::isfinite(start_delay) && start_delay >= 0.0, "start_delay must be 0 s or more");
     require(std::isfinite(floor) && floor < ceiling && ceiling < 0.0, "needs floor < ceiling < 0 [m, up]");
     solids();
+    measures();
     // Groot2Publisher binds the next port too.
     require(groot_port >= 0 && groot_port <= 65534, "groot_port must be 0 (off) or a port up to 65534");
 }
@@ -67,16 +84,15 @@ void MissionParameters::validate() const {
 std::vector<Solid> MissionParameters::solids() const {
     std::vector<Solid> solids;
     for (const std::string &text : obstacles) {
-        std::istringstream stream(text);
-        const std::vector<std::string> words(std::istream_iterator<std::string>(stream), {});
-        if (words.empty()) {
+        const std::vector<std::string> said = words(text);
+        if (said.empty()) {
             continue;  // what arguments() makes of an empty list
         }
-        Solid solid{.prop = words[0]};
-        solid.left = words.size() > 1 ? number(words[1]) : NAN;
-        solid.radius = words.size() > 2 ? number(words[2]) : NAN;
-        solid.top = words.size() > 3 ? number(words[3]) : solid.top;
-        if (words.size() > 4 || !std::isfinite(solid.left) || !(solid.radius >= 0.0) || std::isnan(solid.top)) {
+        Solid solid{.prop = said[0]};
+        solid.left = said.size() > 1 ? number(said[1]) : NAN;
+        solid.radius = said.size() > 2 ? number(said[2]) : NAN;
+        solid.top = said.size() > 3 ? number(said[3]) : solid.top;
+        if (said.size() > 4 || !std::isfinite(solid.left) || !(solid.radius >= 0.0) || std::isnan(solid.top)) {
             throw std::invalid_argument("sub_mission obstacles must be like \"slalom_* 1.524 0.02\", not \"" + text +
                                         '"');
         }
@@ -85,13 +101,40 @@ std::vector<Solid> MissionParameters::solids() const {
     return solids;
 }
 
+std::map<std::string, double> MissionParameters::measures() const {
+    std::map<std::string, double> measures;
+    for (const std::string &text : sizes) {
+        const std::vector<std::string> said = words(text);
+        if (said.empty()) {
+            continue;
+        }
+        const double value = said.size() == 2 ? number(said[1]) : NAN;
+        if (!std::isfinite(value)) {
+            throw std::invalid_argument("sub_mission sizes must be like \"gate_lane 0.74\", not \"" + text + '"');
+        }
+        measures[said[0]] = value;
+    }
+    // Found missing by a tree, it would cost that task.
+    for (const std::string &text : MissionParameters().sizes) {
+        if (const std::string name = words(text)[0]; !measures.contains(name)) {
+            throw std::invalid_argument("sub_mission sizes lack " + name);
+        }
+    }
+    return measures;
+}
+
 std::vector<std::string> MissionParameters::arguments() const {
     std::vector<std::string> arguments;
     each(*this, [&](const char *name, const auto &value) {
-        std::string text = rclcpp::Parameter(name, value).value_to_string();
-        // A node does not start with an empty list, which has no type.
-        text = text == "[]" ? "['']" : text;
-        arguments.insert(arguments.end(), {"-p", name + (":=" + text)});
+        arguments.insert(arguments.end(), {"-p", name + (":=" + yamlOf(name, value))});
     });
     return arguments;
+}
+
+std::string MissionParameters::yaml() const {
+    std::string text = "/**:\n  ros__parameters:\n";
+    each(*this, [&](const char *name, const auto &value) {
+        text += std::string("    ") + name + ": " + yamlOf(name, value) + '\n';
+    });
+    return text;
 }

@@ -7,8 +7,17 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
+
+#include "sub_mission/route.hpp"
+
+// What a mission waits for, as its status says, until it has heard of the release that its supervisor started it for.
+inline constexpr std::string_view RELEASE = "the kill switch release";
+
+// Writes a file in one step, so that a reader never finds half of one. Throws std::runtime_error.
+void replaceFile(const std::string &path, const std::string &text);
 
 // How one Task of the tree went. `state` is a TaskStatus state.
 struct TaskRecord {
@@ -29,9 +38,10 @@ struct Checkpoint {
     std::array<double, 3> odom{};        // x, y and yaw of odom's origin in the run's first frame
     std::deque<TaskRecord> tasks;        // in the order they were first met
     std::set<std::string> spent;         // payload that is gone: torpedo_0
+    std::vector<Point> bumps;            // where moves got stuck, in the run's first frame
     std::map<std::string, std::variant<double, std::string>> blackboard;
 
-    // Replaces the file in one step, so a reader never finds half of one. Throws std::runtime_error.
+    // Throws std::runtime_error.
     void save(const std::string &path) const;
     // Nothing if there is no file or it cannot be read.
     static std::optional<Checkpoint> load(const std::string &path);

@@ -81,7 +81,7 @@ install(TARGETS
 if(BUILD_TESTING)
     find_package(ament_cmake_gtest REQUIRED)
     foreach(test test_mission test_course test_restart)
-        # OFF: these nodes and a stack that is running are not to hear each other. test_course flies some 60 missions.
+        # OFF: these nodes and a stack that is running are not to hear each other. test_course flies some 190 missions.
         ament_add_gtest(${test} test/${test}.cpp TIMEOUT 600 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF)
     endforeach()
     foreach(test test_mission test_course)

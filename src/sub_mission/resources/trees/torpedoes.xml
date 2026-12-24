@@ -7,7 +7,7 @@
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Torpedoes">
-    <Task name="torpedoes" budget_sec="210" reserve_sec="130" props="torpedo_board;opening_*" points="2200">
+    <Task name="torpedoes" budget_sec="210" reserve_sec="90" props="torpedo_board;opening_*" points="2200">
       <SubTree ID="FireTorpedoes" insist="0"/>
     </Task>
   </BehaviorTree>
@@ -31,14 +31,14 @@
       </Fallback>
       <Script code="large := 'opening_' .. @role .. '_large'; small := 'opening_' .. @role .. '_small'"/>
       <ForceSuccess _skipIf="@torpedo &gt; 0">
-        <SubTree ID="Shoot" opening="{large}" y="0.204" z="0.055" tolerance="0.025"/>
+        <SubTree ID="Shoot" opening="{large}" y="{@hole_large_y}" z="{@hole_large_z}" tolerance="0.025"/>
       </ForceSuccess>
       <ForceSuccess>
-        <SubTree ID="Shoot" opening="{small}" y="-0.002" z="0.187" tolerance="0.015"/>
+        <SubTree ID="Shoot" opening="{small}" y="{@hole_small_y}" z="{@hole_small_z}" tolerance="0.015"/>
       </ForceSuccess>
       <!-- One is left if it could not be lined up with one of them. -->
       <ForceSuccess _skipIf="@torpedo &gt; 1">
-        <SubTree ID="Shoot" opening="{large}" y="0.204" z="0.055" tolerance="0.05"/>
+        <SubTree ID="Shoot" opening="{large}" y="{@hole_large_y}" z="{@hole_large_z}" tolerance="0.05"/>
       </ForceSuccess>
       <!-- Far enough to turn and go past it. -->
       <ForceSuccess>
@@ -64,13 +64,32 @@
         </Sequence>
         <IfThenElse name="look">
           <PropSeen name="mapped" prop="torpedo_board" min_seen="0"/>
-          <SubTree ID="Find" prop="torpedo_board" view_x="-2.8" view_z="-0.9"/>
-          <Fallback name="search">
-            <SubTree ID="LookFrom" prop="torpedo_board" from="gate" x="10.0" y="-1.0"/>
-            <SubTree ID="LookFrom" prop="torpedo_board" from="gate" x="10.0" y="4.5"/>
-            <SubTree ID="LookFrom" prop="torpedo_board" from="gate" x="12.0" y="4.0"/>
-            <SubTree ID="LookFrom" prop="torpedo_board" from="gate" x="12.0" y="-1.5"/>
+          <Fallback name="where_the_map_has_it">
+            <SubTree ID="Find" prop="torpedo_board" view_x="-2.8" view_z="-0.9" steps="0"/>
+            <!-- In murky water from closer by, and from its own height, or it is not in the picture. No closer than this, and
+                 only to both sides: it may stand a meter from where the map has it, and the hull reaches 0.6 m around. -->
+            <ReactiveFallback name="closer">
+              <PropSeen prop="torpedo_board" within="8.0"/>
+              <ForceFailure>
+                <Sequence>
+                  <ForceSuccess>
+                    <Move name="down" z="-1.1"/>
+                  </ForceSuccess>
+                  <SubTree ID="LookAt" prop="torpedo_board" view_x="-1.8"/>
+                </Sequence>
+              </ForceFailure>
+            </ReactiveFallback>
           </Fallback>
+          <ReactiveFallback name="search">
+            <PropSeen prop="torpedo_board" within="8.0"/>
+            <Sequence>
+              <SubTree ID="LookFrom" from="gate" x="10.0" y="-1.0"/>
+              <SubTree ID="LookFrom" from="gate" x="10.0" y="4.5"/>
+              <SubTree ID="LookFrom" from="gate" x="12.0" y="4.0"/>
+              <SubTree ID="LookFrom" from="gate" x="12.0" y="-1.5"/>
+              <AlwaysFailure name="not_found"/>
+            </Sequence>
+          </ReactiveFallback>
         </IfThenElse>
       </Fallback>
       <SubTree ID="StandBeforeBoard"/>
@@ -115,15 +134,15 @@
       <Fallback name="target">
         <Sequence name="read">
           <PropSeen prop="{opening}"/>
-          <Script code="target := opening; y := 0.0; z := 0.0"/>
+          <Script code="target := opening; left := 0.0; up := 0.0"/>
         </Sequence>
-        <Script name="not_read" code="target := 'torpedo_board'"/>
+        <Script name="not_read" code="target := 'torpedo_board'; left := y; up := z"/>
       </Fallback>
       <Fallback name="line_up">
-        <Move name="aim" frame="{target}" tool="{tube}" x="-0.7" y="{y}" z="{z}" yaw="0.0" aim="true"
+        <Move name="aim" frame="{target}" tool="{tube}" x="-0.7" y="{left}" z="{up}" yaw="0.0" aim="true"
               tolerance="{tolerance}" settle_msec="1000" speed="0.25" max_shift="0.3" timeout_msec="45000"/>
         <!-- Also without the DVL, by sight: a torpedo that only touches the board still scores. -->
-        <Move name="aim_loosely" frame="{target}" tool="{tube}" x="-0.7" y="{y}" z="{z}" yaw="0.0" aim="true"
+        <Move name="aim_loosely" frame="{target}" tool="{tube}" x="-0.7" y="{left}" z="{up}" yaw="0.0" aim="true"
               tolerance="{loosely}" settle_msec="500" speed="0.25" max_shift="0.3" timeout_msec="15000"
               loose_tolerance="0.15" blind="true"/>
       </Fallback>

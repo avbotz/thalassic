@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   A whole run: the gate first, as nothing scores before it, then the tasks in the order of the course, home, and up, which
-  stops the clock for the time bonus. Each task has a budget, and those before the octagon leave 130 s for it and the way
-  home. A task that fails, or has no time left, costs the others nothing, and gets a second chance if there is one.
+  stops the clock for the time bonus. Each task has a budget, and those before the octagon leave 90 s for it, which with
+  the time bonus is worth more than the way home. A task that fails, or has no time left, costs the others nothing, and
+  gets a second chance if there is one.
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Competition">
@@ -50,6 +51,12 @@
         <SubTree ID="Home"/>
       </ForceSuccess>
       <Fallback name="finish">
+        <!-- With nothing left to lose, in the octagon, however uncertain its place is, or whether it is ours: it is worth
+             1200, and the time bonus. -->
+        <Sequence name="in_the_octagon" _failureIf="@surfaced &gt; 0 || @time_left &lt; 60">
+          <SubTree ID="StandInOctagon"/>
+          <SubTree ID="SurfaceInside" max_sigma="0.0"/>
+        </Sequence>
         <Surface anywhere="true"/>
         <!-- Something was above it. -->
         <Sequence name="further_on">
@@ -82,14 +89,32 @@
           </Task>
         </Sequence>
       </ForceSuccess>
-      <!-- Its points and the time bonus are worth a bolder bet once there is little but the way home to lose. -->
       <ForceSuccess _skipIf="@surfaced &gt; 0">
         <Sequence name="octagon_left">
           <PropSeen prop="octagon" min_seen="0" max_sigma="1.5"/>
+          <SubTree ID="OursKnown"/>
           <Task name="octagon_again" budget_sec="240" props="octagon;image_*;table;object_*;basket_*" points="1200">
-            <SubTree ID="VisitOctagon" max_sigma="1.5"/>
+            <SubTree ID="VisitOctagon"/>
           </Task>
         </Sequence>
+      </ForceSuccess>
+      <!-- Without a row there is no time bonus either. They are on the way home: from just past the gate, as the first time. -->
+      <ForceSuccess _skipIf="@rows &gt; 0">
+        <Task name="slalom_again" budget_sec="150" reserve_sec="110" props="slalom_*;path_1" points="1800">
+          <Sequence>
+            <ForceSuccess>
+              <Move name="depth" z="-0.9"/>
+            </ForceSuccess>
+            <Fallback name="past_the_gate">
+              <SubTree ID="GoTo" prop="gate" x="1.2" y="0.0"/>
+              <Move name="where_it_was_then" x="{@home_x}" y="{@home_y}" around="true" blind="true"/>
+            </Fallback>
+            <ForceSuccess>
+              <Move name="down_the_course" yaw="{@home_yaw}"/>
+            </ForceSuccess>
+            <SubTree ID="PassRows"/>
+          </Sequence>
+        </Task>
       </ForceSuccess>
     </Sequence>
   </BehaviorTree>

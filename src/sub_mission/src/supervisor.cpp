@@ -19,9 +19,10 @@ using namespace std::chrono_literals;
 
 namespace {
 
-// On a busy computer a mission takes seconds to start.
-constexpr auto CHECK_LIMIT = 30s;
 constexpr auto LOOK_EVERY = 2s;
+// A step comes every 50 ms. What it is late by is not counted as the mission's silence: this process stood still then,
+// as it does while it checks a mission, and as the whole computer may.
+constexpr std::chrono::nanoseconds LONGEST_STEP = 100ms;
 
 // -1, with errno set, if there can be no new process.
 pid_t spawn(std::vector<std::string> arguments) {
@@ -70,8 +71,10 @@ Supervisor::Supervisor(std::string executable, const std::filesystem::path &dire
     std::string space = get_namespace();
     std::ranges::replace(space, '/', '_');
     checkpoint = directory / ("sub_mission_" + std::to_string(getppid()) + space + ".json");
+    chosen = std::filesystem::path(checkpoint).replace_extension(".yaml");
 
     parameters.declare(*this);
+    recall();
     parameters.validate();
     if (access(this->executable.c_str(), X_OK) != 0) {
         throw std::invalid_argument("no mission executable at " + this->executable);
@@ -105,14 +108,57 @@ Supervisor::Supervisor(std::string executable, const std::filesystem::path &dire
         });
     on_change = add_on_set_parameters_callback(
         [this](const std::vector<rclcpp::Parameter> &changes) { return change(changes); });
-    status_publisher = create_publisher<sub_mission_interfaces::msg::MissionStatus>("mission/status",
-                                                                                    rclcpp::QoS(1).transient_local());
+    using sub_mission_interfaces::msg::MissionStatus;
+    status_publisher = create_publisher<MissionStatus>("mission/status", rclcpp::QoS(1).transient_local());
+    status_subscription = create_subscription<MissionStatus>(
+        "mission/status", latched, [this](const MissionStatus &msg, const rclcpp::MessageInfo &info) {
+            // One that waits for the release, of which this process knows, hears nothing at all. DDS may leave the
+            // successor of a process that stood still like that, and the one after it has a better chance.
+            const bool deaf = std::ranges::any_of(
+                msg.warnings, [](const std::string &warning) { return warning.ends_with(RELEASE); });
+            if (*status_publisher != info.get_rmw_message_info().publisher_gid && !deaf) {
+                silence = 0s;
+            }
+        });
     announce();
 }
 
+void Supervisor::recall() {
+    if (!std::filesystem::exists(chosen)) {
+        return;
+    }
+    try {
+        MissionParameters recalled = parameters;
+        const auto list = rclcpp::parameters_from_map(rclcpp::parameter_map_from_yaml_file(chosen));
+        for (const rclcpp::Parameter &parameter : list) {
+            recalled.take(parameter);
+        }
+        recalled.validate();
+        set_parameters_atomically(list);
+        parameters = recalled;
+        RCLCPP_WARN(get_logger(), "Started in place of one that died, with the parameters that were set in it.");
+    } catch (const std::exception &error) {
+        RCLCPP_ERROR(get_logger(), "What was set since the launch is lost, set it again: %s", error.what());
+    }
+}
+
+void Supervisor::leave_behind(const std::function<void()> &save) const {
+    try {
+        save();
+    } catch (const std::exception &error) {
+        RCLCPP_WARN(get_logger(), "Should this process die, the next one will not know this: %s.", error.what());
+    }
+}
+
 void Supervisor::announce() {
-    RCLCPP_INFO(get_logger(), "The next release runs '%s' as %s.", parameters.mission.c_str(), parameters.role.c_str());
     sub_mission_interfaces::msg::MissionStatus msg;
+    if (parameters.mission.empty()) {
+        msg.warnings.emplace_back("no mission is chosen: a release does nothing");
+        RCLCPP_INFO(get_logger(), "No mission is chosen: a release does nothing.");
+    } else {
+        RCLCPP_INFO(get_logger(), "The next release runs '%s' as %s.", parameters.mission.c_str(),
+                    parameters.role.c_str());
+    }
     msg.header.stamp = now();
     msg.state = sub_mission_interfaces::msg::MissionStatus::WAITING;
     msg.mission = parameters.mission;
@@ -135,6 +181,9 @@ std::vector<std::string> Supervisor::command(const std::string &node, const std:
 }
 
 bool Supervisor::loads(const MissionParameters &with) const {
+    if (with.mission.empty()) {
+        return true;
+    }
     MissionParameters quiet = with;
     quiet.groot_port = 0;
     const pid_t pid = spawn(command("sub_mission_check", quiet.arguments(), {"-p", "check:=true"}));
@@ -142,7 +191,7 @@ bool Supervisor::loads(const MissionParameters &with) const {
         RCLCPP_WARN(get_logger(), "Mission '%s' was not checked: %s.", with.mission.c_str(), std::strerror(errno));
         return true;
     }
-    const auto status = wait_for_exit(pid, CHECK_LIMIT);
+    const auto status = wait_for_exit(pid, starts_within);
     if (!status) {
         RCLCPP_WARN(get_logger(), "Mission '%s' was not checked: too slow.", with.mission.c_str());
         kill(pid, SIGKILL);
@@ -171,6 +220,7 @@ rcl_interfaces::msg::SetParametersResult Supervisor::change(const std::vector<rc
         parameters = changed;
         checked = files();
         announce();
+        leave_behind([this] { replaceFile(chosen, parameters.yaml()); });
     } catch (const std::invalid_argument &error) {
         RCLCPP_ERROR(get_logger(), "%s. The next release still runs '%s' as %s.", error.what(),
                      parameters.mission.c_str(), parameters.role.c_str());
@@ -185,8 +235,9 @@ void Supervisor::step() {
     if (release && killed) {
         begin(*std::exchange(release, std::nullopt));
     }
+    end_if_it_hangs();
     look_after();
-    if (child < 0 && std::chrono::steady_clock::now() >= next_look) {
+    if (child < 0 && !parameters.mission.empty() && std::chrono::steady_clock::now() >= next_look) {
         watch_files();
         next_look = std::chrono::steady_clock::now() + LOOK_EVERY;
     }
@@ -208,6 +259,15 @@ void Supervisor::begin(const std::int64_t stamp) {
     }
     std::error_code error;
     std::filesystem::remove(checkpoint, error);
+    if (parameters.mission.empty()) {
+        RCLCPP_WARN(get_logger(), "Released, but no mission is chosen: nothing runs.");
+        // For a successor of this process: what is chosen from now on is for the next release, not for this one.
+        Checkpoint nothing;
+        nothing.run = run;
+        nothing.over = true;
+        leave_behind([&] { nothing.save(checkpoint); });
+        return;
+    }
     RCLCPP_INFO(get_logger(), "Released: running '%s' as %s.", parameters.mission.c_str(), parameters.role.c_str());
     launch(std::nullopt);
 }
@@ -227,6 +287,25 @@ void Supervisor::launch(const std::optional<Checkpoint> &from) {
     if (child < 0) {
         RCLCPP_ERROR(get_logger(), "No mission process: %s.", std::strerror(errno));
         died = true;
+    }
+    silence = hangs_after - starts_within;
+}
+
+void Supervisor::end_if_it_hangs() {
+    // Every second it reports and saves its progress, under the lock that its ticks take too. Either will do: neither a
+    // full disk nor a topic that does not get through is a reason to end it.
+    std::error_code error;
+    const auto saved = std::filesystem::last_write_time(checkpoint, error);
+    if (!error && std::exchange(last_saved, saved) != saved) {
+        silence = 0s;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    silence += std::min<std::chrono::nanoseconds>(now - std::exchange(last_step, now), LONGEST_STEP);
+    // The last one is left alone, as there is none to follow it.
+    if (child > 0 && silence > hangs_after && relaunches < MAX_RELAUNCHES) {
+        RCLCPP_ERROR(get_logger(), "Mission process %d hangs, or hears nothing: ending it.", child);
+        kill(child, SIGKILL);
+        silence = 0s;
     }
 }
 
@@ -281,6 +360,7 @@ void Supervisor::stop() {
 void Supervisor::forget() {
     std::error_code error;
     std::filesystem::remove(checkpoint, error);
+    std::filesystem::remove(chosen, error);
 }
 
 Supervisor::Files Supervisor::files() const {
