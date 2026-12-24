@@ -69,7 +69,8 @@ class MissionNode : public rclcpp::Node {
     //   @role               SURVEY or SEARCH: the parameter's, then that of the side of the gate passed
     //   @left_role          whose pictures hang on the gate's left, by leftRole(), set before every tick
     //   @side               +1 after the gate's left lane, -1 after its right
-    //   @passed_unseen      1 while that is no more than what it was sent through, as nobody had seen the gate
+    //   @passed_unseen      1 while that is no more than what it was sent through, as nobody had seen the gate; and 2
+    //                       after a second search for it
     //   @rows               of the slalom passed
     //   @objects            in baskets
     //   @shut               1 while the gripper's jaws may be shut

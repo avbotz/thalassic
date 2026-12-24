@@ -45,7 +45,7 @@
               <SubTree ID="PassUnseen" frame="gate" before="-2.0" beyond="1.5" reach="{reach}"/>
             </ForceSuccess>
             <SubTree ID="ThatWasIt"/>
-            <SubTree ID="PassBeside" reach="{reach}"/>
+            <SubTree ID="PassBeside" reach="{reach}" enough="0.85"/>
           </Sequence>
           <Sequence name="unseen">
             <Fallback name="where_it_should_be">
@@ -159,8 +159,8 @@
   </BehaviorTree>
 
   <!-- Unless it has been seen by now: through where else it most likely stands, by how far off it may be, by where the vehicle
-       has passed and by what it ran into, until one of the passes has most likely led through. If the gate comes into view
-       meanwhile, by sight after all. -->
+       has passed and by what it ran into, until it is {enough} sure that one of the passes has led through. If the gate comes
+       into view meanwhile, by sight after all. -->
   <BehaviorTree ID="PassBeside">
     <Fallback name="pass_beside">
       <PropSeen name="seen_by_now" prop="gate" within="{reach}"/>
@@ -179,7 +179,7 @@
             <Repeat num_cycles="4">
               <Sequence>
                 <LaneTaken through="{through}" x="{x}" y="{y}"/>
-                <ScriptCondition name="not_yet" code="through &lt; 0.85"/>
+                <ScriptCondition name="not_yet" code="through &lt; enough"/>
                 <!-- The way it came, or a little beside that, where it has slipped past a leg. -->
                 <Fallback name="back">
                   <Move name="straight" frame="gate" x="{from_x}" y="{from_y}" yaw="0.0" blind="true"/>
@@ -330,6 +330,7 @@
     </SubTree>
     <SubTree ID="PassBeside">
       <input_port name="reach">Meters from here that ours is within</input_port>
+      <input_port name="enough">How sure to be that it was through, up to 1</input_port>
     </SubTree>
   </TreeNodesModel>
 </root>

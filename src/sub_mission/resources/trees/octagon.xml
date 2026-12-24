@@ -21,8 +21,11 @@
           <SubTree ID="Objects"/>
         </Sequence>
       </ForceSuccess>
-      <!-- Where its place is not known well, a breach may end the run: that can wait until there is nothing left to lose. -->
-      <SubTree ID="SurfaceInside" max_sigma="0.65"/>
+      <!-- Where its place is not known well, a breach may end the run: that can wait until there is nothing left to lose. In 60
+           runs in the simulator all 49 that said they knew it to a meter would have come up inside, 8 of them partly. Coming
+           back later cost time, and was no surer. And if it is in doubt whether it has been through the gate, that comes first:
+           without the gate a run that surfaces is over, and worth nothing. -->
+      <SubTree ID="SurfaceInside" max_sigma="1.0" _failureIf="@passed_unseen == 1"/>
       <!-- Whatever it takes: any higher it would run into the pictures. -->
       <ForceSuccess>
         <RetryUntilSuccessful name="three_times" num_attempts="3">

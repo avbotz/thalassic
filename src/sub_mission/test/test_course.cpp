@@ -265,6 +265,21 @@ TEST_F(CourseTest, BesideTheGateNothingCountsSoItGoesBack) {
     }
 }
 
+TEST_F(CourseTest, AGateInDoubtIsLookedForAgain) {
+    // The bearing is off by so many degrees, and nothing that would tell is seen, not even the board.
+    for (const auto &[seed, off] : {std::pair{4U, 20.2}, {27U, -22.1}, {30U, 21.9}, {1035U, -22.6}, {1293U, 16.9}}) {
+        Scenario scenario = pool(seed);
+        scenario.recall.insert_or_assign("gate", 0.02);
+        scenario.recall.insert_or_assign("panel", 0.0);
+        scenario.left_role = scenario.swapped ? "SEARCH" : "SURVEY";
+        scenario.errors.bearing = off * M_PI / 180.0;
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(std::to_string(seed) + "\n" + flown.report());
+        EXPECT_GE(flown.points("gate"), 100);
+        EXPECT_GE(flown.score(), 3000.0);
+    }
+}
+
 TEST_F(CourseTest, TheGateIsFoundBetweenThePoolsWalls) {
     // From the far starts of A2, B2 and C2 in 2026, by networks that recognize little but the board. The vehicle ran
     // into a wall there, or into the gate's leg, took it for something else, and tried the same again.

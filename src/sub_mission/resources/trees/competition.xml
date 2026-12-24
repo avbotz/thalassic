@@ -103,6 +103,25 @@
        since, or the models with it. -->
   <BehaviorTree ID="SecondChances">
     <Sequence name="second_chances">
+      <!-- Nothing that was seen has told whether it was through the gate, and without that nothing counts. -->
+      <Sequence name="gate_in_doubt" _skipIf="@passed_unseen &lt; 1">
+        <ForceSuccess>
+          <Sequence name="not_sure">
+            <LaneTaken through="{through}"/>
+            <ScriptCondition code="through &lt; 0.95"/>
+            <Task name="gate_again" budget_sec="150" reserve_sec="110" props="gate" points="1800">
+              <Sequence>
+                <ForceSuccess>
+                  <SubTree ID="GoTo" prop="gate" x="-1.6" y="0.0"/>
+                </ForceSuccess>
+                <SubTree ID="PassBeside" reach="8.0" enough="0.95"/>
+              </Sequence>
+            </Task>
+          </Sequence>
+        </ForceSuccess>
+        <!-- More cannot be done about it, until something is seen that tells. -->
+        <Script code="@passed_unseen := 2"/>
+      </Sequence>
       <ForceSuccess _skipIf="@torpedo &gt; 1">
         <Sequence name="torpedoes_left">
           <Has device="torpedoes"/>

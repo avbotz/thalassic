@@ -651,6 +651,7 @@ class Course {
         }
         pose[Z] = std::min(pose[Z], AFLOAT);
         pose[YAW] = normalizeAngle(pose[YAW]);
+        from_start += std::hypot(estimate[X], estimate[Y]) * DT;
         if (const std::string hit = collision(); !hit.empty()) {
             hits.try_emplace(hit, time);
             touched[hit] += DT;
@@ -1043,7 +1044,12 @@ class Course {
             }
         }
         if (!known("gate")) {
-            fit({0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0, 0.0, bearing}, scenario.map_sigma, YAW_SIGMA);
+            // Where that was becomes less sure, as in sub_vision's drift.py: by the gyro, the DVL and what comes and
+            // goes.
+            const double drifted =
+                std::hypot(1.7e-4 * from_start, 0.012 * std::hypot(estimate[X], estimate[Y]), 0.015 * std::sqrt(time));
+            fit({0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0, 0.0, bearing},
+                std::hypot(scenario.map_sigma, drifted), YAW_SIGMA);
         }
 
         double weight = 0.0;
@@ -1375,6 +1381,7 @@ class Course {
     std::vector<std::string> shots;
     bool jaws_open = true;
     std::string held;
+    double from_start = 0.0;  // m s: how far from there, and for how long
     std::set<std::string> in_baskets;
     double turned_since = 0.0;
     std::map<std::string, double> faced_for;

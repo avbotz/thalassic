@@ -1601,7 +1601,7 @@ TEST_F(MissionTest, TheLaneTakenIsByWhereTheGateIsKnownToBeNow) {
     // Past where it should be, back the same way, and once more 2.3 m to the right.
     std::vector<Point> way = {{0.0, 0.0}, {3.0, 0.3}, {6.0, 0.3}, {3.0, 0.3}, {3.0, -2.0}, {6.0, -2.0}}, bumps;
     std::vector<Point> poles;  // that have been seen
-    node->parameters.obstacles = {"gate 1.5 0.05", "gate -1.5 0.05", "slalom_* 0.0 0.02"};
+    node->parameters.obstacles = {"gate 1.5 0.05", "gate -1.5 0.05", "gate 0.0 0.04", "slalom_* 0.0 0.02"};
     // The gate is at 5 m and `y`, but for `sigma` either way: further to the left when it is further on, if `both` is
     // 1, and further to the right if it is -1. How all of it is turned in odom makes no difference.
     const auto odds = [&](const double y, const double sigma = 0.02, const double both = 0.0) {
@@ -1677,6 +1677,15 @@ TEST_F(MissionTest, TheLaneTakenIsByWhereTheGateIsKnownToBeNow) {
     bumps = {{5.0, -1.0}};
     EXPECT_LT(odds(0.0, 1.0).left, 0.3);
     EXPECT_LT(odds(0.0, 1.0).y, -1.8);
+    // Stuck close to the middle, and then through on the right of that: it goes under the divider, so it was not that.
+    const std::vector<Point> before =
+        std::exchange(way, {{0.0, 0.0}, {4.6, 0.3}, {3.0, 0.3}, {3.0, -0.7}, {6.5, -0.7}});
+    bumps = {{5.0, 0.3}};
+    const double left = odds(0.0, 1.0).left;
+    EXPECT_GT(left, 0.6);
+    std::erase(node->parameters.obstacles, "gate 0.0 0.04");
+    EXPECT_DOUBLE_EQ(odds(0.0, 1.0).left, left);
+    way = before;
     // Where nothing of the course stands it says nothing.
     bumps = {{-20.0, 3.0}};
     EXPECT_NEAR(odds(0.0, 1.0).left, 0.5, 0.01);

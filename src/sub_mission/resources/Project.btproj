@@ -175,6 +175,7 @@
         <SubTree ID="OursKnown"/>
         <SubTree ID="PassBeside">
             <input_port name="reach">Meters from here that ours is within</input_port>
+            <input_port name="enough">How sure to be that it was through, up to 1</input_port>
         </SubTree>
         <SubTree ID="PassGate">
             <input_port name="reach">Meters from here that ours is within</input_port>
