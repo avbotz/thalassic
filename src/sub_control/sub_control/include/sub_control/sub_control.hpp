@@ -194,6 +194,8 @@ class SubControl : public rclcpp::Node {
     // x and y were last measured, or the run began, then; without them they go by dead reckoning for a while.
     std::optional<rclcpp::Time> xy_measured_time_;
     bool reckoning_{false};
+    Hindrance hindrance_;
+    bool held_{false};
     std::optional<rclcpp::Time> last_update_time_;
     // The last MotionSetpoint taken up, and why it was rejected ("" if applied).
     std::uint64_t command_id_{0};

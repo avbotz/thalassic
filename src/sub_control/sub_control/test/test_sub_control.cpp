@@ -57,6 +57,14 @@ class SubControlTest : public ::testing::Test {
                                                   [this](const PoseReset& msg) { resets.push_back(msg); }),
             world->create_subscription<DiagnosticArray>("/diagnostics", 10,
                                                         [this](const DiagnosticArray& msg) { on_diagnostics(msg); }),
+            world->create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
+                "control/reckoned_velocity", rclcpp::SensorDataQoS(),
+                [this](const geometry_msgs::msg::TwistWithCovarianceStamped& msg) {
+                    reckoned = msg.twist.twist.linear.x;
+                }),
+            world->create_subscription<geometry_msgs::msg::TwistStamped>(
+                "control/expected_velocity", 10,
+                [this](const geometry_msgs::msg::TwistStamped& msg) { expected = msg.twist.linear.x; }),
         };
         executor.add_node(world);
         kill(true);
@@ -161,6 +169,7 @@ class SubControlTest : public ::testing::Test {
         if (bottom) {
             geometry_msgs::msg::TwistWithCovarianceStamped velocity;
             velocity.header = attitude.header;
+            velocity.twist.twist.linear.x = speed;
             dvl->publish(velocity);
         }
     }
@@ -245,6 +254,7 @@ class SubControlTest : public ::testing::Test {
 
     bool sensing = true;
     bool bottom = true;  // under the DVL
+    double speed = 0.0;  // [m/s] over it
     std::chrono::steady_clock::time_point sensed;
     std::uint64_t id = 0;
 
@@ -254,6 +264,8 @@ class SubControlTest : public ::testing::Test {
     std::optional<ControllerStatus> status;
     std::vector<PoseReset> resets;
     std::string arming;
+    double expected = 0.0;           // [m/s] ahead: control/expected_velocity
+    std::optional<double> reckoned;  // control/reckoned_velocity
 };
 
 class FaultTest : public SubControlTest, public ::testing::WithParamInterface<std::string> {
@@ -356,4 +368,35 @@ TEST_F(SubControlTest, LetsGoBeforeItHasTakenUpTheRunOfOneThatCrashed) {
     sensing = true;
     ASSERT_TRUE(until([this] { return status->armed; }));
     EXPECT_TRUE(still());
+}
+
+TEST_F(SubControlTest, DeadReckoningStaysWhereSomethingHoldsTheVehicle) {
+    ASSERT_TRUE(control->set_parameter({"safety.dvl.dead_reckon_for", 60.0}).successful);
+    // 10 m ahead. The pose that it is given stays where it is, so its reference runs into the leash.
+    const auto ahead = [this](double x) {
+        MotionSetpoint msg;
+        msg.header.stamp = world->now();
+        msg.mode = {POSITION, POSITION, KEEP, KEEP, KEEP, KEEP};
+        msg.position[X] = x;
+        msg.id = ++id;
+        setpoints->publish(msg);
+        return taken_up();
+    };
+    for (const bool held : {false, true}) {
+        speed = 0.3;
+        bottom = true;
+        ASSERT_TRUE(ahead(10.0));
+        ASSERT_TRUE(until([this] { return expected > 0.2; }));
+        if (held) {
+            speed = 0.0;
+            ASSERT_TRUE(until([this] { return expected == 0.0; }));
+        }
+        bottom = false;
+        reckoned.reset();
+        ASSERT_TRUE(until([this] { return reckoned.has_value(); }));
+        EXPECT_EQ(*reckoned == 0.0, held) << *reckoned;
+    }
+    // Back is another way.
+    ASSERT_TRUE(ahead(-10.0));
+    EXPECT_TRUE(until([this] { return *reckoned < -0.1; }));
 }

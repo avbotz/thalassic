@@ -157,6 +157,8 @@ SubControl::SubControl(const rclcpp::NodeOptions& options) : Node("sub_control",
         "dvl/velocity", rclcpp::SensorDataQoS(),
         [this](const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr msg) {
             dvl_time_ = stamp_of(msg->header);
+            hindrance_.measured(dvl_time_->seconds(), std::hypot(msg->twist.twist.linear.x, msg->twist.twist.linear.y),
+                                generator_.velocity().head<2>());
         });
     depth_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
         "odometry/depth", rclcpp::SensorDataQoS(),
@@ -597,6 +599,7 @@ void SubControl::rebase() {
     } else {
         heading_offset_.reset();
     }
+    hindrance_.reset();
     // Currents and buoyancy errors did not turn with the frame.
     controller_.rotate_world(-Eigen::Rotation2Dd(reset_origin_.rotation()).angle());
     // The command in force is not any more, and whoever gave it has to give it again in the new frame.
@@ -612,6 +615,7 @@ void SubControl::seed() {
     last_command_.fill(0.0);
     seeded_ = true;
     xy_measured_time_ = this->now();
+    hindrance_.reset();
     heading_offset_.reset();
     acknowledge(0, "");
     publish_pose_reset(true);
@@ -1005,7 +1009,15 @@ void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
     // the vehicle goes, so there it stays at the speed it has.
     Eigen::Vector3d velocity = state_.orientation * state_.linear_velocity;
     const Eigen::Vector3d asked = (generator_.velocity() + generator_.acceleration() / EKF_ACCELERATION_GAIN).head<3>();
-    if (generator_.mode(X) != AxisMode::EFFORT) {
+    const bool held = hindrance_.holds(generator_.velocity().head<2>());
+    if (held && !held_) {
+        RCLCPP_WARN(this->get_logger(), "something holds the vehicle: it is to go at %.2f m/s, and does not move",
+                    generator_.velocity().head<2>().norm());
+    }
+    held_ = held;
+    if (held_) {
+        velocity.head<2>().setZero();
+    } else if (generator_.mode(X) != AxisMode::EFFORT) {
         velocity.head<2>() = asked.head<2>();
     }
     if (generator_.mode(Z) != AxisMode::EFFORT) {
@@ -1025,7 +1037,10 @@ void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
 
     // Not while the DVL can be heard, even if the EKF rejects it: it accepts it again only once it is unsure enough.
     if (!dvl_heard(now) && generator_.mode(X) != AxisMode::EFFORT) {
-        velocity = state_.orientation.conjugate() * generator_.velocity().head<3>();
+        velocity.setZero();
+        if (!held_) {
+            velocity = state_.orientation.conjugate() * generator_.velocity().head<3>();
+        }
         geometry_msgs::msg::TwistWithCovarianceStamped reckoned;
         reckoned.header = msg.header;
         reckoned.twist.twist.linear.x = velocity.x();
@@ -1182,6 +1197,9 @@ void SubControl::diagnose_sensors(diagnostic_updater::DiagnosticStatusWrapper& s
         status.summary(DiagnosticStatus::ERROR, "no depth (odometry/depth): z goes on by the DVL alone");
     } else if (!dvl_measured(now)) {
         status.summary(DiagnosticStatus::WARN, "x/y velocity not measured (DVL bottom lock?): dead reckoning");
+    } else if (held_) {
+        status.summary(DiagnosticStatus::WARN,
+                       "all fresh, but something holds the vehicle: it does not go where it is sent");
     } else {
         status.summary(DiagnosticStatus::OK, "all fresh");
     }

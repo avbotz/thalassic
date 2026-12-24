@@ -180,6 +180,40 @@ TEST(AxisRoles, ThrustersThatOnlyPushDiagonallyLeaveItsPlaceAlone) {
     EXPECT_TRUE(roles.feedback[Z] && roles.feedback[YAW]);
 }
 
+TEST(Hindrance, HoldsAVehicleThatDoesNotFollow) {
+    const Eigen::Vector2d ahead(0.5, 0.1);
+    Hindrance hindrance;
+    EXPECT_FALSE(hindrance.holds(ahead));
+    double time = 100.0;
+    const auto swims = [&](double seconds, double speed, const Eigen::Vector2d& reference) {
+        for (double left = seconds; left > 1e-9; left -= 0.25) {
+            hindrance.measured(time += 0.25, speed, reference);
+        }
+    };
+    // It sets off slowly, and is there.
+    swims(1.0, 0.02, {0.04, 0.0});
+    swims(0.75, 0.03, {0.15, 0.0});
+    swims(2.0, 0.2, ahead);
+    EXPECT_FALSE(hindrance.holds(ahead));
+    swims(5.0, 0.0, Eigen::Vector2d::Zero());
+    EXPECT_FALSE(hindrance.holds(Eigen::Vector2d::Zero()));
+    // It runs against something, and pushes.
+    swims(0.75, 0.1, ahead);
+    EXPECT_FALSE(hindrance.holds(ahead));
+    swims(1.0, 0.03, ahead);
+    EXPECT_TRUE(hindrance.holds(ahead));
+    // The DVL falls silent: nothing has changed, unless it is to go back. Nor if it is to stay.
+    EXPECT_TRUE(hindrance.holds({0.3, -0.1}));
+    EXPECT_FALSE(hindrance.holds({-0.2, 0.0}));
+    EXPECT_FALSE(hindrance.holds(Eigen::Vector2d::Zero()));
+    hindrance.measured(time += 3.0, 0.4, ahead);
+    EXPECT_FALSE(hindrance.holds(ahead));
+    swims(2.0, 0.0, ahead);
+    EXPECT_TRUE(hindrance.holds(ahead));
+    hindrance.reset();
+    EXPECT_FALSE(hindrance.holds(ahead));
+}
+
 TEST(RunMarker, OnlyAFreshOneCounts) {
     const RunMarker marker(std::filesystem::temp_directory_path() / std::format("sub_control_test.{}", getpid()));
     marker.clear();

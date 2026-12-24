@@ -50,6 +50,24 @@ struct AxisRoles {
 AxisRoles axis_roles(bool xy_measured, bool reckoned, bool z_measured, const std::array<bool, NUM_DOF>& controllable,
                      bool straight = true);
 
+// Whether something holds the vehicle: its reference has moved on for a while, and it has not. All that predicts its
+// motion goes by the reference, and in a gap of the DVL's would walk away from where it is.
+class Hindrance {
+   public:
+    // At each reading of the DVL: when [s], how fast it goes over ground, and how fast its reference does in x and y of
+    // odom [m/s].
+    void measured(double time, double speed, const Eigen::Vector2d& reference);
+    // Whether it holds a vehicle that is to go that way. Without readings the last ones stand, but only for the way it
+    // was held: the way back may be free.
+    bool holds(const Eigen::Vector2d& reference) const;
+    void reset() { since_.reset(); }
+
+   private:
+    std::optional<double> since_;
+    double last_{0.0};
+    Eigen::Vector2d way_{Eigen::Vector2d::Zero()};
+};
+
 // Where the origin of a new odom frame lies in the old one, if `next` cannot be where the vehicle got to in `elapsed`
 // seconds from `last`: the EKF restarted from zero (`restarted`), or it is more than `distance` [m] further than the
 // way it was going, as after a step of the clock. `heading` is the vehicle's in the old frame at `next`, if the IMU can
