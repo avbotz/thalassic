@@ -132,7 +132,7 @@
       </ForceSuccess>
       <!-- Without a row there is no time bonus either. They are on the way home: from just past the gate, as the first time. -->
       <ForceSuccess _skipIf="@rows &gt; 0">
-        <Task name="slalom_again" budget_sec="150" reserve_sec="110" props="slalom_*;path_1" points="1800">
+        <Task name="slalom_again" budget_sec="300" reserve_sec="110" props="slalom_*;path_1" points="1800">
           <Sequence>
             <ForceSuccess>
               <Move name="depth" z="-0.9"/>

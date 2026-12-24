@@ -26,7 +26,10 @@
       </ForceSuccess>
       <ForceSuccess>
         <Sequence name="next_one">
-          <SubTree ID="StillInSight" insist="{insist}"/>
+          <!-- Out of sight for a little longer, it would go through the large one again. -->
+          <RetryUntilSuccessful name="twice" num_attempts="2">
+            <SubTree ID="StillInSight" insist="{insist}"/>
+          </RetryUntilSuccessful>
           <SubTree ID="Shoot" opening="{small}" y="{@hole_small_y}" z="{@hole_small_z}" tolerance="0.015"/>
         </Sequence>
       </ForceSuccess>
@@ -155,18 +158,27 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- Until it is known which opening is whose: from in front, from both sides, and from further back. -->
+  <!-- Until it is known which opening is whose: from in front, from both sides, and from further back, as near to each as
+       it gets. -->
   <BehaviorTree ID="ReadBoard">
     <ReactiveFallback name="until_read">
       <PropSeen prop="opening_*"/>
       <Sequence>
-        <Move name="in_front" frame="torpedo_board" tool="front_camera_link" x="-2.2" y="0.0" z="0.0" yaw="0.0"/>
+        <ForceSuccess>
+          <Move name="in_front" frame="torpedo_board" tool="front_camera_link" x="-2.2" y="0.0" z="0.0" yaw="0.0"/>
+        </ForceSuccess>
         <Wait msec="4000"/>
-        <Move name="from_the_left" frame="torpedo_board" tool="front_camera_link" x="-1.5" y="1.5" yaw="-0.7854"/>
+        <ForceSuccess>
+          <Move name="from_the_left" frame="torpedo_board" tool="front_camera_link" x="-1.5" y="1.5" yaw="-0.7854"/>
+        </ForceSuccess>
         <Wait msec="3000"/>
-        <Move name="from_the_right" frame="torpedo_board" tool="front_camera_link" x="-1.5" y="-1.5" yaw="0.7854"/>
+        <ForceSuccess>
+          <Move name="from_the_right" frame="torpedo_board" tool="front_camera_link" x="-1.5" y="-1.5" yaw="0.7854"/>
+        </ForceSuccess>
         <Wait msec="3000"/>
-        <Move name="further_back" frame="torpedo_board" tool="front_camera_link" x="-3.0" y="0.0" yaw="0.0"/>
+        <ForceSuccess>
+          <Move name="further_back" frame="torpedo_board" tool="front_camera_link" x="-3.0" y="0.0" yaw="0.0"/>
+        </ForceSuccess>
         <Wait msec="4000"/>
         <AlwaysFailure name="not_read"/>
       </Sequence>

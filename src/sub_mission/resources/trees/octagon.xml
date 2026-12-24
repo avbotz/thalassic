@@ -168,17 +168,21 @@
         </Sequence>
       </RetryUntilSuccessful>
       <Script code="@surfaced := 1"/>
-      <!-- One object in the baskets: the role's first picture. More: its second. None: the first scores a little less. -->
-      <Script code="image := 'image_' .. @role .. (@objects &gt; 1 ? '_2' : '_1')"/>
+      <!-- One object in the baskets: the role's first picture. More: its second. None: either scores a little less. -->
+      <Script code="image := 'image_' .. @role .. (@objects &gt; 1 ? '_2' : @objects &gt; 0 ? '_1' : '_*')"/>
       <ForceSuccess>
         <Fallback name="face_a_picture">
           <Sequence name="that_one">
             <ReactiveFallback name="until_seen">
-              <PropSeen prop="{image}"/>
-              <ForceFailure>
-                <!-- Any faster and some of the pictures are a blur. -->
-                <Spin name="look_around" rate="0.3"/>
-              </ForceFailure>
+              <PropSeen prop="{image}" found="{image}"/>
+              <Sequence name="look">
+                <!-- Else a turn is too short for them. -->
+                <SubTree ID="SeesWell"/>
+                <ForceFailure>
+                  <!-- Any faster and some of the pictures are a blur. -->
+                  <Spin name="look_around" rate="0.3"/>
+                </ForceFailure>
+              </Sequence>
             </ReactiveFallback>
             <Move name="face_it" frame="{image}" yaw="0.0"/>
           </Sequence>
