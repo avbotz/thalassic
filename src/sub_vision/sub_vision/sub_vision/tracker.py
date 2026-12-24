@@ -47,6 +47,11 @@ FOLLOWED = 1.7
 SETTLED, LOOKS = 0.02, 8
 # A detection's edge belongs to a thing within this many sigma
 GATE = 4.0
+# So many sightings of one box, which has up to so many image coordinates, are of something else that
+# happens to be there. No single one makes a track much surer than it was: else a false one from close by,
+# where the true picture is larger than the image, settles where a prop is, and all that follow and are
+# right do not fit. Two things that are to each other as they should be are no accident
+FALSE, ONE_BOX = 0.1, 4
 # What was called one name by so many votes more than another is that. A detection with another name
 # may be of it all the same, as networks take one for another now and then, but something else that is
 # up to 2.6 sigma aside, which two edges show, is the likelier one [chi²]
@@ -228,12 +233,13 @@ class Estimate:
         rivals: bool,
         news: float,
         scatter: float,
+        new: bool,
     ) -> tuple[Estimate, Fitted] | None:
         """An iterated Kalman update from the image coordinates in ``seen`` of a prop of ``kind``.
         ``start`` is where to linearize first if not at the mean. The cost is only kept among
         ``rivals``; ``news`` is how much of the frame was not in the last one, and ``scatter`` how
-        much larger than their sigmas errors squared were so far. None if the sighting is none of
-        this prop."""
+        much larger than their sigmas errors squared were so far. Of what is ``new`` nothing was known
+        yet. None if the sighting is none of this prop."""
         update, n, at = Update(self, seen, frame, kind), len(seen.rays), self.mean
         if start is not None:
             turn = wrap(start[3] - at[3])
@@ -256,11 +262,11 @@ class Estimate:
             small = np.abs(step).max() < SETTLED
             if small and (step is not best.step or np.abs(best.looser - best.loose).max() < 0.3):
                 break
-            new = update.linearized(best.at + step, best.looser)
-            if new is None or not new.strain <= best.strain:
+            there = update.linearized(best.at + step, best.looser)
+            if there is None or not there.strain <= best.strain:
                 step = step / 4.0
             else:
-                best, step = new, new.step
+                best, step = there, there.step
         # From close by that surprise was a poor guess: a pole a metre away went to one at three
         if n <= 8 and best.strain > most:
             return None
@@ -277,6 +283,9 @@ class Estimate:
             return None
 
         mean[3] = math.remainder(mean[3], math.tau)
+        covariance = best.covariance
+        if n <= ONE_BOX and not new:
+            covariance = covariance + FALSE * (self.covariance - covariance)
         gain = best.covariance @ best.weighted.T
         along = self.along - gain @ (best.jacobian @ self.along + best.off)
         cost = 0.0
@@ -287,12 +296,12 @@ class Estimate:
             )
             size = float(noise + before - after)
             cost = self.cost + news * (best.misfit / scatter + size)
-        new = Estimate(mean, best.covariance, along, cost)
+        updated = Estimate(mean, covariance, along, cost)
         larger = surprise / n
         if n >= 8:  # what is left over tells lasting errors too
             larger = float(np.minimum(errors**2 / update.variance, GATE**2).sum()) / (n - len(mean))
         rms = math.sqrt(2.0 * float(errors @ errors) / n)
-        return new, Fitted(rms, larger, best.jacobian, best.residuals, said)
+        return updated, Fitted(rms, larger, best.jacobian, best.residuals, said)
 
     def odds(self, best: Estimate) -> float:
         """Of this and not ``best``, a likelier one."""
@@ -399,7 +408,8 @@ class Track:
         scatter = 1.0 if afresh else max(1.0, self.scatter)
         made = []
         for e, seen, start in zip(aged, ways, starts, strict=True):
-            new = e.updated(seen, frame, kind, start, rivals, 1.0 - own**2, scatter)
+            anew = afresh is not None or self.times_seen == 0
+            new = e.updated(seen, frame, kind, start, rivals, 1.0 - own**2, scatter, anew)
             if new is not None and kind.can_be(new[0].mean, frame):
                 made.append((*new, seen))
         # One way round may look better by chance: of the other it is the odds that tell
@@ -898,6 +908,7 @@ class PropTracker:
             unsure = 3.0 * blur > 2.0 * self.spacing * frame.camera.focal
             misnamed = self._misnamed(tracks, frame, among)[:, which]
             against = np.where(misnamed, np.where(unsure, np.inf, MISCALLED), 0.0)
+        alike = alike & self.as_large(edges, frame, among)
         pairs = assign(edges, variance, possible & alike, frame, among, against)
 
         measurements, updated = [], set()
@@ -932,6 +943,11 @@ class PropTracker:
                 if found_so and self.plain(track, frame.camera.position):
                     track.missed(frame)
         return measurements
+
+    def as_large(self, edges: np.ndarray, frame: Frame, among: np.ndarray) -> np.ndarray:
+        """Which of the detections ``among`` the frame's may be of which of the things that are
+        expected in boxes with these ``edges``, as large as they are."""
+        return np.ones((len(among), len(edges)), dtype=bool)
 
     def _misnamed(self, tracks: list[Track], frame: Frame, among: np.ndarray) -> np.ndarray:
         """Which of the detections are called otherwise than which of the tracks surely was."""

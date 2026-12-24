@@ -12,7 +12,7 @@ import numpy as np
 from sub_description.game import Game
 from sub_vision.frame import Features, Frame, Sighting, Thing, codes, disc, lying
 from sub_vision.pose import apart, rot_z, wrap
-from sub_vision.tracker import VOTE_EVERY, Found, PropTracker, Track
+from sub_vision.tracker import VOTE_EVERY, Found, PropTracker, Track, expect
 
 # The props' feet are up to a pipe's thickness above the floor [m]
 FEET = (0.03, 0.04)
@@ -21,6 +21,8 @@ UNTURNED = 0.5
 # A marker's corner this near the image's border [px] is where that cuts it. That tells where the
 # marker is across if it runs along the image's rows or columns, but for this slope
 CUT_PX, ASKEW = 40.0, 0.35
+# What looks so many times larger or smaller than a thing would from there is something else
+OUT_OF_SIZE = 3.0
 # The baskets' pictures vote for the way round that a table is taken to be, and may save up so many
 RIGHT, SAVED = "right way round", 8.0
 
@@ -42,7 +44,20 @@ class Lying(PropTracker):
         # Of a box from the side only the upper edge may tell
         rays = np.where(whole[:2] & ~whole[2:], edges[:2], (edges[:2] + edges[2:]) / 2.0)
         at = self.meets(frame, rays, self.rests(frame)[0] + middle[2])
-        return None if at is None else np.array([*(at - middle), yaw])
+        if at is None:
+            return None
+        state = np.array([*(at - middle), yaw])
+        expected, *_ = expect(state[None], np.zeros((1, 4, 4)), outline[None], frame.camera)
+        return state if self.as_large(expected, frame, np.array([d])).all() else None
+
+    def as_large(self, edges, frame, among):
+        """How far away it is its height tells, whatever its size is in the image."""
+        found, whole = frame.edges[among], np.isfinite(frame.sigma[among]).all(axis=1)
+        # The diagonals: nobody knows yet how what is long is turned
+        size, expected = (np.hypot(*(e[:, 2:] - e[:, :2]).T) for e in (found, edges))
+        # Of what the image cuts off there is more
+        small = whole[:, None] & (size[:, None] * OUT_OF_SIZE < expected)
+        return ~small & (size[:, None] < OUT_OF_SIZE * expected)
 
     @staticmethod
     def meets(frame: Frame, rays: np.ndarray, z: float) -> np.ndarray | None:

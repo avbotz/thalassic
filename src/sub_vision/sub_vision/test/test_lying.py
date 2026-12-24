@@ -71,7 +71,7 @@ def test_a_marker_cut_at_both_ends_still_tells_where_it_is_across(yaw):
     across = (rot_z(-MARKER[3]) @ (track.mean - MARKER)[:3])[1]
     assert abs(across) < 0.015 and abs(wrap(track.mean[3] - MARKER[3])) % np.pi < np.radians(1.5)
     # And nothing of where it is along
-    assert spread()[1] < 0.03 and spread()[0] > 0.8 * before[0]
+    assert spread()[1] < 0.035 and spread()[0] > 0.8 * before[0]
 
 
 def test_a_corner_that_is_not_in_the_image_says_nothing_of_where_it_is():
@@ -143,3 +143,59 @@ def test_a_crates_wall_does_not_seem_to_raise_the_pictures():
             assert abs(off[2]) < 2.0 * np.sqrt(track.covariance()[2, 2])
             higher.append(off[2])
     assert abs(np.mean(higher)) < 0.02
+
+
+def picture(v: View, aside=0.0, size=1.0) -> Detection:
+    """A crate's whole picture, ``aside`` [m] of its place and so many times as large."""
+    half = 0.71 / 2.0 * GAME.props["bins"]["image"] * size
+    middle = CRATE + np.array([0.0, aside, GAME.crates[0].picture])
+    ends = np.array([(-half, -half, 0.0), (half, half, 0.0)]) + middle - v.position
+    pixels = (ends @ v.rotation)[:, :2] / (ends @ v.rotation)[:, 2:] * FOCAL["down"]
+    pixels = np.sort(pixels, axis=0) + np.array(SIZE["down"]) / 2
+    return Detection("fire", 0.8, pixels.ravel())
+
+
+def over_the_crate(stamp: float, beside: float, high: float) -> View:
+    at = CRATE + np.array([0.0, beside, GAME.crates[0].picture + high])
+    return View("down", stamp, DOWN, at, MATRIX["down"], np.zeros(5), SIZE["down"])
+
+
+@pytest.mark.parametrize("size", [0.2, 0.5, 1.0, 2.0, 4.0])
+def test_what_is_not_as_large_as_it_should_be_is_something_else(size):
+    """How far away a picture is its height tells: a box of 30 pixels in the middle of the image
+    would be one on the pool's floor, metres below the floor."""
+    crates, above = Crates(GAME), over_the_crate(0.0, 0.0, 0.8)
+    crates.process(Frame(above, [picture(above, size=size)], floor=FLOOR))
+    assert len(crates.tracks) == (0.3 < size < 3.0)
+    crates = Crates(GAME)
+    for i in range(6):
+        above = over_the_crate(0.25 * i, 0.05 * i, 0.8)
+        crates.process(Frame(above, [picture(above)], period=0.25, floor=FLOOR))
+    [track] = crates.tracks
+    above = over_the_crate(2.0, 0.1, 0.8)
+    crates.process(Frame(above, [picture(above, size=size)], floor=FLOOR))
+    assert track.times_seen == (7 if 0.3 < size < 3.0 else 6)
+
+
+def test_no_single_sighting_settles_where_a_prop_is():
+    """One in ten may be of something else. Odometry had drifted, and from close by a false picture was
+    the first one: the real ones after it did not fit any more."""
+    crates = Crates(GAME)
+
+    def look(stamp: float, high: float, aside: float) -> float:
+        above = over_the_crate(stamp, 0.0, high)
+        crates.process(Frame(above, [picture(above, aside)], period=0.2, floor=FLOOR))
+        return float(np.sqrt(track.covariance()[1, 1]))
+
+    for i in range(8):
+        above = over_the_crate(0.25 * i, 0.05 * i, 0.9)
+        crates.process(Frame(above, [picture(above)], period=0.25, floor=FLOOR))
+        [track] = crates.tracks
+    settled = np.sqrt(track.covariance()[1, 1])
+    track.estimates[0].covariance += np.diag([0.3**2, 0.3**2, 0.0, 0.0])
+    assert look(3.0, 0.7, 0.25) > 2.0 * settled
+    assert abs(track.mean[1] - 0.25) < 0.05
+    for i in range(3):
+        sigma = look(3.2 + 0.2 * i, 0.7, 0.0)
+    assert track.times_seen == 12 and abs(track.mean[1] - CRATE[1]) < 0.05
+    assert sigma < 2.0 * settled
