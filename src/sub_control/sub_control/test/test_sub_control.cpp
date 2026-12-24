@@ -480,6 +480,35 @@ TEST_F(SubControlTest, WhereItWasStoppedItStandsUntilTheDvlIsBack) {
     EXPECT_TRUE(until([this] { return *reckoned < -0.1 && status->wrench_command[X] < -5.0; }));
 }
 
+TEST_F(SubControlTest, WhatIsHeldIsNotPushedOnWhileNobodyCanTellThatItGotFree) {
+    // The feedback goes by the DVL's last reading for longer than the test takes.
+    for (const auto& [name, value] : {std::pair{"gains.x.kp", 1.08},
+                                      {"gains.x.ki", 0.216},
+                                      {"safety.dvl.dead_reckon_for", 60.0},
+                                      {"safety.dvl.xy_feedback_off_after", 5.0}}) {
+        ASSERT_TRUE(control->set_parameter({name, value}).successful) << name;
+    }
+    // It does not get to where it should be, and is pushed there harder and harder.
+    ASSERT_TRUE(ahead(0.4));
+    ASSERT_TRUE(until(
+        [this] { return status->reference_position[X] > 0.39 && std::abs(status->reference_velocity[X]) < 1e-3; }));
+    until([] { return false; }, 1500ms);
+    const double pushed = status->wrench_command[X];
+    ASSERT_GT(pushed, 10.0);
+    bottom = false;
+    until([] { return false; }, 800ms);
+    double most = 0.0;
+    until(
+        [&] {
+            most = std::max(most, std::abs(status->wrench_command[X]));
+            return false;
+        },
+        1s);
+    EXPECT_LT(most, 0.2 * pushed);
+    bottom = true;
+    EXPECT_TRUE(until([&] { return status->wrench_command[X] > 0.5 * pushed; }));
+}
+
 TEST_F(SubControlTest, DeadReckoningStaysAlsoOnceTheReferenceHasComeToRest) {
     ASSERT_TRUE(control->set_parameter({"safety.dvl.dead_reckon_for", 60.0}).successful);
     ASSERT_TRUE(ahead(0.4));

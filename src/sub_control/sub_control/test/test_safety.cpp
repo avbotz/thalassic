@@ -209,13 +209,21 @@ TEST(Hindrance, HoldsAVehicleThatDoesNotFollow) {
     EXPECT_TRUE(hindrance.holds({0.3, -0.1}));
     EXPECT_FALSE(hindrance.holds({-0.2, 0.0}));
     EXPECT_FALSE(hindrance.holds(Eigen::Vector2d::Zero()));
+    EXPECT_FALSE(hindrance.silent(time + 0.5));
+    EXPECT_TRUE(hindrance.silent(time + 0.7));
     time += 2.75;
     swims(0.25, 0.4, ahead);
     EXPECT_FALSE(hindrance.holds(ahead));
     swims(2.0, 0.0, ahead);
     EXPECT_TRUE(hindrance.holds(ahead));
+    // Slow, against a current or with half its thrust, is not held; and it need not be pulled hard to be.
+    swims(4.0, 0.16, ahead);
+    EXPECT_FALSE(hindrance.holds(ahead));
+    swims(2.0, 0.0, {0.3, 0.0});
+    EXPECT_TRUE(hindrance.holds(ahead));
     hindrance.reset();
     EXPECT_FALSE(hindrance.holds(ahead));
+    EXPECT_FALSE(hindrance.silent(time + 5.0)) << "nobody has heard it yet";
 }
 
 class Collision : public ::testing::Test {
@@ -264,6 +272,9 @@ TEST_F(Collision, IsNotWhatTheDvlMakesUp) {
     }
     for (const double y : {0.0, 0.15, 0.0, -0.15}) {
         EXPECT_EQ(reads(0.05, y, 0.5), 0) << y;
+    }
+    for (const double y : {0.1, -0.1, 0.1, -0.1}) {
+        EXPECT_EQ(reads(0.1, y, 0.5), 0) << "as fast, but another way: " << y;
     }
     reads(0.5, 0.0, 0.5);
     // Those before a gap are of another time.

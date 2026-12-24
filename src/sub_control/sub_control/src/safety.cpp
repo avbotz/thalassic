@@ -99,7 +99,7 @@ void Hindrance::measured(double time, const Eigen::Vector2d& velocity, double es
 }
 
 int Hindrance::stopped(double now) {
-    const bool enough = agreeing_ >= ENOUGH || (agreeing_ == ENOUGH - 1 && now - last_->time > STOPPED_WITHIN);
+    const bool enough = agreeing_ >= ENOUGH || (agreeing_ == ENOUGH - 1 && silent(now));
     if (!enough || told_) {
         return 0;
     }
@@ -113,6 +113,8 @@ int Hindrance::stopped(double now) {
 bool Hindrance::holds(const Eigen::Vector2d& pull) const {
     return since_ && last_->time - *since_ >= HELD_AFTER && pull.dot(way_) > 0.0;
 }
+
+bool Hindrance::silent(double now) const { return last_ && now - last_->time > STOPPED_WITHIN; }
 
 std::optional<Eigen::Isometry2d> frame_shift(const VehicleState& last, const VehicleState& next, double elapsed,
                                              bool restarted, std::optional<double> heading, double distance) {

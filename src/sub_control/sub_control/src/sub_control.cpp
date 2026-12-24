@@ -995,11 +995,12 @@ void SubControl::run() {
     pass_on_stop(now);
     publish_expected_velocity(now);
     ControlReference reference{generator_.position(), generator_.velocity(), generator_.acceleration()};
-    if (held_ && !dvl_heard(now)) {
-        // Then the estimate stands still, and so must the vehicle, whether or not it has got free since: pushed on, it
-        // swam away from it.
+    if (held_ && hindrance_.silent(now.seconds())) {
+        // Then the estimate stands still, and so must the vehicle, whether or not it has got free since: pushed on, by
+        // the reference or by all that has built up while it was held, it swam away from it.
         reference.velocity.head<2>().setZero();
         reference.acceleration.head<2>().setZero();
+        active[X] = active[Y] = held[X] = held[Y] = false;
     }
 
     VehicleState tracked = state_;

@@ -66,6 +66,8 @@ class Hindrance {
     // Whether it holds a vehicle that is pulled that way. Without readings the last ones stand, but only for the way it
     // was held: the way back may be free.
     bool holds(const Eigen::Vector2d& pull) const;
+    // Whether there has been no reading for so long that it may have got free without anybody knowing.
+    bool silent(double now) const;
     void reset() { *this = Hindrance{}; }
 
    private:
