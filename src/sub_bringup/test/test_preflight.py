@@ -7,12 +7,15 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
 import rclpy
 from ament_index_python.packages import get_package_prefix
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+from rcl_interfaces.msg import SetParametersResult
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import QoSDurabilityPolicy, QoSProfile
@@ -102,6 +105,7 @@ def test_two_stacks_are_seen():
     two = one | {"control/thrusters": ["sub_control", "sub_control"]}
     results = checks.check_publishers(two, ["sub_control"])
     assert worst(results) == FAIL and "2 publishers on control/thrusters" in said(results)
+    assert "another computer on the network" in said(results)
     assert worst(checks.check_publishers(one, ["sub_vision", "sub_vision"])) == FAIL
     # A topic that nobody publishes is not one that is well.
     assert "each of 2 topics" in said(checks.check_publishers(one | {"dvl/velocity": []}, []))
@@ -160,6 +164,19 @@ def test_a_mission_that_no_longer_loads_fails():
     )
 
 
+@pytest.mark.parametrize(
+    "ago, level, words",
+    [(600.0, OK, "10 min old, 2 props"), (30 * 3600.0, WARN, "30 h OLD, NOT FROM TODAY, 2 props")],
+)
+def test_a_course_map_of_another_day_is_looked_at_again(tmp_path, ago, level, words):
+    """map=last is the last that a run wrote, which need not be the last run."""
+    path = tmp_path / f"{datetime.fromtimestamp(time.time() - ago):%Y-%m-%d_%H-%M-%S}.yaml"
+    path.write_text("sigma: 0.5\nprops: {slalom_1: {}, octagon: {}}\n")
+    results = checks.check_mission(RUN | {"course_map": str(path)}, {}, False, [])
+    assert worst(results) == level and words in said(results)
+    assert ("map=none" in said(results)) == (level == WARN)
+
+
 def test_yesterdays_choices_are_looked_at_again():
     assert worst(checks.check_mission(RUN, {}, False, [], age=600.0)) == OK
     results = checks.check_mission(RUN, {}, False, [], age=20 * 3600.0)
@@ -168,6 +185,14 @@ def test_yesterdays_choices_are_looked_at_again():
 
 def test_no_mission_can_be_wanted():
     assert worst(checks.check_mission({}, {}, False, [], required=False)) == OK
+    # sub_mission_restart takes one at the next release, if it is there.
+    assert "restart" not in said(checks.check_mission({"mission": ""}, {}, False, []))
+    assert "restart" in said(checks.check_mission({}, {}, False, []))
+
+
+def test_what_the_crew_said_of_the_gate_is_read_out():
+    results = checks.check_mission(RUN | {"left_role": "SURVEY"}, {}, False, [])
+    assert "SEARCH & Rescue, SURVEY & Repair on the left, gate BEHIND" in said(results)
 
 
 @pytest.mark.parametrize(
@@ -288,17 +313,33 @@ def test_services_of_what_is_fitted():
 
 
 def test_gains():
-    profiles = {
-        "gains.yaml": {"gains.x.kp": 1.08, "model.mass": [70.0, 75.0, 110.0], "power": 1.0},
-        "gains_sim.yaml": {"gains.x.kp": 2.0, "model.mass": [50.0, 60.0, 70.0], "power": 1.0},
+    files = {
+        "gains.yaml": {"gains.x.kp": 1.08, "model.mass": [70.0, 75.0, 110.0]},
+        "gains_sim.yaml": {"gains.x.kp": 2.0, "model.mass": [50.0, 60.0, 70.0], "lead": 0.25},
+        "vehicle.yaml": {"thrusters.fwd.health": 1.0, "lead": 0.05},
     }
-    live = {"gains.x.kp": 1.08, "model.mass": [70.0, 75.0, 110.0], "power": 1, "other": True}
-    assert worst(checks.check_gains(live, profiles, sim=False)) == OK
-    tuned = checks.check_gains(live | {"gains.x.kp": 1.2}, profiles, sim=False)
-    assert worst(tuned) == WARN and "differs from gains.yaml in gains.x.kp" in said(tuned)
-    assert worst(checks.check_gains(profiles["gains_sim.yaml"], profiles, sim=False)) == FAIL
-    assert worst(checks.check_gains(profiles["gains_sim.yaml"], profiles, sim=True)) == OK
-    assert worst(checks.check_gains({}, profiles, sim=False)) == FAIL
+    live = {"gains.x.kp": 1.08, "model.mass": [70.0, 75.0, 110.0], "other": True}
+    live |= {"thrusters.fwd.health": 1, "lead": 0.05}
+    assert worst(checks.check_gains(live, files, sim=False)) == OK
+    tuned = checks.check_gains(live | {"gains.x.kp": 1.2}, files, sim=False)
+    assert worst(tuned) == WARN and "differs from control/gains.yaml in gains.x.kp" in said(tuned)
+    assert "control/vehicle.yaml" not in said(tuned)
+    # Written into gains.yaml, a dead thruster would be well again with another profile.
+    dead = said(checks.check_gains(live | {"thrusters.fwd.health": 0.0}, files, sim=False))
+    assert "differs from control/vehicle.yaml in thrusters.fwd.health" in dead
+    assert (
+        "write that into config/control/vehicle.yaml" in dead and "from control/gains" not in dead
+    )
+    # Nor is it to go there by habit
+    dead = {"thrusters.fwd.health": 0.0}
+    habit = files | {"gains.yaml": files["gains.yaml"] | dead}
+    warned = said(checks.check_gains(live | dead, habit, sim=False))
+    assert "control/gains.yaml has thrusters.fwd.health, which another profile would not" in warned
+    assert "move that into config/control/vehicle.yaml" in warned
+    simulated = files["vehicle.yaml"] | files["gains_sim.yaml"]
+    assert worst(checks.check_gains(simulated, files, sim=False)) == FAIL
+    assert worst(checks.check_gains(simulated, files, sim=True)) == OK
+    assert worst(checks.check_gains({}, files, sim=False)) == FAIL
 
 
 # The computer
@@ -546,6 +587,7 @@ class FakeStack:
         self.executor = SingleThreadedExecutor(context=self.context)
         latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
         nodes = ("sub_control", "sub_vision", "sub_mission_restart", "recorder", "sub_low")
+        nodes += ("sim_referee",) if sim else ()
         self.nodes = {name: self._node(name) for name in nodes if name not in without}
         everything = preflight.streams(load_vehicle("marlin_v3"), sim)
         self.sent = [s.topic for s in everything if s.topic not in without]
@@ -555,7 +597,8 @@ class FakeStack:
                 kind = preflight.TYPES[s.topic]
                 publisher = any_node.create_publisher(kind, s.topic, 10)
                 any_node.create_timer(1.0 / s.rate, lambda k=kind, p=publisher: self._send(k, p))
-        for name, value in preflight.profiles()["gains.yaml"].items():
+        files = preflight.control_files()
+        for name, value in (files["vehicle.yaml"] | files["gains.yaml"]).items():
             any_node.declare_parameter(name, value)
         if vision := self.nodes.get("sub_vision"):
             vision.declare_parameter("course_map", "")
@@ -568,6 +611,7 @@ class FakeStack:
                 "mission": "competition",
                 "role": "SURVEY",
                 "start_heading": 0.0,
+                "left_role": "",
                 "run_time": 900.0,
             }
             for name, value in (values | {"capabilities": ["torpedoes", "droppers"]}).items():
@@ -666,10 +710,10 @@ def test_a_mission_whose_file_was_broken(tmp_path):
         pytest.skip("sub_mission is not built")
     good = '<root BTCPP_format="4" main_tree_to_execute="M"><BehaviorTree ID="M">{}</BehaviorTree></root>'
     fill(tmp_path, {"good.xml": good.format("<AlwaysSuccess/>"), "bad.xml": good.format("<Mvoe/>")})
-    assert preflight.mission_error(str(tmp_path / "good.xml")) == ""
-    assert "Mvoe" in preflight.mission_error(str(tmp_path / "bad.xml"))
-    assert preflight.mission_error("gaet").endswith("gaet.xml' does not exist.")
-    assert preflight.mission_error("") == ""
+    assert workspace.mission_error(str(tmp_path / "good.xml")) == ""
+    assert "Mvoe" in workspace.mission_error(str(tmp_path / "bad.xml"))
+    assert workspace.mission_error("gaet").endswith("gaet.xml' does not exist.")
+    assert workspace.mission_error("") == ""
 
 
 def test_looking_at_a_mission_cannot_start_it(tmp_path, monkeypatch):
@@ -677,17 +721,20 @@ def test_looking_at_a_mission_cannot_start_it(tmp_path, monkeypatch):
     program = tmp_path / "lib/sub_mission/mission"
     fill(tmp_path, {"lib/sub_mission/mission": f"#!/bin/bash\nenv >{tmp_path}/env\nexit 3\n"})
     program.chmod(0o755)
-    monkeypatch.setattr(preflight, "get_package_prefix", lambda _: str(tmp_path))
-    assert preflight.mission_error("gate") == "it ends with 3"
+    monkeypatch.setattr(workspace, "get_package_prefix", lambda _: str(tmp_path))
+    assert workspace.mission_error("gate") == "it ends with 3"
     assert "ROS_AUTOMATIC_DISCOVERY_RANGE=OFF\n" in (tmp_path / "env").read_text()
 
 
-def test_nothing_runs(tmp_path, capsys):
+def test_nothing_runs(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(host, "launches", lambda _: [])  # another's here, on another ROS domain
     code, out = run_preflight(tmp_path, capsys)
     assert code == 1
-    # The other: a launch of this workspace runs, on another ROS domain
-    assert "NOTHING RUNS as /marlin_v3" in out or "DOES NOT ANSWER as /marlin_v3" in out
+    # A laptop does not hear the vehicle.
+    assert "NOTHING RUNS as /marlin_v3" in out and "this is not the vehicle. There: ssh " in out
     assert "0 weights match" in out
+    assert "start" in said(checks.check_nothing("marlin_v3", False, vehicle=True, sim=False))
+    assert "DOES NOT ANSWER" in said(checks.check_nothing("marlin_v3", True, True, False))
 
 
 def test_run_config_sets_the_running_stack(tmp_path, capsys):
@@ -716,6 +763,57 @@ def test_run_config_sets_the_running_stack(tmp_path, capsys):
     finally:
         stack.close()
     assert run_config.load(path)["role"] == "SEARCH"
+
+
+def test_run_config_leaves_the_simulators_vehicle_as_it_lies(tmp_path, capsys):
+    path = tmp_path / "run.env"
+    stack = FakeStack(sim=True)
+    try:
+        code = run_config.main(["search", "tails", "--file", str(path)])
+        supervisor = stack.nodes["sub_mission_restart"]
+        assert code == 1 and supervisor.get_parameter("role").value == "SEARCH"
+        assert supervisor.get_parameter("start_heading").value == 0.0
+        assert "ONLY AFTER A RESTART: gate" in capsys.readouterr().out
+    finally:
+        stack.close()
+    assert run_config.load(path)["start_heading"] == "3.14159"  # which stack.sh makes a coin of
+
+
+def test_run_config_on_a_laptop_does_not_change_the_vehicles_next_run(
+    tmp_path, capsys, monkeypatch
+):
+    """In a shell that was opened to its network. The vehicle's next start would not know of it."""
+    monkeypatch.setattr(host, "hears_others", lambda: True)
+    monkeypatch.setattr(host, "launches", lambda _: [])
+    path = tmp_path / "run.env"
+    stack = FakeStack()
+    try:
+        assert run_config.main(["search", "tails", "--file", str(path)]) == 2
+        assert stack.nodes["sub_mission_restart"].get_parameter("role").value == "SURVEY"
+        out, err = capsys.readouterr()
+        assert "runs on another computer" in out and "SURVEY & Repair" in out
+        assert "ssh avbotz@" in out and "run -e jetson run_config search tails" in out
+        assert "nothing was changed" in err and not path.exists()
+    finally:
+        stack.close()
+
+
+def test_a_mission_that_is_refused_says_why(tmp_path, capsys, monkeypatch):
+    """Not only that some log does."""
+    monkeypatch.setattr(workspace, "mission_error", lambda _: "Error at line 7")
+    path = tmp_path / "run.env"
+    stack = FakeStack()
+    refusal = SetParametersResult(successful=False, reason="its log says why")
+    stack.nodes["sub_mission_restart"].add_on_set_parameters_callback(lambda _: refusal)
+    try:
+        assert run_config.main(["gate", "search", "no-record", "--file", str(path)]) == 1
+    finally:
+        stack.close()
+    out = capsys.readouterr().out
+    assert "REFUSED, and not changed: mission gate does not load: Error at line 7" in out
+    assert "its log" not in out and out.count("REFUSED") == 1
+    saved = run_config.load(path)
+    assert (saved["mission"], saved["role"], saved["record"]) == ("none", "SURVEY", "false")
 
 
 def test_a_node_that_is_found_late_takes_the_change_too(tmp_path, capsys):

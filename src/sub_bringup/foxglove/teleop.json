@@ -133,6 +133,9 @@
         "frame:marlin_v3/right_grabber_link": {
           "visible": false
         },
+        "frame:marlin_v3/grasp_link": {
+          "visible": false
+        },
         "frame:marlin_v3/torpedo_0_link": {
           "visible": false
         },
@@ -171,7 +174,13 @@
         "/marlin_v3/vision/props": {
           "visible": true
         },
+        "/marlin_v3/acoustics/props": {
+          "visible": true
+        },
         "/marlin_v3/vision/detections": {
+          "visible": true
+        },
+        "/marlin_v3/vision/detections_down": {
           "visible": true
         }
       },

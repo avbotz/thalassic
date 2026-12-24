@@ -12,7 +12,7 @@ usage: deploy-vehicle.sh COMMAND     on the vehicle
   build      installs the environment and builds, without the network. deploy.sh puts packages
              that were never here in .cache/jetson
   rollback   brings the previous tree back, with its build and its environment
-  synced     takes the mission trees as they are for deployed: sync-mission brought them
+  synced WHO takes the mission trees as they are for deployed: WHO's sync-mission brought them
   clean      removes all that a build made, but for the FLIR driver's SDK, which it would have to
              download again
 
@@ -25,6 +25,7 @@ PREVIOUS="$ROOT.previous"
 DEPLOYED=install/deployed
 # There from the first file that a deploy or a rollback changes until its last: stack.sh starts nothing meanwhile.
 UNFINISHED=$DEPLOYED/unfinished
+TREES="  src/sub_mission/resources/" # in a list of sources
 
 die() {
   echo "deploy: $*" >&2
@@ -72,9 +73,16 @@ edited() { # the same for those that were changed or made here since the deploy,
   } 2>/dev/null | xargs --delimiter='\n' --no-run-if-empty sha256sum 2>/dev/null || true # a submodule is a folder
 }
 
+synced_trees() { # the same for the trees that sync-mission brought since
+  [ ! -e $DEPLOYED/missions_by ] || LC_ALL=C comm -13 $DEPLOYED/trees <(sources | grep "$TREES")
+}
+
 save_edited() {
   local files to
-  files=$(edited | cut -c 67-)
+  files=$({
+    edited
+    synced_trees
+  } | cut -c 67- | sort -u)
   [ -n "$files" ] || return 0
   to="$ROOT.edited/$(date +%Y-%m-%d_%H-%M-%S)"
   mkdir -p "$to"
@@ -101,6 +109,11 @@ look() {
   if deployed; then
     echo "by $(cat $DEPLOYED/by)"
     echo "commit $(cat $DEPLOYED/commit)"
+    # By git's checksums, for a laptop to tell whether it has them in any commit
+    if [ -e $DEPLOYED/missions_by ]; then
+      echo "missions_by $(cat $DEPLOYED/missions_by)"
+      synced_trees | cut -c 67- | while IFS= read -r file; do echo "tree $(git hash-object "$file")  $file"; done
+    fi
   else
     echo "commit $(git rev-parse HEAD 2>/dev/null || true)"
   fi
@@ -156,6 +169,7 @@ build() {
   pixi run --frozen -e jetson build
   git rev-parse HEAD >$DEPLOYED/head 2>/dev/null || true
   sources >$DEPLOYED/files
+  rm -f $DEPLOYED/missions_by $DEPLOYED/trees
   finish
 }
 
@@ -173,16 +187,19 @@ rollback() {
   echo "back to $(version)"
 }
 
-synced() {
+synced() { # WHO
   deployed || return 0
-  local trees="  src/sub_mission/resources/" version
+  local version
+  # As the last deploy had them
+  [ -e $DEPLOYED/trees ] || grep "$TREES" $DEPLOYED/files >$DEPLOYED/trees || true
+  echo "$1" >$DEPLOYED/missions_by
   {
-    grep -v "$trees" $DEPLOYED/files
-    sources | grep "$trees"
+    grep -v "$TREES" $DEPLOYED/files
+    sources | grep "$TREES"
   } | LC_ALL=C sort >$DEPLOYED/files.new
   mv $DEPLOYED/files.new $DEPLOYED/files
   version=$(cat $DEPLOYED/version)
-  echo "${version%+missions.*}+missions.$(grep "$trees" $DEPLOYED/files | sha256sum | cut -c 1-6)" >$DEPLOYED/version
+  echo "${version%+missions.*}+missions.$(grep "$TREES" $DEPLOYED/files | sha256sum | cut -c 1-6)" >$DEPLOYED/version
 }
 
 clean() {
@@ -192,7 +209,8 @@ clean() {
 }
 
 case ${1:-} in
-look | keep | build | rollback | synced | clean) "$1" ;;
+look | keep | build | rollback | clean) "$1" ;;
+synced) synced "${2:?whose sync-mission?}" ;;
 -h | --help) usage ;;
 *)
   usage >&2

@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -65,12 +66,33 @@ def test_every_script_has_help_and_refuses_nonsense(tmp_path):
     scripts = [
         p for p in (root / "scripts").glob("*.sh") if p.name not in ("setup.sh", "vehicle.sh")
     ]
-    for script in [*scripts, root / "deploy/jetson/setup.sh"]:
+    for script in [*scripts, root / "deploy/jetson/setup.sh", root / "deploy/udev/reload.sh"]:
         help = run(script, "--help", cwd=tmp_path, env=env)
         assert help.returncode == 0 and help.stdout.startswith("usage: "), script
         assert "set -euo pipefail" in script.read_text(), script
         nonsense = run(script, "--nonsense", cwd=tmp_path, env=env)
         assert nonsense.returncode != 0 and nonsense.stdout.startswith("usage: "), script
+
+
+@pytest.mark.parametrize(
+    "environment, given, found",
+    [
+        ("dev", {}, ("LOCALHOST", "")),
+        ("dev", {"THALASSIC_DISCOVERY": "SUBNET"}, ("SUBNET", "1")),
+        ("dev", {"ROS_DOMAIN_ID": "215"}, ("LOCALHOST", "215")),  # a test's, or a batch's
+        ("jetson", {}, ("SUBNET", "1")),
+    ],
+)
+def test_a_laptop_is_not_heard_by_the_vehicle_unasked(environment, given, found):
+    """A simulator's kill switch would start its mission. Nor may one with an old checkout, which
+    looks all over the network in domain 0."""
+    feature = tomllib.loads((REPO / "pixi.toml").read_text())["feature"][environment]
+    names = ("ROS_AUTOMATIC_DISCOVERY_RANGE", "ROS_DOMAIN_ID")
+    values = [feature["activation"]["env"][name] for name in names]
+    # What ROS's own activation leaves, which comes before ours
+    env = {"PATH": "/usr/bin:/bin", names[0]: "SUBNET"} | given
+    printed = run("bash", "-c", "\n".join(f'echo "{value}"' for value in values), env=env).stdout
+    assert tuple(printed.split("\n")[:-1]) == found
 
 
 # scripts/stack.sh
@@ -216,7 +238,8 @@ def test_start_and_stop_without_the_service(checkout):
     launched = (checkout.root / "launched").read_text()
     assert (
         launched
-        == "launch sub_bringup sim_launch.py mission:=gate role:=SEARCH run_time:=750 seed:=3\n"
+        == "launch sub_bringup sim_launch.py mission:=gate role:=SEARCH course_map:=none run_time:=750"
+        " seed:=3\n"
     )
 
     status = checkout.stack("status")
@@ -227,6 +250,25 @@ def test_start_and_stop_without_the_service(checkout):
     stopped = checkout.stack("stop")
     assert stopped.returncode == 0, stopped.stdout
     assert checkout.processes() == []
+
+
+@pytest.mark.parametrize(
+    "heading, simulated",
+    [
+        ("3.14159", "coin_flip:=tails"),
+        ("1.5708", "coin_flip:=heads"),
+        ("-1.309", "coin_flip:=heads"),
+        ("0", "coin_flip:=none"),
+        ("nan", "start_heading:=nan"),  # not known: then nobody tells the mission
+    ],
+)
+def test_the_simulator_turns_the_vehicle_as_the_coin_fell(checkout, heading, simulated):
+    """Told only where the gate is, the mission turns its back on it: nobody has turned the vehicle."""
+    fill(checkout.root, {".config/thalassic/run.env": f"MISSION=gate\nSTART_HEADING={heading}\n"})
+    assert f"runs: sim mission:=gate {simulated} \n" in checkout.stack("status").stdout
+    checkout.env["TEGRA_RELEASE"] = str(checkout.root / "log")  # any file: this is the vehicle
+    status = checkout.stack("status").stdout
+    assert f"runs: pool_test mission:=gate start_heading:={heading} \n" in status
 
 
 def test_stop_interrupts_a_launch_in_a_terminal_as_ctrl_c_does(checkout):
@@ -734,6 +776,26 @@ def test_two_laptops_do_not_undo_each_others_work(laptop):
 
 
 @needs_rsync
+def test_a_submodule_without_its_files_is_not_deployed(laptop):
+    """As a fetch leaves it that failed, or that somebody interrupted. git calls it up to date."""
+    dvl = laptop.root / "src/dvl"
+    git(dvl, "checkout", "-q", "driver.cpp")
+    (dvl / "driver.cpp").unlink()
+    git(dvl, "read-tree", "--empty")  # there is not even an index
+    refused = laptop.deploy()
+    assert refused.returncode == 1 and "missing in the submodules src/dvl" in refused.stdout
+    assert laptop.there("src/dvl/driver.cpp") == "dvl\n" and laptop.there("src/a.cpp") == "one\n"
+    # What it says to do
+    git(laptop.root, "submodule", "--quiet", "update", "--init", "--recursive", "--force")
+    deployed = laptop.deploy()
+    assert deployed.returncode == 0, deployed.stdout
+    assert "not at the commit" not in deployed.stdout
+    # After a git pull that left it where it was
+    git(dvl, "commit", "-q", "--allow-empty", "-m", "another")
+    assert "but as they are: src/dvl\n" in laptop.deploy().stdout
+
+
+@needs_rsync
 def test_deploy_leaves_what_only_the_vehicle_has(laptop):
     only_there = {
         "train_imgs/dive.png": "png",
@@ -873,6 +935,44 @@ def test_sync_mission_loses_nothing(laptop):
     edited = [line.split()[-1] for line in look.splitlines() if line.startswith("edited ")]
     assert sorted(edited) == ["deploy/new", "pixi.toml", "src/a.cpp"], look
     assert sorted(workspace.edited(laptop.vehicle)) == sorted(edited)
+
+
+@needs_rsync
+def test_a_deploy_does_not_undo_what_another_laptop_synced(laptop):
+    bin = Path(laptop.env["VEHICLE_HOME"]).parent / "bin"
+    program(bin / "colcon", "#!/bin/bash\n")  # tests pass
+    trees = "src/sub_mission/resources/trees"
+    fill(laptop.root, {f"{trees}/gate.xml": "one", f"{trees}/bins.xml": "one"})
+    fill(laptop.root, {"src/sub_mission/src/main.cpp": "", "src/sub_mission/include/a.hpp": ""})
+    assert laptop.deploy().returncode == 0
+    # Bob, whose checkout is this one with another tree
+    program(bin / "uname", "#!/bin/bash\necho bob\n")
+    fill(laptop.root, {f"{trees}/bins.xml": "tuned by bob"})
+    assert run(laptop.root / "scripts/sync-mission.sh", env=laptop.env).returncode == 0
+    (bin / "uname").unlink()
+    fill(laptop.root, {f"{trees}/bins.xml": "one", "src/a.cpp": "three\n"})
+    refused = laptop.deploy()
+    assert refused.returncode == 1 and f"{trees}/bins.xml, as " in refused.stdout, refused.stdout
+    assert "@bob synced it" in refused.stdout and "gate.xml" not in refused.stdout
+    assert laptop.there(f"{trees}/bins.xml") == "tuned by bob"
+
+    assert laptop.deploy("--overwrite").returncode == 0
+    assert laptop.there(f"{trees}/bins.xml") == "one"
+    assert "tuned by bob" in laptop.saved_there(f"{trees}/bins.xml")
+    # Then it is ours again, to change and deploy as we like.
+    fill(laptop.root, {f"{trees}/bins.xml": "two"})
+    assert laptop.deploy().returncode == 0
+
+    # Committed, and pulled by us, it is no quarrel, also with a change of ours on top.
+    program(bin / "uname", "#!/bin/bash\necho bob\n")
+    fill(laptop.root, {f"{trees}/bins.xml": "tuned again"})
+    assert run(laptop.root / "scripts/sync-mission.sh", env=laptop.env).returncode == 0
+    git(laptop.root, "add", trees)
+    git(laptop.root, "commit", "-qm", "bins")
+    (bin / "uname").unlink()
+    fill(laptop.root, {f"{trees}/bins.xml": "and mine"})
+    deployed = laptop.deploy()
+    assert deployed.returncode == 0, deployed.stdout
 
 
 @needs_rsync
@@ -1047,6 +1147,22 @@ def test_setup_configures_the_vehicles_user_and_can_run_again(jetson):
     assert "enable thalassic-power-mode.service" in log and "thalassic-clock-save.timer" in log
     network = root / "etc/netplan/60-thalassic-vehicle.yaml"
     assert "nameservers" in network.read_text() and network.stat().st_mode & 0o777 == 0o600
+
+
+def test_an_edited_udev_rule_takes_effect(jetson, tmp_path):
+    """The crew measures the front camera's focus in the water, and writes it where the file says."""
+    root, home, env = jetson
+    program(tmp_path / "bin/sudo", '#!/bin/bash\nexec "$@"\n')
+    camera = "99-logitech-front-camera.rules"
+    installed = root / "etc/udev/rules.d" / camera
+    assert run(home / "deploy/udev/reload.sh", env=env).returncode == 0
+    assert 'ENV{.focus}=""' in installed.read_text()
+    rules = home / "deploy/udev" / camera
+    rules.write_text(rules.read_text().replace('ENV{.focus}=""', 'ENV{.focus}="60"'))
+    said = run(home / "deploy/udev/reload.sh", env=env).stdout
+    assert said.count("installed") == 1 and f"installed  {installed}\n" in said, said
+    assert 'ENV{.focus}="60"' in installed.read_text()
+    assert (root / "log").read_text().endswith("control --reload-rules\nudevadm trigger\n")
 
 
 def test_setup_names_what_is_missing(jetson, tmp_path):

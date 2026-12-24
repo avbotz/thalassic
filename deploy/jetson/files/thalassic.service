@@ -20,7 +20,7 @@ KillMode=mixed
 KillSignal=SIGINT
 TimeoutStopSec=20
 # launch crashed, or refused an argument. Nothing drives after that until a kill and a release: not shorter than
-# safety.resume_after_crash in gains.yaml, within which sub_control takes up a run that it was in.
+# safety.resume_after_crash in control/vehicle.yaml, within which sub_control takes up a run that it was in.
 Restart=on-failure
 RestartSec=3
 # One process killed for its memory must not end the others, which is what systemd does by default.

@@ -31,7 +31,9 @@ from rosgraph_msgs.msg import Clock
 from std_msgs.msg import Float64MultiArray
 from stonefish_ros2.srv import Step
 
+from sub_bringup.bag import open_bag
 from sub_control_interfaces.msg import ThrusterCommand
+from sub_description.domain import own_domain
 from sub_description.vehicle import Transform, load_vehicle
 from sub_sim.generate_robot import render_robot_scenario
 
@@ -70,11 +72,10 @@ def stamp_seconds(stamp) -> float:
 
 def read_bag(bag: Path, robot: str) -> tuple[np.ndarray, np.ndarray]:
     """Commands [t, 8 commands] and odometry [t, x, y, z, qx, qy, qz, qw, u, v, w, p, q, r]."""
-    reader = rosbag2_py.SequentialReader()
-    reader.open(
-        rosbag2_py.StorageOptions(uri=str(bag), storage_id=""),
-        rosbag2_py.ConverterOptions("cdr", "cdr"),
-    )
+    try:
+        reader = open_bag(bag)
+    except ValueError as error:
+        raise SystemExit(f"replay: {error}") from error
     command_topic, odometry_topic = f"/{robot}/control/thrusters", f"/{robot}/odometry/filtered"
     reader.set_filter(rosbag2_py.StorageFilter(topics=[command_topic, odometry_topic]))
     commands, odometry = [], []
@@ -98,7 +99,7 @@ def read_bag(bag: Path, robot: str) -> tuple[np.ndarray, np.ndarray]:
 class Simulator:
     """A paused headless simulator, stepped on request."""
 
-    def __init__(self, node: Node, scenario: Path, robot: str, domain: int):
+    def __init__(self, node: Node, scenario: Path, robot: str):
         data = Path(get_package_share_directory("sub_sim")) / "data"
         # fmt: off
         command = [
@@ -112,7 +113,6 @@ class Simulator:
         # fmt: on
         self.process = subprocess.Popen(
             command,
-            env={**os.environ, "ROS_DOMAIN_ID": str(domain)},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
@@ -178,42 +178,12 @@ class Simulator:
                 os.killpg(self.process.pid, signal.SIGKILL)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("bag", type=Path, help="the recorded run (a rosbag2 directory)")
-    parser.add_argument("--robot", default="marlin_v3")
-    parser.add_argument("--window", type=float, default=10.0, help="length of a window [s]")
-    parser.add_argument(
-        "--warmup", type=float, default=3.0, help="start of each window left out of the errors [s]"
-    )
-    parser.add_argument(
-        "--min-depth",
-        type=float,
-        default=0.4,
-        help="depth of base_link above which the vehicle is at the surface and not compared [m]",
-    )
-    parser.add_argument("--start", type=float, default=0.0, help="where in the bag to start [s]")
-    parser.add_argument("--duration", type=float, default=math.inf, help="how much to replay [s]")
-    parser.add_argument("--battery-voltage", type=float, default=16.0)
-    parser.add_argument("--out", type=Path, default=Path("replay"), help="output files' prefix")
-    parser.add_argument(
-        "--domain", type=int, default=90 + os.getpid() % 10, help="ROS domain to run in"
-    )
-    args = parser.parse_args()
-
-    commands, odometry = read_bag(args.bag, args.robot)
-    driven = commands[np.any(np.abs(commands[:, 1:]) > 1e-3, axis=1)]
-    if len(driven) == 0:
-        raise SystemExit("The bag's thruster commands are all zero")
-    begin = max(driven[0, 0], odometry[0, 0]) + args.start
-    end = min(driven[-1, 0], odometry[-1, 0], begin + args.duration)
-    if end - begin < args.warmup + 1.0:
-        raise SystemExit("Too little of the bag has both commands and odometry")
-
+def replay(
+    args: argparse.Namespace, commands: np.ndarray, odometry: np.ndarray, begin: float, end: float
+) -> list[list[float]]:
+    """The velocities from `begin` to `end` [s]: time, whether it counts, recorded, simulated."""
     vehicle = load_vehicle(args.robot)
     base_link_ned = vehicle.pose("base_link_ned")
-
-    os.environ["ROS_DOMAIN_ID"] = str(args.domain)
     rclpy.init()
     node = Node("replay")
     rows = []
@@ -244,7 +214,7 @@ def main():
             )
             with tempfile.NamedTemporaryFile("w", suffix=".scn", delete=False) as scenario:
                 scenario.write(SCENARIO.format(robot=robot.as_posix()))
-            simulator = Simulator(node, Path(scenario.name), args.robot, args.domain)
+            simulator = Simulator(node, Path(scenario.name), args.robot)
             try:
                 window = commands[(commands[:, 0] >= window_start) & (commands[:, 0] < window_end)]
                 simulated = 0.0
@@ -280,7 +250,41 @@ def main():
     finally:
         node.destroy_node()
         rclpy.shutdown()
+    return rows
 
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("bag", type=Path, help="the recorded run (a rosbag2 directory)")
+    parser.add_argument("--robot", default="marlin_v3")
+    parser.add_argument("--window", type=float, default=10.0, help="length of a window [s]")
+    parser.add_argument(
+        "--warmup", type=float, default=3.0, help="start of each window left out of the errors [s]"
+    )
+    parser.add_argument(
+        "--min-depth",
+        type=float,
+        default=0.4,
+        help="depth of base_link above which the vehicle is at the surface and not compared [m]",
+    )
+    parser.add_argument("--start", type=float, default=0.0, help="where in the bag to start [s]")
+    parser.add_argument("--duration", type=float, default=math.inf, help="how much to replay [s]")
+    parser.add_argument("--battery-voltage", type=float, default=16.0)
+    parser.add_argument("--out", type=Path, default=Path("replay"), help="output files' prefix")
+    args = parser.parse_args()
+
+    commands, odometry = read_bag(args.bag, args.robot)
+    driven = commands[np.any(np.abs(commands[:, 1:]) > 1e-3, axis=1)]
+    if len(driven) == 0:
+        raise SystemExit("The bag's thruster commands are all zero")
+    begin = max(driven[0, 0], odometry[0, 0]) + args.start
+    end = min(driven[-1, 0], odometry[-1, 0], begin + args.duration)
+    if end - begin < args.warmup + 1.0:
+        raise SystemExit("Too little of the bag has both commands and odometry")
+
+    with own_domain() as domain:
+        os.environ["ROS_DOMAIN_ID"] = str(domain)
+        rows = replay(args, commands, odometry, begin, end)
     if not rows:
         raise SystemExit("The simulator reported no motion")
     data = np.array(rows, dtype=float)

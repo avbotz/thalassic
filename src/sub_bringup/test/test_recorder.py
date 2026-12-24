@@ -163,6 +163,12 @@ def test_a_split_that_nobody_told_of(make, stand_in, monkeypatch):
     lines = (node.bag / "runs.txt").read_text().splitlines()
     assert [line.split("\t")[2] for line in lines] == ["b_10.mcap", "b_9.mcap"]
     assert lines[1].endswith("\tgate SEARCH")
+    # A release without one, as to try the kill switch, is a run too.
+    node._on_mission_status(MissionStatus(state=MissionStatus.WAITING, mission="", role="SURVEY"))
+    for killed in (False, True):
+        node._on_kill_switch(Bool(data=killed))
+        node.step()
+    assert (node.bag / "runs.txt").read_text().endswith("\tno mission\n")
 
 
 def test_a_run_is_in_files_of_its_own(make):

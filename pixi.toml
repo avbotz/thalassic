@@ -147,10 +147,15 @@ RMW_IMPLEMENTATION = "rmw_fastrtps_cpp"
 SPINNAKER_GENTL64_CTI = "$PIXI_PROJECT_ROOT/install/lib/spinnaker-gentl/Spinnaker_GenTL.cti"
 
 [feature.dev.activation.env]
-ROS_AUTOMATIC_DISCOVERY_RANGE = "${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}"
+# ROS looks for nodes on this computer only: a simulator that the vehicle hears starts its mission. To reach the vehicle:
+# THALASSIC_DISCOVERY=SUBNET pixi shell. A name of our own, as ROS's activation has set its variable to SUBNET by now.
+ROS_AUTOMATIC_DISCOVERY_RANGE = "${THALASSIC_DISCOVERY:-LOCALHOST}"
+ROS_DOMAIN_ID = "${ROS_DOMAIN_ID:-${THALASSIC_DISCOVERY:+1}}"
 # conda provides SDL2 using a shim that passes calls to SDL3. SDL2 uses X11 by default, while SDL3 uses Wayland.
 # When using Wayland, the title bar disappear, so this line switches back to x11. Can be removed when Stonefish migrates to SDL3.
 SDL_VIDEODRIVER = "x11"
 
 [feature.jetson.activation.env]
 ROS_AUTOMATIC_DISCOVERY_RANGE = "SUBNET"
+# The vehicle's own: checkouts from before 2027 look all over the network by default, in domain 0. So may other teams.
+ROS_DOMAIN_ID = "1"

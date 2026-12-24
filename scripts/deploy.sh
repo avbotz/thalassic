@@ -16,7 +16,8 @@ fails, the vehicle gets back what it had; if the tether is pulled, its stack doe
 a deploy or a rollback is complete.
 
   --overwrite   also when the vehicle has work that this checkout does not: files changed there since
-                the last deploy, or commits. The files are then kept in ~/thalassic.edited there
+                the last deploy, trees that another laptop's sync-mission brought, or commits. The files
+                are then kept in ~/thalassic.edited there
 
 A pixi.lock that changes the vehicle's packages needs --pack once, where this laptop has internet.
 What was not committed is recorded there as a diff, which each bag holds a copy of. Bags, maps, and
@@ -50,7 +51,6 @@ done
 
 step() { echo "==> $*"; }
 
-ME="$(id -un)@$(uname -n)"
 HALF="the vehicle may have half of it, and then starts no stack. Deploy again, or go back: pixi run deploy --rollback
 (or on the vehicle: pixi run -e jetson rollback)"
 
@@ -104,9 +104,19 @@ restart_if() { # it was running
 }
 
 deploy() {
-  local missing facts key value theirs="" by="" commit="" pixi="" lock="" work=() running="" with=""
+  local missing facts key value theirs="" by="" commit="" missions_by="" pixi="" lock="" work=() running="" with=""
   missing=$(git submodule status --recursive | sed -n 's/^-[^ ]* //p')
   [ -z "$missing" ] || die "submodules are missing (git submodule update --init --recursive): ${missing//$'\n'/, }"
+  # After a fetch that failed, git has a submodule without its files, and calls it up to date. The copying would delete
+  # them on the vehicle. An error means that there is not even a commit.
+  # shellcheck disable=SC2016 # expanded by git's shell
+  missing=$(git submodule --quiet foreach --recursive \
+    '[ -z "$(git diff --name-only --diff-filter=D HEAD 2>&1)" ] || echo "$displaypath"')
+  [ -z "$missing" ] || die "files are missing in the submodules ${missing//$'\n'/, }. To get them:" \
+    "git submodule update --init --recursive --force, which also throws away what was changed in any submodule." \
+    "If you deleted them, commit that there"
+  value=$(git submodule status --recursive | sed -nE 's/^\+[^ ]* ([^ ]*).*/\1/p')
+  [ -z "$value" ] || echo "not at the commit that this checkout has for them, but as they are: ${value//$'\n'/, }"
   python3 scripts/fetch_weights.py --check >/dev/null || die "weights are missing or old: pixi run fetch-weights"
 
   connect
@@ -123,6 +133,12 @@ deploy() {
     lock) lock=$value ;;
     by) by=$value ;;
     commit) commit=$value ;;
+    missions_by) missions_by=$value ;;
+    tree)
+      # As it is here, or in a commit that is, it is not lost.
+      [ "$missions_by" = "$ME" ] || [ "$(git hash-object "${value#*  }" 2>/dev/null)" = "${value%%  *}" ] ||
+        git cat-file -e "${value%%  *}" 2>/dev/null || work+=("${value#*  }, as $missions_by synced it")
+      ;;
     # As it is here, it is not lost: sync-mission may have copied it.
     edited) sha256sum --check --status <<<"$value" 2>/dev/null || work+=("${value#*  }") ;;
     esac

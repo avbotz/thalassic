@@ -13,8 +13,8 @@ from statistics import median
 from diagnostic_msgs.msg import DiagnosticStatus
 
 from sub_bringup.host import Clock, Jetson, Launch
-from sub_bringup.run_config import RUN_ENV, TITLES, differences, same, say
-from sub_bringup.workspace import task
+from sub_bringup.run_config import OLD, RUN_ENV, TITLES, differences, is_doubtful, same, say
+from sub_bringup.workspace import VEHICLE, task
 
 OK, WARN, FAIL = "ok", "WARN", "FAIL"
 GB = 1e9
@@ -28,8 +28,8 @@ SLOT = 20.0  # [min] of a time slot, which the disk must hold
 SLOT_GB = 15.0  # ... at a rate not measured yet
 
 JITTER, GAP = 0.025, 0.1  # [s] between two thruster commands: the 99th percentile, and the longest
-FORGOTTEN = 3 * 3600.0  # [s] after which the coin, the role and the time are probably another run's
 HOT, TOO_HOT = 80.0, 92.0  # [C]; an Orin slows itself down at 99
+VEHICLES = "vehicle.yaml"  # what is in it holds for every gains file
 # The focal length a calibration gives over the nominal one: a flat window makes it 1.33 times
 # longer in water
 FOCAL = (0.75, 1.6)
@@ -92,13 +92,36 @@ def check_timing(stream: Stream) -> list[Result]:
     text = f"commands every {median(gaps) * 1e3:.0f} ms, 99% within {late * 1e3:.0f}, all {longest * 1e3:.0f}"
     if late <= JITTER and longest <= GAP:
         return [Result(OK, "control", text)]
-    fix = "something takes the processor from sub_control: top. Real-time priority is in the docs"
+    fix = (
+        "something takes the processor from sub_control: top. How to give it real-time priority is "
+        "at LimitRTPRIO in deploy/jetson/files/thalassic.service"
+    )
     return [Result(WARN, "control", text, fix)]
 
 
+def check_nothing(robot: str, launched: bool, vehicle: bool, sim: bool) -> list[Result]:
+    """Without any node to ask. `vehicle`: whether this computer is its."""
+    what = "THE STACK DOES NOT ANSWER" if launched else "NOTHING RUNS"
+    text = f"{what} as /{robot}: only this computer was checked"
+    if launched:
+        fix = LOGS
+    elif vehicle or sim:
+        fix = task("start")
+    else:
+        fix = (
+            f"this is not the vehicle. There: ssh {VEHICLE}, cd thalassic, pixi run -e jetson "
+            "preflight. For a simulator here: --sim"
+        )
+    return [Result(FAIL, "stack", text, fix)]
+
+
 def check_publishers(publishers: Mapping[str, Sequence[str]], nodes: Sequence[str]) -> list[Result]:
-    """Two of anything here are two stacks, or an old node that outlived its launch."""
-    fix = f"end every stack, then start one: {RESET}; {RESTART}"
+    """Two of anything here are two stacks, or an old node that outlived its launch. The other may
+    be a laptop's, which then can start this mission."""
+    fix = (
+        f"end every stack, then start one: {RESET}; {RESTART}. If there are still two, another "
+        "computer on the network runs one: end it there, and its THALASSIC_DISCOVERY=SUBNET shell"
+    )
     results = [
         Result(
             FAIL, "stack", f"{len(names)} publishers on {topic}: {', '.join(sorted(names))}", fix
@@ -133,13 +156,18 @@ def check_mission(
         text = "NONE: a release does nothing" + (
             f". The saved one does not load: {error}" if error else ""
         )
-        return [Result(FAIL, subject, text, f"{CHOOSE} <mission>, then {RESTART}")]
+        # One that is there without a mission takes the next that is named.
+        there = "mission" in values
+        fix = f"{CHOOSE} competition" + ("" if there else f", then {RESTART}")
+        return [Result(FAIL, subject, text, fix)]
     results = [Result(OK, subject, say("mission", values["mission"]))]
     if error:
         fix = "mend it, or sync-mission from a laptop: it is read at the release, without a restart"
         results = [Result(FAIL, subject, f"{values['mission']} does not load: {error}", fix)]
     if values.get("role") in TITLES:
         results.append(Result(OK, subject, say("role", values["role"])))
+    if values.get("left_role"):
+        results.append(Result(OK, subject, f"{say('left_role', values['left_role'])} on the left"))
     heading = values.get("start_heading", math.nan)
     if math.isnan(heading):
         text = "where the gate is at the release is not set: it has to search all around"
@@ -148,7 +176,12 @@ def check_mission(
     else:
         results.append(Result(OK, subject, f"gate {say('start_heading', heading)}"))
     if "course_map" in values:
-        results.append(Result(OK, subject, f"course map {say('course_map', values['course_map'])}"))
+        text = f"course map {say('course_map', values['course_map'])}"
+        if values["course_map"] and is_doubtful(Path(values["course_map"])):
+            fix = f"unless it is this course: {CHOOSE} map=none. A wrong one is worse than none"
+            results.append(Result(WARN, subject, text, fix))
+        else:
+            results.append(Result(OK, subject, text))
     if values.get("pinger_frequency"):
         results.append(
             Result(OK, subject, f"pinger {say('pinger_frequency', values['pinger_frequency'])}")
@@ -159,14 +192,15 @@ def check_mission(
         fix = f"{CHOOSE} --apply sets all of them"
         results.append(Result(FAIL, subject, f"but {'; '.join(disagreements)}", fix))
     results.append(Result(OK, subject, f"with {', '.join(capabilities) or 'no actuators'}"))
-    if age > FORGOTTEN:
+    if age > OLD:
         text = f"chosen {age / 3600:.0f} h ago: is that still the role, the coin and the time?"
         fix = f"say all of it again: {CHOOSE} <mission> <role> <coin> 15:00"
         results.append(Result(WARN, subject, text, fix))
     if running:
         results.append(Result(WARN, subject, "a mission is running now", "wait for it, or kill"))
     if other := differences(saved, values):
-        text = "saved is something else: " + "; ".join(" ".join(line.split()) for line in other)
+        lines = (" ".join(line.split()) for line in other.values())
+        text = f"saved is something else: {'; '.join(lines)}"
         fix = f"{CHOOSE} shows both, and with --apply takes what is saved"
         results.append(Result(WARN, subject, text, fix))
     return results
@@ -221,7 +255,10 @@ def check_focus(focus: tuple[bool, int] | None) -> list[Result]:
         return [Result(WARN, "cameras", "cannot read the front camera's focus", fix)]
     automatic, position = focus
     if automatic:
-        fix = "measure the focus in the water, and set it in deploy/udev/99-logitech-front-camera.rules"
+        fix = (
+            "measure the focus in the water, set it in deploy/udev/99-logitech-front-camera.rules, "
+            "and run deploy/udev/reload.sh"
+        )
         return [Result(WARN, "cameras", "the front camera focuses by itself, and may hunt", fix)]
     return [Result(OK, "cameras", f"front focus fixed at {position}")]
 
@@ -374,7 +411,7 @@ def check_clock(
 
 def check_jetson(jetson: Jetson | None, removes_shared_memory: bool | None) -> list[Result]:
     if jetson is None:
-        fix = "run it on the vehicle: ssh avbotz@192.168.5.245"
+        fix = f"run it on the vehicle: ssh {VEHICLE}"
         return [Result(WARN, "Jetson", "this is not it: its heat and power were not checked", fix)]
     results = []
     if not jetson.gpu:
@@ -432,8 +469,9 @@ def check_launch(launches: Sequence[Launch]) -> list[Result]:
     return []
 
 
-def match_profile(live: Mapping, profiles: Mapping[str, Mapping]) -> tuple[str, list[str]] | None:
-    """The gains file nearest to what sub_control has, and the parameters in which they differ."""
+def match_profile(live: Mapping, files: Mapping[str, Mapping]) -> tuple[str, list[str]] | None:
+    """The gains file nearest to what sub_control has, and the parameters in which that differs from
+    it and the vehicle's own, which it is loaded after."""
 
     def close(a, b) -> bool:
         if isinstance(a, Sequence) and isinstance(b, Sequence) and not isinstance(a, str):
@@ -443,26 +481,38 @@ def match_profile(live: Mapping, profiles: Mapping[str, Mapping]) -> tuple[str, 
 
     off = {
         name: sorted(
-            key for key, value in profile.items() if key in live and not close(live[key], value)
+            key
+            for key, value in {**files.get(VEHICLES, {}), **profile}.items()
+            if key in live and not close(live[key], value)
         )
-        for name, profile in profiles.items()
+        for name, profile in files.items()
+        if name != VEHICLES
     }
     return min(off.items(), key=lambda item: len(item[1])) if live and off else None
 
 
-def check_gains(live: Mapping, profiles: Mapping[str, Mapping], sim: bool) -> list[Result]:
-    match = match_profile(live, profiles)
+def check_gains(live: Mapping, files: Mapping[str, Mapping], sim: bool) -> list[Result]:
+    """`files`: what is in each of sub_control's, by its name in config/control."""
+    match = match_profile(live, files)
     if match is None:
         return [Result(FAIL, "control", "sub_control does not tell its gains", LOGS)]
     name, changed = match
     results = [Result(OK, "control", name)]
-    if not sim and "sim" in name:
+    if "sim" not in name:
+        if strays := sorted(files[name].keys() & files.get(VEHICLES, {}).keys()):
+            # A dead thruster would be well again with the next profile.
+            text = f"control/{name} has {_some(strays)}, which another profile would not"
+            fix = f"move that into config/control/{VEHICLES}"
+            results.append(Result(WARN, "control", text, fix))
+    elif not sim:
         fix = f"take GAINS out of {RUN_ENV}: {RESTART}"
         results = [Result(FAIL, "control", f"the simulator's gains, {name}", fix)]
-    if changed:
-        text = f"differs from {name} in {_some(changed, 4)}"
-        fix = f"write them into {name}, or lose them at the next start"
-        results.append(Result(WARN, "control", text, fix))
+    for file in (VEHICLES, name):
+        there = [key for key in changed if (key in files[name]) == (file == name)]
+        if there:
+            text = f"differs from control/{file} in {_some(there, 4)}"
+            fix = f"write that into config/control/{file}, or lose it at the next start"
+            results.append(Result(WARN, "control", text, fix))
     return results
 
 

@@ -10,10 +10,8 @@ run. See https://sw.avbotz.com/thalassic/deployment/.
 
 import argparse
 import functools
-import os
 import shutil
 import struct
-import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -21,7 +19,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import rclpy
-from ament_index_python.packages import get_package_prefix, get_package_share_directory
+from ament_index_python.packages import get_package_share_directory
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 from geometry_msgs.msg import PoseWithCovarianceStamped, TwistWithCovarianceStamped
 from nav_msgs.msg import Odometry
@@ -209,8 +207,8 @@ class Listener(Node):
         return [name.removeprefix(prefix) for name, _ in self.get_service_names_and_types()]
 
 
-def profiles() -> dict[str, dict]:
-    """The gains files, by name."""
+def control_files() -> dict[str, dict]:
+    """What is in each of sub_control's, by its name: the profiles, and the vehicle's own."""
     folder = Path(get_package_share_directory("sub_bringup")) / "config" / "control"
     return {
         path.name: {
@@ -219,7 +217,7 @@ def profiles() -> dict[str, dict]:
                 str(path), use_wildcard=True
             ).items()
         }
-        for path in sorted(folder.glob("gains*.yaml"))
+        for path in sorted(folder.glob("*.yaml"))
     }
 
 
@@ -229,30 +227,6 @@ def written(root: Path) -> float | None:
     committed = host.output("git", "-C", str(root), "log", "-1", "--format=%ct")
     times = [float(text) for text in (deployed, committed) if text and text.strip().isdigit()]
     return max(*times, workspace.last_build(root)) if times else None
-
-
-def mission_error(mission: str) -> str:
-    """Why its trees do not load as they are now, by its own last word; empty if they do, or if that
-    is not to be found out. sub_mission_restart tells only its log what came of a later change."""
-    if not mission:
-        return ""
-    try:
-        program = Path(get_package_prefix("sub_mission")) / "lib" / "sub_mission" / "mission"
-        parameters = (f"mission:={mission}", "check:=true", "groot_port:=0")
-        words = [program, "--ros-args", *(w for p in parameters for w in ("-p", p))]
-        # Heard by nobody: one built before it knew `check` would set out on the mission.
-        alone = os.environ | {"ROS_AUTOMATIC_DISCOVERY_RANGE": "OFF"}
-        run = subprocess.run(
-            words, env=alone, capture_output=True, text=True, timeout=8, check=False
-        )
-    except (LookupError, OSError, subprocess.SubprocessError):
-        return ""
-    if run.returncode == 0:
-        return ""
-    errors = [line for line in run.stderr.splitlines() if "[ERROR]" in line or "[FATAL]" in line]
-    if not errors:
-        return f"it ends with {run.returncode}"
-    return errors[-1].partition("]: ")[2].removesuffix(" Available:")
 
 
 def recorder_report(diagnostics: dict[str, DiagnosticStatus]) -> dict[str, str] | None:
@@ -314,8 +288,8 @@ def stack_checks(node: Listener, stack: Stack, seconds: float, error: Future, ar
 
     controller = AsyncParameterClient(node, "sub_control")
     if controller.wait_for_services(timeout_sec=1.0):
-        files = profiles()
-        names = sorted({name for profile in files.values() for name in profile})
+        files = control_files()
+        names = sorted({name for values in files.values() for name in values})
         live = read_parameters(node, controller, names)
         results += checks.check_gains(live, files, args.sim)
     if needs_networks(stack, args.sim):
@@ -364,13 +338,11 @@ def check(node: Listener, args) -> list[Result]:
         stack.nodes = [name for name in stack.nodes if name != node.get_name()]
         if stack.nodes:
             saved = "" if args.sim else load(args.file.expanduser()).get("mission", "")
-            error = pool.submit(mission_error, stack.values.get("mission") or saved)
+            mission = stack.values.get("mission") or from_text("mission", saved)
+            error = pool.submit(workspace.mission_error, mission)
             results = stack_checks(node, stack, seconds, error, args)
         else:
-            what = "THE STACK DOES NOT ANSWER" if stack.launched else "NOTHING RUNS"
-            text = f"{what} as /{args.robot}: only this computer was checked"
-            fix = checks.LOGS if stack.launched else workspace.task("start")
-            results = [Result(FAIL, "stack", text, fix)]
+            results = checks.check_nothing(args.robot, stack.launched, host.is_vehicle(), args.sim)
         results += of_host.result()
         if needs_networks(stack, args.sim):
             results += weights.result()

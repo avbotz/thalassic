@@ -122,7 +122,7 @@ orphans() { # says which nodes run without a launch, if any do
 stop() {
   end_launches
   ! orphans >&2 || return 1
-  echo "no stack runs"
+  echo "no stack runs on $(uname -n)"
 }
 
 reset() {
@@ -166,12 +166,17 @@ saved() { # run.env as launch arguments, one per line; an empty value leaves the
   [ -f "$RUN_ENV" ] || return 0
   local key value
   while IFS='=' read -r key value || [ -n "$key" ]; do
+    [[ $key =~ ^[A-Z_]+$ && -n $value ]] || continue
     if [ "$key" = COURSE_MAP ] && [[ $value == /* && ! -e $value ]]; then
       # A mission does without; launch would not start.
       echo "stack: no course map: $value is gone" >&2
-    elif [[ $key =~ ^[A-Z_]+$ && -n $value ]]; then
-      echo "${key,,}:=$value"
+      value=none
+    elif [ "$target $key" = "sim START_HEADING" ] && [[ ${value,,} != *nan ]]; then
+      # The simulator turns the vehicle itself, as the coin fell, and then tells the mission where the gate is.
+      key=COIN_FLIP
+      value=$(awk -v turn="${value#-}" 'BEGIN { print turn < 0.79 ? "none" : turn < 2.36 ? "heads" : "tails" }')
     fi
+    echo "${key,,}:=$value"
   done <"$RUN_ENV"
 }
 
@@ -273,7 +278,7 @@ start() {
 # For scripts that change the code or the clock under it
 still() {
   if [ -z "$(nodes)" ]; then
-    echo "no stack runs"
+    echo "no stack runs on $(uname -n)"
     return
   fi
   activate
@@ -317,7 +322,7 @@ status() {
   if [ -n "$found" ]; then
     echo "running: ros2 launch is process ${found//$'\n'/, }, with $(nodes | wc -l) node processes"
   else
-    orphans || echo "no stack runs"
+    orphans || echo "no stack runs on $(uname -n)"
     code=3
   fi
   if installed; then

@@ -52,10 +52,9 @@
   <exec_depend>waterlinked_dvl_driver</exec_depend>
 
   <test_depend>composition_interfaces</test_depend>
-  <test_depend>launch_testing</test_depend>
-  <test_depend>launch_testing_ros</test_depend>
   <test_depend>python3-pytest</test_depend>
   <test_depend>python3-yaml</test_depend>
+  <test_depend>std_srvs</test_depend>
   <test_depend>sub_driver_interfaces</test_depend>
 
   <export>

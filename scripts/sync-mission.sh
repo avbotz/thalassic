@@ -67,7 +67,7 @@ else
     echo "sync-mission brought src/sub_mission/resources of $(git describe --always), changed by:"
     uncommitted src/sub_mission/resources
   } | there "[ ! -e $REMOTE/install/deployed/files ] || cat >>$REMOTE/install/deployed/changes.diff"
-  script_there deploy-vehicle.sh synced
+  script_there deploy-vehicle.sh synced "$(printf %q "$ME")"
 fi
 
 if grep -q '^<f+++++++++ ' <<<"$changes"; then

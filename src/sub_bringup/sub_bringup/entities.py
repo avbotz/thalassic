@@ -30,6 +30,7 @@ def common_launch_arguments(
     vision: str = "models",
     course_map: str = "",
     start_heading: str = "nan",
+    left_role: str = "",
 ) -> list[DeclareLaunchArgument]:
     """Declared by every launch file; the first to declare them sets the defaults."""
     return [
@@ -41,7 +42,7 @@ def common_launch_arguments(
         DeclareLaunchArgument(
             "mission",
             default_value="",
-            description="Mission tree to execute (name or path)",
+            description="Mission tree to execute (name or path), or none: a release does nothing",
         ),
         DeclareLaunchArgument(
             "role",
@@ -59,9 +60,22 @@ def common_launch_arguments(
             ),
         ),
         DeclareLaunchArgument(
+            "left_role",
+            default_value=left_role,
+            choices=sorted({"", "SURVEY", "SEARCH", left_role}),
+            description=(
+                "Whose pictures hang on the gate's left as seen from the start, for a mission that "
+                "cannot read them; empty if nobody has looked; auto, in the simulator, whose they "
+                "are, if the crew of its conditions says so"
+            ),
+        ),
+        DeclareLaunchArgument(
             "run_time",
-            default_value="900.0",
-            description="How long the run may take [s]; the mission leaves out what no longer fits",
+            default_value="",
+            description=(
+                "How long the run may take [s]; the mission leaves out what no longer fits. Empty "
+                "for as long as the game file has it"
+            ),
         ),
         DeclareLaunchArgument(
             "start_delay",
@@ -230,7 +244,7 @@ def only_stack() -> OpaqueFunction:
 
     def lock(context: LaunchContext):
         name = LaunchConfiguration("robot_name").perform(context)
-        path = Path(f"/dev/shm/{name}-stack.{os.getuid()}.{os.environ.get('ROS_DOMAIN_ID', '0')}")
+        path = Path(f"/dev/shm/{name}-stack.{os.getuid()}.{os.environ.get('ROS_DOMAIN_ID') or 0}")
         file = path.open("a+")
         try:
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -248,12 +262,14 @@ def only_stack() -> OpaqueFunction:
     return OpaqueFunction(function=lock)
 
 
-# Saved in the bag's metadata.
+# Saved in the bag's metadata: all that says what was flown, and in what. training/from_sim.py makes
+# the same course again by them.
 _RUN_ARGUMENTS = (
     "robot_name",
     "mission",
     "role",
     "start_heading",
+    "left_role",
     "run_time",
     "start_delay",
     "game",
@@ -261,15 +277,24 @@ _RUN_ARGUMENTS = (
     "vision",
     "gains",
     "pinger_frequency",
+    "pinger_period",
     "seed",
+    "conditions",
     "course",
     "coin_flip",
+    "random_role",
+    "gate_passed",
     "pinger",
+    "hydrophones",
+    "grabber",
     "quality",
+    "networks",
     "DX",
     "DY",
     "DZ",
     "DYAW",
+    "appearance",
+    "battery_voltage",
 )
 
 
@@ -281,7 +306,8 @@ def recorder(exclude: Sequence[str]) -> OpaqueFunction:
         config = context.launch_configurations
         sim = IfCondition(LaunchConfiguration("use_sim_time")).evaluate(context)
         # Not the mission on the vehicle: run_config changes that between the runs of one bag.
-        label = ["sim", Path(config["mission"]).stem] if sim else [config["robot_name"]]
+        mission = "" if config["mission"] == "none" else Path(config["mission"]).stem
+        label = ["sim", mission] if sim else [config["robot_name"]]
         return [
             Node(
                 package="sub_bringup",

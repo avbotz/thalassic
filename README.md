@@ -20,7 +20,7 @@ pixi shell                  # interactive shell with ROS 2 + workspace
 ```bash
 pixi run up -- mission:=competition course:=M1 coin_flip:=heads   # watch it
 pixi run up -- headless:=true mission:=competition                # without a GPU or a window
-ros2 run sub_sim score --courses D1,M1 --seeds 3                  # in a pixi shell: many, with a table of the scores
+ros2 run sub_sim score --courses D1,M1 --seeds 3                  # in a pixi shell: what to expect of a pool day, as a table
 ```
 
 ## On the vehicle
@@ -30,6 +30,8 @@ pixi run -e jetson start                                          # in the backg
 pixi run -e jetson run_config competition search tails 15:00      # what the next release of the kill switch runs
 pixi run -e jetson preflight                                      # what is wrong, and what to do about it
 ```
+
+These run on the vehicle, over SSH. A laptop looks for ROS nodes on itself only, so that no simulator can start the vehicle: `THALASSIC_DISCOVERY=SUBNET pixi shell` reaches it from there.
 
 [First pool day](https://sw.avbotz.com/thalassic/first-pool-day/) is what the 2027 stack still needs from the vehicle and the water, [Competition day](https://sw.avbotz.com/thalassic/competition-day/) what the crew types at the dock, and [A new season](https://sw.avbotz.com/thalassic/new-season/) what to change when the next handbook comes out.
 
@@ -47,4 +49,4 @@ pixi run -e jetson preflight                                      # what is wron
 | `src/sub_sim` | The pool, the props and the referee |
 | `deploy`, `scripts` | Setting up a Jetson, copying code and recordings, CI's helpers |
 
-CI runs `pixi run lint`, `pixi run build` and `pixi run test`: so should you before a pull request.
+CI runs `pixi run lint`, `pixi run build` and `pixi run test`: so should you before a pull request. It also flies a whole competition in the simulator, which has to score.

@@ -14,6 +14,20 @@
       "fallbackLabel": "NOT ARMED",
       "fallbackColor": "#616161"
     },
+    "Indicator!let_go": {
+      "path": "/marlin_v3/control/status.let_go",
+      "style": "background",
+      "rules": [
+        {
+          "operator": "=",
+          "rawValue": "true",
+          "label": "LET GO",
+          "color": "#1565c0"
+        }
+      ],
+      "fallbackLabel": "NOT LET GO",
+      "fallbackColor": "#616161"
+    },
     "Indicator!killed": {
       "path": "/marlin_v3/control/status.killed",
       "style": "background",
@@ -196,6 +210,9 @@
         "frame:marlin_v3/right_grabber_link": {
           "visible": false
         },
+        "frame:marlin_v3/grasp_link": {
+          "visible": false
+        },
         "frame:marlin_v3/torpedo_0_link": {
           "visible": false
         },
@@ -234,7 +251,13 @@
         "/marlin_v3/vision/props": {
           "visible": true
         },
+        "/marlin_v3/acoustics/props": {
+          "visible": true
+        },
         "/marlin_v3/vision/detections": {
+          "visible": true
+        },
+        "/marlin_v3/vision/detections_down": {
           "visible": true
         }
       },
@@ -619,33 +642,38 @@
         "first": "Indicator!armed",
         "second": {
           "direction": "row",
-          "first": "Indicator!killed",
+          "first": "Indicator!let_go",
           "second": {
             "direction": "row",
-            "first": "Indicator!failsafe",
+            "first": "Indicator!killed",
             "second": {
               "direction": "row",
-              "first": "Indicator!imu_ok",
+              "first": "Indicator!failsafe",
               "second": {
                 "direction": "row",
-                "first": "Indicator!dvl_ok",
+                "first": "Indicator!imu_ok",
                 "second": {
                   "direction": "row",
-                  "first": "Indicator!depth_ok",
-                  "second": "Indicator!altitude_ok",
-                  "splitPercentage": 50.0
+                  "first": "Indicator!dvl_ok",
+                  "second": {
+                    "direction": "row",
+                    "first": "Indicator!depth_ok",
+                    "second": "Indicator!altitude_ok",
+                    "splitPercentage": 50.0
+                  },
+                  "splitPercentage": 33.33
                 },
-                "splitPercentage": 33.33
+                "splitPercentage": 25.0
               },
-              "splitPercentage": 25.0
+              "splitPercentage": 20.0
             },
-            "splitPercentage": 20.0
+            "splitPercentage": 16.67
           },
-          "splitPercentage": 16.67
+          "splitPercentage": 14.29
         },
-        "splitPercentage": 14.29
+        "splitPercentage": 12.5
       },
-      "splitPercentage": 12.5
+      "splitPercentage": 11.11
     },
     "second": {
       "direction": "column",

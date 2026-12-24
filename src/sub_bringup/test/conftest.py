@@ -1,28 +1,68 @@
 """Fixtures for the tests here."""
 
-import random
+import contextlib
+import re
 import socket
+import time
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
+from sub_description import domain
 
-def _taken(port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        try:
-            probe.bind(("0.0.0.0", port))
-        except OSError:
-            return True
-    return False
+
+@contextlib.contextmanager
+def alone(patch: pytest.MonkeyPatch) -> Iterator[int]:
+    """This process, and those that it starts, on a ROS domain that no other stack or test is on:
+    none is heard or changed."""
+    with domain.own_domain() as number:
+        patch.setenv("ROS_DOMAIN_ID", str(number))
+        # Also where somebody has opened this shell to the vehicle's network
+        patch.setenv("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST")
+        yield number
 
 
 @pytest.fixture
-def own_domain(monkeypatch) -> str:
-    """A ROS domain that no other stack or test on this computer is on: none is heard or changed."""
-    # From 102 on, their ports are among those that the system hands out.
-    for domain in random.sample(range(60, 102), 42):
-        base = 7400 + 250 * domain
-        # The multicast port, which nodes limited to localhost do without, and each participant's
-        if not any(_taken(base + offset) for offset in (0, *range(10, 80, 2))):
-            monkeypatch.setenv("ROS_DOMAIN_ID", str(domain))
-            return str(domain)
-    pytest.fail("no ROS domain is free")
+def own_domain(monkeypatch) -> Iterator[str]:
+    with alone(monkeypatch) as number:
+        yield str(number)
+
+
+class Simulation:
+    """The whole stack in the headless simulator, by what it logs."""
+
+    def __init__(self, log: Path):
+        self.log = log
+
+    def said(self) -> str:
+        return self.log.read_text(errors="replace")
+
+    def wait_for(self, words: str, timeout: float) -> None:
+        """Until it has logged these, a regular expression."""
+        end = time.monotonic() + timeout
+        while not re.search(words, self.said(), re.MULTILINE):
+            assert time.monotonic() < end, f"no {words!r} in {timeout:g} s:\n{self.said()[-6000:]}"
+            time.sleep(0.2)
+
+
+@pytest.fixture(scope="module")
+def simulation(request, tmp_path_factory) -> Iterator[Simulation]:
+    """Launched with the arguments that the module has in LAUNCH. Nothing of it outlives the tests,
+    however they end: no process, nor what launch leaves in the temporary folder."""
+    from sub_sim import score
+
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    arguments = {"headless": "true", "seed": "3", "groot_port": "0", "foxglove_port": port}
+    arguments |= request.module.LAUNCH
+    command = ["ros2", "launch", "sub_bringup", "sim_launch.py"]
+    command += [f"{name}:={value}" for name, value in arguments.items()]
+    folder = tmp_path_factory.mktemp("simulation")
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        alone(patch) as number,
+        score.launched(command, folder, number) as (_, log),
+    ):
+        yield Simulation(log)

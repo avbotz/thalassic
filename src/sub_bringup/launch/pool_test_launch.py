@@ -16,7 +16,8 @@ from sub_bringup.entities import (
 )
 from sub_description.vehicle import Vehicle, load_vehicle
 
-# [s] Without the board or the IMU the thrusters are off, and the hull floats up.
+# [s] Without the board or the IMU the thrusters are off, and the hull floats up. sub_low has to be back within
+# 3 s, as a kill and its release in a longer gap would go unheard: it then asks for another one.
 RESPAWN_DELAY = 0.5
 
 

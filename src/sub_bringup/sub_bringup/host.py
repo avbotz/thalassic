@@ -33,6 +33,16 @@ def output(*command: str, timeout: float = 3.0) -> str | None:
     return run.stdout
 
 
+def is_vehicle(root: Path = ROOT) -> bool:
+    """And not a laptop."""
+    return (root / "etc/nv_tegra_release").exists()
+
+
+def hears_others() -> bool:
+    """Whether ROS looks for nodes beyond this computer."""
+    return os.environ.get("ROS_AUTOMATIC_DISCOVERY_RANGE") not in ("LOCALHOST", "OFF")
+
+
 @dataclass(frozen=True)
 class Jetson:
     """Its power and heat."""
@@ -47,7 +57,7 @@ class Jetson:
 
 def jetson(root: Path = ROOT) -> Jetson | None:
     """None on any other computer."""
-    if not (root / "etc/nv_tegra_release").exists():
+    if not is_vehicle(root):
         return None
     sys = root / "sys/class"
     zones = {read(z / "type"): read(z / "temp") for z in sys.glob("thermal/thermal_zone*")}

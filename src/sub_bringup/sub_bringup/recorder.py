@@ -284,7 +284,7 @@ class Recorder(Node):
             self._split(mark)
 
     def _on_mission_status(self, msg: MissionStatus) -> None:
-        name = f"{msg.mission} {msg.role}"
+        name = f"{msg.mission} {msg.role}" if msg.mission else "no mission"
         # sub_mission_restart waits for the next release also while a mission runs.
         if msg.state == MissionStatus.WAITING:
             self.next_mission = name

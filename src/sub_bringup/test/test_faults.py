@@ -1,51 +1,34 @@
 """What must not end a run, in the headless simulator: a lost DVL, a gap in the IMU's data, a crashed EKF and a crashed
-sub_control. And what must: a kill. Judged by the simulator's ground truth. Takes three minutes of simulation."""
+sub_control. And what must: a kill. Nor may any of it start a vehicle that was let go. Judged by the simulator's
+ground truth. Takes four minutes of simulation."""
 
 import math
 import os
+import re
 import signal
 import time
 import unittest
+from pathlib import Path
 
-import launch_testing
-import launch_testing.actions
 import numpy as np
 import pytest
 import rclpy
 from composition_interfaces.srv import ListNodes, LoadNode, UnloadNode
-from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription
-from launch_ros.substitutions import FindPackageShare
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from std_msgs.msg import Bool
+from std_srvs.srv import Trigger
 
 from sub_control_interfaces.msg import Error, MotionSetpoint, PoseReset, ThrusterCommand
 from sub_description.vehicle import load_vehicle
 
-# Its own domain and port, so a simulator already running is left alone.
-os.environ["ROS_DOMAIN_ID"] = str(100 + os.getpid() % 50)
-FOXGLOVE_PORT = str(30000 + os.getpid() % 10000)
+LAUNCH = {}  # no mission
 ROBOT = "marlin_v3"
 WALL_LIMIT = (
     6.0  # a slow computer runs the simulation this many times slower than real time at worst
 )
-
-
-@pytest.mark.launch_test
-def generate_test_description():
-    sim = IncludeLaunchDescription(
-        FindPackageShare("sub_bringup") / "launch" / "sim_launch.py",
-        launch_arguments={
-            "headless": "true",
-            "seed": "3",
-            "groot_port": "0",
-            "foxglove_port": FOXGLOVE_PORT,
-        }.items(),
-    )
-    return LaunchDescription([sim, launch_testing.actions.ReadyToTest()])
 
 
 class Pilot(Node):
@@ -142,6 +125,12 @@ class Pilot(Node):
         msg.mode[3] = msg.mode[4] = MotionSetpoint.POSITION  # level
         self.setpoints.publish(msg)
 
+    def let_go(self) -> None:
+        """As a mission that ended at the surface."""
+        msg = self._setpoint()
+        msg.mode = [MotionSetpoint.EFFORT] * 6
+        self.setpoints.publish(msg)
+
     def _setpoint(self) -> MotionSetpoint:
         msg = MotionSetpoint()
         msg.header.stamp = self.get_clock().now().to_msg()
@@ -178,9 +167,25 @@ def crash(executable: str) -> None:
         if ours and name.endswith(f"/{executable}"):
             found.append(int(pid))
     assert len(found) == 1, f"{executable}: {found}"
+    # Its shared memory stays behind: that of which it has the lock open. The others keep what they
+    # have mapped.
+    files = [str(file.resolve()) for file in Path(f"/proc/{found[0]}/fd").iterdir()]
     os.kill(found[0], signal.SIGKILL)
+    for lock in files:
+        if re.search(r"/fastrtps_[0-9a-f]{16}_el$", lock):
+            for file in (lock, lock.removesuffix("_el")):
+                Path(file).unlink(missing_ok=True)
 
 
+@pytest.fixture
+def heard(simulation):
+    """What the stack said during a test, for one that fails."""
+    before = len(simulation.said())
+    yield
+    print(simulation.said()[before:])
+
+
+@pytest.mark.usefixtures("heard")
 class TestFaults(unittest.TestCase):
     """One run, so in order: each fault leaves the vehicle flying for the next."""
 
@@ -292,6 +297,26 @@ class TestFaults(unittest.TestCase):
         self.assertFalse(pilot.error.xy_measured)
         moved = pilot.pose()[0] - start
         self.assertLess(np.linalg.norm(moved - [3.0, 0.0, 0.0]), 1.0, f"moved {moved}")
+
+    def test_7_nothing_starts_what_was_let_go(self):
+        pilot = self.pilot
+        pilot.let_go()
+        self.assertTrue(pilot.wait(3.0, lambda: pilot.error.command_id == pilot.id))
+        faults = {
+            "the EKF crashed": lambda: crash("ekf_node"),
+            "sub_control crashed": lambda: crash("sub_control"),
+            "reset_pose": lambda: call(
+                pilot, Trigger, f"/{ROBOT}/sub_control/reset_pose", Trigger.Request()
+            ),
+        }
+        for name, strike in faults.items():
+            with self.subTest(name):
+                resets = len(pilot.resets)
+                strike()
+                self.assertTrue(pilot.wait(12.0, lambda: len(pilot.resets) > resets))  # noqa: B023
+                self.assertTrue(pilot.still(5.0), "the thrusters started by themselves")
+        pilot.go(z=-1.0)
+        self.assertFalse(pilot.still(3.0), "it obeys no command any more")
 
 
 CONTAINER = f"/{ROBOT}/sim_sensors_container/_container"

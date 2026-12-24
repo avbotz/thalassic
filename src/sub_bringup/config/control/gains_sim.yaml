@@ -1,11 +1,6 @@
 /**:
   ros__parameters:
-    control_rate_hz: 50.0
-
-    # The simulator's thrusters are a 16 V T200's. The current is counted at the highest the battery gets.
-    thruster_voltage: 16.0      # V
-    max_thruster_voltage: 20.0  # V
-    current_limit: 60.0         # A, all eight together; the board scales every thruster down past 75
+    thruster_voltage: 16.0  # V, sim_launch.py's battery_voltage: the simulator's thrusters are not the vehicle's
 
     # [x, y, z, roll, pitch, yaw], base_link FLU (REP-103).
     # Identified from the simulator (identify_model), which does not read this.
@@ -55,26 +50,7 @@
       axis_weights: [1.0, 1.0, 100.0, 450.0, 450.0, 10.0]  # per N and N m: the verticals' lever is 0.22 m
       max_command_rate: 4.0  # 1/s on the normalized command
 
-    # Names from sub_description's vehicle.yaml.
-    thrusters:
-      fwd_port_vert:  {health: 1.0}
-      fwd_stbd_vert:  {health: 1.0}
-      aft_port_vert:  {health: 1.0}
-      aft_stbd_vert:  {health: 1.0}
-      fwd_port_horiz: {health: 1.0}
-      fwd_stbd_horiz: {health: 1.0}
-      aft_port_horiz: {health: 1.0}
-      aft_stbd_horiz: {health: 1.0}
-
-    # Ages [s] and odometry/filtered variances, which z's reaches about 1.7 s after the last of both depth and DVL.
+    # In place of vehicle.yaml's: stamps are the simulator's clock's, and a laptop is slower to start a node again.
     safety:
-      require_kill_cycle: true
-      wait_for_command: true    # neutral after a release until the mission's first command
-      resume_after_crash: 5.0   # s
-      min_depth: 0.5            # m, of base_link: the front cradle reaches 0.38 m above it
-      max_stamp_lead: 0.25  # stamps further ahead of now are a fault
-      odometry: {thrusters_off_after: 0.5}
-      imu:      {rate_from_ekf_after: 0.2, thrusters_off_after: 1.0}
-      dvl:      {xy_feedback_off_after: 1.0, xy_feedback_off_above: 0.05, dead_reckon_for: 900.0}  # s; m^2/s^2, x/y velocity; s
-      depth:    {z_feedback_off_above: 0.07}  # m^2, z; drops z feedforward too, so it floats
-      altitude: {depth_hold_after: 1.0}
+      resume_after_crash: 5.0  # s
+      max_stamp_lead: 0.25     # s

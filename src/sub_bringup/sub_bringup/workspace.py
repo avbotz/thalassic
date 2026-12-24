@@ -7,10 +7,15 @@ import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
+from ament_index_python.packages import get_package_prefix
+
+# As scripts/vehicle.sh has it
+VEHICLE = os.environ.get("THALASSIC_VEHICLE", "avbotz@192.168.5.245")
 # scripts/deploy.sh leaves these on the vehicle, whose git knows nothing of the laptop's commits:
 # `version`, as git describe had it on the laptop, `changes.diff`, what was not committed there,
 # `commit`, `by` and `date`. deploy-vehicle.sh adds `head`, the vehicle's own commit at that time,
-# `files`, the sources with their checksums, and until all of it is in place `unfinished`.
+# `files`, the sources with their checksums, and until all of it is in place `unfinished`; after a
+# sync-mission `missions_by`, whose trees are there since, and `trees`, those that the deploy brought.
 DEPLOYED = Path("install", "deployed")
 UNFINISHED = DEPLOYED / "unfinished"
 # What a deploy brings, and people then edit on the vehicle
@@ -122,6 +127,30 @@ def newer(root: Path, since: float) -> list[str]:
         for file in _files(root / "src", "sub_sim", "test", "control")
         if file.suffix in (".py", ".yaml") and file.stat().st_mtime > since
     ]
+
+
+def mission_error(mission: str) -> str:
+    """Why its trees do not load as they are now, by its own last word; empty if they do, or if that
+    is not to be found out. sub_mission_restart tells only its log."""
+    if not mission:
+        return ""
+    try:
+        program = Path(get_package_prefix("sub_mission")) / "lib" / "sub_mission" / "mission"
+        parameters = (f"mission:={mission}", "check:=true", "groot_port:=0")
+        words = [program, "--ros-args", *(w for p in parameters for w in ("-p", p))]
+        # Heard by nobody: one built before it knew `check` would set out on the mission.
+        alone = os.environ | {"ROS_AUTOMATIC_DISCOVERY_RANGE": "OFF"}
+        run = subprocess.run(
+            words, env=alone, capture_output=True, text=True, timeout=8, check=False
+        )
+    except (LookupError, OSError, subprocess.SubprocessError):
+        return ""
+    if run.returncode == 0:
+        return ""
+    errors = [line for line in run.stderr.splitlines() if "[ERROR]" in line or "[FATAL]" in line]
+    if not errors:
+        return f"it ends with {run.returncode}"
+    return errors[-1].partition("]: ")[2].removesuffix(" Available:")
 
 
 def describe(root: Path) -> str | None:

@@ -28,6 +28,7 @@ from rclpy.serialization import deserialize_message
 from sensor_msgs.msg import CompressedImage, Image
 
 from sub_bringup import workspace
+from sub_bringup.bag import open_bag
 from sub_bringup.checks import FOCAL
 from sub_description.vehicle import load_vehicle
 
@@ -157,12 +158,8 @@ def pictures(
     bag: Path, topic: str, every: float, since: float, until: float
 ) -> Iterator[np.ndarray]:
     """One every so many seconds, grey, from `topic` or its compressed copy. Raises ValueError if the
-    bag has neither."""
-    reader = rosbag2_py.SequentialReader()
-    reader.open(
-        rosbag2_py.StorageOptions(uri=str(bag), storage_id=""),
-        rosbag2_py.ConverterOptions("cdr", "cdr"),
-    )
+    bag has neither, or no end."""
+    reader = open_bag(bag)
     there = {t.name for t in reader.get_all_topics_and_types()} & {topic, f"{topic}/compressed"}
     if not there:
         raise ValueError(f"{bag} has no {topic}, nor its compressed copy")

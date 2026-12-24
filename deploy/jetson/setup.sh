@@ -47,7 +47,9 @@ put() { # MODE FILE FOLDER [NAME]
 [ -e "$ETC/nv_tegra_release" ] || die "not a Jetson (no /etc/nv_tegra_release)"
 # Under sudo $USER is root, who needs none of this.
 user=${SUDO_USER:-}
-[ -n "$user" ] && [ "$user" != root ] || die "run it with sudo from the vehicle's user, not as root: that user runs the stack"
+if [ -z "$user" ] || [ "$user" = root ]; then
+  die "run it with sudo from the vehicle's user, not as root: that user runs the stack"
+fi
 if "$REPO_ROOT/scripts/stack.sh" status >/dev/null; then
   die "a stack is running, and this takes the network and the devices from under it: pixi run -e jetson stop"
 fi
@@ -81,7 +83,9 @@ step "Nothing takes the serial ports, or the processor in the middle of a run"
 for unit in ModemManager.service brltty.service brltty-udev.service \
   apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service \
   sleep.target suspend.target hibernate.target hybrid-sleep.target; do
-  systemctl mask "$unit" && systemctl stop "$unit" 2>/dev/null || true # not all are there
+  if systemctl mask "$unit"; then
+    systemctl stop "$unit" 2>/dev/null || true # not all are there
+  fi
 done
 
 step "udev rules"

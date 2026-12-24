@@ -4,6 +4,8 @@
 
 VEHICLE="${THALASSIC_VEHICLE:-avbotz@192.168.5.245}"
 REMOTE=thalassic # the checkout there, from its user's home
+# shellcheck disable=SC2034 # those scripts use it
+ME="$(id -un)@$(uname -n)"
 
 die() {
   echo "$(basename "$0"): $*" >&2

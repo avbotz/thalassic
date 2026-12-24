@@ -73,11 +73,16 @@ def _description(context: LaunchContext):
 def _sub_control(context: LaunchContext):
     robot_name = LaunchConfiguration("robot_name").perform(context)
     vehicle = load_vehicle(robot_name)
-    # In sub_bringup's config, or anywhere by an absolute path.
     config = Path(get_package_share_directory("sub_bringup")) / "config"
-    gains = config / LaunchConfiguration("gains").perform(context)
-    if not gains.is_file():
-        raise ValueError(f"gains: there is no {gains}")
+    # The vehicle's own first: a profile may have another value for it, as the simulator's does. That
+    # is in sub_bringup's config, or anywhere by an absolute path.
+    files = [
+        config / "control" / "vehicle.yaml",
+        config / LaunchConfiguration("gains").perform(context),
+    ]
+    for file in files:
+        if not file.is_file():
+            raise ValueError(f"gains: there is no {file}")
 
     return [
         Node(
@@ -90,7 +95,7 @@ def _sub_control(context: LaunchContext):
             respawn=True,
             respawn_delay=RESPAWN_DELAY,
             parameters=[
-                str(gains),
+                *map(str, files),
                 vehicle.thruster_layout(),
             ],
         )
@@ -189,11 +194,13 @@ def _acoustics(context: LaunchContext):
 
 def _mission(context: LaunchContext):
     mission = LaunchConfiguration("mission").perform(context)
-    if not mission:
-        return []
+    mission = "" if mission == "none" else mission
+    supervised = IfCondition(LaunchConfiguration("restart")).evaluate(context)
+    if not mission and not supervised:
+        return []  # sub_mission_restart is there without one too, as run_config may name one
     vehicle = load_vehicle(LaunchConfiguration("robot_name").perform(context))
     game = load_game(LaunchConfiguration("game").perform(context))
-    supervised = IfCondition(LaunchConfiguration("restart")).evaluate(context)
+    run_time = LaunchConfiguration("run_time").perform(context) or game.limits["run_time"]
     simulated = LaunchConfiguration("simulated_capabilities", default="").perform(context)
     return [
         Node(
@@ -208,13 +215,16 @@ def _mission(context: LaunchContext):
                 {
                     "mission": mission,
                     "role": LaunchConfiguration("role"),
+                    "left_role": LaunchConfiguration("left_role", default=""),
                     "start_heading": ParameterValue(
                         LaunchConfiguration("start_heading"), value_type=float
                     ),
-                    "run_time": ParameterValue(LaunchConfiguration("run_time"), value_type=float),
+                    "run_time": float(run_time),
                     "start_delay": ParameterValue(
                         LaunchConfiguration("start_delay"), value_type=float
                     ),
+                    # The hull reaches 0.21 m below base_link
+                    "floor": round(0.4 - game.pool_depth, 3),
                     # An empty list has no type, and launch refuses it
                     "capabilities": [*vehicle.capabilities, *simulated.split()] or [""],
                     "obstacles": [
@@ -223,6 +233,7 @@ def _mission(context: LaunchContext):
                         for place in places
                     ]
                     or [""],
+                    "sizes": [f"{name} {size}" for name, size in game.sizes.items()],
                     "groot_port": ParameterValue(LaunchConfiguration("groot_port"), value_type=int),
                 }
             ],

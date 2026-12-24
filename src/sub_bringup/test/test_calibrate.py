@@ -120,6 +120,17 @@ def test_from_a_bag_to_the_file(tmp_path, capsys, shown, camera, topic, kind, co
     assert "NOT TO BE TRUSTED" in said and "Nothing was written" in said
 
 
+def test_the_bag_that_is_being_recorded(tmp_path, capsys):
+    """The vehicle's goes on for as long as the stack runs, and has no metadata until then."""
+    record(tmp_path / "bag", "/other", "sensor_msgs/msg/CompressedImage", [])
+    (tmp_path / "bag" / "metadata.yaml").unlink()
+    assert calibrate.main(["front_camera", str(tmp_path / "bag"), "--board", "9x6"]) == 1
+    said = capsys.readouterr().err
+    assert "run_config no-record" in said and f"reindex {tmp_path / 'bag'}" in said
+    assert calibrate.main(["front_camera", str(tmp_path / "bga"), "--board", "9x6"]) == 1
+    assert "there is no bag" in capsys.readouterr().err
+
+
 def test_a_bag_without_the_camera(tmp_path, capsys):
     record(tmp_path / "bag", "/other", "sensor_msgs/msg/CompressedImage", [])
     assert calibrate.main(["front_camera", str(tmp_path / "bag"), "--board", "9x6"]) == 1

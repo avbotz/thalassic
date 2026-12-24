@@ -19,6 +19,7 @@ from launch_ros.utilities import evaluate_parameters
 from rclpy.parameter import parameter_dict_from_yaml_file
 
 from sub_bringup import entities
+from sub_description.game import load_game
 from sub_description.vehicle import load_vehicle
 from sub_sim import score
 
@@ -65,18 +66,33 @@ def test_the_vehicle_has_what_the_launch_files_use():
     assert vehicle.devices["down_camera"].camera and vehicle.devices["front_camera"].camera
 
 
-def test_the_gains_profiles_set_the_same_parameters():
-    """Each is loaded alone, so one missing a parameter falls back to sub_control's default."""
+def test_what_is_the_vehicles_is_in_no_profile():
+    """Else a thruster that died is well again with the next profile, and nobody is told."""
+    vehicle = set(gains("vehicle.yaml"))
+    assert {"current_limit", "safety.min_depth", "thrusters.aft_stbd_vert.health"} < vehicle
+    # The simulator's thrusters and clock are its own.
+    own = {"thruster_voltage", "safety.resume_after_crash", "safety.max_stamp_lead"}
     for profile in PROFILES:
-        assert set(gains(profile)) == set(gains("gains.yaml")), profile
+        allowed = own if profile == "gains_sim.yaml" else set()
+        assert vehicle & set(gains(profile)) == allowed, profile
+        # One missing a parameter falls back to sub_control's default.
+        assert set(gains(profile)) - allowed == set(gains("gains.yaml")), profile
 
 
 @pytest.mark.parametrize("profile", PROFILES)
-def test_the_gains_name_the_vehicles_thrusters(profile):
+def test_the_vehicles_own_is_loaded_before_the_profile(profile):
+    common = load_python_launch_file_as_module(str(LAUNCH_DIR / "common_launch.py"))
+    context = configured(gains=f"control/{profile}")
+    [node] = common._sub_control(context)
+    files = [f for f in evaluate_parameters(context, node._Node__parameters) if isinstance(f, Path)]
+    assert [file.name for file in files] == ["vehicle.yaml", profile]
+
+
+def test_the_vehicles_file_names_its_thrusters():
     """sub_control silently ignores the health of a thruster it does not have."""
     names = {t.name for t in load_vehicle("marlin_v3").thrusters}
-    in_gains = {p.split(".")[1] for p in gains(profile) if p.startswith("thrusters.")}
-    assert in_gains == names
+    given = {p.split(".")[1] for p in gains("vehicle.yaml") if p.startswith("thrusters.")}
+    assert given == names
 
 
 @pytest.mark.parametrize("launch_file", ["pool_test_launch.py", "sim_launch.py"])
@@ -181,6 +197,32 @@ def test_every_node_gets_parameters_it_can_take():
     assert x < -0.3 and z > 0.1
 
 
+def mission(**values) -> tuple[str, dict] | None:
+    """The node that runs it, or waits for one to be named, and its parameters."""
+    common = load_python_launch_file_as_module(str(LAUNCH_DIR / "common_launch.py"))
+    context = configured(**values)
+    nodes = common._mission(context)
+    return (nodes[0]._Node__node_name, parameters_of(nodes[0], context)) if nodes else None
+
+
+def test_the_mission_gets_the_seasons_numbers():
+    game = load_game()
+    _, parameters = mission(mission="competition", left_role="SEARCH")
+    assert parameters["sizes"] == tuple(f"{name} {size}" for name, size in game.sizes.items())
+    assert parameters["run_time"] == game.limits["run_time"]
+    assert parameters["floor"] == pytest.approx(0.4 - game.pool_depth, abs=1e-3)
+    assert parameters["left_role"] == "SEARCH"
+    _, parameters = mission(mission="competition", run_time="720")
+    assert parameters["run_time"] == 720.0 and parameters["left_role"] == ""
+
+
+@pytest.mark.parametrize("none", ["", "none"])
+def test_the_supervisor_waits_for_a_mission_to_be_named(none):
+    name, parameters = mission(mission=none, restart="true")
+    assert name == "sub_mission_restart" and parameters["mission"] == ""
+    assert mission(mission=none, restart="false") is None
+
+
 def test_it_listens_only_for_a_known_pinger():
     common = load_python_launch_file_as_module(str(LAUNCH_DIR / "common_launch.py"))
     assert common._acoustics(configured()) == []
@@ -198,6 +240,25 @@ def test_the_recorder_builds(sim, label):
     parameters = parameters_of(node, context)
     assert parameters["label"] == label
     assert parameters["sim"] is (sim == "true") and parameters["use_sim_time"] is False
+    context.launch_configurations["mission"] = "none"
+    [node] = entities.recorder([]).execute(context)
+    assert parameters_of(node, context)["label"] == ("sim" if sim == "true" else "marlin_v3")
+
+
+def test_a_bag_says_what_it_was_made_with():
+    """Else nobody can make the same course again from it, as training/from_sim.py does."""
+    description = get_launch_description_from_python_launch_file(str(LAUNCH_DIR / "sim_launch.py"))
+    declared = {argument.name for argument in description.get_launch_arguments()}
+    recorded = set(entities._RUN_ARGUMENTS)
+    # How it was run, watched and stored
+    others = {"restart", "record", "bag_dir", "score_dir", "jpeg_quality", "vision_device"}
+    others |= {"foxglove_port", "foxglove_compression", "groot_port", "use_sim_time", "headless"}
+    others |= {"offscreen", "window_width", "window_height", "rendering_quality", "lock_step"}
+    others |= {"realtime_factor", "segmentation_camera", "depth_camera"}
+    assert declared == recorded | others and not recorded & others
+    script = PACKAGE.parent / "sub_vision" / "training" / "from_sim.py"
+    [needed] = re.findall(r"^ARGUMENTS = \((.*)\)$", script.read_text(), re.MULTILINE)
+    assert set(re.findall(r'"(\w+)"', needed)) <= recorded
 
 
 def test_course_maps_are_found_by_name_or_path(tmp_path):
@@ -241,7 +302,7 @@ def test_the_simulator_tells_the_mission_how_the_coin_fell(coin, turned, monkeyp
 def test_the_simulator_has_what_it_is_told_to(monkeypatch, tmp_path):
     sim = load_python_launch_file_as_module(str(LAUNCH_DIR / "sim_launch.py"))
     config = simulated(sim, monkeypatch, tmp_path, course="D1", headless="true")
-    assert config["simulated_capabilities"] == "grabber"
+    assert config["simulated_capabilities"] == ""  # what vehicle.yaml says is fitted, and no more
     assert config["vision"] == "simulated"
     assert float(config["pinger_frequency"]) == 0.0
     config = simulated(
@@ -249,11 +310,11 @@ def test_the_simulator_has_what_it_is_told_to(monkeypatch, tmp_path):
         monkeypatch,
         tmp_path,
         course="D1",
-        grabber="false",
+        grabber="true",
         pinger="random",
         start_heading="nan",
     )
-    assert config["simulated_capabilities"] == "hydrophones"
+    assert config["simulated_capabilities"] == "grabber hydrophones"
     assert float(config["pinger_frequency"]) == 35000.0  # section D's
     assert config["start_heading"] == "nan"
 
