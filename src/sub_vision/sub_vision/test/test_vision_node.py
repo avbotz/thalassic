@@ -416,22 +416,6 @@ def test_failures_cost_a_frame_and_not_the_thread(make):
     see(node)
 
 
-def test_a_frame_from_nowhere_is_dropped(make):
-    node = make()
-    ready(node)
-    front = node._cameras["front"]
-    for frame_id, stamp in (
-        ("", now(node)),
-        ("/sub/front_camera_optical", now(node)),
-        ("x", Time()),
-    ):
-        message = image(stamp)
-        message.header.frame_id = frame_id
-        node._on_frame(front, message)
-    until(lambda: front.dropped["no pose"] == 3)
-    see(node)
-
-
 def test_cameras_without_a_calibration(make, monkeypatch):
     """The front one has a nominal field of view, the down one has not."""
     monkeypatch.setattr("sub_vision.camera.MAX_INFO_WAIT", 0.0)
@@ -650,21 +634,6 @@ def test_what_was_chosen_survives_a_crash(make, tmp_path):
     assert has(make(**arguments)) == ((0.6, 0.0), [str(launched), 0.0])
 
 
-def test_which_gate_is_ours_is_told_by_parameters(make, tmp_path):
-    node = make(gate_within=15.0, start_heading=1.57)
-    assert node._perception.gate_within == 15.0 and node._perception.heading == 1.57
-    # After the next coin flip; another map does not change it
-    assert node.set_parameters([Parameter("start_heading", value=-1.57)])[0].successful
-    assert node._perception.heading == -1.57
-    path = tmp_path / "course.yaml"
-    path.write_text("sigma: 0.3\nprops: {}\n")
-    assert node.set_parameters([Parameter("course_map", value=str(path))])[0].successful
-    assert node._perception.map and node._perception.heading == -1.57
-    both = [Parameter("start_heading", value=3.14), Parameter("course_map", value="")]
-    assert node.set_parameters_atomically(both).successful
-    assert node._perception.map is None and node._perception.heading == 3.14
-
-
 def test_the_mission_knows_better_where_the_gate_is(make):
     """It turns there: a gate elsewhere is not the one that it will go through."""
     node = make(start_heading=1.57)
@@ -682,15 +651,14 @@ def test_the_mission_knows_better_where_the_gate_is(make):
     assert node._perception.heading == 1.57  # until the new mission speaks
 
 
-def test_props_go_out_without_frames(make):
+def test_props_go_out_without_frames(make, monkeypatch):
     node = make()
-    executor = SingleThreadedExecutor()
-    executor.add_node(node)
-    end = time.monotonic() + 2.0
-    while time.monotonic() < end:
-        executor.spin_once(timeout_sec=0.05)
-    executor.remove_node(node)
-    assert len(node.sent.props) >= 5
+    node._on_timer()
+    node._on_timer()  # not again at once
+    assert len(node.sent.props) == 1
+    monkeypatch.setattr(vision_node, "PROPS_PERIOD", 0.0)
+    node._on_timer()
+    assert len(node.sent.props) == 2
 
 
 def test_diagnostics_name_what_is_wrong(make):

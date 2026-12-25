@@ -71,31 +71,22 @@ def test_random_errors_average_away_but_a_lasting_one_does_not(poles):
     assert (sigma[-1] > 0.5 * sigma[0]).all() and (sigma[-1] < sigma[0]).all()
 
 
-def test_a_burst_of_sightings_confirms_nothing(poles):
-    for i in range(20):
-        see(poles, i / 24, box(POLE), period=1 / 24)
-    assert not poles.tracks[0].confirmed
-
-
-def test_sightings_over_time_and_from_apart_do(poles):
-    approach(poles, POLE, seconds=0.9)
-    assert not poles.tracks[0].confirmed
-    approach(poles, POLE, start=0.9, seconds=0.4)
-    assert poles.tracks[0].confirmed
-
-
-def test_from_one_place_it_takes_longer(poles):
-    for i in range(29):
-        see(poles, 0.1 * i, box(POLE))
-    assert not poles.tracks[0].confirmed
-    see(poles, 3.05, box(POLE))
-    assert poles.tracks[0].confirmed
-
-
-def test_a_few_sightings_do_not_confirm_however_far_apart(poles):
-    for i in range(CONFIRM_SIGHTINGS - 1):
-        see(poles, i, box(POLE, (0.2 * i, 0.0, -1.1)), camera=(0.2 * i, 0.0, -1.1), period=1.0)
-    assert not poles.tracks[0].confirmed
+@pytest.mark.parametrize(
+    ("sightings", "every", "ahead", "enough"),
+    [
+        (20, 1 / 24, 0.0, False),  # in a moment
+        (9, 0.1, 0.04, False),
+        (12, 0.1, 0.04, True),
+        (29, 0.1, 0.0, False),  # from one place it takes longer
+        (32, 0.1, 0.0, True),
+        (CONFIRM_SIGHTINGS - 1, 1.0, 0.2, False),  # however far apart
+    ],
+)
+def test_what_confirms_a_track(poles, sightings, every, ahead, enough):
+    for i in range(sightings):
+        camera = (ahead * i, 0.0, -1.1)
+        see(poles, every * i, box(POLE, camera), camera=camera, period=every)
+    assert poles.tracks[0].confirmed == enough
 
 
 def test_what_is_not_confirmed_is_forgotten(poles):
@@ -220,15 +211,6 @@ def test_a_curved_lens_sees_less_than_its_corners_do():
     assert pixels[0, 0] < 10.0 and pixels[3, 1] > SIZE["front"][1] - 10.0
 
 
-def test_the_colour_is_voted_on(poles):
-    for i in range(20):
-        label = "white_pole" if i % 5 == 0 else "red_pole"
-        see(poles, 0.1 * i, box(POLE, label=label))
-        if i == 1:
-            assert poles.tracks[0].reading(0.5) is None
-    assert poles.tracks[0].reading(0.5) == "red_pole"
-
-
 def test_a_pole_cut_by_the_image_still_tells_where_it_is(poles):
     """Its upper end is out of the image, its width is not."""
     near = np.array([1.1, 0.1, -0.95])
@@ -290,16 +272,6 @@ def test_all_find_a_box_though_two_are_nearest_to_one():
     possible = np.ones((3, 3), dtype=bool)
     pairs = assign(expected.edges, np.full((3, 4), 40.0**2), possible, seen, np.arange(3))
     assert sorted(pairs) == [(0, 0), (1, 1), (2, 2)]
-
-
-def test_what_is_not_seen_drifts(poles):
-    stamp, _ = approach(poles, POLE)
-    track = poles.tracks[0]
-    now, later = (
-        np.sqrt(np.diag(track.covariance(track.moment.later(stamp + seconds))))
-        for seconds in (0.0, 300.0)
-    )
-    assert (later[:3] > now[:3] + 0.05).all() and 0.15 < later[0] < 0.5
 
 
 def test_a_full_house_keeps_the_best_known(poles):

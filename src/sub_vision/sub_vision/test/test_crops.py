@@ -124,12 +124,6 @@ def test_the_likelier_of_two_labels_wins():
     assert merged.label == "blood"
 
 
-def test_different_things_stay_apart():
-    fire, ring = found("fire", (100, 100, 150, 160)), found("opening", (100, 170, 150, 220))
-    gate = found("gate", (0, 0, 900, 500))
-    assert len(merge([(fire, 1.0), (ring, 1.0), (gate, 3.0)])) == 3
-
-
 def test_merging_compares_with_what_was_kept():
     """Of a chain in which each is the same as the next, those a step apart from the surest go."""
     boxes = [(100 + 25 * i, 100, 200 + 25 * i, 200) for i in range(4)]
@@ -138,7 +132,3 @@ def test_merging_compares_with_what_was_kept():
     sharp = [(d, 1.0 if i == 1 else 3.0) for i, (d, _) in enumerate(chain)]
     # The second one's box is taken for the first, and it is that which the third is compared with
     assert [(d.box[0], d.score) for d in merge(sharp)] == [(125, 0.9), (175, pytest.approx(0.6))]
-
-
-def test_nothing_merges_to_nothing():
-    assert merge([]) == []

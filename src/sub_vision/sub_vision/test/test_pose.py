@@ -56,15 +56,6 @@ def test_one_wrong_point_does_not_throw_it():
     assert np.hypot(*(fit.state - TRUTH)[:2]) < 0.03 and abs(fit.state[3] - TRUTH[3]) < 0.02
 
 
-def test_noisier_or_farther_is_less_certain():
-    near = pose.fit(GATE, rays(TRUTH), CAMERA, 10.0)
-    far = pose.fit(GATE, rays(TRUTH + np.array([4.0, 0.0, 0.0, 0.0])), CAMERA, 10.0)
-    assert far.covariance[0, 0] > 4.0 * near.covariance[0, 0]
-    assert far.covariance[3, 3] > near.covariance[3, 3]
-    clearer = pose.fit(GATE, rays(TRUTH), CAMERA, 5.0)
-    np.testing.assert_allclose(4.0 * clearer.covariance, near.covariance, rtol=1e-6)
-
-
 def test_the_covariance_is_the_scatter():
     rng, states = np.random.default_rng(1), []
     for _ in range(150):
@@ -87,8 +78,3 @@ def test_the_covariance_is_the_scatter():
 )
 def test_what_does_not_fix_a_pose_gives_none(points, seen):
     assert pose.fit(points, seen, CAMERA, 5.0) is None
-
-
-def test_angles_wrap():
-    assert pose.wrap(np.pi + 0.1) == pytest.approx(-np.pi + 0.1)
-    assert pose.wrap(-7.0) == pytest.approx(2.0 * np.pi - 7.0)

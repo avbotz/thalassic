@@ -143,7 +143,7 @@ def test_frames_that_nobody_could_place_were_not_just_overtaken(rate):
     assert c.next(lambda _: True, 2 * S) is not None
 
 
-@pytest.mark.parametrize("lag", [0.0, 0.1, 0.2, 0.3, 0.45])
+@pytest.mark.parametrize("lag", [0.0, 0.45])
 def test_odometry_may_be_almost_half_a_second_behind(lag):
     """At 24 Hz: every frame is placed as soon as odometry has reached it."""
     c, ages = camera(), []

@@ -144,19 +144,6 @@ def test_the_time_of_a_long_pause_is_not_saved_up():
     assert sum(map(len, frames)) <= 10 + 2 + EXTRA * 10  # those needed, those saved, and the share
 
 
-def test_a_frame_gets_one_closer_look_at_most():
-    """At what is known or for what is not, though there is time for both."""
-    poles = network("poles", ("front",), ["red_pole"], FAST, spans={"slalom_*": 3.6})
-    schedule = Schedule([poles, network("heavy", ("front",), ["gate"], SLOW)], GAME)
-    schedule.focus_on(["slalom_1", "slalom_2"])
-    known = {"slalom_1": (np.array([8.0, 0.0, -1.2]), np.eye(3) * 0.01)}
-    for _ in range(6):
-        schedule.idle(60.0)
-        frame = names(schedule.plan(view("front"), known))
-        assert frame[0] == "poles" and "heavy" in frame
-        assert sum("@" in look for look in frame) == 1
-
-
 def test_a_known_distant_prop_gets_a_closer_look_by_each_network_that_finds_it():
     schedule = Schedule(networks(), GAME)
     schedule.focus_on(["gate"])

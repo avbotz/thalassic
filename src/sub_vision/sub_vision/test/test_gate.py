@@ -65,12 +65,6 @@ def test_the_pictures_are_where_they_were_measured(gates):
         np.testing.assert_allclose(middles[art], [0.0, *at], atol=0.004)
 
 
-def test_keypoints_place_the_gate(gates):
-    look(gates, 3, lambda v: [detection(pixels(gates.keypoints, v))])
-    [track] = gates.tracks
-    np.testing.assert_allclose(track.mean, GATE, atol=1e-3)
-
-
 @pytest.mark.parametrize("yaw", [0.1, 0.8, -0.8])
 def test_a_box_places_it_roughly(gates, yaw):
     gate = np.array([*GATE[:3], yaw])

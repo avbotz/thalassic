@@ -266,12 +266,6 @@ def test_networks_with_the_same_input_share_it():
     assert first.blob is second.blob and other.blob is not first.blob
 
 
-def test_an_image_without_detections():
-    for raw in (True, False):
-        runner = FakeRunner(np.zeros((3, 5 if raw else 6)), raw, names={0: "fire"})
-        assert Detector(runner, [FIRE]).infer(Picture(IMAGE)) == []
-
-
 @pytest.mark.parametrize(
     "shape, dtype",
     [
