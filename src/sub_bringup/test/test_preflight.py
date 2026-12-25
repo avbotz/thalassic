@@ -183,9 +183,7 @@ def test_yesterdays_choices_are_looked_at_again():
     assert worst(results) == WARN and "chosen 20 h ago" in said(results)
 
 
-def test_no_mission_can_be_wanted():
-    assert worst(checks.check_mission({}, {}, False, [], required=False)) == OK
-    # sub_mission_restart takes one at the next release, if it is there.
+def test_a_supervisor_without_a_mission_takes_one_at_the_next_release():
     assert "restart" not in said(checks.check_mission({"mission": ""}, {}, False, []))
     assert "restart" in said(checks.check_mission({}, {}, False, []))
 

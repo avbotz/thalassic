@@ -313,7 +313,6 @@ def stack_checks(node: Listener, stack: Stack, seconds: float, error: Future, ar
         saved,
         stack.running,
         capabilities,
-        not args.no_mission,
         stack.disagreements,
         error.result(),
         age,
@@ -352,7 +351,7 @@ def check(node: Listener, args) -> list[Result]:
             recorder_report(node.diagnostics),
             stack.values.get("record"),
             shutil.disk_usage(disk).free,
-            required=not args.no_record and bool(stack.nodes),
+            required=bool(stack.nodes),
         )
     return results
 
@@ -363,8 +362,6 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--sim", action="store_true", help="check the simulator's stack")
     parser.add_argument("--wet", action="store_true", help="the vehicle is in the water")
-    parser.add_argument("--no-mission", action="store_true", help="a release may do nothing")
-    parser.add_argument("--no-record", action="store_true", help="the run need not be recorded")
     parser.add_argument("--robot", default="marlin_v3", help="robot_name (the namespace)")
     parser.add_argument("--seconds", type=float, default=5.0, help="how long to listen")
     parser.add_argument("--root", type=Path, default=workspace.root(), help="the workspace")

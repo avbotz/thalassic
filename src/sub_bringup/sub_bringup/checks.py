@@ -143,7 +143,6 @@ def check_mission(
     saved: Mapping,
     running: bool,
     capabilities: Sequence[str],
-    required: bool = True,
     disagreements: Sequence[str] = (),
     error: str = "",
     age: float = 0.0,
@@ -152,8 +151,6 @@ def check_mission(
     one; `error`: why the mission does not load as its files are now; `age` [s] of the choices."""
     subject = "mission"
     if not values.get("mission"):
-        if not required:
-            return [Result(OK, subject, "none, as asked")]
         text = "NONE: a release does nothing" + (
             f". The saved one does not load: {error}" if error else ""
         )
