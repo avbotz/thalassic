@@ -52,8 +52,8 @@ class Vehicle {
 
     explicit Vehicle(rclcpp::Node &node);
 
-    // Where base_link's z must stay, whatever a tree or a prop's frame asks for: a breach outside the octagon ends the
-    // run. Every target is moved inside, with a warning; only rise() passes the ceiling.
+    // Where base_link's z must stay: a breach outside the octagon ends the run. Every target is moved inside, with a
+    // warning; only rise() passes the ceiling.
     double ceiling = -0.55;  // m
     double floor = -1.75;    // m
 
@@ -95,8 +95,8 @@ class Vehicle {
         REJECTED,
         LOST,  // sub_control has given the target up
     };
-    // Whether sub_control took up command `id` and has brought `axes` within tolerance. An axis nothing measures does
-    // not arrive, as its error is a guess, unless being there by dead reckoning will do.
+    // Whether sub_control has brought `axes` within tolerance of command `id`. An axis that nothing measures does not
+    // arrive, unless being there by dead reckoning will do.
     Progress progress(std::uint64_t id, const Axes &axes, double position = POSITION_TOLERANCE,
                       double angle = ANGLE_TOLERANCE, bool dead_reckoned = false) const;
     // What control/error still says: meters over the position axes together, and the largest angle.

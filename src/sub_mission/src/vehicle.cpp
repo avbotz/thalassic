@@ -209,7 +209,7 @@ Vehicle::Progress Vehicle::progress(const std::uint64_t id, const Axes &axes, co
     if (!error || error->command_id < standing) {
         return Progress::PENDING;
     }
-    // sub_control gives no error on an axis it is not bringing to a target, which would read as arrival too.
+    // Nor is there an error on an axis that sub_control is not bringing to a target.
     for (std::size_t axis = 0; axis < axes.size(); ++axis) {
         if (axes[axis] && error->mode[axis] != SetpointMsg::POSITION) {
             return Progress::LOST;

@@ -71,9 +71,8 @@ class MissionNode : public rclcpp::Node {
     //   @left_role          whose pictures hang on the gate's left, by leftRole(), set before every tick
     //   @panel_read         1 if that was read off it, set before every tick
     //   @side               +1 after the gate's left lane, -1 after its right
-    //   @passed_unseen      1 while that is no more than what it was sent through, as nobody had seen the gate or
-    //                       something kept it from there, and it may not have been through at all; 2 once it most
-    //                       likely has, or no more can be done about it, but it is not clear which lane that was
+    //   @passed_unseen      1 while nobody has seen whether it was through the gate; 2 once it most likely was, or no
+    //                       more can be done about it, but not clearly by which lane
     //   @rows               of the slalom passed
     //   @objects            in baskets
     //   @shut               1 while the gripper's jaws may be shut
@@ -88,8 +87,7 @@ class MissionNode : public rclcpp::Node {
     void initBlackboard(BT::Blackboard &blackboard) const;
 
     void kill_callback(const std_msgs::msg::Bool &msg);
-    // Another's command, from a panel or a terminal. One that lets go of the vehicle ends the run: whoever sent it
-    // wants the propellers to stay off.
+    // Another's command, from a panel or a terminal. One that lets go of the vehicle ends the run.
     void setpoint_callback(const Vehicle::SetpointMsg &msg);
     void status_callback(const ControllerStatus &msg);
     void reset_callback(const PoseReset &msg);
@@ -97,8 +95,8 @@ class MissionNode : public rclcpp::Node {
 
     // A prop as sub_vision or else sub_acoustics has it; `min_seen` 0 takes one that is only on the course map.
     const Prop *prop(const std::string &name, unsigned min_seen = 0) const;
-    // Whose pictures hang on the gate's left as seen from the start: as was read off it, or else as the crew said, or
-    // as the course map has it. Empty if none does.
+    // Whose pictures hang on the gate's left as seen from the start: as read off it, else as the crew said, else as the
+    // course map has it. Empty if none does.
     std::string leftRole() const;
     // The names either has heard of.
     std::vector<std::string> prop_names() const;
@@ -118,7 +116,7 @@ class MissionNode : public rclcpp::Node {
     // Marks payload as gone, e.g. torpedo_0.
     void use(const std::string &payload);
     // A driver was asked to let it go. It is marked as soon as `gone` says so, also if the node that asked was halted
-    // or has given up by then: nothing is let go twice.
+    // by then: nothing is let go twice.
     void expect(const std::string &payload, std::function<std::optional<bool>()> gone);
     // Takes the answers that have come.
     void collect();
@@ -130,8 +128,8 @@ class MissionNode : public rclcpp::Node {
     std::string checkpoint;  // parameter: file to keep `progress` in; none if empty
     bool resume = false;     // carrying on with the run in it (parameter resume)
 
-    // Callbacks run on the executor thread and execute() ticks the tree on another, so the state below is only touched
-    // under state_mutex, which each tick holds. So nothing in a tick may wait for a callback.
+    // The state below is only touched under state_mutex, by the callbacks' thread and by each tick on another. So
+    // nothing in a tick may wait for a callback.
     Vehicle vehicle;
     PropSet vision, acoustics;
     // Where moves got stuck.
@@ -146,8 +144,7 @@ class MissionNode : public rclcpp::Node {
     std::vector<std::string> focused;
     bool killed = true;
     bool let_go = false;  // by somebody else, during this run
-    // sub_control has moved the vehicle for a command of this run, also of the process before this one: so that it is
-    // let go is not only how the run began.
+    // sub_control has moved the vehicle for this run: that it is let go is no longer how the run began.
     bool followed = false;
     // sub_control's, from one message, as only together they say whether this is still the same run.
     bool armed = false;
@@ -171,7 +168,7 @@ class MissionNode : public rclcpp::Node {
     mutable std::mutex state_mutex;
     // The last pose reset.
     std::optional<rclcpp::Time> zeroed;
-    // The rebased pose's props are not to be told from the old ones, so none are taken for a moment.
+    // Props in the old frame may still be on their way: none are taken for a moment.
     MissionClock::time_point rebased = MissionClock::time_point::min();
     // What the run, or its beginning, waits for.
     std::string paused;

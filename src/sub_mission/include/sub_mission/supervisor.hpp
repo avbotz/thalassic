@@ -17,10 +17,9 @@
 #include "sub_mission/parameters.hpp"
 #include "sub_mission_interfaces/msg/mission_status.hpp"
 
-// Runs `mission` from the top in a child process at every release sub_control calls a new run, until it is killed, with
-// the parameters as they are then: before that, mission/status has what they are. If the process dies or hangs during
-// the run, the next one carries on from its checkpoint, with the parameters it had. If this one dies, its successor
-// has the parameters that were set in it, not only the launch's.
+// Runs `mission` in a child process at every release that sub_control calls a new run, with the parameters as they are
+// then. If the process dies or hangs, the next one carries on from its checkpoint, with the parameters it had. If this
+// one dies, its successor has the parameters that were set in it, not only the launch's.
 class Supervisor : public rclcpp::Node {
    public:
     static constexpr int MAX_RELAUNCHES = 3;
@@ -29,11 +28,10 @@ class Supervisor : public rclcpp::Node {
     // can run with, or a mission that does not load.
     Supervisor(std::string executable, const std::filesystem::path &directory);
 
-    // A mission process that gives no sign of life for this long hangs. It gives one every second, whatever it waits
-    // for: in two hours of simulated runs they came at most 1.05 s apart, and as evenly with a twentieth of a core for
-    // it. Longer would cost a point or two a second; ending one that was only slow costs what its task had done so far.
+    // A mission process that gives no sign of life for this long hangs: it gives one every second, whatever it waits
+    // for. Ending one that was only slow costs what its task had done so far. Public for tests, as is the next.
     std::chrono::milliseconds hangs_after{10'000};
-    // To its first report, or to check that it loads: 6 s with a twentieth of a core. Both are public for tests.
+    // To its first report, or to check that it loads: 6 s with a twentieth of a core.
     std::chrono::milliseconds starts_within{30'000};
 
     // Between spins, on the same thread: starts, watches and replaces the mission process.

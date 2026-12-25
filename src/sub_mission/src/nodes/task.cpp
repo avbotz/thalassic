@@ -135,8 +135,8 @@ class Task : public MissionAction<BT::DecoratorNode> {
     std::vector<std::string> focus_before;
 };
 
-// Waits on the mission's clock. BehaviorTree.CPP's own Sleep, Delay and Timeout run on wall time, in simulation too,
-// and halt their children from another thread: a test keeps them out of our trees.
+// Waits on the mission's clock. BehaviorTree.CPP's own Sleep, Delay and Timeout run on wall time and halt their
+// children from another thread: a test keeps them out of our trees.
 class Wait : public MissionAction<BT::StatefulActionNode> {
    public:
     using MissionAction::MissionAction;

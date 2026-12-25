@@ -17,8 +17,7 @@ using namespace std::chrono_literals;
 
 namespace {
 
-// A step comes every 50 ms. What it is late by is not counted as the mission's silence: this process stood still then,
-// as it does while it checks a mission, and as the whole computer may.
+// What a step is later than this is not counted as the mission's silence: this process stood still then.
 constexpr std::chrono::nanoseconds LONGEST_STEP = 100ms;
 
 // -1, with errno set, if there can be no new process.
@@ -63,8 +62,7 @@ std::optional<int> wait_for_exit(const pid_t pid, const std::chrono::millisecond
 
 Supervisor::Supervisor(std::string executable, const std::filesystem::path &directory)
     : rclcpp::Node("mission_restart"), executable(std::move(executable)) {
-    // By parent: the launch process that respawns this one finds the file again, and another launch, whose simulation
-    // may well count the same seconds, does not.
+    // By parent: the launch process that respawns this one finds the file again, and another launch does not.
     std::string space = get_namespace();
     std::ranges::replace(space, '/', '_');
     checkpoint = directory / ("sub_mission_" + std::to_string(getppid()) + space + ".json");
@@ -111,9 +109,8 @@ Supervisor::Supervisor(std::string executable, const std::filesystem::path &dire
             if (*status_publisher == info.get_rmw_message_info().publisher_gid) {
                 return;
             }
-            // One that waits for the release, of which this process knows, hears nothing: DDS leaves one like that now
-            // and then, and the one after it has a better chance. That is no sign of life, but it has started, and the
-            // others hear within 5 s of that.
+            // One that still waits for the release hears nothing, as DDS leaves one now and then: no sign of life, but
+            // it has started.
             const bool deaf = std::ranges::any_of(
                 msg.warnings, [](const std::string &warning) { return warning.ends_with(RELEASE); });
             silence = deaf ? std::max<std::chrono::nanoseconds>(silence, 0s) : 0s;
@@ -285,8 +282,7 @@ void Supervisor::launch(const std::optional<Checkpoint> &from) {
 }
 
 void Supervisor::end_if_it_hangs() {
-    // Every second it reports and saves its progress, under the lock that its ticks take too. Either will do: neither a
-    // full disk nor a topic that does not get through is a reason to end it.
+    // Its report or its checkpoint: neither a full disk nor a topic that does not get through is a reason to end it.
     std::error_code error;
     const auto saved = std::filesystem::last_write_time(checkpoint, error);
     if (!error && std::exchange(last_saved, saved) != saved) {
