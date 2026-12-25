@@ -458,9 +458,10 @@
     <world_transform {{ at(pose) }} />
   </robot>
 
+  <!-- The pivot is in the second body: were that the vehicle, the solver could not hold 16 g so far from it -->
   <glue name="{{ name }}_glue" activated="true">
-    <first_body name="{{ name }}/base_link" />
-    <second_body name="{{ vehicle.name }}/base_link_ned" />
+    <first_body name="{{ vehicle.name }}/base_link_ned" />
+    <second_body name="{{ name }}/base_link" />
     <ros_service topic="/{{ vehicle.name }}/sim/{{ name }}/glue" />
   </glue>
   {% endfor %}
@@ -489,8 +490,8 @@
   </robot>
 
   <glue name="{{ name }}_glue" activated="true">
-    <first_body name="{{ name }}/base_link" />
-    <second_body name="{{ vehicle.name }}/base_link_ned" />
+    <first_body name="{{ vehicle.name }}/base_link_ned" />
+    <second_body name="{{ name }}/base_link" />
     <ros_service topic="/{{ vehicle.name }}/sim/{{ name }}/glue" />
   </glue>
   {% endfor %}

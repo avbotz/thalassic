@@ -77,7 +77,7 @@ def test_each_glue_has_its_object_on_the_table(course):
     """Stonefish refuses a scenario with a glue whose body is missing."""
     scenario, _ = render(course)
     root = ET.fromstring(scenario.read_text())
-    glued = [glue.find("first_body").get("name") for glue in root.iter("glue")]
+    glued = [glue.find("second_body").get("name") for glue in root.iter("glue")]
     included = [include.get("file") for include in root.iter("include")]
     assert len(glued) == (0 if course.startswith("practice") else 4)  # which have no table
     for name in glued:

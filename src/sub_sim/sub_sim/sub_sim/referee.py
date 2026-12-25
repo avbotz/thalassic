@@ -29,8 +29,7 @@ TORPEDO_RADIUS = 0.008  # at its middle: the fins, 5 mm wider, may brush an open
 START_ZONE = 2.0  # [m] around the release, by eye: the vehicle has to submerge in it (3.2.1)
 BOBBING = 0.2  # [m] the vehicle's top may go under in it before it dives, and come out again
 NEAR = 3.0  # [m] a task's buffer: leaving it ends the attempt (4.2.1), and style only counts inside
-# [m] What is further than this from its place aboard has left the vehicle. Stonefish's glue gives:
-# in a hard turn torpedoes swing by 4 cm, in a collision markers by 8
+# [m] What is further than this from its place aboard has left the vehicle
 LOOSE = 0.2
 SETTLE_TIME = 5.0  # [s] after the mission is over, for the last marker or torpedo to arrive
 FLIGHT_TIME = 4.0  # [s] a torpedo gets to reach the board

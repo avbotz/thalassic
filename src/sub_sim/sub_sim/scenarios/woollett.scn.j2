@@ -340,8 +340,8 @@
   <!-- sim_grabber activates one by its service to hold its object while the jaws are closed -->
   {% for name in objects %}
   <glue name="grasp_{{ name }}" activated="false">
-    <first_body name="{{ name }}" />
-    <second_body name="{{ robot_name }}/base_link_ned" />
+    <first_body name="{{ robot_name }}/base_link_ned" />
+    <second_body name="{{ name }}" />
     <ros_service topic="/{{ robot_name }}/sim/grasp/{{ name }}/glue" />
   </glue>
   {% endfor %}
