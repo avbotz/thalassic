@@ -34,6 +34,7 @@ struct Checkpoint {
     std::int64_t started = 0;            // when the clock of the run started, ns of ROS time
     bool over = false;                   // the mission has ended: nothing to carry on with
     std::uint32_t resets = 0;            // count of the last pose reset followed
+    bool followed = false;               // sub_control has moved the vehicle for it, and has not been asked to let go
     std::vector<std::string> arguments;  // of the process: the run goes on with the parameters of its release
     std::array<double, 3> odom{};        // x, y and yaw of odom's origin in the run's first frame
     std::deque<TaskRecord> tasks;        // in the order they were first met

@@ -2387,6 +2387,38 @@ TEST_F(ExecuteTest, SubControlTellsThatSomebodyLetGoOfTheVehicle) {
     EXPECT_TRUE(node->progress.over);
 }
 
+TEST_F(ExecuteTest, WhoeverLetsGoWhileTheMissionIsReplacedEndsTheRunToo) {
+    // On its way up it is let go without anybody's doing: by the mission, if it is interrupted, or by a sub_control
+    // that crashed as well.
+    const std::string file = scratch("checkpoint.json");
+    for (const auto &[z, asked, ends] : {std::tuple{-1.0, true, true}, {-1.0, false, false}, {-0.31, true, false}}) {
+        std::filesystem::remove(file);
+        resets = 0;
+        load(R"(<Sequence><Surface anywhere="true" hold_msec="60000"/></Sequence>)");
+        node->checkpoint = file;
+        node->vehicle.pose[Z] = z;
+        node->begin();
+        if (z < -0.5) {
+            node->vehicle.moveTo({1.0, 0.0, -1.0, UNSET, UNSET, UNSET});
+        } else {
+            ASSERT_TRUE(go(300ms));
+        }
+        MissionNode::ControllerStatus status;
+        status.armed = true;
+        status.pose_resets = resets;
+        status.command_id = asked ? sent().id : 0;
+        node->status_callback(status);
+        node->report();
+        node = std::make_shared<MissionNode>();
+        clock = std::make_unique<TestClock>();
+        node->checkpoint = file;
+        ASSERT_TRUE(node->restore()) << z << asked;
+        status.let_go = true;
+        node->status_callback(status);
+        EXPECT_EQ(node->let_go, ends) << z << asked;
+    }
+}
+
 TEST_F(ExecuteTest, AMissionThatEndsAtTheSurfaceFloatsThere) {
     for (const std::string ending : {"<AlwaysSuccess/>", "<AlwaysFailure/>"}) {
         load(R"(<Sequence><Surface anywhere="true" hold_msec="100"/>)" + ending + "</Sequence>");
@@ -2788,6 +2820,7 @@ TEST(Checkpoints, SurviveTheDisk) {
     saved.run = 1'797'969'600'123'456'789;
     saved.started = saved.run + 5;
     saved.resets = 3;
+    saved.followed = true;
     saved.odom = {1.5, -2.0, 0.25};
     saved.arguments = {"-p", "role:=SEARCH"};
     saved.tasks = {{"gate", TaskMsg::SUCCEEDED, 61.5, 0}, {"slalom", TaskMsg::RUNNING, 3.0, 1}};
@@ -2800,6 +2833,7 @@ TEST(Checkpoints, SurviveTheDisk) {
     ASSERT_TRUE(loaded);
     EXPECT_EQ(loaded->run, saved.run);
     EXPECT_EQ(loaded->started, saved.started);
+    EXPECT_TRUE(loaded->followed);
     EXPECT_EQ(loaded->odom, saved.odom);
     EXPECT_EQ(loaded->arguments, saved.arguments);
     ASSERT_EQ(loaded->tasks.size(), 2u);

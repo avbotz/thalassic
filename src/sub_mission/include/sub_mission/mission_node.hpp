@@ -144,7 +144,8 @@ class MissionNode : public rclcpp::Node {
     std::vector<std::string> focused;
     bool killed = true;
     bool let_go = false;  // by somebody else, during this run
-    // sub_control has moved the vehicle for a command of this run, so that letting go is not only how the run began.
+    // sub_control has moved the vehicle for a command of this run, also of the process before this one: so that it is
+    // let go is not only how the run began.
     bool followed = false;
     // sub_control's, from one message, as only together they say whether this is still the same run.
     bool armed = false;

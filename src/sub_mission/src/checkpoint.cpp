@@ -38,8 +38,8 @@ void replaceFile(const std::string &path, const std::string &text) {
 }
 
 void Checkpoint::save(const std::string &path) const {
-    nlohmann::json json = {{"run", run},   {"started", started},     {"over", over},  {"resets", resets},
-                           {"odom", odom}, {"arguments", arguments}, {"spent", spent}};
+    nlohmann::json json = {{"run", run},   {"started", started},     {"over", over},   {"resets", resets},
+                           {"odom", odom}, {"arguments", arguments}, {"spent", spent}, {"followed", followed}};
     json["tasks"] = nlohmann::json::array();
     for (const TaskRecord &task : tasks) {
         json["tasks"].push_back(
@@ -66,6 +66,7 @@ std::optional<Checkpoint> Checkpoint::load(const std::string &path) {
         json.at("started").get_to(checkpoint.started);
         json.at("over").get_to(checkpoint.over);
         json.at("resets").get_to(checkpoint.resets);
+        json.at("followed").get_to(checkpoint.followed);
         json.at("odom").get_to(checkpoint.odom);
         json.at("arguments").get_to(checkpoint.arguments);
         json.at("spent").get_to(checkpoint.spent);

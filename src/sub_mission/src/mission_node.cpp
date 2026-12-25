@@ -190,11 +190,16 @@ void MissionNode::status_callback(const ControllerStatus &msg) {
     armed = msg.armed;
     failsafe = msg.failsafe;
     resets = msg.pose_resets;
-    // Whoever sends a single command to let go does not wait until the mission hears it as well. Taken for one that got
-    // lost, its last one would start the propellers again.
+    // Whoever sends a single command to let go does not wait until the mission hears it as well; and it may be one that
+    // hangs, or is just being replaced. Taken for a command that got lost, that would start the propellers again.
     const bool ours = vehicle.last_sent.id != 0 && msg.command_id == vehicle.last_sent.id;
-    followed = state == StatusMsg::RUNNING && armed && !reset_to_come() && (followed || (ours && !msg.let_go));
-    let_go = let_go || (followed && msg.let_go && !vehicle.limp);
+    if (!armed || reset_to_come()) {
+        followed = false;
+    } else if (state == StatusMsg::RUNNING && ours && !msg.let_go) {
+        followed = true;
+    }
+    const bool going_on = state == StatusMsg::RUNNING || (resume && state == StatusMsg::WAITING);
+    let_go = let_go || (going_on && followed && msg.let_go && !vehicle.limp);
 }
 
 void MissionNode::reset_callback(const PoseReset &msg) {
@@ -373,6 +378,8 @@ void MissionNode::save_progress() {
     if (checkpoint.empty() || state == StatusMsg::WAITING || !tree) {
         return;
     }
+    // On its way up it is let go by the mission itself, or by a sub_control that comes back from a crash.
+    progress.followed = followed && !vehicle.surfacing();
     progress.odom = {vehicle.origin[X], vehicle.origin[Y], vehicle.origin[YAW]};
     progress.bumps = bumps;
     progress.way = way;
@@ -524,6 +531,7 @@ bool MissionNode::restore() {
     vehicle.origin = {progress.odom[0], progress.odom[1], 0.0, 0.0, 0.0, progress.odom[2]};
     bumps = progress.bumps;
     way = progress.way;
+    followed = progress.followed;
     resume = true;
     return true;
 }
