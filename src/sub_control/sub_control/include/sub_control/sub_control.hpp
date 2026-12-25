@@ -134,7 +134,6 @@ class SubControl : public rclcpp::Node {
     MotionController controller_;
     ThrusterAllocator allocator_;
     AxisFlags controllable_{true, true, true, true, true, true};
-    bool straight_{true};  // it can push along x or y alone
     ThrusterArray last_command_{};
     Vector6d last_wrench_{Vector6d::Zero()};
     ThrusterOutput last_output_;
@@ -191,9 +190,6 @@ class SubControl : public rclcpp::Node {
     bool dvl_ok_{false};
     bool depth_ok_{false};
     bool depth_heard_{false};
-    // x and y were last measured, or the run began, then; without them they go by dead reckoning for a while.
-    std::optional<rclcpp::Time> xy_measured_time_;
-    bool reckoning_{false};
     Hindrance hindrance_;
     bool held_{false};
     std::optional<rclcpp::Time> last_update_time_;

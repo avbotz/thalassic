@@ -1,4 +1,3 @@
-#include "sub_control/safety.hpp"
 #include "vehicle_fixture.hpp"
 
 #include <gtest/gtest.h>
@@ -167,14 +166,8 @@ TEST(ClosedLoop, StillGetsThereWithoutTheFrontHorizontals) {
     }
     const AxisFlags controllable = loop.allocator.controllable_axes(usable, {Z, YAW, PITCH, X, Y, ROLL});
     ASSERT_FALSE(controllable[Y]);
-    const AxisRoles roles = axis_roles(true, false, true, controllable);
-    for (int axis = 0; axis < NUM_DOF; ++axis) {
-        loop.generator.set_passive(axis, roles.follows[axis]);
-        loop.active[axis] = roles.feedback[axis];
-        if (!controllable[axis]) {
-            loop.settings.axis_weights[axis] = 1e-6;
-        }
-    }
+    loop.active = controllable;
+    loop.settings.axis_weights[Y] = 1e-6;
     Vector6d goal = Vector6d::Zero();
     goal[Z] = -1.0;
     goal[X] = 2.0;
@@ -194,11 +187,7 @@ TEST(ClosedLoop, DeadReckonsThroughALostDvl) {
     goal[X] = 4.0;
     loop.apply(position_command(goal));
     loop.run(3.0);
-    const AxisRoles roles = axis_roles(false, true, true, {true, true, true, true, true, true});
-    for (int axis = 0; axis < NUM_DOF; ++axis) {
-        loop.generator.set_passive(axis, roles.follows[axis]);
-        loop.active[axis] = roles.feedback[axis];
-    }
+    loop.active[X] = loop.active[Y] = false;
     loop.limits.translation_leash = 10.0;  // the real estimate follows the reference, the fixture's knows the truth
     loop.run(25.0);
     EXPECT_GT(loop.plant.state.position.x(), 2.5);
@@ -216,9 +205,8 @@ TEST(ClosedLoop, WhatItLearntOfACurrentHoldsItWithoutADvl) {
     loop.apply(position_command(goal));
     loop.run(40.0);
     ASSERT_NEAR(loop.plant.state.position.y(), 0.0, 0.03);
-    const AxisRoles roles = axis_roles(false, true, true, {true, true, true, true, true, true});
-    loop.active = roles.feedback;
-    loop.held = roles.holds;
+    loop.active[X] = loop.active[Y] = false;
+    loop.held[X] = loop.held[Y] = true;
     loop.run(12.0);
     EXPECT_NEAR(loop.plant.state.position.y(), 0.0, 0.15);
 }
@@ -236,9 +224,8 @@ TEST(ClosedLoop, LosesTheDvlInAFastStartWithoutBeingPushedBack) {
     goal[X] = 5.0;
     loop.apply(position_command(goal));
     loop.run(2.5);
-    const AxisRoles roles = axis_roles(false, true, true, {true, true, true, true, true, true});
-    loop.active = roles.feedback;
-    loop.held = roles.holds;
+    loop.active[X] = loop.active[Y] = false;
+    loop.held[X] = loop.held[Y] = true;
     loop.limits.translation_leash = 10.0;
     loop.run(20.0);
     EXPECT_GT(loop.plant.state.position.x(), 3.5);

@@ -38,19 +38,6 @@ struct ArmingLimits {
 // so a stack (re)started released does not drive off. No DVL needed: x/y feedback waits for bottom lock.
 std::vector<std::string> arming_blockers(const ArmingInputs& inputs, const ArmingLimits& limits);
 
-// What the loop does with each axis, from what is measured and what the thrusters can still move.
-struct AxisRoles {
-    std::array<bool, NUM_DOF> follows{};   // no reference of its own: it follows the vehicle
-    std::array<bool, NUM_DOF> feedback{};  // the controller acts on its error
-    std::array<bool, NUM_DOF> holds{};  // not on that, but what its integrator has learnt of steady forces still counts
-};
-
-// `reckoned`: x and y are not measured, but go on by the model alone. `controllable` is about body axes, x and y
-// references about odom's: with surge or sway gone, the vehicle still goes with the other. Not if that pushes it
-// sideways as well (`straight` false).
-AxisRoles axis_roles(bool xy_measured, bool reckoned, bool z_measured, const std::array<bool, NUM_DOF>& controllable,
-                     bool straight = true);
-
 // Whether something holds the vehicle: by the DVL it does less than a quarter of what it is pulled at, for a second or
 // at the last two readings before a silence, or it was pushed off its heading in one. The estimate goes by the
 // reference between readings, and would walk away from it. It stays held until the DVL has it go, or until it is pulled

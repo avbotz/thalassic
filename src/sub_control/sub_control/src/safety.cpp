@@ -63,19 +63,6 @@ std::vector<std::string> arming_blockers(const ArmingInputs& inputs, const Armin
     return blockers;
 }
 
-AxisRoles axis_roles(bool xy_measured, bool reckoned, bool z_measured, const std::array<bool, NUM_DOF>& controllable,
-                     bool straight) {
-    AxisRoles roles;
-    for (int axis = 0; axis < NUM_DOF; ++axis) {
-        const bool measured = axis <= Y ? xy_measured : axis != Z || z_measured;
-        const bool goes = axis <= Y ? (xy_measured || reckoned) && straight : measured && controllable[axis];
-        roles.follows[axis] = !goes;
-        roles.feedback[axis] = goes && measured && controllable[axis];
-        roles.holds[axis] = goes && !measured && controllable[axis];
-    }
-    return roles;
-}
-
 void Hindrance::measured(double time, double speed, const Eigen::Vector2d& pull) {
     heard_ = time;
     if (pull.norm() < HELD_ABOVE || speed > HELD_SHARE * pull.norm()) {

@@ -279,13 +279,6 @@ sub_control:
         validation:
           finite: null
           gt<>: [0.0]
-      dead_reckon_for:
-        type: double
-        default_value: 900.0
-        description: "Without it, x/y go on by the model alone for this long, then stop [s]"
-        validation:
-          finite: null
-          gt_eq<>: [0.0]
     depth:
       z_feedback_off_above:
         type: double

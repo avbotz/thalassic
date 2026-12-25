@@ -89,7 +89,6 @@ class SubControlTest : public ::testing::Test {
             // It says killed before it has heard of a kill, so there is nothing to wait for.
             {"safety.require_kill_cycle", false},
             {"safety.dvl.xy_feedback_off_after", 0.3},
-            {"safety.dvl.dead_reckon_for", 0.0},
             // This computer may have more to do than this.
             {"safety.odometry.thrusters_off_after", 10.0},
             {"safety.imu.thrusters_off_after", 10.0},
@@ -424,7 +423,6 @@ TEST_F(SubControlTest, LetsGoBeforeItHasTakenUpTheRunOfOneThatCrashed) {
 }
 
 TEST_F(SubControlTest, DeadReckoningStaysWhereSomethingHoldsTheVehicle) {
-    ASSERT_TRUE(control->set_parameter({"safety.dvl.dead_reckon_for", 60.0}).successful);
     for (const bool held : {false, true}) {
         speed = 0.3;
         bottom = true;
@@ -447,10 +445,8 @@ TEST_F(SubControlTest, DeadReckoningStaysWhereSomethingHoldsTheVehicle) {
 
 TEST_F(SubControlTest, WhatIsHeldIsNotPushedOnWhileNobodyCanTellThatItGotFree) {
     // The feedback goes by the DVL's last reading for longer than the test takes.
-    for (const auto& [name, value] : {std::pair{"gains.x.kp", 1.08},
-                                      {"gains.x.ki", 0.216},
-                                      {"safety.dvl.dead_reckon_for", 60.0},
-                                      {"safety.dvl.xy_feedback_off_after", 5.0}}) {
+    for (const auto& [name, value] :
+         {std::pair{"gains.x.kp", 1.08}, {"gains.x.ki", 0.216}, {"safety.dvl.xy_feedback_off_after", 5.0}}) {
         ASSERT_TRUE(control->set_parameter({name, value}).successful) << name;
     }
     // It does not get to where it should be, and is pushed there harder and harder.

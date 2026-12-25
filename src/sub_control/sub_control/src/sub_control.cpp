@@ -279,13 +279,6 @@ void SubControl::update_health() {
             controllable[axis] ? params_.allocation.axis_weights[axis] : DROPPED_AXIS_WEIGHT;
     }
     controllable_ = controllable;
-
-    const bool straight = allocator_.moves_straight(usable);
-    if (!straight && straight_) {
-        RCLCPP_ERROR(this->get_logger(),
-                     "the working thrusters only push along a diagonal: x and y are left to the water");
-    }
-    straight_ = straight;
 }
 
 void SubControl::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, const rclcpp::MessageInfo& info) {
@@ -439,7 +432,6 @@ bool SubControl::try_arm(const rclcpp::Time& now) {
             // The targets died with the old process, so hold until the next, and say so: a pose reset that moves
             // nothing, unless run() finds that the EKF is a new one too.
             generator_.reset(measured_pose());
-            xy_measured_time_ = now;
             if (!frame_shift_) {
                 reset_origin_ = Eigen::Isometry2d::Identity();
                 reset_done_ = now;
@@ -565,7 +557,6 @@ void SubControl::seed() {
     controller_.reset();
     last_command_.fill(0.0);
     seeded_ = true;
-    xy_measured_time_ = this->now();
     heading_offset_.reset();
     acknowledge(0, "");
     publish_pose_reset(true);
@@ -779,10 +770,6 @@ void SubControl::update_measured(const rclcpp::Time& now) {
     const bool dvl_ok = dvl_measured(now);
     const bool depth_ok = depth_measured();
     const bool hears_depth = depth_heard(now);
-    if (dvl_ok) {
-        xy_measured_time_ = now;
-    }
-    const bool reckoning = !dvl_ok && seconds_since(xy_measured_time_, now) <= params_.safety.dvl.dead_reckon_for;
     if (dvl_ok && !dvl_ok_) {
         RCLCPP_INFO(this->get_logger(), "x/y velocity measured: x/y feedback on");
     } else if (!dvl_ok && dvl_ok_) {
@@ -790,11 +777,7 @@ void SubControl::update_measured(const rclcpp::Time& now) {
             dvl_heard(now)
                 ? std::format("the EKF rejects the DVL (x/y velocity variance {:.3g} m^2/s^2)", xy_velocity_variance_)
                 : std::format("no DVL velocity for {:g} s", params_.safety.dvl.xy_feedback_off_after);
-        RCLCPP_WARN(this->get_logger(), "%s: x/y feedback off, %s", why.c_str(),
-                    reckoning ? "going on by dead reckoning" : "and no thrust, until it returns");
-    } else if (!reckoning && reckoning_ && !dvl_ok) {
-        RCLCPP_WARN(this->get_logger(), "still no DVL after %g s: no x/y thrust until it returns",
-                    params_.safety.dvl.dead_reckon_for);
+        RCLCPP_WARN(this->get_logger(), "%s: x/y feedback off, going on by dead reckoning", why.c_str());
     }
     if (depth_ok && !depth_ok_) {
         RCLCPP_INFO(this->get_logger(), "z measured: z feedback on");
@@ -811,7 +794,6 @@ void SubControl::update_measured(const rclcpp::Time& now) {
     dvl_ok_ = dvl_ok;
     depth_ok_ = depth_ok;
     depth_heard_ = hears_depth;
-    reckoning_ = reckoning;
 }
 
 void SubControl::run() {
@@ -909,14 +891,16 @@ void SubControl::run() {
         generator_.drop_altitude(state_.position.z());
     }
 
-    const AxisRoles roles = axis_roles(dvl_ok_, reckoning_, depth_ok_, controllable_, straight_);
     std::array<bool, NUM_DOF> active{};
     std::array<bool, NUM_DOF> held{};
     for (int axis = 0; axis < NUM_DOF; ++axis) {
-        generator_.set_passive(axis, roles.follows[axis]);
-        const bool pushed = generator_.mode(axis) == AxisMode::EFFORT;
-        active[axis] = roles.feedback[axis] && !pushed;
-        held[axis] = roles.holds[axis] && !pushed;
+        const bool xy = axis <= Y;
+        const bool measured = xy ? dvl_ok_ : axis != Z || depth_ok_;
+        const bool pushes = controllable_[axis] && generator_.mode(axis) != AxisMode::EFFORT;
+        // x and y go on by the model alone, and one of them without the other. The rest is left to the hull.
+        generator_.set_passive(axis, !xy && !(measured && controllable_[axis]));
+        active[axis] = measured && pushes;
+        held[axis] = xy && !measured && pushes;
     }
 
     const Vector6d pose = tracked_pose();

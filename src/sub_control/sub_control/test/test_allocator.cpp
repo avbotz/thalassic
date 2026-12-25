@@ -71,17 +71,6 @@ TEST(Allocator, TheVerticalsMakeUpForTheHorizontalsLever) {
     EXPECT_NEAR(out.achieved[PITCH], 0.0, 0.05);
 }
 
-TEST(Allocator, OnlyOppositeCornersPushAlongADiagonal) {
-    const ThrusterAllocator a = marlin();
-    EXPECT_TRUE(a.moves_straight(usable_without({})));
-    for (int i = 0; i < NUM_THRUSTERS; ++i) {
-        for (int j = i; j < NUM_THRUSTERS; ++j) {
-            const bool diagonal = (i == 4 && j == 7) || (i == 5 && j == 6);
-            EXPECT_EQ(a.moves_straight(usable_without({i, j})), !diagonal) << i << "," << j;
-        }
-    }
-}
-
 TEST(Allocator, ReachableWrenchIsProducedExactly) {
     const ThrusterAllocator a = marlin();
     ThrusterArray lower;

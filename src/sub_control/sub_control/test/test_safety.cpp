@@ -136,50 +136,6 @@ TEST(FrameShift, AJumpBeyondTheVehiclesSpeedIsOne) {
     EXPECT_FALSE(frame_shift(at(3, 1, 0.4), at(8, 1, 0.4), 0.02, false, 0.4, 6.0));
 }
 
-TEST(AxisRoles, FollowWhatIsMeasuredAndMoveable) {
-    std::array<bool, NUM_DOF> all;
-    all.fill(true);
-    AxisRoles roles = axis_roles(true, false, true, all);
-    for (int axis = 0; axis < NUM_DOF; ++axis) {
-        EXPECT_TRUE(roles.feedback[axis]);
-        EXPECT_FALSE(roles.follows[axis]);
-    }
-    EXPECT_FALSE(roles.holds[X] || roles.holds[Z]);
-    // No DVL: x and y go on without feedback but with what was learnt, then not at all. Depth and attitude do not care.
-    roles = axis_roles(false, true, true, all);
-    EXPECT_FALSE(roles.feedback[X] || roles.feedback[Y] || roles.follows[X] || roles.follows[Y]);
-    EXPECT_TRUE(roles.holds[X] && roles.holds[Y] && !roles.holds[Z]);
-    EXPECT_TRUE(roles.feedback[Z] && roles.feedback[YAW]);
-    roles = axis_roles(false, false, true, all);
-    EXPECT_TRUE(roles.follows[X] && roles.follows[Y] && !roles.follows[Z] && !roles.holds[X]);
-    // No depth: z is left to the hull.
-    roles = axis_roles(true, false, false, all);
-    EXPECT_TRUE(roles.follows[Z] && !roles.feedback[Z] && !roles.holds[Z] && roles.feedback[X]);
-}
-
-TEST(AxisRoles, LosingSwayDoesNotStopSurge) {
-    std::array<bool, NUM_DOF> controllable;
-    controllable.fill(true);
-    controllable[Y] = false;
-    controllable[PITCH] = false;
-    const AxisRoles roles = axis_roles(true, false, true, controllable);
-    EXPECT_FALSE(roles.follows[X] || roles.follows[Y]);
-    EXPECT_TRUE(roles.feedback[X]);
-    EXPECT_FALSE(roles.feedback[Y]);
-    EXPECT_TRUE(roles.follows[PITCH]);
-    EXPECT_FALSE(roles.feedback[PITCH]);
-}
-
-TEST(AxisRoles, ThrustersThatOnlyPushDiagonallyLeaveItsPlaceAlone) {
-    std::array<bool, NUM_DOF> controllable;
-    controllable.fill(true);
-    controllable[Y] = false;
-    const AxisRoles roles = axis_roles(true, false, true, controllable, false);
-    EXPECT_TRUE(roles.follows[X] && roles.follows[Y]);
-    EXPECT_FALSE(roles.feedback[X] || roles.feedback[Y]);
-    EXPECT_TRUE(roles.feedback[Z] && roles.feedback[YAW]);
-}
-
 class HindranceTest : public ::testing::Test {
    protected:
     // So long the DVL has it go at that speed, however it is pulled.

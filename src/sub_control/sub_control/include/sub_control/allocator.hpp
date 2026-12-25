@@ -41,10 +41,6 @@ class ThrusterAllocator {
     AxisFlags controllable_axes(const std::array<bool, NUM_THRUSTERS>& usable,
                                 const std::array<int, NUM_DOF>& priority) const;
 
-    // Whether they can push along x or y without pushing across it as well. Two horizontals at opposite corners only
-    // push along one diagonal.
-    bool moves_straight(const std::array<bool, NUM_THRUSTERS>& usable) const;
-
     const Eigen::Matrix<double, NUM_DOF, NUM_THRUSTERS>& matrix() const { return b_; }
 
    private:

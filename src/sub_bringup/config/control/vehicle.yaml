@@ -27,5 +27,5 @@
       max_stamp_lead: 0.05  # stamps further ahead of now are a fault
       odometry: {thrusters_off_after: 0.5}
       imu:      {thrusters_off_after: 1.0}
-      dvl:      {xy_feedback_off_after: 1.0, xy_feedback_off_above: 0.05, dead_reckon_for: 900.0}  # s; m^2/s^2, x/y velocity; s
+      dvl:      {xy_feedback_off_after: 1.0, xy_feedback_off_above: 0.05}  # s; m^2/s^2, x/y velocity
       depth:    {z_feedback_off_above: 0.07}  # m^2, z; drops z feedforward too, so it floats
