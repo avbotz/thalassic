@@ -106,6 +106,7 @@ def test_how_old_a_map_is(maps, tmp_path):
         return run_config.say("course_map", str(written_by_a_run(tmp_path, ago)))
 
     assert about(12 * 60.0).endswith(", 12 min old, 1 prop")
+    assert about(95 * 60.0).endswith(", 95 min old, 1 prop")
     assert re.search(r", \d+ h OLD(, NOT FROM TODAY)?, 1 prop$", about(OLD + 3600.0))
     assert about(3 * 86400.0).endswith(", 3 days OLD, NOT FROM TODAY, 1 prop")
     # The clock of a vehicle without a battery for it may have gone back

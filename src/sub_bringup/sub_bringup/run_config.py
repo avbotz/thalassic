@@ -184,8 +184,9 @@ def about_map(course_map: Path) -> str:
     if (made := _made(course_map)) is not None:
         age, unit = (time.time() - made) / 60.0, "min"
         for more, larger in ((60.0, "h"), (24.0, "days")):
-            if age >= 2 * more:
-                age, unit = age / more, larger
+            if age < 2 * more:
+                break
+            age, unit = age / more, larger
         said.append(f"{max(age, 0.0):.0f} {unit} {'OLD' if _is_old(made) else 'old'}")
         if _is_old(made) and not _is_todays(made):
             said.append("NOT FROM TODAY")
@@ -718,7 +719,8 @@ def report(
         lines.append("A run is going on: this is for the release after it.")
     if stack.runs_once:
         lines.append(
-            "It was launched with restart:=false: it runs this once, and takes no changes."
+            "It was launched with restart:=false: it runs this once, and takes no changes. "
+            f"{workspace.task('restart')} begins the next run with them."
         )
     elif mission is None:
         lines.append(
