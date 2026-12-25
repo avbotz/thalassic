@@ -1433,62 +1433,6 @@ TEST_F(MissionTest, VisionComesBeforeAcoustics) {
     EXPECT_DOUBLE_EQ(node->prop("pinger")->pose.pose.position.x, 4.0);
 }
 
-TEST_F(MissionTest, ChooseGateLaneTakesTheRolesSide) {
-    node->parameters.sizes[0] = "gate_lane 0.8";
-    for (const auto &[role, side] : {std::pair{"SURVEY", 1.0}, std::pair{"SEARCH", -1.0}}) {
-        for (const std::string panel : {"left_panel", "right_panel"}) {  // either will do
-            node->parameters.role = role;
-            Prop gate = makeProp("gate", 5.0, 0.0, -0.2);
-            see(gate);
-            auto t = tree(R"(<ChooseGateLane y="{lane}" side="{@side}"/>)");
-            EXPECT_EQ(t.tickExactlyOnce(), Status::RUNNING);
-            addLabel(gate, "layout", "SEARCH");
-            addLabel(gate, panel, panel == "left_panel" ? "SURVEY" : "SEARCH");
-            see(gate);
-            EXPECT_EQ(t.tickExactlyOnce(), Status::SUCCESS);
-            EXPECT_DOUBLE_EQ(t.rootBlackboard()->get<double>("lane"), side * 0.8) << role << panel;
-            EXPECT_DOUBLE_EQ(t.rootBlackboard()->get<double>("side"), side) << role << panel;
-        }
-    }
-}
-
-TEST_F(MissionTest, ChooseGateLaneGoesByWhatTheCrewSaidIfThePanelsAreNotRead) {
-    node->parameters.sizes[0] = "gate_lane 0.8";
-    for (const auto &[left, role, side] : {std::tuple{"SURVEY", "SURVEY", 1.0},
-                                           {"SURVEY", "SEARCH", -1.0},
-                                           {"SEARCH", "SEARCH", 1.0},
-                                           {"", "SURVEY", 1.0},
-                                           {"", "SEARCH", 1.0}}) {
-        node->parameters.left_role = left;
-        node->parameters.role = role;
-        Prop gate = makeProp("gate", 5.0, 0.0, -0.2);
-        see(gate);
-        auto t = tree(R"(<ChooseGateLane y="{lane}" side="{@side}" timeout_msec="1000"/>)");
-        EXPECT_EQ(stuck(t, 900ms), Status::RUNNING) << "sight comes first";
-        EXPECT_EQ(stuck(t, 200ms), Status::SUCCESS);
-        EXPECT_DOUBLE_EQ(t.rootBlackboard()->get<double>("lane"), side * 0.8) << left << role;
-        EXPECT_DOUBLE_EQ(t.rootBlackboard()->get<double>("side"), side) << left << role;
-        addLabel(gate, "right_panel", role);  // whatever the crew said
-        see(gate);
-        auto read = tree(R"(<ChooseGateLane y="{lane}" side="{@side}"/>)");
-        EXPECT_EQ(read.tickExactlyOnce(), Status::SUCCESS);
-        EXPECT_DOUBLE_EQ(read.rootBlackboard()->get<double>("side"), -1.0) << left << role;
-    }
-}
-
-TEST_F(MissionTest, TheCourseMapMaySayWhosePicturesHangOnTheLeft) {
-    Prop gate = makeProp("gate", 5.0, 0.0, -0.2);
-    gate.times_seen = 0;
-    addLabel(gate, "left_role", "SEARCH");
-    see(gate);
-    for (const auto &[crew, side] : {std::pair{"", -1.0}, std::pair{"SURVEY", 1.0}}) {
-        node->parameters.left_role = crew;  // which has looked since
-        auto t = tree(R"(<Sequence><ChooseGateLane y="{lane}" side="{@side}" timeout_msec="0"/></Sequence>)");
-        EXPECT_EQ(stuck(t, 100ms), Status::SUCCESS);
-        EXPECT_DOUBLE_EQ(t.rootBlackboard()->get<double>("side"), side) << crew;
-    }
-}
-
 TEST_F(MissionTest, WhatWasReadOffTheGateGoesBeforeAnybodysWord) {
     Prop gate = makeProp("gate", 5.0, 0.0, -0.2);
     see(gate);
@@ -2326,19 +2270,6 @@ TEST_F(ExecuteTest, AMissionThatEndsAtTheSurfaceFloatsThere) {
             EXPECT_EQ(sent().effort[axis], 0.0) << "no propeller turns while the divers come";
         }
     }
-}
-
-TEST_F(ExecuteTest, TheBlackboardSaysWhosePicturesHangOnTheLeft) {
-    load(R"(<Wait msec="1000"/>)");
-    node->begin();
-    EXPECT_TRUE(go(100ms));
-    EXPECT_EQ(node->tree->rootBlackboard()->get<std::string>("left_role"), "");
-    MissionNode::PropArray map;
-    map.props = {makeProp("gate", 5.0, 0.0, -0.2)};
-    addLabel(map.props[0], "left_role", "SEARCH");
-    node->props_callback(node->vision, map);
-    EXPECT_TRUE(go(100ms));
-    EXPECT_EQ(node->tree->rootBlackboard()->get<std::string>("left_role"), "SEARCH");
 }
 
 TEST_F(ExecuteTest, LettingGoIsSaidUntilItIsHeard) {

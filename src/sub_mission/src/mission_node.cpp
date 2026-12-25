@@ -370,6 +370,8 @@ void MissionNode::refresh_blackboard() {
     blackboard->set("torpedo", next("torpedo"));
     blackboard->set("marker", next("marker"));
     blackboard->set("left_role", leftRole());
+    const Prop *gate = prop("gate");
+    blackboard->set("panel_read", gate != nullptr && !leftPanel(*gate).empty() ? 1 : 0);
 }
 
 void MissionNode::save_progress() {
@@ -453,6 +455,7 @@ void MissionNode::initBlackboard(BT::Blackboard &blackboard) const {
     }
     blackboard.set("role", parameters.role);
     blackboard.set("left_role", parameters.left_role);
+    blackboard.set("panel_read", 0);
     blackboard.set("side", 1.0);
     blackboard.set("passed_unseen", 0.0);
     blackboard.set("objects", 0.0);

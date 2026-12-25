@@ -69,6 +69,7 @@ class MissionNode : public rclcpp::Node {
     // Entries every tree can read:
     //   @role               SURVEY or SEARCH: the parameter's, then that of the side of the gate passed
     //   @left_role          whose pictures hang on the gate's left, by leftRole(), set before every tick
+    //   @panel_read         1 if that was read off it, set before every tick
     //   @side               +1 after the gate's left lane, -1 after its right
     //   @passed_unseen      1 while that is no more than what it was sent through, as nobody had seen the gate or
     //                       something kept it from there, and it may not have been through at all; 2 once it most

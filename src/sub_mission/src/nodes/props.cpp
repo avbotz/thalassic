@@ -178,58 +178,6 @@ class ReadLabel : public MissionAction<BT::StatefulActionNode> {
     MissionClock::time_point deadline;
 };
 
-// Gives the lane under the role's pictures: as sub_vision reads a panel of the gate, else as the crew said (left_role),
-// or as the course map has it, else the left one, as either scores.
-class ChooseGateLane : public MissionAction<BT::StatefulActionNode> {
-   public:
-    using MissionAction::MissionAction;
-
-    static BT::PortsList providedPorts() {
-        return {BT::OutputPort<double>("y", "The lane's y in the gate's frame (left positive)"),
-                BT::OutputPort<double>("side", "+1 for the left lane, -1 for the right"),
-                BT::InputPort<std::string>("role", "{@role}", "SURVEY or SEARCH"),
-                BT::InputPort<int>("timeout_msec", 8000, "How long a panel may take to be read")};
-    }
-
-    BT::NodeStatus onStart() override {
-        int timeout_msec = 0;
-        if (!read("role", role) || !read("timeout_msec", timeout_msec)) {
-            return BT::NodeStatus::FAILURE;
-        }
-        deadline = MissionClock::now() + std::chrono::milliseconds(timeout_msec);
-        return onRunning();
-    }
-
-    BT::NodeStatus onRunning() override {
-        const Prop *gate = mission.prop("gate");
-        if (const std::string left = gate != nullptr ? leftPanel(*gate) : ""; !left.empty()) {
-            return choose(left == role, "as read off the gate");
-        }
-        if (MissionClock::now() < deadline) {
-            return BT::NodeStatus::RUNNING;
-        }
-        const std::string told = mission.leftRole();
-        return told.empty() ? choose(true, "by guess: the gate's panels were not read")
-                            : choose(told == role, mission.parameters.left_role.empty()
-                                                       ? "as the course map has it: the gate's panels were not read"
-                                                       : "as the crew said: the gate's panels were not read");
-    }
-
-    void onHalted() override {}
-
-   private:
-    BT::NodeStatus choose(const bool left, const char *why) {
-        const double side = left ? 1.0 : -1.0;
-        setOutput("y", side * mission.parameters.measures().at("gate_lane"));
-        setOutput("side", side);
-        RCLCPP_INFO(logger(), "%s: %s is on the %s, %s.", name().c_str(), role.c_str(), left ? "left" : "right", why);
-        return BT::NodeStatus::SUCCESS;
-    }
-
-    std::string role;
-    MissionClock::time_point deadline;
-};
-
 // Where a prop, or the vehicle, is in a frame: for a tree to choose a side by.
 class Locate : public MissionAction<BT::SyncActionNode> {
    public:
@@ -520,7 +468,6 @@ void registerPropNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission) {
     factory.registerNodeType<PropSeen>("PropSeen", std::ref(mission));
     factory.registerNodeType<WaitForProp>("WaitForProp", std::ref(mission));
     factory.registerNodeType<ReadLabel>("ReadLabel", std::ref(mission));
-    factory.registerNodeType<ChooseGateLane>("ChooseGateLane", std::ref(mission));
     factory.registerNodeType<Locate>("Locate", std::ref(mission));
     factory.registerNodeType<LaneTaken>("LaneTaken", std::ref(mission));
     factory.registerNodeType<NearestProp>("NearestProp", std::ref(mission));

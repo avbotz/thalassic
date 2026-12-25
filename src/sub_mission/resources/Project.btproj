@@ -26,12 +26,6 @@
         <SubTree ID="BackTheWayItCame"/>
         <SubTree ID="BackThroughGate"/>
         <SubTree ID="Bins"/>
-        <Action ID="ChooseGateLane">
-            <output_port name="y">The lane's y in the gate's frame (left positive)</output_port>
-            <output_port name="side">+1 for the left lane, -1 for the right</output_port>
-            <input_port name="role" default="{@role}">SURVEY or SEARCH</input_port>
-            <input_port name="timeout_msec" default="8000">How long a panel may take to be read</input_port>
-        </Action>
         <SubTree ID="Competition"/>
         <SubTree ID="Deliver">
             <input_port name="object">Prop name of the object</input_port>

@@ -77,10 +77,7 @@
         </Fallback>
         <SubTree ID="TellTheLane"/>
         <!-- The lane passed makes the role, whichever way it was passed: a panel read late tells which one that was. -->
-        <Script code="passed := @side &gt; 0 ? 'left_panel' : 'right_panel'"/>
-        <ForceSuccess>
-          <ReadLabel prop="gate" label="{passed}" value="{@role}"/>
-        </ForceSuccess>
+        <Script code="@role := @left_role == '' ? @role : (@side &gt; 0) == (@left_role == 'SURVEY') ? 'SURVEY' : 'SEARCH'"/>
       </Sequence>
     </Task>
   </BehaviorTree>
@@ -92,7 +89,12 @@
       <Task name="pass_gate" budget_sec="150" props="gate">
         <Sequence>
           <Move name="in_front" optional="true" frame="gate" x="-2.0" y="0.0" yaw="0.0" around="true" blind="true"/>
-          <ChooseGateLane name="lane" y="{lane}" side="{@side}"/>
+          <ReactiveFallback name="panels">
+            <ScriptCondition code="@panel_read &gt; 0"/>
+            <Wait msec="8000"/>
+          </ReactiveFallback>
+          <!-- By the crew's word, or the map's, if they were not read. By nobody's, the left one: either scores. -->
+          <Script code="@side := @left_role == '' || @left_role == @role ? 1 : -1; lane := @side * @gate_lane"/>
           <SubTree ID="Style"/>
           <RetryUntilSuccessful name="twice" num_attempts="2">
             <Sequence>
@@ -252,15 +254,8 @@
       <Sequence name="role_by_the_lane">
         <LaneTaken left="{left}"/>
         <Script code="@passed_unseen := @passed_unseen &gt; 1 &amp;&amp; (left &gt; 0.9 || left &lt; 0.1) ? 0 : @passed_unseen"/>
-        <Script code="other := (@side &gt; 0 ? 1 - left : left) &gt; 0.6; @side := other ? -@side : @side;
-                      passed := @side &gt; 0 ? 'left_panel' : 'right_panel'"/>
-        <Fallback name="whose_is_whose">
-          <ReadLabel prop="gate" label="{passed}" value="{@role}"/>
-          <Sequence name="as_somebody_said">
-            <ScriptCondition name="the_other_one" code="other &amp;&amp; @left_role != ''"/>
-            <Script code="@role := @role == 'SURVEY' ? 'SEARCH' : 'SURVEY'"/>
-          </Sequence>
-        </Fallback>
+        <Script code="@side := (@side &gt; 0 ? 1 - left : left) &gt; 0.6 ? -@side : @side;
+                      @role := @left_role == '' ? @role : (@side &gt; 0) == (@left_role == 'SURVEY') ? 'SURVEY' : 'SEARCH'"/>
       </Sequence>
     </ForceSuccess>
   </BehaviorTree>
