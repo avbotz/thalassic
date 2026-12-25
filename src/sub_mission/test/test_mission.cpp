@@ -854,6 +854,39 @@ TEST_F(MissionTest, WhatItRanIntoIsGoneAroundNextTime) {
     EXPECT_TRUE(node->bumps.empty());
 }
 
+TEST_F(MissionTest, HowItWasTurnedTellsWhereAPoleStoppedIt) {
+    // Towards the side that it was held back on, whichever way it was going.
+    struct Case {
+        Point way;      // where it was sent, from where it is and as it was heading, m
+        double turned;  // by the pole, rad
+        Point pole;     // from its middle, as it is heading now
+    };
+    const auto turn = [](const Point &by, const double yaw) {
+        return Point{by.x * std::cos(yaw) - by.y * std::sin(yaw), by.x * std::sin(yaw) + by.y * std::cos(yaw)};
+    };
+    const double heading = 0.3;
+    for (const auto &[way, turned, pole] : {Case{{2.0, 0.0}, 0.0, {0.46, 0.0}},
+                                            {{2.0, 0.0}, 0.8, {0.46, 0.25}},
+                                            {{2.0, 0.5}, -0.5, {0.46, -0.25}},
+                                            {{2.0, 0.0}, 0.15, {0.46, 0.125}},
+                                            {{-2.0, 0.0}, 0.8, {-0.46, -0.25}},
+                                            {{0.0, 1.5}, 0.6, {-0.25, 0.35}},
+                                            {{0.0, -1.5}, 0.6, {0.25, -0.35}}}) {
+        SCOPED_TRACE(std::format("sent {}, {} m, turned by {} rad", way.x, way.y, turned));
+        const Point there = turn(way, heading);
+        vehicle().pose = {2.0, 1.0, -1.0, 0.0, 0.0, heading};
+        node->bumps.clear();
+        auto t = tree(std::format(R"(<Move x="{}" y="{}" yaw="{}"/>)", 2.0 + there.x, 1.0 + there.y, heading));
+        EXPECT_EQ(stuck(t, 2s), Status::RUNNING);
+        vehicle().pose[YAW] = heading + turned;
+        EXPECT_EQ(stuck(t, 8s), Status::RUNNING);
+        ASSERT_EQ(node->bumps.size(), 1u);
+        const Point it = turn(pole, heading + turned);
+        EXPECT_NEAR(node->bumps[0].x, 2.0 + it.x, 1e-6);
+        EXPECT_NEAR(node->bumps[0].y, 1.0 + it.y, 1e-6);
+    }
+}
+
 TEST_F(MissionTest, AnObstacleIsAPropAPlaceAndARadius) {
     MissionParameters parameters;
     parameters.obstacles = {"slalom_* -1.5 0.02", "table 0.0 0.72 0.11"};

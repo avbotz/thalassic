@@ -43,12 +43,21 @@ BT::PortsList::value_type timeoutPort(const int default_msec, const char *descri
 
 Point here(const Vehicle &vehicle) { return {vehicle.measured()[X], vehicle.measured()[Y]}; }
 
-// The hull's end on the way to `target`: what the vehicle is up against must be there.
-Point hullsEnd(const Vehicle &vehicle, const Point &target) {
-    constexpr double HULL = 0.5;  // m
+// Where the pole must be that stopped the vehicle on its way to `target`, as long as that is still commanded. Beside
+// the middle of the hull it has turned the vehicle towards its side: so 58 of 60 times that it was by 0.2 rad or more,
+// going ahead in recorded runs of the simulator. Of 87 poles in there this was 0.08 m off for half, and more than 0.4 m
+// for 8.
+Point whatStopped(const Vehicle &vehicle, const Point &target) {
+    constexpr double END = 0.46, SIDE = 0.35;      // m from the hull's middle
+    constexpr double BESIDE = 0.25, TURNED = 0.3;  // m to the side, for having been turned by so many rad or more
     const auto [x, y] = here(vehicle);
-    const double part = HULL / distance({x, y}, target);
-    return {x + part * (target.x - x), y + part * (target.y - y)};
+    const double heading = vehicle.measured()[YAW], sent = vehicle.target(YAW);
+    // It was going ahead, astern or to a side, as it was heading before.
+    const double way = std::round(normalizeAngle(std::atan2(target.y - y, target.x - x) - sent) / M_PI_2) * M_PI_2;
+    const double along = std::fabs(std::cos(way)) > 0.5 ? END : SIDE;
+    const double beside = BESIDE * std::clamp(normalizeAngle(heading - sent) / TURNED, -1.0, 1.0);
+    const double c = std::cos(heading + way), s = std::sin(heading + way);
+    return {x + c * along - s * beside, y + s * along + c * beside};
 }
 
 // Goes to a pose given in a frame and waits until sub_control reaches it. Unset axes keep their targets; x and y go
@@ -396,10 +405,16 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             }
         }
         if (now - progressed > STUCK_AFTER) {
+            const Point end = {target[X], target[Y]}, obstacle = whatStopped(vehicle, end);
             const BT::NodeStatus result = giveUp("stuck");
             const bool sideways = axes[X] || (axes[YAW] && !vehicle.surfacing());
             if (result == BT::NodeStatus::FAILURE && sideways) {
-                remember();
+                if (distance(here(vehicle), end) > POSITION_TOLERANCE) {
+                    // Moves that go around things will now go around this.
+                    RCLCPP_INFO(logger(), "%s: something stands at about %.2f, %.2f in odom.", name().c_str(),
+                                obstacle.x, obstacle.y);
+                    mission.bumps.push_back(obstacle);
+                }
                 return backOff();
             }
             return result;
@@ -411,13 +426,6 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         gone = turned = 0.0;
         counted_from = vehicle.measured();
         progressed = now;
-    }
-
-    // Moves that go around things will now go around this.
-    void remember() {
-        if (const Point end = {target[X], target[Y]}; distance(here(vehicle), end) > POSITION_TOLERANCE) {
-            mission.bumps.push_back(hullsEnd(vehicle, end));
-        }
     }
 
     BT::NodeStatus backOff() {
@@ -785,7 +793,7 @@ class Spiral : public MissionAction<BT::StatefulActionNode> {
         }
         if (now - progressed > STUCK_AFTER) {
             RCLCPP_WARN(logger(), "%s: something is in the way.", name().c_str());
-            bumps.push_back(hullsEnd(vehicle, {corner[X], corner[Y]}));
+            bumps.push_back(whatStopped(vehicle, {corner[X], corner[Y]}));
             return next();
         }
         return BT::NodeStatus::RUNNING;

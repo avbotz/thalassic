@@ -442,6 +442,9 @@ class Course {
     std::map<std::string, Award> awards;
     std::map<std::string, double> hits;     // what it ran into, and when first
     std::map<std::string, double> touched;  // for how long in all, s
+    // Where on the hull it is up against something, and how far that turns it from where it should be heading.
+    mutable std::array<double, 2> contact{};
+    double pushed = 0.0, pushed_until = 0.0;
     std::string role_taken;
     bool breached = false;
     std::string lost_in;  // the task that a breach put an end to; none if it was over and done
@@ -631,7 +634,7 @@ class Course {
                                                             : 0.0;
         change(v[Z], z, 0.3 * faster * DT);
         const double turn = mode[YAW] == SetpointMsg::POSITION
-                                ? towards(normalizeAngle(target[YAW] - pose[YAW]), faster * limit[YAW])
+                                ? towards(normalizeAngle(target[YAW] + pushed - pose[YAW]), faster * limit[YAW])
                             : mode[YAW] == SetpointMsg::VELOCITY ? std::clamp(streamed[YAW], -faster, faster)
                                                                  : 0.0;
         change(v[YAW], turn, 1.0 * faster * DT);
@@ -655,9 +658,51 @@ class Course {
         if (const std::string hit = collision(); !hit.empty()) {
             hits.try_emplace(hit, time);
             touched[hit] += DT;
-            giveWay(before);
+            pushed = 0.0;
+            pushed_until = time + 0.3;
+            if (!pivot(before, wanted, target[YAW])) {
+                giveWay(before);
+            }
+        } else if (time > pushed_until) {
+            pushed = 0.0;
         }
         reckon();
+    }
+
+    // What stands upright gets caught in the frame of the hull: held back beside its middle the vehicle swings around
+    // it, by up to 1 rad in the full simulator. False if it is held in its middle, or cannot.
+    bool pivot(const Pose &before, const std::array<double, 2> &wanted, const double heading) {
+        const double push = std::hypot(wanted[0], wanted[1]);
+        if (push < 0.05) {
+            return false;
+        }
+        const Pose pole = outOf(pose, {contact[0], contact[1], 0.0, 0.0, 0.0, 0.0});
+        const Pose held = into(before, pole);
+        const double c = std::cos(before[YAW]) / push, s = std::sin(before[YAW]) / push;
+        const double ahead = c * wanted[0] + s * wanted[1], left = c * wanted[1] - s * wanted[0];
+        if (ahead * held[X] + left * held[Y] < 0.1) {
+            return false;  // it is going away from that
+        }
+        const double beside = ahead * held[Y] - left * held[X];
+        if (std::fabs(beside) < 0.03) {
+            return false;
+        }
+        pushed = 0.9 * std::clamp(beside / 0.25, -1.0, 1.0);
+        const Pose wants = pose;
+        pose = before;
+        pose[Z] = wants[Z];
+        pose[YAW] += std::clamp(normalizeAngle(heading + pushed - pose[YAW]), -0.4 * DT, 0.4 * DT);
+        const Pose there = outOf({0.0, 0.0, 0.0, 0.0, 0.0, pose[YAW]}, {held[X], held[Y], 0.0, 0.0, 0.0, 0.0});
+        pose[X] = pole[X] - there[X];
+        pose[Y] = pole[Y] - there[Y];
+        if (!collision().empty()) {
+            pose = wants;
+            return false;
+        }
+        v[X] = 0.1 * wanted[0] / push;
+        v[Y] = 0.1 * wanted[1] / push;
+        v[YAW] = 0.0;
+        return true;
     }
 
     // Up against something the vehicle only goes on the ways that are free: it may still turn, dive or move sideways.
@@ -685,7 +730,11 @@ class Course {
             const Pose at = into(pose, {x, y, 0.0, 0.0, 0.0, 0.0});
             const double dx = std::max({-HULL_REAR - at[X], 0.0, at[X] - HULL_FRONT});
             const double dy = std::max(std::fabs(at[Y]) - HULL_SIDE, 0.0);
-            return std::hypot(dx, dy) < radius;
+            if (std::hypot(dx, dy) >= radius) {
+                return false;
+            }
+            contact = {at[X], at[Y]};
+            return true;
         };
         const double top = pose[Z] + HULL_TOP;
         const double bottom = pose[Z] - HULL_BOTTOM;
@@ -721,6 +770,7 @@ class Course {
                                        {-HULL_REAR, -HULL_SIDE}}) {
                 const Pose corner = into(at(layout.gate, 0.0), outOf(pose, {x, y, 0.0, 0.0, 0.0, 0.0}));
                 if (corner[X] * std::cos(towards) + corner[Y] * std::sin(towards) > away) {
+                    contact = {x, y};
                     return "the wall";
                 }
             }
