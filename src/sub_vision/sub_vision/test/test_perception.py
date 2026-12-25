@@ -1,5 +1,6 @@
 """What missions see: which props are published, when, and under what name."""
 
+import math
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
@@ -1701,6 +1702,28 @@ def test_a_map_that_has_the_crates_the_wrong_way_round_places_nothing_wrong(gues
     assert all(props[name].labels["which"] == "known" for name in names)
     assert off(props["octagon"], course) < 1.0 and off(props["gate"], course) < 1.0
     assert "cameras have to tell" in perception.map_doubt
+
+
+@pytest.mark.parametrize("name", [f"bin_{role}_{n}" for role in GAME.roles for n in (1, 2)])
+def test_a_crate_that_is_alone_on_the_map_keeps_its_name(name):
+    """The next run took it for its twin, as the map says nothing of that one, and wrote it down under
+    both names. The third then dropped both markers into it."""
+    course = Course(seed=12)
+    mapped, crate = a_map_with_crates(course, 0.0), course.props[name].pose
+    props = {k: v for k, v in mapped.props.items() if k == name or not k.startswith("bin_")}
+    perception = Perception(GAME, replace(mapped, props=props, unturned=frozenset({name})))
+    perception.set_start_heading(0.0)
+    x, y, *still = camera_over(crate)
+    way = [(x - 0.1, y, *still), (x + 0.1, y, *still, 2.0), (x, y + 0.1, *still, 2.0)]
+    bench = Bench([course], Noise(miss=0.0, false=0.0))
+    for view, detections, _ in bench.drive(way, rate=8.0, cameras=("down",)):
+        # Nothing but the picture right below
+        x, y, z = (crate[:3] - (0.0, 0.0, 0.25) - view.position) @ view.rotation
+        at = view.matrix[:2, :2] @ (x / z, y / z) + view.matrix[:2, 2]
+        boxes = [(d, (np.array(d.box[:2]) + d.box[2:]) / 2.0) for d in detections]
+        perception.process(view, [d for d, middle in boxes if math.dist(at, middle) < 120.0])
+    seen = [p.name for p in perception.props() if p.name.startswith("bin_") and p.times_seen]
+    assert seen == [name]
 
 
 def test_in_a_deeper_pool_things_stand_deeper():

@@ -826,16 +826,24 @@ class Perception:
         is noted if the map calls these two the other way round."""
 
         def unlike(names: tuple[str, ...]) -> float:
-            """By the map's names."""
+            """By the map's names. If it has only the twin of one, that must be as far from there, and as
+            much higher or lower, as the two are drawn."""
             total = 0.0
             for name, (_, fix, _) in zip(names, some, strict=False):
-                if name in self._placed:
-                    pose, _ = self._placed[name]
+                mapped = name if name in self._placed else _twin(name)
+                if mapped in self._placed:
+                    pose, _ = self._placed[mapped]
+                    aside, higher = apart(fix.pose, pose), fix.pose[2] - pose[2]
+                    if mapped != name:
+                        one, other = (
+                            c for c in self.game.crates if self.game.role_of[c.art] == role
+                        )
+                        aside -= apart(one.at, other.at)
+                        higher = abs(higher) - abs(one.rim - other.rim)
                     # Not how sure the map's place is said to be, which gives their heights too much to
                     # say: in 71 recorded searches that would have been 30 wrong names, not 18, of 284
-                    sigma = self._course.sigma_of(name)
-                    higher = (fix.pose[2] - pose[2]) ** 2 / (fix.covariance[2, 2] + CRATE_HEIGHT**2)
-                    total += (apart(fix.pose, pose) / sigma) ** 2 + higher
+                    total += (aside / self._course.sigma_of(mapped)) ** 2
+                    total += higher**2 / (fix.covariance[2, 2] + CRATE_HEIGHT**2)
             return total
 
         called = {number: name for name, number in self._crate_ids.items()}
@@ -866,9 +874,9 @@ class Perception:
     def _as_mapped(self, name: str) -> str:
         """What the map calls the crate of this ``name``, and the other way round. The first one to be
         seen may have had its twin's name, and a marker by now: so the names stay as they are."""
-        kind, _, number = name.rpartition("_")
+        kind = name.rpartition("_")[0]
         swapped = kind.startswith("bin_") and kind.removeprefix("bin_") in self._swapped
-        return f"{kind}_{3 - int(number)}" if swapped else name
+        return _twin(name) if swapped else name
 
     def _add_octagon(self, add, entrance: Level) -> Track | None:
         """Returns the table that stands under it, if that was seen."""
@@ -940,6 +948,12 @@ class Perception:
             role = self.game.role_of[art]
             number = self.game.roles[role].objects.index(art) + 1
             add(f"object_{role}_{number}", track, fix)
+
+
+def _twin(name: str) -> str:
+    """The crate that shows the same."""
+    kind, _, number = name.rpartition("_")
+    return f"{kind}_{3 - int(number)}"
 
 
 def _as_near(a: list[float], b: list[float]) -> bool:
