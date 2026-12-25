@@ -262,39 +262,6 @@ def only_stack() -> OpaqueFunction:
     return OpaqueFunction(function=lock)
 
 
-# Saved in the bag's metadata: all that says what was flown, and in what.
-_RUN_ARGUMENTS = (
-    "robot_name",
-    "mission",
-    "role",
-    "start_heading",
-    "left_role",
-    "run_time",
-    "start_delay",
-    "game",
-    "course_map",
-    "vision",
-    "gains",
-    "pinger_frequency",
-    "pinger_period",
-    "seed",
-    "conditions",
-    "course",
-    "coin_flip",
-    "pinger",
-    "hydrophones",
-    "grabber",
-    "quality",
-    "networks",
-    "DX",
-    "DY",
-    "DZ",
-    "DYAW",
-    "appearance",
-    "battery_voltage",
-)
-
-
 def recorder(exclude: Sequence[str]) -> OpaqueFunction:
     """Records while its parameter `record` says so. `exclude`: regexes matched against topic name
     endings."""
@@ -323,8 +290,11 @@ def recorder(exclude: Sequence[str]) -> OpaqueFunction:
                         "label": "_".join(filter(None, label)),
                         # 1.4 GB in a run; acoustics/ping_samples has what is around each ping.
                         "exclude": ["hydrophones/samples", *exclude],
+                        # In the bag's metadata, to say what was flown, and in what
                         "custom_data": [
-                            f"{key}={config[key]}" for key in _RUN_ARGUMENTS if config.get(key)
+                            f"{name}={value}"
+                            for name, value in config.items()
+                            if value and isinstance(value, str)  # launch_ros has a list in there
                         ],
                         "storage_config": FindPackageShare("sub_bringup")
                         / "config"

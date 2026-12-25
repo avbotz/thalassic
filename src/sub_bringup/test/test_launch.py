@@ -263,22 +263,11 @@ def test_the_recorder_builds(sim, label):
     parameters = parameters_of(node, context)
     assert parameters["label"] == label
     assert parameters["sim"] is (sim == "true") and parameters["use_sim_time"] is False
+    # What it was made with, or nobody can make the same course again
+    assert "mission=a/b.xml" in parameters["custom_data"]
     context.launch_configurations["mission"] = "none"
     [node] = entities.recorder([]).execute(context)
     assert parameters_of(node, context)["label"] == ("sim" if sim == "true" else "marlin_v3")
-
-
-def test_a_bag_says_what_it_was_made_with():
-    """Else nobody can make the same course again from it."""
-    description = get_launch_description_from_python_launch_file(str(LAUNCH_DIR / "sim_launch.py"))
-    declared = {argument.name for argument in description.get_launch_arguments()}
-    recorded = set(entities._RUN_ARGUMENTS)
-    # How it was run, watched and stored
-    others = {"restart", "record", "bag_dir", "score_dir", "jpeg_quality", "vision_device"}
-    others |= {"foxglove_port", "foxglove_compression", "groot_port", "use_sim_time", "headless"}
-    others |= {"offscreen", "window_width", "window_height", "rendering_quality", "lock_step"}
-    others |= {"realtime_factor", "segmentation_camera", "depth_camera"}
-    assert declared == recorded | others and not recorded & others
 
 
 def test_course_maps_are_found_by_name_or_path(tmp_path):
