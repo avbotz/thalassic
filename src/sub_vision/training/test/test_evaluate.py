@@ -220,6 +220,20 @@ def test_what_is_not_there_counts(drive, tmp_path):
     assert not into.sure_at["torpedo_board"]
 
 
+def test_what_may_be_a_crate_is_no_find():
+    """sub_vision says so of the first picture that it sees in one, before it is sure."""
+    view = synth.view_from("down", (0.0, 0.0, -0.9), 0.0)
+    fire = Label("fire", box(view.size[0] / 2 - 40, view.size[1] / 2 - 50, 80, 100), on="bins")
+    frames = [
+        dataset.Frame("", "s", "down", view.size, [fire], replace(view, stamp=1.0 + 0.2 * n))
+        for n in range(2)
+    ]
+    into, session = evaluate.Drives(), dataset.Session({"bin_SURVEY_1": (0.0, 0.0, -1.9, 0.0)})
+    into.take(None, Path(), frames, session, GAME, evaluate.Found())
+    assert not into.false
+    assert "maybe_bin" not in evaluate.reference(frames[:1], GAME)
+
+
 def test_a_range_that_nobody_measured_is_about_right(drive):
     """Such as in footage that was labelled by hand."""
     off = []

@@ -45,7 +45,7 @@ from sub_vision import crops, look
 from sub_vision.detect import level_view
 from sub_vision.detection import LABELS, Detection, View
 from sub_vision.models import Config, Network
-from sub_vision.perception import Perception
+from sub_vision.perception import MAYBE_A_BIN, Perception
 from sub_vision.schedule import Look, Schedule
 
 RANGES = (1.5, 3.0, 5.0, 8.0, 12.0, math.inf)  # [m] ends of the bins
@@ -327,7 +327,7 @@ class Drives:
                 if candidate is not None:
                     found.take(measured(frame), detections, looked_for)
             for p in perception.props():
-                if not p.times_seen:
+                if not p.times_seen or p.name == MAYBE_A_BIN:
                     continue
                 kind = kind_of(p.name)
                 sigma = math.sqrt(p.covariance[:2, :2].diagonal().max())
@@ -422,7 +422,8 @@ def reference(frames: list[Frame], game: Game) -> dict[str, Pose]:
     for n, frame in enumerate(labelled):
         view = replace(frame.view, stamp=1.0 + 0.6 * n)
         perception.process(view, as_detections(frame.labels, frame.size))
-    return {p.name: tuple(p.pose) for p in perception.props() if p.times_seen > 0}
+    found = (p for p in perception.props() if p.times_seen > 0 and p.name != MAYBE_A_BIN)
+    return {p.name: tuple(p.pose) for p in found}
 
 
 # Tables
