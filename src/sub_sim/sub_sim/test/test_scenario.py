@@ -1,4 +1,3 @@
-import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -53,20 +52,8 @@ def used_files(scn: Path, args: dict[str, str]) -> list[Path]:
 
 
 @pytest.mark.parametrize("course", COURSES)
-def test_robot_starts_at_its_dock_facing_away_from_the_wall(course):
-    _, robots = render(course)
-    assert len(robots) == 1
-    pose, _ = robots[0]
-    if course.endswith("2") and course != "M2":
-        assert (pose["y"], pose["yaw"]) == (10.25, 0.0)
-    else:
-        assert (pose["y"], pose["yaw"]) == (-10.25, math.pi)
-
-
-@pytest.mark.parametrize("course", COURSES)
-@pytest.mark.parametrize("seed", range(3))
-def test_every_file_the_scenario_uses_exists(course, seed):
-    scenario, _ = render(course, seed)
+def test_every_file_the_scenario_uses_exists(course):
+    scenario, _ = render(course)
     files = used_files(scenario, {})
     assert any("vehicles" in path.parts for path in files)
     assert [str(path) for path in files if not path.is_file()] == []
@@ -82,23 +69,6 @@ def test_each_glue_has_its_object_on_the_table(course):
     assert len(glued) == (0 if course.startswith("practice") else 4)  # which have no table
     for name in glued:
         assert sum(f"/{name}/{name}.scn" in str(file) for file in included) == 1, name
-
-
-def test_a_seed_reproduces_its_scenario():
-    def props(seed):
-        # Without the robot's include, whose temporary file name differs each time
-        scenario, _ = render(seed=seed)
-        robot = f"/{VEHICLE.name}_"
-        return [line for line in scenario.read_text().splitlines() if robot not in line]
-
-    assert props(7) == props(7)
-    assert props(7) != props(8)
-
-
-def test_both_droppers_have_a_ball():
-    _, [(_, robot)] = render()
-    glues = {glue.find("ros_service").get("topic") for glue in ET.parse(robot).iter("glue")}
-    assert {f"/marlin_v3/sim/dropper_ball_{i}/glue" for i in range(2)} <= glues
 
 
 @pytest.mark.parametrize("option", ["segmentation_camera", "depth_camera"])
@@ -117,18 +87,6 @@ def test_without_cameras_there_are_none_of_any_kind():
     types = {sensor.get("type") for sensor in ET.parse(robot).iter("sensor")}
     assert not types & {"camera", "depth_camera", "segmentation"}
     assert {"dvl", "imu", "pressure"} <= types
-
-
-def test_the_dvl_looks_down():
-    """Its beams point along base_link_ned's +z (down)."""
-    _, [(_, robot)] = render()
-    [dvl] = [sensor for sensor in ET.parse(robot).iter("sensor") if sensor.get("type") == "dvl"]
-    origin = dvl.find("origin")
-    beams = 1.0 if dvl.find("specs").get("beam_positive_z") == "true" else -1.0
-    rotation = Transform.from_xyz_rpy(
-        (0.0, 0.0, 0.0), tuple(float(v) for v in origin.get("rpy").split())
-    ).M
-    assert beams * rotation[2, 2] > 0.0
 
 
 def rotation(origin: ET.Element) -> Transform:

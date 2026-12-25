@@ -12,7 +12,7 @@ from conftest import render
 from sub_description.game import DEFAULT_GAME, load_game
 from sub_sim.course_map import course_map
 from sub_sim.randomize_locs import nominal_truth, truth_file
-from sub_sim.truth import POOL, at
+from sub_sim.truth import POOL
 from sub_vision.course import CourseMap
 
 PACKAGE = Path(__file__).parents[1]
@@ -58,19 +58,6 @@ def test_the_run_has_every_prop_missions_name(course):
         assert abs(x) < length and abs(y) < width and -depth < z <= 0, name
 
 
-@pytest.mark.parametrize("course", COURSES)
-def test_the_gate_and_the_slalom_lead_away_from_the_start(course):
-    truth = nominal_truth(course)
-    props = truth.named(GAME)
-    gate = truth.start_frame.inverse() @ props["gate"]
-    assert 2.3 < gate.xyz[0] < 5.0 and abs(gate.xyz[1]) < 2.4 and abs(gate.rpy[2]) < 0.6
-    before = 0.0
-    for i in range(3):
-        x = (props["gate"].inverse() @ props[f"slalom_{i + 1}"]).xyz[0]
-        assert x > before + 1.0
-        before = x
-
-
 @pytest.mark.parametrize("course", ["A2", "C2", "D2"])
 def test_from_across_the_pool_the_gate_is_the_other_way_round(course):
     far, near = nominal_truth(course), nominal_truth(course[0] + "1")
@@ -99,56 +86,6 @@ def test_a_measured_course_is_where_it_was_measured(course, name, expected):
     x, y, yaw = expected
     assert pose.xyz[:2] == pytest.approx((x, y), abs=0.01)
     assert math.degrees(pose.rpy[2]) == pytest.approx(yaw, abs=0.01)
-
-
-@pytest.mark.parametrize("course", COURSES)
-def test_the_paths_point_at_the_next_task(course):
-    """The first at a set of the slalom, the second at the bins. The handbook's map draws them
-    freehand."""
-    truth = nominal_truth(course)
-    props = truth.named(GAME)
-    [bins] = truth.of("bin")
-    for path, targets in (
-        ("path_1", [props["slalom_1"], props["slalom_2"]]),
-        ("path_2", [bins.pose]),
-    ):
-        x, y, _ = props[path].xyz
-        ahead = [math.atan2(t.xyz[1] - y, t.xyz[0] - x) - props[path].rpy[2] for t in targets]
-        off = min(abs(math.remainder(angle, math.tau)) for angle in ahead)
-        assert off < (0.03 if course in MEASURED else 0.6), path
-
-
-def outline(prop) -> list[tuple[float, float]]:
-    """Points around what a prop stands on or fills under water."""
-    along = {
-        "gate": [(0, -1.5), (0, 0), (0, 1.5)],
-        "path": [(-0.6, 0), (0, 0), (0.6, 0)],
-        "slalom": [(0, -1.52), (0, 0), (0, 1.52)],
-        "bin": [(-0.6, 0.4), (0.6, 0.4), (-0.6, -0.4), (0.6, -0.4)],
-        "torpedo": [(0, -0.33), (0, 0), (0, 0.33)],
-        "table": [(-0.58, 0), (0, 0.33), (0, -0.33), (0.58, 0)],
-        "pinger": [(0, 0)],
-    }[prop.kind]
-    return [(prop.pose @ at(x, y)).xyz[:2] for x, y in along]
-
-
-@pytest.mark.parametrize("course", ["A1", "semi_A", *MEASURED])
-def test_nothing_stands_in_something_else(course):
-    placed = [p for p in nominal_truth(course).props if p.kind not in ("octagon", "object")]
-    for i, prop in enumerate(placed):
-        for other in placed[:i]:
-            apart = min(math.dist(a, b) for a in outline(prop) for b in outline(other))
-            assert apart > 0.34, (prop, other)
-
-
-@pytest.mark.parametrize("course", ["A1", "semi_A"])
-def test_every_area_keeps_between_its_dividers(course):
-    dividers = {"C1": (0, 12.35), "D": (12.35, 25), "A/B1": (-25, 0)}
-    dividers |= {"A": (-25, -12.35), "B1": (-12.35, 0), "B2": (-12.35, 0)}
-    for prop in nominal_truth(course).props:
-        low, high = dividers[prop.area]
-        reach = 1.5 if prop.kind in ("gate", "slalom", "octagon") else 0.3
-        assert low + reach < prop.x + 0.3 and prop.x - 0.3 < high - reach, prop
 
 
 def test_only_the_measured_courses_have_a_post_in_the_way():

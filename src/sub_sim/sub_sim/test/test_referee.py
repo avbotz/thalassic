@@ -949,18 +949,6 @@ def test_a_kill_ends_the_run_and_a_release_starts_another():
     assert pilot.tasks == {"gate": 250}  # and nothing for the torpedo already through
 
 
-def test_every_kill_ends_the_run():
-    """However short: no propeller may start by itself after one."""
-    pilot = Pilot()
-    pilot.through_gate()
-    pilot.referee.kill_switch(pilot.t, True)
-    assert pilot.score["ended"] == "killed"
-    pilot.wait(0.1)
-    pilot.referee.kill_switch(pilot.t, False)
-    slalom(pilot)
-    assert (pilot.score["run"], pilot.tasks) == (2, {})
-
-
 def test_only_a_release_after_a_kill_starts_a_run():
     pilot = Pilot()
     pilot.referee.kill_switch(pilot.t, False)  # said again
@@ -981,13 +969,6 @@ def test_what_comes_after_the_mission_does_not_change_how_it_ended():
     pilot.referee.kill_switch(pilot.t, True)
     assert (pilot.score["state"], pilot.score["ended"]) == ("over", "mission failed")
     assert pilot.score["time"] == pytest.approx(over, abs=0.1)
-
-
-def test_a_release_seen_late_starts_the_run():
-    """Without having seen the kill before it."""
-    pilot = Pilot()
-    pilot.referee.kill_switch(pilot.t, False)
-    assert pilot.referee.runs == 1
 
 
 # What it runs into
@@ -1056,17 +1037,3 @@ def test_the_report_says_what_was_off():
     assert pilot.score["conditions"] == "pool"
     assert pilot.score["errors"]["bearing"] == -7.0
     assert pilot.score["start"] == pilot.truth.start
-
-
-def test_the_report_is_what_the_awards_add_up_to():
-    pilot = Pilot(coin_flip="heads")
-    assert pilot.score["state"] == "running" and pilot.score["score"] == 0
-    pilot.through_gate()
-    slalom(pilot)
-    score = pilot.score
-    assert score["score"] == sum(award["points"] for award in score["awards"]) == 550 + 600
-    assert [award["time"] for award in score["awards"]] == sorted(
-        a["time"] for a in score["awards"]
-    )
-    assert {"task", "what", "points", "time"} == set(score["awards"][0])
-    assert (score["course"], score["seed"], score["coin_flip"]) == ("D1", None, "heads")

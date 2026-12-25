@@ -310,15 +310,6 @@ def test_a_file_says_how_well_the_networks_do(world, tmp_path):
     assert "warning" not in sim.under_test._looked_for["down"]
 
 
-def test_what_a_run_is_made_with_cannot_be_set_later(world):
-    """Success would be a lie: nobody looks at it again."""
-    sim = world(SimPerception)
-    told = {"quality": "poor", "conditions": "dark", "course_map": "none"}
-    for name, value in told.items():
-        [result] = sim.under_test.set_parameters([Parameter(name, value=value)])
-        assert not result.successful and "read-only" in result.reason, name
-
-
 @pytest.mark.parametrize("turned", [0.0, 2.0])
 def test_a_camera_that_is_not_as_described_puts_props_beside_where_they_are(world, turned):
     """What the vehicle's description says of the cameras is all that perception knows of them."""

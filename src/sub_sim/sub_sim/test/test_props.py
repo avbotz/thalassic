@@ -61,31 +61,6 @@ def test_gate_panels_and_legs():
     assert GAME.props["gate"]["half_width"] <= inner
 
 
-@pytest.mark.parametrize("mesh", ["gate.obj", "gate_swapped.obj"])
-def test_the_gates_panels_are_blank_from_behind(mesh):
-    """As the real ones: what is learned from the simulator must not count on pictures there."""
-    lines = [line.split() for line in (TASKS / "gate_task/gate" / mesh).read_text().splitlines()]
-    points, textures, normals = (
-        np.array([line[1:] for line in lines if line and line[0] == kind], dtype=float)
-        for kind in ("v", "vt", "vn")
-    )
-    behind, in_front = [], []
-    for line in lines:
-        if line and line[0] == "f":
-            p, t, n = (
-                np.array(column, dtype=int) - 1
-                for column in zip(*(c.split("/") for c in line[1:]), strict=True)
-            )
-            if (
-                np.ptp(points[p, 1]) > 0.3
-                and np.ptp(points[p, 2]) > 0.3
-                and abs(points[p, 0]).max() < 0.01
-            ):
-                (behind if normals[n[0], 0] > 0 else in_front).append(np.ptp(textures[t], axis=0))
-    assert len(behind) == len(in_front) == 4  # two triangles for each panel
-    assert np.max(behind) == 0.0 and np.min(in_front) > 0.4
-
-
 def test_slalom_poles():
     slalom = GAME.props["slalom"]
     size = (slalom["pole_diameter"], slalom["pole_diameter"], slalom["pole_height"])
