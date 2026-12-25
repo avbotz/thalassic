@@ -38,13 +38,9 @@ def calibration(width=1920, height=1080, focal=1361.0, model="plumb_bob") -> Cam
     )
 
 
-def test_a_calibration_is_used_as_it_is():
-    matrix, distortion, problem = intrinsics(calibration(), (1920, 1080), FOV)
-    assert matrix[0, 0] == 1361.0 and distortion[0] == 0.1 and not problem
-
-
-def test_a_calibration_at_another_size_of_the_same_shape_is_scaled():
-    matrix, distortion, problem = intrinsics(calibration(1280, 720, 900.0), (1920, 1080), FOV)
+@pytest.mark.parametrize("made_at", [(1920, 1080, 1350.0), (1280, 720, 900.0)])
+def test_a_calibration_is_scaled_to_the_image(made_at):
+    matrix, distortion, problem = intrinsics(calibration(*made_at), (1920, 1080), FOV)
     np.testing.assert_allclose(matrix, [[1350, 0, 960], [0, 1350, 540], [0, 0, 1]])
     assert distortion[0] == 0.1 and not problem
 

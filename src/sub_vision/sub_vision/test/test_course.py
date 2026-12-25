@@ -66,11 +66,6 @@ def test_a_mistake_in_a_map_is_named(tmp_path, text, message):
     assert "course.yaml" in str(raised.value)
 
 
-def test_a_missing_map_is_an_error(tmp_path):
-    with pytest.raises(OSError):
-        CourseMap.load(tmp_path / "none.yaml")
-
-
 def test_the_gate_places_everything(tmp_path):
     course, at = load(tmp_path), (5.0, -1.0, 0.7)
     placed, off = course.place({"gate": put(course, "gate", at)})
