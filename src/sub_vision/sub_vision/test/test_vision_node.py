@@ -138,7 +138,6 @@ def make(monkeypatch, tmp_path):
     def make(capture=True, **parameters):
         settings = {
             "maps_dir": str(tmp_path / "maps"),
-            "networks": "models.yaml",
             "front_camera.horizontal_fov": 70.4,
             **parameters,
         }
@@ -748,7 +747,7 @@ def test_it_stops_while_it_opens_the_networks(make, monkeypatch):
 
     monkeypatch.setattr(vision_node, "Network", interrupted)
     with pytest.raises(ExternalShutdownException):
-        VisionNode(context=context, parameter_overrides=[Parameter("networks", value="")])
+        VisionNode(context=context)
     assert opened == ["both.onnx"]
 
 

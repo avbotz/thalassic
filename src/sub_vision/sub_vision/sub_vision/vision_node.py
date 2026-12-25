@@ -76,7 +76,7 @@ class VisionNode(Node):
         device = self._fixed("device", "auto")
         if device not in detector.DEVICES:
             raise ValueError(f"device '{device}' is not one of {detector.DEVICES}")
-        config = Config.load(self._fixed("networks", str(share / "config" / "models.yaml")))
+        config = Config.load(share / "config" / "models.yaml")
         self._cameras = {
             name: Camera(
                 name,
