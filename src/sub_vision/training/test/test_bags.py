@@ -126,15 +126,6 @@ def test_the_vehicles_pictures_wait_for_labels(tmp_path):
     assert frame.view.distortion[0] == pytest.approx(0.1)
 
 
-def test_a_recording_that_was_cut_off_says_how_to_mend_it(tmp_path):
-    record(tmp_path / "dive", [(1.0, "altitude", Range())])
-    (tmp_path / "dive/metadata.yaml").unlink()
-    with pytest.raises(SystemExit, match="ros2 bag reindex"):
-        from_bag.main([str(tmp_path / "dive"), str(tmp_path / "set")])
-    with pytest.raises(SystemExit, match="no recording"):
-        from_bag.main([str(tmp_path / "other"), str(tmp_path / "set")])
-
-
 def test_between_two_poses():
     poses = [(1.0, at(0.0, 0.0, 0.0, 0.0).M), (1.1, at(1.0, 0.0, 0.0, 0.2).M)]
     assert from_bag.between(poses, 1.025).xyz == pytest.approx((0.25, 0.0, 0.0))

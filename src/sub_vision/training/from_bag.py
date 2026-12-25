@@ -31,6 +31,7 @@ from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 
+from sub_bringup.bag import open_bag
 from sub_description.floor import Floor
 from sub_description.vehicle import Transform, Vehicle, load_vehicle
 from sub_sim.ros import seconds, transform
@@ -104,20 +105,12 @@ def shots(bag: Path, vehicle: Vehicle, every: float) -> Iterator[Shot]:
             run, floor = run + 1, Floor()
 
 
-def finished(bag: Path) -> Path:
-    """Or says what to do: the index is written last, so a recording that was cut off has none."""
-    if not bag.is_dir():
-        raise SystemExit(f"there is no recording {bag}")
-    if not (bag / "metadata.yaml").is_file():
-        raise SystemExit(f"{bag} was cut off. This mends it: ros2 bag reindex {bag}")
-    return bag
-
-
 def _open(bag: Path, topics: list[str] | None = None) -> rosbag2_py.SequentialReader:
     """At its start; with ``topics``, for those only."""
-    reader = rosbag2_py.SequentialReader()
-    formats = rosbag2_py.ConverterOptions("cdr", "cdr")
-    reader.open(rosbag2_py.StorageOptions(uri=str(bag), storage_id=""), formats)
+    try:
+        reader = open_bag(bag)
+    except ValueError as error:  # it was cut off, or there is none
+        raise SystemExit(str(error)) from error
     if topics:
         reader.set_filter(rosbag2_py.StorageFilter(topics=topics))
     return reader
@@ -162,7 +155,7 @@ def main(argv=None) -> int:
 
     vehicle, lines, count, views, floors = load_vehicle(args.robot), [], Counter(), {}, {}
     last = dict.fromkeys(synth.SIZES, -math.inf)
-    for shot in shots(finished(args.bag), vehicle, 0.99 / args.rate):
+    for shot in shots(args.bag, vehicle, 0.99 / args.rate):
         if shot.camera not in views:
             height, width = cv2.imdecode(np.frombuffer(shot.jpeg, np.uint8), 1).shape[:2]
             fov = math.radians(synth.SIZES[shot.camera][2])
