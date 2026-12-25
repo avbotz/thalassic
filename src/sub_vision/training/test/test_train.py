@@ -286,22 +286,20 @@ def test_the_entry_is_one_for_models_yaml(tmp_path):
 
 
 def test_differences_are_between_the_same_finds():
-    finds = np.zeros((30, 6 + 5 * 4))
+    finds = np.zeros((30, 6 + 3 * 4))
     finds[:2, :6] = [(10, 10, 60, 50, 0.9, 0), (12, 10, 60, 50, 0.8, 1)]
     finds[2:, 0] = 500.0 + np.arange(28)  # hardly believed
-    finds[:, 6:18] = np.tile((20.0, 20.0, 0.9), 4)
+    finds[:, 6:] = np.tile((20.0, 20.0, 0.9), 4)
     finds[1, 8] = 0.1  # not seen
     other = finds[[1, 0, *range(2, 30)]].copy()  # in another order
     other[0, 0] += 0.25
     other[0, 6] += 9.0
     other[1, 6:8] += (0.0, 0.5)
     other[1, 4] -= 0.01
-    other[1, 25] += 0.125
-    boxes, keypoints, sigmas, scores = export.differences(finds, other, 4, 0.05, fewest=10)
+    boxes, keypoints, scores = export.differences(finds, other, 4, 0.05, fewest=10)
     assert len(boxes) == len(scores) == 10
     np.testing.assert_allclose(boxes[:2], [0.0, 0.25])
     assert len(keypoints) == 39 and keypoints.max() == 0.5
-    assert len(sigmas) == 39 and sigmas.max() == 0.125
     np.testing.assert_allclose(scores[:2], [0.01, 0.0], atol=1e-9)
     # One that is missing counts if it was believed
     assert export.differences(finds, other[2:], 4, 0.05)[0].max() > 100.0

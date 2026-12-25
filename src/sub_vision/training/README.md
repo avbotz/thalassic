@@ -315,8 +315,6 @@ GPU, Windows, the settings above at their full length, a recording of the real v
 - The networks learn no thinner box than 16 pixels at a width of 960: a pole 8 m away is 3 pixels
   wide there. `train.py` and `check.py` widen labels that are thinner.
 - The simulator's water is too clear: it is good for finding mistakes, not for judging a network.
-- `export.py` keeps how far off the network expects each keypoint to be, as a second output
-  `sigmas`. Nothing uses it yet, and it is not calibrated.
 - A model says what it was made of: the sets' digests, the commit, the geometry (`thalassic_*` in
   the ONNX file's metadata).
 - Ultralytics' code is AGPL-3.0, and it says that this covers what is trained with it.
