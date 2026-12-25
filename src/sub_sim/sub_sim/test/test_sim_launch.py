@@ -20,7 +20,6 @@ from launch_ros.actions import Node
 from launch_ros.utilities import evaluate_parameters
 
 from sub_description.vehicle import load_vehicle
-from sub_sim import score
 from sub_sim.conditions import Conditions
 from sub_sim.truth import Truth
 
@@ -72,15 +71,6 @@ def test_the_vehicle_has_what_is_fitted_unless_asked_for_more(launched):
     _, context, _ = launched(grabber="true", pinger="octagon")
     more = [name for name in ("grabber", "hydrophones") if name not in fitted]
     assert context.launch_configurations["simulated_capabilities"].split() == more
-
-
-def test_score_knows_which_control_profile_is_flown(launched):
-    _, context, _ = launched()
-    assert context.launch_configurations["gains"] == score.GAINS
-    flown, own = map(score.top_speed, (score.GAINS, score.VEHICLES_GAINS))
-    assert 0.1 < own <= flown < 2.0
-    with pytest.raises(ValueError, match=r"control/fast\.yaml does not say how fast"):
-        score.top_speed("control/fast.yaml")
 
 
 def test_every_error_reaches_what_it_is_an_error_of(launched):

@@ -317,21 +317,6 @@ def test_the_configured_networks_are_as_good_as_they_were_measured():
     assert pool == Conditions.load("pool").networks
 
 
-def test_a_score_says_what_it_assumes():
-    told = "\n".join(Conditions.load("pool").describe())
-    for what in (
-        "conditions: pool",
-        "0.3 m and 10 deg",
-        "0.3 %, 1 deg/min",
-        "1 x 3 s a minute without bottom lock",
-        "opening 14% to 1.5 m and 58% to 3.2 m",
-    ):
-        assert what in told
-    assert "networks: find nothing\ncourse map: none" in "\n".join(
-        Conditions.load("dark").describe()
-    )
-
-
 # Where they go
 
 

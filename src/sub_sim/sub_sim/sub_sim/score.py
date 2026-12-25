@@ -39,7 +39,6 @@ from datetime import datetime
 from pathlib import Path
 
 import yaml
-from ament_index_python.packages import get_package_share_directory
 
 from sub_description.domain import NoDomain, own_domain
 from sub_description.vehicle import load_vehicle
@@ -52,8 +51,6 @@ STALL_TIMEOUT = 30.0  # [s] without simulated progress
 DIED = "process has died"  # what ros2 launch says of a node that did
 MARK = "SUB_SIM_SCORE_RUN"  # in the environment of all that a run starts
 TASKS = ("gate", "slalom", "bins", "torpedoes", "octagon", "home", "pinger", "time")
-GAINS = "control/gains_sim.yaml"  # sim_launch.py's,
-VEHICLES_GAINS = "control/gains.yaml"  # and the vehicle's
 ENOUGH = 24  # runs, before their mean and their worst say what to expect
 LIBC = ctypes.CDLL(None)  # loaded before any fork
 
@@ -332,8 +329,8 @@ def summary(results: list[dict]) -> dict:
     }
 
 
-def print_summary(results: list[dict], total: dict, assumed: list[str]) -> None:
-    print("", *assumed, "", header(), sep="\n")
+def print_summary(results: list[dict], total: dict, assumed: str) -> None:
+    print("", assumed, header(), sep="\n")
     for result in results:
         if "score" in result:
             print(row(result))
@@ -375,16 +372,6 @@ def print_comparison(results: list[dict], other: Path, ours: dict) -> None:
     gains = [now - then for now, then in pairs]
     error = statistics.stdev(gains) / math.sqrt(len(gains))
     print(f"\nagainst {other}: {statistics.fmean(gains):+.0f} +-{error:.0f} over {len(gains)} runs")
-
-
-def top_speed(gains: str) -> float:
-    """[m/s] ahead, by a control profile as sim_launch.py's `gains` names it."""
-    file = Path(get_package_share_directory("sub_bringup")) / "config" / gains
-    try:
-        [profile] = yaml.safe_load(file.read_text()).values()
-        return profile["ros__parameters"]["trajectory"]["horizontal"][0]
-    except (OSError, AttributeError, LookupError, TypeError, ValueError, yaml.YAMLError) as e:
-        raise ValueError(f"gains: {file} does not say how fast the vehicle goes ({e!r})") from e
 
 
 def _list(text: str) -> list[str]:
@@ -452,58 +439,48 @@ def parse(argv: list[str]) -> argparse.Namespace:
     return args
 
 
-class Assumed:
-    """What a score is made with, and makes two of them comparable, besides the runs themselves."""
+def settings(args: argparse.Namespace) -> dict:
+    """What a score is made with besides the runs themselves, as JSON gives it back. Two scores compare
+    if they have the same."""
+    given = dict(argument.split(":=", 1) for argument in args.launch_arguments)
+    vehicle = load_vehicle(given.get("robot_name", "marlin_v3"))
+    conditions = Conditions.load(args.conditions, {**given, "quality": args.quality or ""})
+    told = {
+        "mission": args.mission,
+        "pinger": args.pinger,
+        # Recorded or not, a run is the same
+        "launch_arguments": [
+            argument
+            for argument in args.launch_arguments
+            if not argument.startswith(("record:=", "bag_dir:="))
+        ],
+        "vehicle": vehicle.name,
+        "fitted": vehicle.capabilities,
+        "pretended": pretended(vehicle, given.get("grabber", "auto"), args.pinger),
+        "conditions": asdict(conditions),
+    }
+    return json.loads(json.dumps(told))
 
-    def __init__(self, args: argparse.Namespace):
-        given = dict(argument.split(":=", 1) for argument in args.launch_arguments)
-        self.conditions = Conditions.load(args.conditions, {**given, "quality": args.quality or ""})
-        self.vehicle = load_vehicle(given.get("robot_name", "marlin_v3"))
-        self.pretended = pretended(self.vehicle, given.get("grabber", "auto"), args.pinger)
-        self.gains = given.get("gains", GAINS)
-        self.speeds = [top_speed(gains) for gains in (self.gains, VEHICLES_GAINS)]
-        self.asked = {
-            "mission": args.mission,
-            "pinger": args.pinger,
-            # Recorded or not, a run is the same
-            "launch_arguments": [
-                argument
-                for argument in args.launch_arguments
-                if not argument.startswith(("record:=", "bag_dir:="))
-            ],
-        }
 
-    def settings(self) -> dict:
-        """As JSON gives it back."""
-        fitted = {"vehicle": self.vehicle.name, "fitted": self.vehicle.capabilities}
-        told = {**self.asked, **fitted, "pretended": self.pretended}
-        return json.loads(json.dumps({**told, "conditions": asdict(self.conditions)}))
-
-    def describe(self) -> list[str]:
-        """For people, above the scores."""
-        has = f"vehicle: {self.vehicle.name} with {', '.join(self.vehicle.capabilities)}"
-        if self.pretended:
-            has += f"; and as if it had {', '.join(self.pretended)}, WHICH IS NOT FITTED"
-        flown, own = self.speeds
-        goes = f"control: {self.gains}, up to {flown:g} m/s"
-        if flown > own:
-            goes += f", WHERE THE VEHICLE GOES {own:g} by {VEHICLES_GAINS}"
-        asked = [f"mission {self.asked['mission']}", f"pinger {self.asked['pinger']}"]
-        asked += self.asked["launch_arguments"]
-        return [*self.conditions.describe(), has, goes, f"asked for: {', '.join(asked)}"]
+def described(settings: dict) -> str:
+    """For people, above the scores."""
+    text = yaml.safe_dump(settings, sort_keys=False, default_flow_style=None)
+    if settings["pretended"]:
+        text += f"as if it had {', '.join(settings['pretended'])}, WHICH IS NOT FITTED\n"
+    return text
 
 
 def main() -> None:
     args = parse(sys.argv[1:])
     try:
-        assumed = Assumed(args)
+        assumed = settings(args)
     except ValueError as wrong:
         sys.exit(str(wrong))
     args.out.mkdir(parents=True, exist_ok=True)
-    batch, about, settings = Batch(args), args.out / "batch.json", assumed.settings()
-    if about.exists() and json.loads(about.read_text()) != settings:
+    batch, about = Batch(args), args.out / "batch.json"
+    if about.exists() and json.loads(about.read_text()) != assumed:
         sys.exit(f"{args.out} holds a batch with other settings: {about.read_text()}")
-    about.write_text(json.dumps(settings))
+    about.write_text(json.dumps(assumed))
 
     def interrupt(*_):
         raise KeyboardInterrupt
@@ -514,7 +491,7 @@ def main() -> None:
     runs = runs_of(args)
     done = batch.done()
     left = [run for run in runs if "score" not in done.get(run.name, {})]
-    print(*assumed.describe(), sep="\n")
+    print(described(assumed))
     print(f"{len(left)} runs to go of {len(runs)}, results in {args.out}\n\n{header()}", flush=True)
     try:
         batch.run(left)
@@ -526,9 +503,9 @@ def main() -> None:
     results = [done[run.name] for run in runs]
     total = summary(results)
     (args.out / "summary.json").write_text(json.dumps(total, indent=1))
-    print_summary(results, total, assumed.describe())
+    print_summary(results, total, described(assumed))
     if args.against:
-        print_comparison(results, args.against, settings)
+        print_comparison(results, args.against, assumed)
     if total["broken"]:
         sys.exit(2)
     if args.min_score is not None and total["mean"] < args.min_score:

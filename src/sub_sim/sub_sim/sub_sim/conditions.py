@@ -137,19 +137,6 @@ class Networks:
         models = Path(get_package_share_directory("sub_vision")) / "config" / "models.yaml"
         return finds_configured(Config.load(models).networks)
 
-    def describe(self) -> str:
-        if self.finds == "nothing":
-            return "find nothing"
-        which = {"all": "trained for every prop", "configured": "those of models.yaml"}[self.finds]
-        rates = [
-            f"{which}, which find {self.quality.recall:.0%} of what is in view in each picture"
-        ]
-        for where, known in (("", self.quality.front), (" from above", self.quality.down)):
-            for label, recalls in known.items():
-                steps = " and ".join(f"{chance:.0%} to {away:g} m" for away, chance in recalls)
-                rates.append(f"{label}{where} {steps}")
-        return ", ".join(rates)
-
 
 @dataclass(frozen=True)
 class Conditions:
@@ -221,26 +208,6 @@ class Conditions:
         drawn = {name: off(name, limit) for name, limit in limits.items()}
         drawn |= {f"{camera}_late": abs(drawn[f"{camera}_late"]) for camera in CAMERAS}
         return Errors(**drawn, dvl_gaps=self.dvl.gaps, dvl_gap=self.dvl.gap)
-
-    def describe(self) -> list[str]:
-        """What a score assumes that was made in these, for people."""
-        props, dvl, cameras, torpedoes = self.props, self.dvl, self.cameras, self.torpedoes
-        return [
-            f"conditions: {self.name}. Off by at most",
-            f"  start     {self.start.position:g} m and {self.start.turn:g} deg,"
-            f" and the gate's bearing that the crew types in {self.bearing:g} deg",
-            f"  whose pictures hang on the gate's left the crew "
-            f"{'knows' if self.left_role == 'told' else 'does not know'}",
-            f"  props     {props.DX:g}, {props.DY:g} and {props.DZ:g} m, {props.DYAW:g} rad; the"
-            f" paths, the slalom and the octagon {props.others:.0%} of that and 0.05 m",
-            f"  gyro      {100 * self.gyro.scale:g} %, {self.gyro.drift:g} deg/min",
-            f"  DVL       {100 * dvl.scale:g} %, {dvl.turn:g} deg,"
-            f" and {dvl.gaps:g} x {dvl.gap:g} s a minute without bottom lock",
-            f"  cameras   {cameras.turn:g} deg, {100 * cameras.focal:g} %, {cameras.late:g} s",
-            f"  torpedoes {torpedoes.turn:g} deg, and each {torpedoes.scatter:g} deg more",
-            f"networks: {self.networks.describe()}",
-            f"course map: {'the course as drawn' if self.course_map == 'auto' else self.course_map}",
-        ]
 
 
 def _read(name: str, *by: Path) -> tuple[Path, dict]:
