@@ -2337,6 +2337,36 @@ TEST_F(ExecuteTest, WhoeverLetsGoOfTheVehicleEndsTheRun) {
     }
 }
 
+TEST_F(ExecuteTest, SubControlTellsThatSomebodyLetGoOfTheVehicle) {
+    // Its sender did not wait until the mission would hear it too.
+    const auto says = [&](const bool let_go, const unsigned resets_so_far) {
+        MissionNode::ControllerStatus status;
+        status.armed = true;
+        status.let_go = let_go;
+        status.command_id = sent().id;
+        status.pose_resets = resets_so_far;
+        node->status_callback(status);
+        return node->let_go;
+    };
+    load(R"(<Wait msec="60000"/>)");
+    node->begin();
+    EXPECT_FALSE(says(true, resets)) << "since the release";
+    node->vehicle.moveTo({1.0, 0.0, -1.0, UNSET, UNSET, UNSET});
+    EXPECT_FALSE(says(false, resets));
+    node->vehicle.goLimp();
+    EXPECT_FALSE(says(true, resets)) << "the mission itself";
+    node->vehicle.moveTo({1.0, 0.0, -1.0, UNSET, UNSET, UNSET});
+    EXPECT_FALSE(says(false, resets));
+    EXPECT_FALSE(says(true, resets + 1)) << "a kill and a release, of which it has not heard yet";
+    EXPECT_FALSE(says(false, resets));
+    ASSERT_TRUE(go(100ms));
+    EXPECT_TRUE(says(true, resets));
+    EXPECT_FALSE(go(100ms));
+    node->finish();
+    EXPECT_EQ(node->state, StatusMsg::STOPPED);
+    EXPECT_TRUE(node->progress.over);
+}
+
 TEST_F(ExecuteTest, AMissionThatEndsAtTheSurfaceFloatsThere) {
     for (const std::string ending : {"<AlwaysSuccess/>", "<AlwaysFailure/>"}) {
         load(R"(<Sequence><Surface anywhere="true" hold_msec="100"/>)" + ending + "</Sequence>");

@@ -35,6 +35,7 @@
 
 class MissionNode : public rclcpp::Node {
    public:
+    using ControllerStatus = sub_control_interfaces::msg::ControllerStatus;
     using PoseReset = sub_control_interfaces::msg::PoseReset;
     using PropArray = sub_vision_interfaces::msg::PropArray;
     using StatusMsg = sub_mission_interfaces::msg::MissionStatus;
@@ -88,6 +89,7 @@ class MissionNode : public rclcpp::Node {
     // Another's command, from a panel or a terminal. One that lets go of the vehicle ends the run: whoever sent it
     // wants the propellers to stay off.
     void setpoint_callback(const Vehicle::SetpointMsg &msg);
+    void status_callback(const ControllerStatus &msg);
     void reset_callback(const PoseReset &msg);
     void props_callback(PropSet &props, const PropArray &msg, const PropSet::Publisher &publisher = {});
 
@@ -142,6 +144,8 @@ class MissionNode : public rclcpp::Node {
     std::vector<std::string> focused;
     bool killed = true;
     bool let_go = false;  // by somebody else, during this run
+    // sub_control has moved the vehicle for a command of this run, so that letting go is not only how the run began.
+    bool followed = false;
     // sub_control's, from one message, as only together they say whether this is still the same run.
     bool armed = false;
     bool failsafe = false;     // it has cut the thrusters: no state estimate, or no IMU

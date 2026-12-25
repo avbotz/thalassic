@@ -124,14 +124,8 @@ MissionNode::MissionNode() : rclcpp::Node("mission"), vehicle(*this) {
         }));
     subscriptions.push_back(create_subscription<PoseReset>("control/pose_reset", latched,
                                                            [this](const PoseReset &msg) { reset_callback(msg); }));
-    using sub_control_interfaces::msg::ControllerStatus;
-    subscriptions.push_back(
-        create_subscription<ControllerStatus>("control/status", 1, [this](const ControllerStatus &msg) {
-            const std::lock_guard<std::mutex> lock(state_mutex);
-            armed = msg.armed;
-            failsafe = msg.failsafe;
-            resets = msg.pose_resets;
-        }));
+    subscriptions.push_back(create_subscription<ControllerStatus>(
+        "control/status", 1, [this](const ControllerStatus &msg) { status_callback(msg); }));
     subscriptions.push_back(
         create_subscription<Vehicle::ErrorMsg>("control/error", 10, [this](const Vehicle::ErrorMsg &msg) {
             const std::lock_guard<std::mutex> lock(state_mutex);
@@ -189,6 +183,18 @@ void MissionNode::setpoint_callback(const Vehicle::SetpointMsg &msg) {
         std::ranges::all_of(msg.effort, [](double effort) { return effort == 0.0; });
     const std::lock_guard<std::mutex> lock(state_mutex);
     let_go = let_go || (lets_go && state == StatusMsg::RUNNING);
+}
+
+void MissionNode::status_callback(const ControllerStatus &msg) {
+    const std::lock_guard<std::mutex> lock(state_mutex);
+    armed = msg.armed;
+    failsafe = msg.failsafe;
+    resets = msg.pose_resets;
+    // Whoever sends a single command to let go does not wait until the mission hears it as well. Taken for one that got
+    // lost, its last one would start the propellers again.
+    const bool ours = vehicle.last_sent.id != 0 && msg.command_id == vehicle.last_sent.id;
+    followed = state == StatusMsg::RUNNING && armed && !reset_to_come() && (followed || (ours && !msg.let_go));
+    let_go = let_go || (followed && msg.let_go && !vehicle.limp);
 }
 
 void MissionNode::reset_callback(const PoseReset &msg) {
