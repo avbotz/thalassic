@@ -30,10 +30,8 @@ double norm_to_force(double normalized);
 double thruster_command(double force_n, bool reversed);
 double thruster_force(double command, bool reversed);
 
-// What a thruster draws at `command` [A], from the same T200 measurements, at the voltage set_current_voltage() gave.
-// Nothing measures the battery and the same command draws more the higher it is, so count at the highest it gets.
-inline constexpr double DEFAULT_CURRENT_VOLTAGE = 20.0;
-void set_current_voltage(double voltage);
+// What a thruster draws at `command` [A], from the same T200 measurements at 20 V: nothing measures the battery, the
+// same command draws more the higher it is, and that is the highest it gets.
 double thruster_current(double command, bool reversed);
 
 // Angle wrapped into [-pi, pi].

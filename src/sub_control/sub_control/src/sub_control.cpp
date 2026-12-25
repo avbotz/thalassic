@@ -31,6 +31,11 @@ constexpr std::array<const char*, NUM_DOF> AXIS_NAMES{"x", "y", "z", "roll", "pi
 constexpr std::array<int, NUM_DOF> AXIS_PRIORITY{Z, YAW, PITCH, X, Y, ROLL};
 // An axis the thrusters can no longer move gets (almost) no say in allocation.
 constexpr double DROPPED_AXIS_WEIGHT = 1e-6;
+// [1/s] of each normalized command: reversing at once would draw a spike.
+constexpr double MAX_COMMAND_RATE = 4.0;
+// [s] Older than this, the EKF's rates replace the gyro's, depth counts as missing, and altitude hold becomes depth
+// hold.
+constexpr double GYRO_FRESH = 0.2, DEPTH_FRESH = 2.0, ALTITUDE_FRESH = 1.0;
 // [s] for the EKF to confirm the pose reset at unkill.
 constexpr double POSE_RESET_TIMEOUT = 1.0;
 // [1/s] As ekf.yaml's acceleration_gains: between DVL velocities the EKF expects v' = gain (control - v).
@@ -54,20 +59,6 @@ Eigen::Vector3d vector3(const std::vector<double>& v, size_t offset = 0) {
 Vector6d vector6(const std::vector<double>& v) { return Eigen::Map<const Vector6d>(v.data()); }
 
 ShaperLimits shaper_limits(const std::vector<double>& v) { return {v[0], v[1], v[2]}; }
-
-// Checks sub_control_parameters.yaml cannot express: why `params` are invalid, or "" if valid.
-std::string invalid_parameters(const sub_control::Params& params) {
-    if (params.max_thruster_voltage < params.thruster_voltage) {
-        return std::format("max_thruster_voltage ({} V) is below thruster_voltage ({} V)", params.max_thruster_voltage,
-                           params.thruster_voltage);
-    }
-    for (int t = 0; t < NUM_THRUSTERS; ++t) {
-        if (vector3(params.allocation.thruster_directions, 3 * t).norm() < 1e-6) {
-            return std::format("thruster {} has no direction", t);
-        }
-    }
-    return "";
-}
 
 bool finite(const nav_msgs::msg::Odometry& msg) {
     const auto& p = msg.pose.pose;
@@ -119,10 +110,6 @@ SubControl::SubControl(const rclcpp::NodeOptions& options) : Node("sub_control",
                                     ". The gains come from a profile in config/control, which may be of an older "
                                     "format, the thruster layout from the vehicle description, and the thrusters' "
                                     "health from config/control/vehicle.yaml; launch sub_control through sub_bringup.");
-    }
-    const std::string invalid = invalid_parameters(param_listener_->get_params());
-    if (!invalid.empty()) {
-        throw std::invalid_argument(invalid);
     }
     apply_parameters(param_listener_->get_params());
 
@@ -189,10 +176,7 @@ SubControl::SubControl(const rclcpp::NodeOptions& options) : Node("sub_control",
     control_timer_ =
         this->create_timer(std::chrono::duration<double>(1.0 / params_.control_rate_hz), [this]() { run(); });
 
-    // Callbacks run newest first, so check_parameters() rejects a change before the listener's copy takes it up.
     param_listener_->setUserCallback([this](const sub_control::Params& params) { apply_parameters(params); });
-    param_cb_handle_ = this->add_on_set_parameters_callback(
-        [this](const std::vector<rclcpp::Parameter>& changes) { return check_parameters(changes); });
 
     diagnostics_ = std::make_unique<diagnostic_updater::Updater>(this);
     diagnostics_->setHardwareID(this->get_namespace());
@@ -204,25 +188,6 @@ SubControl::SubControl(const rclcpp::NodeOptions& options) : Node("sub_control",
 SubControl::~SubControl() {
     // Only a crash leaves it behind.
     marker_->clear();
-}
-
-rcl_interfaces::msg::SetParametersResult SubControl::check_parameters(
-    const std::vector<rclcpp::Parameter>& changes) const {
-    // Of what invalid_parameters() reads, these can change at runtime.
-    sub_control::Params proposed = params_;
-    for (const auto& change : changes) {
-        if (change.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
-            if (change.get_name() == "thruster_voltage") {
-                proposed.thruster_voltage = change.as_double();
-            } else if (change.get_name() == "max_thruster_voltage") {
-                proposed.max_thruster_voltage = change.as_double();
-            }
-        }
-    }
-    rcl_interfaces::msg::SetParametersResult result;
-    result.reason = invalid_parameters(proposed);
-    result.successful = result.reason.empty();
-    return result;
 }
 
 void SubControl::apply_parameters(const sub_control::Params& params) {
@@ -247,7 +212,6 @@ void SubControl::apply_parameters(const sub_control::Params& params) {
         gains_.kp[axis] = gains.kp;
         gains_.ki[axis] = gains.ki;
         gains_.kd[axis] = gains.kd;
-        gains_.integral_limit[axis] = gains.integral_limit;
     };
     set_axis(X, params.gains.x);
     set_axis(Y, params.gains.y);
@@ -255,24 +219,17 @@ void SubControl::apply_parameters(const sub_control::Params& params) {
     set_axis(ROLL, params.gains.roll);
     set_axis(PITCH, params.gains.pitch);
     set_axis(YAW, params.gains.yaw);
-    gains_.anti_windup = params.gains.anti_windup;
-    gains_.acceleration_feedforward = params.feedforward.acceleration;
-    gains_.drag_feedforward = params.feedforward.drag;
-    gains_.restoring_feedforward = params.feedforward.restoring;
 
     limits_.horizontal = shaper_limits(params.trajectory.horizontal);
     limits_.vertical = shaper_limits(params.trajectory.vertical);
     limits_.roll = shaper_limits(params.trajectory.roll);
     limits_.pitch = shaper_limits(params.trajectory.pitch);
     limits_.yaw = shaper_limits(params.trajectory.yaw);
-    limits_.translation_leash = params.trajectory.translation_leash;
-    limits_.rotation_leash = params.trajectory.rotation_leash;
 
     thruster_settings_.power_limit = layout.power_limit;
     thruster_settings_.current_limit = params.current_limit;
     set_thruster_voltage(params.thruster_voltage);
-    set_current_voltage(params.max_thruster_voltage);
-    thruster_settings_.max_command_rate = layout.max_command_rate;
+    thruster_settings_.max_command_rate = MAX_COMMAND_RATE;
     for (int t = 0; t < NUM_THRUSTERS; ++t) {
         thruster_settings_.reversed[t] = layout.thruster_reversed[t];
     }
@@ -347,7 +304,7 @@ void SubControl::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, con
     state.position = {p.position.x, p.position.y, p.position.z};
     state.orientation = orientation.normalized();
     state.linear_velocity = {t.linear.x, t.linear.y, t.linear.z};
-    if (age(imu_rate_time_, this->now()) > params_.safety.imu.rate_from_ekf_after) {
+    if (age(imu_rate_time_, this->now()) > GYRO_FRESH) {
         state.angular_velocity = {t.angular.x, t.angular.y, t.angular.z};
     }
     // Whether the EKF corrects or only predicts x/y and z; unlike the sensor streams, this catches rejected inputs.
@@ -472,8 +429,7 @@ ArmingLimits SubControl::arming_limits() const {
     const auto& safety = params_.safety;
     // A run that was going on without depth goes on without it.
     return {safety.require_kill_cycle, safety.odometry.thrusters_off_after, safety.imu.thrusters_off_after,
-            safety.depth.z_feedback_off_above,
-            recovering_ ? std::numeric_limits<double>::infinity() : safety.depth.missing_after};
+            safety.depth.z_feedback_off_above, recovering_ ? std::numeric_limits<double>::infinity() : DEPTH_FRESH};
 }
 
 bool SubControl::try_arm(const rclcpp::Time& now) {
@@ -492,7 +448,7 @@ bool SubControl::try_arm(const rclcpp::Time& now) {
         } else {
             // A new run: this pose becomes the odom origin once run() has had the EKF reset to it.
             seeded_ = false;
-            commanded_ = !params_.safety.wait_for_command;
+            commanded_ = false;
             reset_requested_.reset();
             reset_done_.reset();
         }
@@ -666,9 +622,7 @@ double SubControl::fresh_altitude(const rclcpp::Time& now) const {
     return altitude_fresh(now) ? altitude_ : std::numeric_limits<double>::quiet_NaN();
 }
 
-bool SubControl::altitude_fresh(const rclcpp::Time& now) const {
-    return age(altitude_time_, now) <= params_.safety.altitude.depth_hold_after;
-}
+bool SubControl::altitude_fresh(const rclcpp::Time& now) const { return age(altitude_time_, now) <= ALTITUDE_FRESH; }
 
 bool SubControl::odometry_fresh(const rclcpp::Time& now) const {
     return age(odom_time_, now) <= params_.safety.odometry.thrusters_off_after;
@@ -682,9 +636,7 @@ bool SubControl::dvl_measured(const rclcpp::Time& now) const {
     return dvl_heard(now) && xy_velocity_variance_ <= params_.safety.dvl.xy_feedback_off_above;
 }
 
-bool SubControl::depth_heard(const rclcpp::Time& now) const {
-    return age(depth_time_, now) <= params_.safety.depth.missing_after;
-}
+bool SubControl::depth_heard(const rclcpp::Time& now) const { return age(depth_time_, now) <= DEPTH_FRESH; }
 
 bool SubControl::depth_measured() const { return z_variance_ <= params_.safety.depth.z_feedback_off_above; }
 
@@ -852,7 +804,7 @@ void SubControl::update_measured(const rclcpp::Time& now) {
     }
     if (!hears_depth && depth_heard_) {
         RCLCPP_ERROR(this->get_logger(), "no depth for %g s: z goes on by the DVL alone, while that lasts",
-                     params_.safety.depth.missing_after);
+                     DEPTH_FRESH);
     } else if (hears_depth && !depth_heard_ && depth_ok_) {
         RCLCPP_INFO(this->get_logger(), "depth is back");
     }
@@ -998,8 +950,7 @@ void SubControl::run() {
     Vector6d wrench = controller_.update(tracked, reference, active, dt, held);
     if (!depth_ok_) {
         // Stop holding against buoyancy so the vehicle rises.
-        wrench.head<3>() -=
-            gains_.restoring_feedforward * model_.restoring_hold(state_.orientation, state_.orientation).head<3>();
+        wrench.head<3>() -= model_.restoring_hold(state_.orientation, state_.orientation).head<3>();
     }
     // After the buoyancy hold comes off, so an EFFORT axis gets exactly its effort.
     for (int axis = 0; axis < NUM_DOF; ++axis) {

@@ -1,6 +1,5 @@
-# A batch with any invalid value is rejected whole. Custom validators: sub_control_validators.hpp;
-# cross-parameter checks: invalid_parameters() in sub_control.cpp. Sizes are NUM_THRUSTERS (8) and
-# NUM_DOF (6) from utils.hpp. Doubles are checked finite first: rsl's bounds let NaN through.
+# A batch with any invalid value is rejected whole. Custom validators: sub_control_validators.hpp. Sizes are
+# NUM_THRUSTERS (8) and NUM_DOF (6) from utils.hpp. Doubles are checked finite first: rsl's bounds let NaN through.
 # Values: in sub_bringup's config/control, vehicle.yaml and, for the model, gains and trajectory,
 # gains*.yaml (https://sw.avbotz.com/thalassic/control/#configuration).
 sub_control:
@@ -21,13 +20,6 @@ sub_control:
     validation:
       finite: null
       bounds<>: [10.0, 20.0]  # data/t200_thrust.csv's range
-  max_thruster_voltage:
-    type: double
-    default_value: 20.0
-    description: "Highest the battery voltage gets, which the current is counted at [V]; at least thruster_voltage"
-    validation:
-      finite: null
-      bounds<>: [10.0, 20.0]  # data/t200_current.csv's range
   # The firmware scales every thruster down together past 75 A counted at 18 V, without telling us or knowing the
   # priorities: 60 A at 20 V stays below that.
   current_limit:
@@ -75,13 +67,6 @@ sub_control:
         fixed_size<>: 6
         finite_elements: null
         gt_elements: [0.0]
-    max_command_rate:
-      type: double
-      default_value: 0.0
-      description: "Slew limit on each normalized command [1/s]; 0 off"
-      validation:
-        finite: null
-        gt_eq<>: [0.0]
 
   # From the vehicle description, like allocation. No health default either, so a thruster that
   # config/control/vehicle.yaml does not name fails at startup.
@@ -163,40 +148,9 @@ sub_control:
           finite_elements: null
           lower_element_bounds<>: [0.0]
 
-  # Fraction of each feedforward term applied, normally 0 to 1.
-  feedforward:
-    acceleration:
-      type: double
-      default_value: 1.0
-      description: "Scale of the reference acceleration feedforward"
-      validation:
-        finite: null
-        gt_eq<>: [0.0]
-    drag:
-      type: double
-      default_value: 1.0
-      description: "Scale of the drag feedforward at the reference velocity"
-      validation:
-        finite: null
-        gt_eq<>: [0.0]
-    restoring:
-      type: double
-      default_value: 1.0
-      description: "Scale of the restoring (buoyancy) hold"
-      validation:
-        finite: null
-        gt_eq<>: [0.0]
-
   gains:
-    anti_windup:
-      type: double
-      default_value: 5.0
-      description: "Rate integrators shed command the thrusters did not produce [1/s]"
-      validation:
-        finite: null
-        gt_eq<>: [0.0]
     # No defaults: with a profile in an older format it would run, and without any feedback.
-    x: &translation_gains
+    x: &gains
       kp:
         type: double
         description: "Proportional gain [1/s^2]"
@@ -215,26 +169,11 @@ sub_control:
         validation:
           finite: null
           gt_eq<>: [0.0]
-      integral_limit:
-        type: double
-        default_value: 1.0
-        description: "Integrator clamp [m/s^2]"
-        validation:
-          finite: null
-          gt_eq<>: [0.0]
-    y: *translation_gains
-    z: *translation_gains
-    roll: &rotation_gains
-      <<: *translation_gains
-      integral_limit:
-        type: double
-        default_value: 6.0
-        description: "Integrator clamp [rad/s^2]"
-        validation:
-          finite: null
-          gt_eq<>: [0.0]
-    pitch: *rotation_gains
-    yaw: *rotation_gains
+    y: *gains
+    z: *gains
+    roll: *gains
+    pitch: *gains
+    yaw: *gains
 
   # [max velocity, max acceleration, max jerk] per group, m and rad.
   trajectory:
@@ -278,20 +217,6 @@ sub_control:
         fixed_size<>: 3
         finite_elements: null
         gt_elements: [0.0]
-    translation_leash:
-      type: double
-      default_value: 0.5
-      description: "Max reference lead over the vehicle [m]"
-      validation:
-        finite: null
-        gt<>: [0.0]
-    rotation_leash:
-      type: double
-      default_value: 0.5
-      description: "Max reference lead over the vehicle [rad]"
-      validation:
-        finite: null
-        gt<>: [0.0]
 
   # Arming and watchdogs (https://sw.avbotz.com/thalassic/control/#safety): ages [s]
   # by message stamp, and variances from odometry/filtered's covariance.
@@ -300,11 +225,6 @@ sub_control:
       type: bool
       default_value: true
       description: "Arm only after the kill switch has been engaged since startup"
-    # "Upon reactivation, the vehicle must return to a safe state (props do not start spinning)": RoboSub handbook 5.3.1.
-    wait_for_command:
-      type: bool
-      default_value: true
-      description: "Keep the thrusters neutral after a release until the first MotionSetpoint"
     # What a respawned sub_control may take up again. Its thrusters have been off since it died.
     resume_after_crash:
       type: double
@@ -337,13 +257,6 @@ sub_control:
           finite: null
           gt<>: [0.0]
     imu:
-      rate_from_ekf_after:
-        type: double
-        default_value: 0.2
-        description: "Rate feedback falls back to the EKF's [s]"
-        validation:
-          finite: null
-          gt<>: [0.0]
       thrusters_off_after:
         type: double
         default_value: 1.0
@@ -374,25 +287,10 @@ sub_control:
           finite: null
           gt_eq<>: [0.0]
     depth:
-      missing_after:
-        type: double
-        default_value: 2.0
-        description: "No depth for this long: no arming, and it is reported; z goes on by the DVL [s]"
-        validation:
-          finite: null
-          gt<>: [0.0]
       z_feedback_off_above:
         type: double
         default_value: 0.07
         description: "z feedback off, float up, above this z variance in odometry/filtered [m^2]"
-        validation:
-          finite: null
-          gt<>: [0.0]
-    altitude:
-      depth_hold_after:
-        type: double
-        default_value: 1.0
-        description: "Altitude hold becomes depth hold [s]"
         validation:
           finite: null
           gt<>: [0.0]

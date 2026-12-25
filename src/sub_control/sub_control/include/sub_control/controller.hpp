@@ -35,11 +35,6 @@ struct ControlGains {
     Vector6d ki{Vector6d::Zero()};                                                     // [1/s^3]
     Vector6d kd{Vector6d::Zero()};                                                     // [1/s]
     Vector6d integral_limit{(Vector6d() << 1.0, 1.0, 1.0, 6.0, 6.0, 6.0).finished()};  // [m/s^2], [rad/s^2]
-    double anti_windup{5.0};                                                           // [1/s] back-calculation rate
-    // Fraction applied of each feedforward: reference acceleration, drag at reference velocity, restoring hold.
-    double acceleration_feedforward{1.0};
-    double drag_feedforward{1.0};
-    double restoring_feedforward{1.0};
 };
 
 // Odom ENU pose, body FLU velocity at base_link.

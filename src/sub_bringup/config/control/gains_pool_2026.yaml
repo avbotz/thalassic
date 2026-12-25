@@ -15,11 +15,6 @@
         linear: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]     # N/(m/s), N m/(rad/s)
         quadratic: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]  # N/(m/s)^2, N m/(rad/s)^2
 
-    feedforward:  # fraction of each term applied
-      acceleration: 1.0
-      drag: 0.0
-      restoring: 0.0
-
     # [max velocity, max acceleration, max jerk]
     trajectory:
       horizontal: [0.3, 0.15, 0.3]
@@ -27,19 +22,15 @@
       roll: [0.5, 0.5, 1.0]
       pitch: [0.5, 0.5, 1.0]
       yaw: [0.6, 0.5, 1.0]
-      translation_leash: 0.5
-      rotation_leash: 0.5
 
     gains:
-      anti_windup: 5.0  # 1/s
-      x:     {kp: 7.14,  ki: 0.612, kd: 10.2,  integral_limit: 1.0}
-      y:     {kp: 5.95,  ki: 0.51,  kd: 8.5,   integral_limit: 1.0}
-      z:     {kp: 8.6,   ki: 1.62,  kd: 10.29, integral_limit: 1.0}
-      roll:  {kp: 9.6,   ki: 0.0,   kd: 8.0,   integral_limit: 6.0}
-      pitch: {kp: 7.2,   ki: 0.0,   kd: 6.0,   integral_limit: 6.0}
-      yaw:   {kp: 28.35, ki: 0.9,   kd: 23.0,  integral_limit: 6.0}
+      x:     {kp: 7.14,  ki: 0.612, kd: 10.2}
+      y:     {kp: 5.95,  ki: 0.51,  kd: 8.5}
+      z:     {kp: 8.6,   ki: 1.62,  kd: 10.29}
+      roll:  {kp: 9.6,   ki: 0.0,   kd: 8.0}
+      pitch: {kp: 7.2,   ki: 0.0,   kd: 6.0}
+      yaw:   {kp: 28.35, ki: 0.9,   kd: 23.0}
 
     allocation:
       power_limit: 0.6
       axis_weights: [1.0, 1.0, 100.0, 100.0, 100.0, 10.0]
-      max_command_rate: 4.0  # 1/s on the normalized command

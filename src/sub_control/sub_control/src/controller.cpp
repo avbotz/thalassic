@@ -12,6 +12,9 @@ double integrated_share(double speed, double slow) { return 1.0 / (1.0 + (speed 
 constexpr double SLOW_SPEED = 0.1;  // [m/s] half of it
 constexpr double SLOW_RATE = 0.3;   // [rad/s]
 
+// [1/s] Rate at which the integrators shed command that the thrusters did not produce.
+constexpr double ANTI_WINDUP = 5.0;
+
 // `integral` less what it had in a command that was not produced, `step` being that part of it, the other way round.
 // Never past zero: the rest was the reference asking for too much. An integrator that took that up would hold the
 // vehicle back for the whole move, and push it away from where it stopped without a DVL.
@@ -107,7 +110,7 @@ Vector6d MotionController::update(const VehicleState& state, const ControlRefere
 
     // Servo law, in accelerations.
     const Vector6d integral_body = integral();
-    Vector6d acceleration = gains_.acceleration_feedforward * acceleration_ref;
+    Vector6d acceleration = acceleration_ref;
     for (int axis = 0; axis < NUM_DOF; ++axis) {
         if (active[axis]) {
             acceleration[axis] += gains_.kp[axis] * position_error_[axis] + gains_.kd[axis] * velocity_error_[axis];
@@ -139,8 +142,7 @@ Vector6d MotionController::update(const VehicleState& state, const ControlRefere
 
     // Model: inertia times the servo acceleration, plus drag and buoyancy holds along the reference.
     const Vector6d inertia = model_.inertia_vector();
-    Vector6d wrench = inertia.cwiseProduct(acceleration) + gains_.drag_feedforward * model_.drag(nu_ref) +
-                      gains_.restoring_feedforward * model_.restoring_hold(q, q_ref);
+    Vector6d wrench = inertia.cwiseProduct(acceleration) + model_.drag(nu_ref) + model_.restoring_hold(q, q_ref);
     const Eigen::Vector3d spin = inertia.tail<3>().cwiseProduct(state.angular_velocity);
     wrench.tail<3>() += state.angular_velocity.cross(spin);
 
@@ -156,7 +158,7 @@ void MotionController::achieved(const Vector6d& wrench, double dt) {
         if (!active_[axis]) {
             continue;
         }
-        const double step = gains_.anti_windup * shortfall[axis] * dt;
+        const double step = ANTI_WINDUP * shortfall[axis] * dt;
         if (axis < 3) {
             translation[axis] = step;
         } else {

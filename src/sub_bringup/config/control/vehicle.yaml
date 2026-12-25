@@ -4,10 +4,9 @@
   ros__parameters:
     control_rate_hz: 50.0  # as ekf.yaml's frequency
 
-    # The ESCs are open loop: thrust is the battery's voltage's, taken at this. The current is counted at the highest.
-    thruster_voltage: 16.0      # V
-    max_thruster_voltage: 20.0  # V
-    current_limit: 60.0         # A, all eight together; the board scales every thruster down past 75
+    # The ESCs are open loop: thrust is the battery's voltage's, taken at this.
+    thruster_voltage: 16.0  # V
+    current_limit: 60.0     # A, all eight together, counted at 20 V; the board scales every thruster down past 75
 
     # Names from sub_description's vehicle.yaml. 0.0 is a dead one, which the others stand in for.
     thrusters:
@@ -23,12 +22,10 @@
     # Ages [s] and odometry/filtered variances, which z's reaches about 1.7 s after the last of both depth and DVL.
     safety:
       require_kill_cycle: true
-      wait_for_command: true    # neutral after a release until the mission's first command
       resume_after_crash: 3.0   # s; enough for a respawn, too short for a relaunch on the bench
       min_depth: 0.5            # m, of base_link: the front cradle reaches 0.38 m above it
       max_stamp_lead: 0.05  # stamps further ahead of now are a fault
       odometry: {thrusters_off_after: 0.5}
-      imu:      {rate_from_ekf_after: 0.2, thrusters_off_after: 1.0}
+      imu:      {thrusters_off_after: 1.0}
       dvl:      {xy_feedback_off_after: 1.0, xy_feedback_off_above: 0.05, dead_reckon_for: 900.0}  # s; m^2/s^2, x/y velocity; s
       depth:    {z_feedback_off_above: 0.07}  # m^2, z; drops z feedforward too, so it floats
-      altitude: {depth_hold_after: 1.0}

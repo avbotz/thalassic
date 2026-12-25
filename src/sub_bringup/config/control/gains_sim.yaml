@@ -16,11 +16,6 @@
         linear: [10.41, 8.27, 82.62, 0.0, 0.44, 0.0]     # N/(m/s), N m/(rad/s)
         quadratic: [240.5, 202.0, 0.0, 0.0, 0.0, 3.89]   # N/(m/s)^2, N m/(rad/s)^2
 
-    feedforward:  # fraction of each term applied
-      acceleration: 1.0
-      drag: 1.0
-      restoring: 1.0
-
     # [max velocity, max acceleration, max jerk]
     trajectory:
       horizontal: [0.55, 0.3, 1.5]
@@ -28,23 +23,19 @@
       roll: [0.5, 0.5, 1.0]
       pitch: [0.5, 0.5, 1.0]
       yaw: [1.5, 1.5, 5.0]
-      translation_leash: 0.5
-      rotation_leash: 0.5
 
     gains:
-      anti_windup: 5.0  # 1/s
       # 0.6 rad/s: at 0.8 a DVL that is 0.2 s late rocks the vehicle as it holds, and throws it 30 cm off in a fast spin.
-      x:     {kp: 1.08, ki: 0.216, kd: 1.8, integral_limit: 1.0}
-      y:     {kp: 1.08, ki: 0.216, kd: 1.8, integral_limit: 1.0}
-      z:     {kp: 3.0,  ki: 1.0,   kd: 3.0, integral_limit: 1.0}
-      roll:  {kp: 6.75, ki: 3.375, kd: 4.5, integral_limit: 6.0}
-      pitch: {kp: 6.75, ki: 3.375, kd: 4.5, integral_limit: 6.0}
-      yaw:   {kp: 4.32, ki: 1.728, kd: 3.6, integral_limit: 6.0}
+      x:     {kp: 1.08, ki: 0.216, kd: 1.8}
+      y:     {kp: 1.08, ki: 0.216, kd: 1.8}
+      z:     {kp: 3.0,  ki: 1.0,   kd: 3.0}
+      roll:  {kp: 6.75, ki: 3.375, kd: 4.5}
+      pitch: {kp: 6.75, ki: 3.375, kd: 4.5}
+      yaw:   {kp: 4.32, ki: 1.728, kd: 3.6}
 
     allocation:
       power_limit: 1.0
       axis_weights: [1.0, 1.0, 100.0, 450.0, 450.0, 10.0]  # per N and N m: the verticals' lever is 0.22 m
-      max_command_rate: 4.0  # 1/s on the normalized command
 
     # In place of vehicle.yaml's: stamps are the simulator's clock's, and a laptop is slower to start a node again.
     safety:

@@ -41,7 +41,7 @@ double interpolate(const Curve& curve, double command) {
 
 double active_voltage = DEFAULT_THRUSTER_VOLTAGE;
 Curve active_curve = curve_at(THRUST_FORCES, DEFAULT_THRUSTER_VOLTAGE);
-Curve current_curve = curve_at(THRUST_CURRENTS, DEFAULT_CURRENT_VOLTAGE);
+const Curve current_curve = curve_at(THRUST_CURRENTS, 20.0);
 
 }  // namespace
 
@@ -100,12 +100,6 @@ double thruster_command(double force_n, bool reversed) {
 
 double thruster_force(double command, bool reversed) {
     return reversed ? norm_to_force(-command) : norm_to_force(command);
-}
-
-void set_current_voltage(double voltage) {
-    if (!std::isnan(voltage)) {
-        current_curve = curve_at(THRUST_CURRENTS, voltage);
-    }
 }
 
 double thruster_current(double command, bool reversed) {

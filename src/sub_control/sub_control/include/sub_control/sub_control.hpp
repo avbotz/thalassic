@@ -21,7 +21,6 @@
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
-#include <rcl_interfaces/msg/set_parameters_result.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <robot_localization/srv/set_pose.hpp>
 #include <sensor_msgs/msg/imu.hpp>
@@ -104,7 +103,7 @@ class SubControl : public rclcpp::Node {
     double age(const std::optional<rclcpp::Time>& stamp, const rclcpp::Time& now) const;
     // The time a message describes: its stamp, or its arrival if it has none.
     rclcpp::Time stamp_of(const std_msgs::msg::Header& header) const;
-    // The DVL altitude, or NaN if it is older than safety.altitude.depth_hold_after.
+    // The DVL altitude, or NaN if it is stale.
     double fresh_altitude(const rclcpp::Time& now) const;
     bool altitude_fresh(const rclcpp::Time& now) const;
     bool odometry_fresh(const rclcpp::Time& now) const;
@@ -121,8 +120,6 @@ class SubControl : public rclcpp::Node {
     ArmingLimits arming_limits() const;
 
     void apply_parameters(const sub_control::Params& params);
-    // Rejects a change failing a cross-parameter check, before the parameter listener takes it up.
-    rcl_interfaces::msg::SetParametersResult check_parameters(const std::vector<rclcpp::Parameter>& changes) const;
 
     // Parameters, as set and mapped onto the pipeline
     std::unique_ptr<sub_control::ParamListener> param_listener_;
@@ -228,7 +225,6 @@ class SubControl : public rclcpp::Node {
     std::optional<Eigen::Quaterniond> imu_to_base_;
 
     rclcpp::TimerBase::SharedPtr control_timer_;
-    rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_handle_;
     // Last, so it is destroyed before what it reads.
     std::unique_ptr<diagnostic_updater::Updater> diagnostics_;
 };

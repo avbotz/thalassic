@@ -17,11 +17,6 @@
         linear: [30.0, 21.0, 66.0, 0.0, 0.4, 0.5]       # N/(m/s), N m/(rad/s)
         quadratic: [154.0, 147.0, 0.0, 0.0, 0.0, 3.5]   # N/(m/s)^2, N m/(rad/s)^2
 
-    feedforward:  # fraction of each term applied
-      acceleration: 1.0
-      drag: 1.0
-      restoring: 1.0
-
     # [max velocity, max acceleration, max jerk]
     trajectory:
       horizontal: [0.4, 0.2, 1.0]
@@ -29,21 +24,17 @@
       roll: [0.5, 0.5, 1.0]
       pitch: [0.5, 0.5, 1.0]
       yaw: [1.0, 1.0, 3.0]
-      translation_leash: 0.5
-      rotation_leash: 0.5
 
     gains:
       # 3w^2, w^3, 3w with w = 0.6 rad/s in x and y, 0.7 in z, 1.5 in roll and pitch, 1.0 in yaw. Once the model is
       # identified z and yaw can go up. Not x and y: at 0.8 a DVL that is 0.2 s late leaves no margin.
-      anti_windup: 5.0  # 1/s
-      x:     {kp: 1.08, ki: 0.216, kd: 1.8, integral_limit: 1.0}
-      y:     {kp: 1.08, ki: 0.216, kd: 1.8, integral_limit: 1.0}
-      z:     {kp: 1.47, ki: 0.343, kd: 2.1, integral_limit: 1.0}
-      roll:  {kp: 6.75, ki: 3.375, kd: 4.5, integral_limit: 6.0}
-      pitch: {kp: 6.75, ki: 3.375, kd: 4.5, integral_limit: 6.0}
-      yaw:   {kp: 3.0,  ki: 1.0,   kd: 3.0, integral_limit: 6.0}
+      x:     {kp: 1.08, ki: 0.216, kd: 1.8}
+      y:     {kp: 1.08, ki: 0.216, kd: 1.8}
+      z:     {kp: 1.47, ki: 0.343, kd: 2.1}
+      roll:  {kp: 6.75, ki: 3.375, kd: 4.5}
+      pitch: {kp: 6.75, ki: 3.375, kd: 4.5}
+      yaw:   {kp: 3.0,  ki: 1.0,   kd: 3.0}
 
     allocation:
       power_limit: 1.0
       axis_weights: [1.0, 1.0, 100.0, 450.0, 450.0, 10.0]  # per N and N m: the verticals' lever is 0.22 m
-      max_command_rate: 4.0  # 1/s on the normalized command

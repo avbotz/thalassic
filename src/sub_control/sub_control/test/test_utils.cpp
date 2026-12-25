@@ -41,20 +41,14 @@ TEST(ThrustCurve, MatchesTheMeasuredCurveAtSixteenVolts) {
     EXPECT_LT(norm_to_force(-0.08), 0.0);
 }
 
-TEST(CurrentCurve, IsTheMeasuredOneAndGrowsWithCommandAndVoltage) {
+TEST(CurrentCurve, IsTheMeasuredOneAndGrowsWithTheCommand) {
     EXPECT_NEAR(thruster_current(1.0, false), 31.208, 0.01);  // T200 data at 20 V
     EXPECT_NEAR(thruster_current(-1.0, false), 32.173, 0.01);
     EXPECT_EQ(thruster_current(0.0, false), 0.0);
     EXPECT_EQ(thruster_current(NAN, false), 0.0);
     // A mirrored propeller works as hard one way as the other hand does the other way.
     EXPECT_EQ(thruster_current(0.5, true), thruster_current(-0.5, false));
-    const double at_20 = thruster_current(0.6, false);
-    EXPECT_GT(at_20, thruster_current(0.5, false));
-    set_current_voltage(16.0);
-    EXPECT_LT(thruster_current(0.6, false), at_20);
-    set_current_voltage(NAN);  // ignored
-    EXPECT_LT(thruster_current(0.6, false), at_20);
-    set_current_voltage(DEFAULT_CURRENT_VOLTAGE);
+    EXPECT_GT(thruster_current(0.6, false), thruster_current(0.5, false));
 }
 
 TEST(ThrustCurve, FollowsTheSupplyVoltage) {
