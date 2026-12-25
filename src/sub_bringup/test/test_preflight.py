@@ -132,52 +132,29 @@ def test_two_stacks_are_seen():
 RUN = {"mission": "competition", "role": "SEARCH", "start_heading": math.pi, "run_time": 900.0}
 
 
-def test_the_mission_is_read_out():
-    results = checks.check_mission(RUN, {}, False, ["torpedoes", "droppers"])
-    assert worst(results) == OK
-    for words in ("competition", "SEARCH & Rescue", "BEHIND", "15:00", "with torpedoes, droppers"):
-        assert words in said(results)
-
-
 @pytest.mark.parametrize(
-    "values, saved, running, level, words",
+    "values, given, level, words",
     [
-        ({}, {}, False, FAIL, "a release does nothing"),
-        (RUN | {"mission": ""}, {}, False, FAIL, "a release does nothing"),
-        (RUN | {"start_heading": math.nan}, {}, False, WARN, "search all around"),
-        (
-            RUN,
-            {"role": "SURVEY"},
-            False,
-            WARN,
-            "SURVEY & Repair, but the stack has SEARCH & Rescue",
-        ),
-        (RUN, {}, True, WARN, "a mission is running"),
+        (RUN, {}, OK, "competition, SEARCH & Rescue, gate BEHIND the vehicle (tails), 15:00, with"),
+        (RUN | {"left_role": "SURVEY"}, {}, OK, "SURVEY & Repair on the left, gate BEHIND"),
+        ({}, {}, FAIL, "a release does nothing"),
+        (RUN | {"mission": ""}, {}, FAIL, "a release does nothing"),
+        (RUN | {"start_heading": math.nan}, {}, WARN, "search all around"),
+        (RUN, {"saved": {"role": "SURVEY"}}, WARN, "Repair, but the stack has SEARCH & Rescue"),
+        (RUN, {"running": True}, WARN, "a mission is running"),
+        # Two of its nodes heard different things
+        (RUN, {"disagreements": ["sub_vision has the gate AHEAD"]}, FAIL, "but sub_vision has the"),
+        # Its files were changed since sub_mission_restart looked at them, or before it came up
+        (RUN, {"error": "Error at line 7"}, FAIL, "competition does not load: Error at line 7"),
+        ({}, {"error": "no gaet.xml"}, FAIL, "nothing. The saved one does not load: no gaet.xml"),
+        (RUN, {"age": 600.0}, OK, "competition"),
+        (RUN, {"age": 20 * 3600.0}, WARN, "chosen 20 h ago"),
     ],
 )
-def test_a_mission_to_look_at(values, saved, running, level, words):
-    results = checks.check_mission(values, saved, running, [])
+def test_what_the_next_release_runs(values, given, level, words):
+    given = {"saved": {}, "running": False, "capabilities": ["droppers"]} | given
+    results = checks.check_mission(values, **given)
     assert worst(results) == level and words in said(results)
-
-
-def test_nodes_that_disagree_fail():
-    results = checks.check_mission(
-        RUN, {}, False, [], disagreements=["sub_vision has the gate AHEAD"]
-    )
-    assert worst(results) == FAIL and "but sub_vision has the gate AHEAD" in said(results)
-
-
-def test_a_mission_that_no_longer_loads_fails():
-    """Its files were changed since sub_mission_restart looked at them."""
-    results = checks.check_mission(RUN, {}, False, [], error="Error at line 7")
-    assert worst(results) == FAIL and "competition does not load: Error at line 7" in said(results)
-    # Or when the stack was started: then sub_mission_restart is not there to ask.
-    results = checks.check_mission(
-        {}, {}, False, [], error="Mission file 'gaet.xml' does not exist."
-    )
-    assert "a release does nothing. The saved one does not load: Mission file 'gaet" in said(
-        results
-    )
 
 
 @pytest.mark.parametrize(
@@ -193,20 +170,9 @@ def test_a_course_map_of_another_day_is_looked_at_again(tmp_path, ago, level, wo
     assert ("map=none" in said(results)) == (level == WARN)
 
 
-def test_yesterdays_choices_are_looked_at_again():
-    assert worst(checks.check_mission(RUN, {}, False, [], age=600.0)) == OK
-    results = checks.check_mission(RUN, {}, False, [], age=20 * 3600.0)
-    assert worst(results) == WARN and "chosen 20 h ago" in said(results)
-
-
 def test_a_supervisor_without_a_mission_takes_one_at_the_next_release():
     assert "restart" not in said(checks.check_mission({"mission": ""}, {}, False, []))
     assert "restart" in said(checks.check_mission({}, {}, False, []))
-
-
-def test_what_the_crew_said_of_the_gate_is_read_out():
-    results = checks.check_mission(RUN | {"left_role": "SURVEY"}, {}, False, [])
-    assert "SEARCH & Rescue, SURVEY & Repair on the left, gate BEHIND" in said(results)
 
 
 @pytest.mark.parametrize(
@@ -635,7 +601,7 @@ def run_preflight(tmp_path, capsys, *options):
     code = preflight.main(
         [
             "--seconds",
-            "2",
+            "1",
             "--root",
             str(with_weights(tmp_path)),
             "--file",
