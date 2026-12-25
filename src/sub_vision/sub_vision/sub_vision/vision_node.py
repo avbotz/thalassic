@@ -440,6 +440,8 @@ class VisionNode(Node):
             labels = self._schedule.labels(camera.name)
             floor = self._perception.floor
         if not looks:
+            # Foxglove shows a picture with what was found in it: it would wait for this one's
+            self._detections_pub[camera.name].publish(DetectionArray(header=header))
             return "not needed"
         image = camera.read(frame)
         floor = -self._game.pool_depth if floor is None else floor
@@ -453,9 +455,9 @@ class VisionNode(Node):
             if frame.time < self._valid_from:
                 return "before the pose reset"
             measured = self._perception.process(view, detections, image, looked_for)
+            message = detection_array(header, view, detections, measured)
+            self._detections_pub[camera.name].publish(message)
             self._props = self._perception.props(self._now() * 1e-9)
-        message = detection_array(header, view, detections, measured)
-        self._detections_pub[camera.name].publish(message)
         self._publish_props()
         camera.ages.append((self._now() - frame.time) * 1e-9)
         return ""

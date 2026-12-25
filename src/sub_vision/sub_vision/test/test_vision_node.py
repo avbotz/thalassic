@@ -709,6 +709,8 @@ def test_a_camera_that_is_not_needed_is_not_blind(make):
     odometry(node, stamp)
     show(node, stamp)
     until(lambda: front.why == "not needed")
+    [sent] = node.sent.detections  # or Foxglove would hold its picture back
+    assert Time.from_msg(sent.header.stamp) == stamp and not sent.detections
     front.appeared -= 60.0
     status = report(node, "front_camera")
     assert status.level == DiagnosticStatus.OK and status.message == "not needed"
