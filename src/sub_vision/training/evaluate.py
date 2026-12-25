@@ -22,7 +22,6 @@ into the file. In the pixi environment, after a build. Tables:
 from __future__ import annotations
 
 import argparse
-import json
 import math
 import sys
 from collections import Counter, defaultdict
@@ -41,7 +40,7 @@ from dataset import Frame, Label, Pose, Session
 from synth import SIZES
 
 from sub_description.game import Game
-from sub_vision import crops, look
+from sub_vision import look
 from sub_vision.detect import level_view
 from sub_vision.detection import LABELS, Detection, View
 from sub_vision.models import Config, Network
@@ -71,13 +70,9 @@ class Candidate:
     networks: list[Network]
 
     @classmethod
-    def load(
-        cls, file: Path, models: Path, device: str, only: list[str], lowest: float | None
-    ) -> Candidate:
+    def load(cls, file: Path, models: Path, device: str, lowest: float | None) -> Candidate:
         config, networks = Config.load(file), []
         for spec in config.networks:
-            if only and Path(spec.file).stem not in only:
-                continue
             if lowest is not None:
                 classes = tuple(replace(c, threshold=lowest) for c in spec.classes)
                 spec = replace(spec, classes=classes)
@@ -87,15 +82,11 @@ class Candidate:
                 complain(f"{error}: skipped")
         if not networks:
             raise SystemExit(f"none of {file}'s networks is in {models}: pixi run fetch-weights")
-        return cls("+".join(only) or file.stem, networks)
+        return cls(file.stem, networks)
 
-    def looks(self, view: View, closer: bool) -> list[Look]:
-        """At a picture of who knows where: at all of it, and ``closer`` along the horizon."""
-        looks = [Look(n) for n in self.networks if view.camera in n.spec.cameras]
-        if closer:
-            some = [each.network for each in looks if each.network.spec.spans]
-            looks += [Look(n, part) for n in some for part in crops.sweep(view, n.input_size)]
-        return looks
+    def looks(self, view: View) -> list[Look]:
+        """At a picture of who knows where: at all of it."""
+        return [Look(n) for n in self.networks if view.camera in n.spec.cameras]
 
 
 def detect(
@@ -555,10 +546,7 @@ def score(
     frames: list[Frame],
     sessions: dict[str, Session],
     game: Game,
-    most: int | None,
-    closer: bool,
 ) -> tuple[Found, Drives]:
-    """``most`` pictures, evenly spread, are taken of those that are not of drives."""
     name = f"{candidate.name if candidate else 'labels'} on {root.name}"
     found, drives, by_session = Found(), Drives(), defaultdict(list)
     for frame in sorted(frames, key=lambda f: f.stamp):
@@ -572,11 +560,9 @@ def score(
         return found, drives
     schedule = Schedule(candidate.networks, game)
     frames = [wanted(f, schedule) for f in frames if f.labels is not None]
-    if most and len(frames) > most:
-        frames = [frames[i] for i in np.linspace(0, len(frames) - 1, most).astype(int)]
     for n, frame in enumerate(map(measured, frames), 1):
         image = cv2.imread(str(root / frame.image))
-        looks = candidate.looks(frame.view, closer)
+        looks = candidate.looks(frame.view)
         found.take(frame, *detect(frame.view, image, looks, schedule, game))
         print(f"\r{name}: {n}/{len(frames)}", end="\n" * (n == len(frames)), file=sys.stderr)
     return found, drives
@@ -590,54 +576,39 @@ def main(argv=None) -> int:
     add("sets", type=Path, nargs="+")
     add("--networks", type=Path, nargs="*", default=[config / "models.yaml"], metavar="YAML")
     add("--model-dir", type=Path, default=sources.SOURCE.parent / "weights")
-    add("--only", nargs="+", default=[], metavar="NETWORK", help="just these, by file name")
-    add("--each", action="store_true", help="every network by itself")
     add("--lowest", type=float, help="score to believe, instead of each network's own")
     add("--labels", action="store_true", help="also as if a network found just what is labelled")
     add("--camera", choices=("front", "down"), default="front", help="of pictures that do not say")
     add("--device", default="auto", choices=("auto", "cpu", "gpu"))
-    add("--most", type=int, help="pictures of each set, besides drives")
-    add("--closer", action="store_true", help="look at parts of them too, as for what is far away")
-    add("--json", type=Path, help="write the best score at every label and the wrong ones too")
     add(
         "--believe", type=Path, metavar="YAML", help="write the networks with the scores to believe"
     )
     args = parser.parse_args(argv)
-    if args.believe and (len(args.networks) != 1 or len(args.sets) != 1 or args.each):
+    if args.believe and (len(args.networks) != 1 or len(args.sets) != 1):
         parser.error("--believe is for one list of networks on one set")
 
     cv2.setNumThreads(2)
     game = Game.from_file(props.GAME)
     sets = {root: dataset.read(root, args.camera, unlabelled=True) for root in args.sets}
-    scores, results = {}, []
+    results = []
 
     # What to show side by side
-    groups = [[(file, args.only) for file in args.networks]] if args.networks else []
-    if args.each:
-        every = ((f, Path(s.file).stem) for f in args.networks for s in Config.load(f).networks)
-        groups = [[(file, [stem])] for file, stem in every if not args.only or stem in args.only]
-    if args.labels:
-        groups.append([None])
-    for group in groups:
+    for group in filter(None, (args.networks, [None] if args.labels else [])):
         columns, found, driven = [], [], []
-        for which in group:
+        for file in group:
             candidate = None
-            if which is not None:
-                file, only = which
-                candidate = Candidate.load(file, args.model_dir, args.device, only, args.lowest)
+            if file is not None:
+                candidate = Candidate.load(file, args.model_dir, args.device, args.lowest)
             for root, (frames, sessions) in sets.items():
                 columns.append(f"{candidate.name if candidate else 'labels'} on {root.name}")
-                one, ways = score(candidate, root, frames, sessions, game, args.most, args.closer)
+                one, ways = score(candidate, root, frames, sessions, game)
                 found.append(one)
                 driven.append(ways)
                 results.append(one)
-                scores[columns[-1]] = {"found": one.best, "wrong": one.wrong}
         if any(r.pictures for r in found):
             show_found(columns, found)
         if any(r.minutes for r in driven):
             show_drives(columns, driven)
-    if args.json:
-        args.json.write_text(json.dumps(scores))
     if args.believe:
         believe(args.networks[0], results[0], args.believe)
     return 0
