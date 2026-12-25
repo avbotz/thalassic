@@ -13,12 +13,13 @@ from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
+from builtin_interfaces.msg import Time as Stamp
 from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import Range
+from sensor_msgs.msg import CameraInfo, Range
 from std_msgs.msg import Header
 from tf2_ros import Buffer, TransformListener
 
@@ -79,6 +80,8 @@ class SimPerception(Node):
         finds, self._quality = networks.labels(fixed("keypoints", False)), networks.quality
         self._detector = SimulatedDetector(truth, game, self._quality, truth.seed or 0, finds)
         self._looked_for = {camera: frozenset(labels) for camera, labels in finds.items()}
+        # The simulator's images, if it renders any: detections are of these, and carry their stamps
+        rendered = fixed("rendered", False)
         self._eyes, self._periods = [], {}
         for name, rate in (("front", 8.0), ("down", 5.0)):  # what sub_vision manages, or the camera
             rate = fixed(f"{name}_rate", rate)
@@ -87,6 +90,8 @@ class SimPerception(Node):
             self._periods[name] = 1.0 / rate
             camera = Camera.of(self._vehicle, name)
             *off, late = (getattr(truth.errors, f"{name}_{k}") for k in (*"xyz", "focal", "late"))
+            if rendered:  # images are only turned
+                off[-1] = late = 0.0
             self._eyes.append(Eye(camera, camera.off_by(*off), late))
         course_map = fixed("course_map", "")
         self._perception = Perception(game, CourseMap.load(course_map) if course_map else None)
@@ -99,6 +104,9 @@ class SimPerception(Node):
         self._now = 0.0
         self._poses: deque[tuple[float, Transform]] = deque(maxlen=100)  # the last 2 s
         self._due = dict.fromkeys(self._periods, 0.0)
+        self._pictures: deque[tuple[Eye, Stamp]] = (
+            deque()
+        )  # to look at, once it is known from where
         self._frames: deque[Frame] = deque()  # waiting for the networks' latency and their pose
         self._valid_from = -math.inf  # since when odom is what it is now
         self._last_props = -math.inf
@@ -116,6 +124,14 @@ class SimPerception(Node):
         }
         self._props_pub = self.create_publisher(PropArray, "vision/props", 10)
         listen(self, "sim/odometry", self._on_odometry, 50)
+        self._rendered = rendered
+        for eye in self._eyes if rendered else ():
+            self.create_subscription(
+                CameraInfo,
+                f"{eye.described.name}_camera/camera_info",
+                lambda msg, eye=eye: self._take(eye, msg.header.stamp),
+                qos_profile_sensor_data,
+            )
         for prop in truth.of("object"):
             listen(
                 self,
@@ -158,21 +174,34 @@ class SimPerception(Node):
         if math.isfinite(msg.start_heading):  # the mission turns to it, whatever our parameter says
             self._perception.set_start_heading(msg.start_heading)
 
+    def _take(self, eye: Eye, stamp: Stamp) -> None:
+        """A picture, if the networks are through with the one before."""
+        name, t = eye.described.name, seconds(stamp)
+        if t >= self._due[name]:
+            period = self._periods[name]
+            self._due[name] = max(self._due[name] + period, t + period / 2)
+            self._pictures.append((eye, stamp))
+
+    def _pose_at(self, t: float) -> Transform:
+        """Where the vehicle was. Between two samples 20 ms apart it hardly turns."""
+        after = next((i for i, (at, _) in enumerate(self._poses) if at >= t), 0)
+        (t0, a), (t1, b) = self._poses[max(after - 1, 0)], self._poses[after]
+        part = (t - t0) / (t1 - t0) if t0 < t < t1 else 1.0
+        return Transform(a.M + part * (b.M - a.M))
+
     def _on_odometry(self, vehicle: Sample) -> None:
         now = self._now = vehicle.t
-        stamp = Time(nanoseconds=round(now * 1e9)).to_msg()
         self._poses.append((now, Transform(FLIP @ vehicle.pose.M @ self._base_link)))
-        for eye in self._eyes:
-            camera = eye.described
-            if now < self._due[camera.name]:
-                continue
-            period = self._periods[camera.name]
-            self._due[camera.name] = max(self._due[camera.name] + period, now + period / 2)
+        for eye in () if self._rendered else self._eyes:
+            self._take(eye, Time(nanoseconds=round(now * 1e9)).to_msg())
+        while self._pictures and seconds(self._pictures[0][1]) <= now:
+            eye, stamp = self._pictures.popleft()
+            camera, t = eye.described, seconds(stamp)
             frame = self._vehicle.devices[f"{camera.name}_camera"].frame
-            # Where it was when the frame was taken, to the next sample
-            pose = next(pose for t, pose in self._poses if t >= now - eye.late)
-            detections = self._detector.detect(eye.real, pose, now, vehicle.turning)
-            self._frames.append(Frame(camera, Header(stamp=stamp, frame_id=frame), now, detections))
+            detections = self._detector.detect(
+                eye.real, self._pose_at(t - eye.late), t, vehicle.turning
+            )
+            self._frames.append(Frame(camera, Header(stamp=stamp, frame_id=frame), t, detections))
         while self._frames and self._frames[0].time + self._quality.latency <= now:
             if not self._look(self._frames[0]) and now - self._frames[0].time < MAX_WAIT:
                 break  # until odometry has reached it

@@ -190,6 +190,7 @@ def _ground_truth(context: LaunchContext):
     }
     truth = {"truth_file": config["truth_file"], "robot_name": config["robot_name"]}
     alone = config["mission"] in AFTER_THE_GATE
+    headless = IfCondition(LaunchConfiguration("headless")).evaluate(context)
     nodes = [
         Node(
             executable="sim_referee",
@@ -221,6 +222,7 @@ def _ground_truth(context: LaunchContext):
                         "conditions": config["conditions"],
                         "quality": config["quality"],
                         "networks": config["networks"],
+                        "rendered": not headless,
                     },
                 ],
                 **common,

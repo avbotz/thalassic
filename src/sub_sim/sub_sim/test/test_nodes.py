@@ -24,8 +24,8 @@ from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.serialization import serialize_message
 from rclpy.time import Time
-from sensor_msgs.msg import Range
-from std_msgs.msg import Bool, String
+from sensor_msgs.msg import CameraInfo, Range
+from std_msgs.msg import Bool, Header, String
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
 import sub_sim.conditions
@@ -368,6 +368,32 @@ def test_a_late_stamp_puts_props_where_they_were(world):
     assert late["front"] == pytest.approx([0.2] * len(late["front"]), abs=0.011)
     assert late["down"] == pytest.approx([0.0] * len(late["down"]), abs=1e-9)
     assert heard
+
+
+def test_with_rendered_cameras_detections_are_of_their_images(world):
+    """Same stamps, or a viewer draws the boxes on later images. An image is taken between two
+    samples of the vehicle's pose."""
+    sim = world(SimPerception, parameters={"quality": "perfect", "rendered": "true"})
+    found = sim.listen(DetectionArray, "vision/detections", qos_profile_sensor_data)
+    image = sim.publisher(CameraInfo, "front_camera/camera_info", qos_profile_sensor_data)
+    looked = []
+    see = sim.under_test._detector.detect
+    sim.under_test._detector.detect = lambda camera, pose, *rest: (
+        looked.append(pose.xyz[0]) or see(camera, pose, *rest)
+    )
+    sim.wait(0.1)
+    stamps, places, start = [], [], sim.pose.xyz
+    for i in range(1, 26):
+        x = start[0] + 0.02 * i
+        stamp = Time(nanoseconds=round((sim.time + 0.005) * 1e9)).to_msg()
+        image(CameraInfo(header=Header(stamp=stamp)))
+        stamps.append(stamp)
+        places.append(x - 0.015)  # a quarter of the way to the next sample
+        sim.tick(at(x, *start[1:], sim.pose.rpy[2]))
+    sim.wait(1.0)
+    assert 3 <= len(found) == len(looked) <= 5  # 8 Hz of the images' 50
+    at_images = [stamps.index(message.header.stamp) for message in found]
+    assert looked == pytest.approx([places[i] for i in at_images], abs=1e-6)
 
 
 def test_props_become_unsure_while_the_dvl_is_silent(world, tmp_path):
