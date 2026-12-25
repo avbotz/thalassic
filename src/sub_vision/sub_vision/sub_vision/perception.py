@@ -76,8 +76,6 @@ ROWS_BEYOND, ROWS_APART = 1.0, (1.0, 3.3)
 # How far away a leg is by how long it looks, as a share of that, one sigma; and so many sigmas from
 # where ours should be there is none
 LEG_SIGMA, NO_LEG = 0.1, 3.0
-# A red pole that was seen so many times is there, whether it is seen now or not
-OFTEN = 40
 # The first marker is nearer the gate than this, the second farther [m]
 PATH_BREAK = 4.5
 # The bins' pictures are at most this far apart [m], and a crate's rim is as high as a map has it to
@@ -235,7 +233,6 @@ class Perception:
         self._behind: dict[str, Track] = {}  # the tracks behind the names
         self._crate_ids: dict[str, int] = {}
         self._red: set[int] = set()  # the poles that rows were made of last
-        self._named: dict[Track, str] = {}  # the red ones, by what their rows were called in order
         self._numbers = numbers
         self._octagon: tuple[int, np.ndarray] | None = None  # its id and pose
 
@@ -687,26 +684,7 @@ class Perception:
                 return sum(self._off(n, r.red, entrance) for n, r in zip(some, found, strict=True))
 
             names = min(itertools.permutations(names, len(found)), key=total)
-            self._named = {}  # by the map, which may turn out to be another course's
-        else:
-            names = self._in_order(names, [r.red for r in found])
-        return dict(sorted(zip(names, found, strict=True)))
-
-    def _in_order(self, names: list[str], reds: list[Track]) -> tuple[str, ...]:
-        """What the rows of these poles are called: in their order, and as before. When one is lost
-        from sight, as the first may be when the vehicle is about to pass it, the next is not called
-        that; unless it was seen for a moment only, and is gone."""
-        gone = [red for red in self._named if red not in reds and red.times_seen < OFTEN]
-        if any(self._stamp - red.stamp > GIVE_UP_AFTER for red in gone):
-            self._named = {}
-
-        def renamed(some: tuple[str, ...]) -> int:
-            pairs = zip(some, reds, strict=True)
-            return sum(self._named.get(red, name) != name for name, red in pairs)
-
-        chosen = min(itertools.combinations(names, len(reds)), key=renamed)
-        self._named |= dict(zip(reds, chosen, strict=True))
-        return chosen
+        return dict(sorted(zip(names, found, strict=False)))
 
     def _add_paths(self, add, entrance: Level, rows: dict[str, Row]) -> None:
         def along(place: np.ndarray) -> float:

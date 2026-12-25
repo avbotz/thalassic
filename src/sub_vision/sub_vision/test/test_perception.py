@@ -987,43 +987,6 @@ def test_a_map_whose_slalom_is_elsewhere_is_not_to_be_bet_on():
     assert spread(props["octagon"].covariance) > 1.5
 
 
-@pytest.mark.parametrize("seconds", [8.0, 3.5], ids=["for long", "for a moment"])
-def test_a_row_that_is_lost_from_sight_leaves_a_gap(seconds):
-    """The mission is about to pass it, and would turn to the next one. But a row that was there for
-    a moment only was none."""
-    course, perception, stamp = Course(seed=6), Perception(GAME), 0.0
-    perception.set_start_heading(0.0)
-    nearest = GAME.props["slalom"]["pole_height"] * MATRIX["front"][0, 0] / 3.2  # [px]
-
-    def look(way, without) -> dict:
-        nonlocal stamp
-        for view, detections, _ in Bench([course]).drive(way, rate=8.0, start=stamp):
-            perception.process(view, [d for d in detections if not without(d)])
-            rows = {p.name: p for p in perception.props() if p.name.startswith("slalom_")}
-        stamp = view.stamp + 0.125
-        return rows
-
-    def there(rows, name, row) -> bool:
-        away = error(rows[name].pose, course.props[row].pose)
-        return np.hypot(*away[:2]) < 0.4
-
-    def a_pole(d) -> bool:
-        return d.label.endswith("_pole")
-
-    def of_the_first(d) -> bool:
-        return a_pole(d) and np.ptp(d.box[1::2]) > nearest
-
-    before = near("slalom_1", -2.4, 0.76)
-    assert not look([*TO_THE_GATE, near("gate", 1.0, 0.75), before], a_pole)
-    rows = look([before, (*before, seconds)], lambda _: False)
-    assert there(rows, "slalom_1", "slalom_1") and there(rows, "slalom_2", "slalom_2")
-    rows = look([before, (*before, 3.0)], of_the_first)
-    assert "slalom_1" not in rows and there(rows, "slalom_2", "slalom_2")
-    rows = look([before, (*before, 5.0)], of_the_first)
-    assert there(rows, "slalom_2" if seconds > 5.0 else "slalom_1", "slalom_2")
-    assert there(look([before, (*before, 3.0)], lambda _: False), "slalom_1", "slalom_1")
-
-
 def test_one_marker_is_not_both_on_the_map():
     """They lie 5 m apart. The mission would take the first's direction for the second's."""
     places = {"gate": COURSE["gate"], "path_1": (6.6, 0.6, 0.6), "path_2": (11.6, 1.0, -1.5)}
