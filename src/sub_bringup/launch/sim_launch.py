@@ -17,7 +17,7 @@ from launch.actions import (
 from launch.conditions import IfCondition
 from launch.event_handlers import OnShutdown
 from launch.launch_context import LaunchContext
-from launch.substitutions import IfElseSubstitution, LaunchConfiguration
+from launch.substitutions import IfElseSubstitution, LaunchConfiguration, PythonExpression
 from launch_ros.actions import ComposableNodeContainer, Node
 from launch_ros.descriptions import ComposableNode
 from launch_ros.parameter_descriptions import ParameterValue
@@ -432,19 +432,12 @@ def sim_launch_arguments() -> list[DeclareLaunchArgument]:
             description="Render the cameras without a window, so without a display",
         ),
         DeclareLaunchArgument(
-            "lock_step",
-            default_value="true",
-            description=(
-                "Make the simulation wait for the cameras' frames, so a slow computer "
-                "slows the simulation instead of dropping frames"
-            ),
-        ),
-        DeclareLaunchArgument(
             "realtime_factor",
             default_value="1.0",
             description=(
-                "How many times faster than real time to simulate, if the computer keeps up; "
-                "everything runs on /clock, so only a headless simulation gains from it"
+                "How many times faster than real time to simulate, if the computer keeps up. The "
+                "simulator waits for each of sub_control's cycles then, so that none is missed; only "
+                "a headless simulation gains from it"
             ),
         ),
         DeclareLaunchArgument(
@@ -491,13 +484,22 @@ def generate_launch_description():
                 "publish_clock": True,
                 "use_sim_time": False,
                 "seed": ParameterValue(LaunchConfiguration("seed"), value_type=int),
-                "lock_step": ParameterValue(LaunchConfiguration("lock_step"), value_type=bool),
+                # A slow computer slows the simulation instead of dropping the cameras' frames
+                "lock_step": True,
                 "offscreen": ParameterValue(LaunchConfiguration("offscreen"), value_type=bool),
                 "realtime_factor": ParameterValue(
                     LaunchConfiguration("realtime_factor"), value_type=float
                 ),
                 # Also the rate of /clock [Hz]: a whole number of physics steps.
                 "state_publish_rate": 100.0,
+                # [s] Just less than the 0.02 s of sub_control, whose cycle it then waits for. Not in real
+                # time: a sub_control that crashes there is to be missed for as long as on the vehicle
+                "max_setpoint_age": ParameterValue(
+                    PythonExpression(
+                        ["0.019 if ", LaunchConfiguration("realtime_factor"), " > 1.0 else 0.0"]
+                    ),
+                    value_type=float,
+                ),
                 # compressed_image_transport's parameters: the topic, dots for slashes.
                 (robot_name, ".front_camera.image_raw.compressed.jpeg_quality"): jpeg_quality,
                 (robot_name, ".down_camera.image_raw.compressed.jpeg_quality"): jpeg_quality,

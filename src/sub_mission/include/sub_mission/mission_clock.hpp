@@ -21,6 +21,8 @@ class MissionClock {
     static time_point now();
     // Pauses or not: for the run's 15 minutes, which go on, and for how old a message is.
     static time_point unpaused();
+    // Paused or not. In simulation as long as simulated time takes, so a mission thinks as often however fast that goes.
+    static void sleep(duration time);
     static void pause();
     static void resume();
 };

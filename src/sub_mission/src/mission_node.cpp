@@ -750,7 +750,7 @@ void MissionNode::execute() {
     begin();
     while (rclcpp::ok() && !interrupted && step()) {
         // Unlocked, so the callbacks get in.
-        std::this_thread::sleep_for(TICK);
+        MissionClock::sleep(TICK);
     }
     finish();
     // Somebody reaches for the vehicle next. A sub_control that is coming back from a crash would take hold of it, if

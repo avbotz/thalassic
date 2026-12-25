@@ -1,8 +1,5 @@
 #include "sub_sim_sensors/sim_thrusters.hpp"
 
-#include "rcl_interfaces/msg/set_parameters_result.hpp"
-#include "rclcpp_components/register_node_macro.hpp"
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -10,72 +7,57 @@
 #include <stdexcept>
 #include <vector>
 
+#include "rcl_interfaces/msg/set_parameters_result.hpp"
+#include "rclcpp_components/register_node_macro.hpp"
+
 using namespace std::chrono_literals;
 
-SimThrusters::SimThrusters(const rclcpp::NodeOptions& options) : Node("sim_thrusters", options) {
-    this->declare_parameter("effectiveness", std::vector<double>(NUM_THRUSTERS, 1.0));
-    // As sub_low's: a command older than this, or none for this long, stops every thruster [s].
-    this->declare_parameter("command_timeout", command_timeout_);
-    for (const char* name : {"effectiveness", "command_timeout"}) {
-        const rclcpp::Parameter param = this->get_parameter(name);
-        if (const std::string reason = invalid(param); !reason.empty()) {
-            throw std::invalid_argument(reason);
-        }
-        apply(param);
-    }
+namespace {
+constexpr double MAX_COMMAND = 1.0;      // sub_low's cap on |normalized command|
+constexpr double COMMAND_TIMEOUT = 0.5;  // [s] as sub_low's
+}  // anonymous namespace
 
-    param_cb_handle_ = this->add_on_set_parameters_callback([this](const std::vector<rclcpp::Parameter>& params) {
-        rcl_interfaces::msg::SetParametersResult result;
-        // All or nothing: a rejected set changes none of them.
-        for (const auto& p : params) {
-            result.reason = invalid(p);
-            if (!result.reason.empty()) {
-                result.successful = false;
-                return result;
+SimThrusters::SimThrusters(const rclcpp::NodeOptions& options) : Node("sim_thrusters", options) {
+    const auto valid = [](const std::vector<double>& shares) {
+        return shares.size() == NUM_THRUSTERS &&
+               std::ranges::all_of(shares, [](double share) { return share >= 0.0 && share <= 1.0; });
+    };
+    const std::string wrong = std::format("effectiveness must be {} doubles in [0, 1]", NUM_THRUSTERS);
+    effectiveness_ = this->declare_parameter("effectiveness", std::vector<double>(NUM_THRUSTERS, 1.0));
+    if (!valid(effectiveness_)) {
+        throw std::invalid_argument(wrong);
+    }
+    param_cb_handle_ =
+        this->add_on_set_parameters_callback([this, valid, wrong](const std::vector<rclcpp::Parameter>& params) {
+            rcl_interfaces::msg::SetParametersResult result;
+            for (const auto& param : params) {
+                if (param.get_name() != "effectiveness") {
+                    continue;
+                }
+                result.successful = valid(param.as_double_array());
+                if (!result.successful) {
+                    result.reason = wrong;
+                    return result;
+                }
+                effectiveness_ = param.as_double_array();
+                RCLCPP_WARN(this->get_logger(), "thruster effectiveness now %s", param.value_to_string().c_str());
             }
-        }
-        for (const auto& p : params) {
-            apply(p);
-            if (p.get_name() == "effectiveness") {
-                RCLCPP_WARN(this->get_logger(), "thruster effectiveness now [%.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f]",
-                            effectiveness_[0], effectiveness_[1], effectiveness_[2], effectiveness_[3],
-                            effectiveness_[4], effectiveness_[5], effectiveness_[6], effectiveness_[7]);
-            }
-        }
-        result.successful = true;
-        return result;
-    });
+            result.successful = true;
+            return result;
+        });
 
     command_sub_ = this->create_subscription<sub_control_interfaces::msg::ThrusterCommand>(
         "control/thrusters", rclcpp::QoS(1).best_effort(),  // as sub_low
-        [this](const sub_control_interfaces::msg::ThrusterCommand::SharedPtr msg) { command_callback(*msg); });
-
+        [this](const sub_control_interfaces::msg::ThrusterCommand& msg) { command_callback(msg); });
     setpoint_pub_ = this->create_publisher<std_msgs::msg::Float64MultiArray>("sim/thruster_setpoints", 10);
-    timer_ = this->create_timer(10ms, [this]() { publish_setpoints(); });
-}
-
-std::string SimThrusters::invalid(const rclcpp::Parameter& param) {
-    if (param.get_name() == "effectiveness") {
-        if (param.get_type() != rclcpp::ParameterType::PARAMETER_DOUBLE_ARRAY ||
-            param.as_double_array().size() != NUM_THRUSTERS ||
-            !std::ranges::all_of(param.as_double_array(), [](double e) { return e >= 0.0 && e <= 1.0; })) {
-            return std::format("effectiveness must be {} doubles in [0, 1]", NUM_THRUSTERS);
+    watchdog_ = this->create_timer(100ms, [this]() {
+        if (command_stamp_ && (this->now() - *command_stamp_).seconds() > COMMAND_TIMEOUT) {
+            RCLCPP_ERROR(this->get_logger(), "no thruster commands for %.1f s: stopping all thrusters",
+                         COMMAND_TIMEOUT);
+            command_stamp_.reset();
+            setpoint_pub_->publish(std_msgs::msg::Float64MultiArray().set__data(std::vector<double>(NUM_THRUSTERS)));
         }
-    } else if (param.get_name() == "command_timeout") {
-        if (param.get_type() != rclcpp::ParameterType::PARAMETER_DOUBLE || !std::isfinite(param.as_double()) ||
-            param.as_double() <= 0.0) {
-            return "command_timeout must be a finite, positive double";
-        }
-    }
-    return "";
-}
-
-void SimThrusters::apply(const rclcpp::Parameter& param) {
-    if (param.get_name() == "effectiveness") {
-        std::ranges::copy(param.as_double_array(), effectiveness_.begin());
-    } else if (param.get_name() == "command_timeout") {
-        command_timeout_ = param.as_double();
-    }
+    });
 }
 
 void SimThrusters::command_callback(const sub_control_interfaces::msg::ThrusterCommand& msg) {
@@ -83,11 +65,13 @@ void SimThrusters::command_callback(const sub_control_interfaces::msg::ThrusterC
     const rclcpp::Time stamp(msg.header.stamp, now.get_clock_type());
     // Like sub_low: a command that took too long to get here is not acted on.
     const double age = (now - stamp).seconds();
-    if (age > command_timeout_) {
+    if (age > COMMAND_TIMEOUT) {
         RCLCPP_ERROR_THROTTLE(this->get_logger(), *this->get_clock(), 1000, "ignoring a thruster command %.2f s old",
                               age);
         return;
     }
+    // Once for each command: the simulator waits for them (its max_setpoint_age).
+    std_msgs::msg::Float64MultiArray setpoints;
     for (int i = 0; i < NUM_THRUSTERS; ++i) {
         // A NaN or inf stops the thruster, as sub_low does on the vehicle.
         double command = msg.command[i];
@@ -96,26 +80,10 @@ void SimThrusters::command_callback(const sub_control_interfaces::msg::ThrusterC
                                   i, command);
             command = 0.0;
         }
-        command_[i] = std::clamp(command, -MAX_COMMAND, MAX_COMMAND);
+        setpoints.data.push_back(effectiveness_[i] * std::clamp(command, -MAX_COMMAND, MAX_COMMAND));
     }
     command_stamp_ = stamp;
-}
-
-void SimThrusters::publish_setpoints() {
-    const rclcpp::Time now = this->now();
-
-    if (command_stamp_ && (now - *command_stamp_).seconds() > command_timeout_) {
-        RCLCPP_ERROR(this->get_logger(), "no thruster commands for %.1f s: stopping all thrusters", command_timeout_);
-        command_.fill(0.0);
-        command_stamp_.reset();
-    }
-
-    std_msgs::msg::Float64MultiArray msg;
-    msg.data.resize(NUM_THRUSTERS);
-    for (int i = 0; i < NUM_THRUSTERS; ++i) {
-        msg.data[i] = effectiveness_[i] * command_[i];
-    }
-    setpoint_pub_->publish(msg);
+    setpoint_pub_->publish(setpoints);
 }
 
 RCLCPP_COMPONENTS_REGISTER_NODE(SimThrusters)

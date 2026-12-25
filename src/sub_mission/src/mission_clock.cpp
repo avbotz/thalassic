@@ -3,6 +3,7 @@
 #include <atomic>
 #include <limits>
 #include <memory>
+#include <thread>
 #include <utility>
 
 #include "rclcpp/rclcpp.hpp"
@@ -37,6 +38,18 @@ MissionClock::time_point MissionClock::unpaused() {
 MissionClock::time_point MissionClock::now() {
     const rep since = paused_since;
     return (since == RUNNING ? unpaused() : time_point(duration(since))) - duration(spent_paused);
+}
+
+void MissionClock::sleep(const duration time) {
+    if (!simulation_clock.load()) {
+        std::this_thread::sleep_for(time);
+        return;
+    }
+    // At most a second: the simulator may be paused, or gone.
+    const time_point until = unpaused() + time;
+    for (int waited = 0; waited < 1000 && unpaused() < until; ++waited) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
 }
 
 void MissionClock::pause() {
