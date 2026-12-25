@@ -273,7 +273,7 @@ class Estimate:
         mean = best.at + step if np.abs(step).max() < SETTLED else best.at.copy()
 
         errors, said = best.residuals.copy(), update.variance * best.loose
-        for column in np.unique(update.part):
+        for column in set(update.part.tolist()):  # np.unique's first call takes 8 ms
             # A part that hangs aside does so with all of its points
             on = update.hung[update.part == column]
             aside = best.off[on, column]

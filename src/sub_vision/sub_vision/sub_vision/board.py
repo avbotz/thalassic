@@ -139,7 +139,7 @@ class Boards(PropTracker):
             )
             if len(found) > 2 or (level and (len(found) == 2 or found[0][2] == 0)):
                 yield state, found
-            among = np.setdiff1d(among, [d for d, *_ in found])
+            among = among[~np.isin(among, [d for d, *_ in found])]
 
     def sightings(self, track, found, frame, ways, boxes=None) -> list[Sighting]:
         seen = super().sightings(track, found, frame, ways, boxes)

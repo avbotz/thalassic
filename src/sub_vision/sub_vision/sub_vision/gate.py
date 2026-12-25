@@ -183,7 +183,7 @@ class Gates(PropTracker):
             if len(found) < enough or len(panels) < 2:
                 return
             yield from self._turned(state, found, frame)
-            pictures = np.setdiff1d(pictures, [d for d, *_ in found])
+            pictures = pictures[~np.isin(pictures, [d for d, *_ in found])]
 
     def _fitted(self, frame: Frame, d: int) -> np.ndarray | None:
         """The gate that a detection's keypoints make, if they make a good one: as good as is asked
@@ -205,7 +205,7 @@ class Gates(PropTracker):
         off = rays - np.column_stack(
             [project(fitted.state, points, axes[:, i], frame.camera)[0] for i in (0, 1)]
         )
-        for i in np.unique(part[part >= 0]):
+        for i in set(part[part >= 0].tolist()):
             off[part == i, 0] -= off[part == i, 0].mean()
         rms = focal * math.sqrt(float((off**2).sum()) / len(points))
         distance = self.view(fitted.state, frame.camera.position)[0]
