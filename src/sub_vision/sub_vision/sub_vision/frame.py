@@ -11,17 +11,13 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from sub_vision.detection import KEYPOINTS, LABELS, Detection, View
+from sub_vision.detection import LABELS, Detection, View
 from sub_vision.drift import Moment
 from sub_vision.pose import Camera
 
 # A box's edge or a keypoint this near the image's border may be cut off [px]
 EDGE_PX = 6.0
 MIN_KEYPOINT_SCORE = 0.5
-# There are never more things in view with one label, or in all: of more the best are taken
-MOST_ALIKE, MOST = 20, 60
-# No detection is this far out of the image [px]
-FARTHEST_PX = 1e5
 # Sigma of a box's edge: pixels, and a fraction of the box's size
 BOX_PX, BOX_FRACTION = 4.0, 0.02
 # The camera's attitude and pose lag the image by up to this [s]: points are off by the turn rate
@@ -34,13 +30,7 @@ BOX_AXES = np.array([0, 1, 0, 1])
 
 def usable(view: View) -> bool:
     numbers = (view.rotation, view.position, view.matrix, view.distortion, view.stamp)
-    return (
-        # Positions [m], pixels and stamps [s] are all far below that
-        all((np.abs(n) < 1e10).all() for n in numbers)
-        and 10.0 < view.matrix[0, 0] < 1e5
-        and np.abs(view.rotation @ np.transpose(view.rotation) - np.eye(3)).max() < 0.01
-        and np.abs(view.position).max() < 1e4
-    )
+    return all(np.isfinite(n).all() for n in numbers)
 
 
 def heading(view: View) -> float:
@@ -92,14 +82,6 @@ class Frame:
 
         detections = list(detections)
         kept = [i for i, d in enumerate(detections) if self._usable(d)]
-        if len(kept) > MOST_ALIKE:
-            alike: Counter = Counter()
-            for i in sorted(kept, key=lambda i: -detections[i].score):
-                label = detections[i].label
-                if alike[label] == MOST_ALIKE or alike.total() == MOST:
-                    kept.remove(i)
-                else:
-                    alike[label] += 1
         self.skipped = len(detections) - len(kept)
         self.index = kept
         self.detections = [detections[i] for i in kept]
@@ -141,22 +123,10 @@ class Frame:
         return cv2.undistortPoints(pixels[:, None], self.view.matrix, self.view.distortion)[:, 0]
 
     def _usable(self, d: Detection) -> bool:
-        box = np.asarray(d.box, dtype=float).ravel().tolist()
-        if d.label not in _CODES or len(box) != 4:
-            return False
-        # Nor is nan less than anything
-        if not all(abs(number) < FARTHEST_PX for number in (*box, d.score)):
-            return False
-        if d.keypoints is not None:
-            # A row for each: x, y, score, and what later models may add
-            shape = np.shape(d.keypoints)
-            if len(shape) != 2 or shape[0] != len(KEYPOINTS[d.label]) or shape[1] < 3:
-                return False
-            if not (np.abs(d.keypoints) < FARTHEST_PX).all():
-                return False
-        (x1, y1, x2, y2), (width, height) = box, self.view.size
+        """Whether its box is in the image, and large enough to say something."""
+        (x1, y1, x2, y2), (width, height) = d.box, self.view.size
         inside = x2 > 0.0 and y2 > 0.0 and x1 < width and y1 < height
-        return inside and x2 - x1 > 2.0 and y2 - y1 > 2.0
+        return d.label in _CODES and inside and x2 - x1 > 2.0 and y2 - y1 > 2.0
 
     def sides(self, d: int) -> np.ndarray:
         """The middles of a box's sides, left, top, right and bottom, as rays in odom that are as

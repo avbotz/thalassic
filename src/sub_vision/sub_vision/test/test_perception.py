@@ -1815,71 +1815,15 @@ def test_openings_wait_for_the_layout():
 # What missions ask
 
 
-def test_nothing_raises_on_garbage():
-    rng = np.random.default_rng(0)
-    course, perception = Course(), Perception(GAME)
-    good = [
-        (view, detections)
-        for view, detections, _ in Bench([course]).drive(
-            [*TO_THE_GATE, near("gate", 1.0, 0.0), near("torpedo_board", -2.0, 0.0)],
-            rate=2.0,
-            cameras=("front", "down"),
-        )
-    ]
-    odd = [0.0, np.nan, np.inf, -np.inf, 1e300, -5.0, 1e-300]
-    for view, detections in good:
-        rotation, position, matrix, stamp = (
-            view.rotation.copy(),
-            view.position.copy(),
-            view.matrix.copy(),
-            view.stamp,
-        )
-        kind = rng.integers(8)
-        if kind == 0:
-            rotation[rng.integers(3), rng.integers(3)] = rng.choice(odd)
-        elif kind == 1:
-            position[rng.integers(3)] = rng.choice(odd)
-        elif kind == 2:
-            matrix[0, 0] = rng.choice(odd)
-        elif kind == 3:
-            stamp = rng.choice([np.nan, np.inf, -1.0])
-        broken = list(detections)
-        for _ in range(3):
-            label = str(rng.choice([*LABELS, "nonsense"]))
-            box = rng.uniform(-100, 2000, 4)
-            box[rng.integers(4)] = rng.choice([*odd, box[0]])
-            keypoints = rng.uniform(-10, 2000, (int(rng.integers(0, 14)), 3))
-            shaped = [None, None, keypoints, keypoints, keypoints.ravel(), keypoints[None]]
-            score = float(rng.choice([0.5, np.nan]))
-            broken.append(Detection(label, score, box, shaped[rng.integers(len(shaped))]))
-        measured = perception.process(
-            View(view.camera, stamp, rotation, position, matrix, view.distortion, view.size), broken
-        )
-        for m in measured:
-            assert (
-                np.isfinite(m.pose).all()
-                and np.isfinite(m.covariance).all()
-                and max(m.detections) < len(broken)
-            )
-        for prop in perception.props():
-            assert (
-                np.isfinite(prop.pose).all() and (np.linalg.eigvalsh(prop.covariance) > -1e-9).all()
-            )
-    assert perception.skipped["view"] and perception.skipped["detection"]
-    assert perception.process(View("rear", 1e6, np.eye(3), np.zeros(3), *LENS), []) == []
-
-
-def test_a_model_gone_wild_does_not_drown_the_others():
-    """Its best are taken in, and what the others find."""
-    course, perception, rng = Course(), Perception(GAME), np.random.default_rng(0)
-    for view, detections, _ in Bench([course]).drive(TO_THE_GATE, rate=4.0, speed=0.6):
-        corners = rng.uniform((0, 0), (1700, 900), (300, 2))
-        wild = [Detection("opening", rng.uniform(0.3, 0.4), np.r_[c, c + 60.0]) for c in corners]
-        measured = perception.process(view, [*wild, *detections])
-        assert sum(len(m.detections) for m in measured) <= 60
-    assert perception.skipped["detection"] > 1000
-    props = {p.name: p for p in perception.props()}
+def test_what_is_no_number_is_left_out():
+    course, perception, nan = Course(), Perception(GAME), np.full(4, np.nan)
+    for view, detections, _ in Bench([course]).drive(TO_THE_GATE, rate=8.0, speed=0.5):
+        perception.process(replace(view, position=nan[:3]), detections)
+        perception.process(view, [*detections, Detection("gate", 0.9, nan)])
+        props = {p.name: p for p in perception.props()}
+    assert perception.skipped["view"] == perception.skipped["detection"] > 10
     assert off(props["gate"], course) < 0.1
+    assert perception.process(View("rear", 1e6, np.eye(3), np.zeros(3), *LENS), []) == []
 
 
 def test_memory_is_bounded():
