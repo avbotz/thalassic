@@ -518,6 +518,7 @@ TEST_F(SubControlTest, SentBackItLeavesBehindWhatPressedItOnWhileItWasHeld) {
     }
     for (const bool heard : {true, false}) {
         bottom = true;
+        believed = 0.0;
         ASSERT_TRUE(ahead(0.4));
         ASSERT_TRUE(until(
             [this] { return status->reference_position[X] > 0.39 && std::abs(status->reference_velocity[X]) < 1e-3; }));
@@ -526,6 +527,8 @@ TEST_F(SubControlTest, SentBackItLeavesBehindWhatPressedItOnWhileItWasHeld) {
         bottom = heard;
         until([] { return false; }, 800ms);
         ASSERT_TRUE(ahead(-0.3));
+        // The EKF goes by the reference, which is still ahead of the vehicle when it turns back.
+        believed = -0.2;
         EXPECT_TRUE(until([this] { return status->integral[X] < 0.05; }, 2500ms))
             << heard << ' ' << status->integral[X];
     }

@@ -238,7 +238,7 @@ TEST(Hindrance, HoldsAVehicleThatDoesNotFollow) {
 }
 
 TEST(Hindrance, SaysOnceThatItIsLeft) {
-    const Eigen::Vector2d ahead(0.5, 0.1);
+    const Eigen::Vector2d ahead(0.5, 0.1), still(0.0, 0.0);
     Hindrance hindrance;
     double time = 100.0;
     const auto held = [&] {
@@ -247,16 +247,20 @@ TEST(Hindrance, SaysOnceThatItIsLeft) {
         }
         return hindrance.holds(time, Eigen::Vector2d::Zero(), ahead);
     };
-    EXPECT_FALSE(hindrance.left(0.0, -ahead)) << "nothing has held it";
+    EXPECT_FALSE(hindrance.left(still, -ahead)) << "nothing has held it";
     ASSERT_TRUE(held());
-    EXPECT_FALSE(hindrance.left(0.0, ahead));
-    EXPECT_FALSE(hindrance.left(0.0, Eigen::Vector2d::Zero()));
-    EXPECT_TRUE(hindrance.left(0.0, -ahead));
-    EXPECT_FALSE(hindrance.left(0.0, -ahead)) << "once";
+    EXPECT_FALSE(hindrance.left(still, ahead));
+    EXPECT_FALSE(hindrance.left(still, still));
+    EXPECT_TRUE(hindrance.left(still, -ahead));
+    EXPECT_FALSE(hindrance.left(still, -ahead)) << "once";
+    // On its way back before the reference has come back past it.
+    ASSERT_TRUE(held());
+    EXPECT_FALSE(hindrance.left({-0.3, 0.0}, ahead));
+    EXPECT_TRUE(hindrance.left({-0.3, 0.0}, -ahead));
     // It got past it, and is sent back later.
     ASSERT_TRUE(held());
-    EXPECT_FALSE(hindrance.left(0.3, ahead));
-    EXPECT_FALSE(hindrance.left(0.0, -ahead));
+    EXPECT_FALSE(hindrance.left({0.3, 0.0}, ahead));
+    EXPECT_FALSE(hindrance.left(still, -ahead));
 }
 
 class Collision : public ::testing::Test {

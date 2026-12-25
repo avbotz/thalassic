@@ -132,9 +132,10 @@ bool Hindrance::holds(double now, const Eigen::Vector2d& at, const Eigen::Vector
     return true;
 }
 
-bool Hindrance::left(double speed, const Eigen::Vector2d& pull) {
+bool Hindrance::left(const Eigen::Vector2d& velocity, const Eigen::Vector2d& pull) {
     const double along = pull.dot(against_);
-    if (along == 0.0 || (along > 0.0 && speed <= GOES)) {
+    // It is soon that fast on its way back as well, with its reference still beyond what held it.
+    if (along == 0.0 || (along > 0.0 && velocity.dot(against_.normalized()) <= GOES)) {
         return false;
     }
     against_.setZero();

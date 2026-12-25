@@ -67,8 +67,9 @@ class Hindrance {
     // but only about there, and for the way it was held: the way back may be free, and from a little further back the
     // way around. Straight on it would come up against the same thing again.
     bool holds(double now, const Eigen::Vector2d& at, const Eigen::Vector2d& pull);
-    // Whether it is pulled back from what held it last, and had not got past that at more than 0.1 m/s. Once each time.
-    bool left(double speed, const Eigen::Vector2d& pull);
+    // Whether it is pulled back from what held it last, and had not got past that, going on that way at more than
+    // 0.1 m/s. Once each time.
+    bool left(const Eigen::Vector2d& velocity, const Eigen::Vector2d& pull);
     // Whether there has been no reading for so long that it may have got free without anybody knowing.
     bool silent(double now) const;
     void reset() { *this = Hindrance{}; }
