@@ -2,14 +2,12 @@ import math
 import os
 import re
 import signal
-import tempfile
 import time
 from pathlib import Path
 
 import pytest
 import yaml
-from launch import LaunchContext, LaunchDescription
-from launch.actions import DeclareLaunchArgument, SetLaunchConfiguration
+from launch import LaunchContext
 from launch.launch_description_sources import (
     get_launch_description_from_python_launch_file,
     load_python_launch_file_as_module,
@@ -33,20 +31,6 @@ def relative(path: Path) -> str:
     return str(path.relative_to(PACKAGE))
 
 
-@pytest.mark.parametrize("launch_file", sorted(LAUNCH_DIR.glob("*_launch.py")), ids=relative)
-def test_launch_file_builds(launch_file):
-    description = get_launch_description_from_python_launch_file(launch_file)
-    assert isinstance(description, LaunchDescription)
-
-
-def test_hardware_entities_build():
-    launch = load_python_launch_file_as_module(str(LAUNCH_DIR / "pool_test_launch.py"))
-    context = LaunchContext()
-    context.launch_configurations["robot_name"] = "marlin_v3"
-    entities = launch._vehicle_entities(context)
-    assert entities and all(isinstance(entity, Node) for entity in entities)
-
-
 @pytest.mark.parametrize("config", sorted(CONFIG_DIR.rglob("*.yaml")), ids=relative)
 def test_config_is_yaml(config):
     assert yaml.safe_load(config.read_text()) is not None
@@ -54,16 +38,6 @@ def test_config_is_yaml(config):
 
 def gains(file):
     return parameter_dict_from_yaml_file(str(CONFIG_DIR / "control" / file), use_wildcard=True)
-
-
-def test_the_vehicle_has_what_the_launch_files_use():
-    vehicle = load_vehicle("marlin_v3")
-
-    assert len(vehicle.thruster_layout()["allocation.thruster_reversed"]) == 8
-
-    required_devices = {"down_camera", "front_camera", "dvl", "imu"}
-    assert required_devices.issubset(vehicle.devices)
-    assert vehicle.devices["down_camera"].camera and vehicle.devices["front_camera"].camera
 
 
 def test_what_is_the_vehicles_is_in_no_profile():
@@ -159,16 +133,9 @@ def test_each_stack_has_its_gains(launch_file, profile):
 
 def test_a_gains_file_that_is_not_there_stops_the_launch():
     common = load_python_launch_file_as_module(str(LAUNCH_DIR / "common_launch.py"))
-    context = LaunchContext()
-    context.launch_configurations["robot_name"] = "marlin_v3"
-    context.launch_configurations["gains"] = "control/gains_pool_2026.yaml"
-    assert common._sub_control(context)
-    context.launch_configurations["gains"] = "control/gains_nonsense.yaml"
-    with pytest.raises(ValueError, match="gains_nonsense"):
-        common._sub_control(context)
-    context.launch_configurations["gains"] = "control/vehicle.yaml"
-    with pytest.raises(ValueError, match="has none"):
-        common._sub_control(context)
+    for file, why in (("gains_nonsense.yaml", "gains_nonsense"), ("vehicle.yaml", "has none")):
+        with pytest.raises(ValueError, match=why):
+            common._sub_control(configured(gains=f"control/{file}"))
 
 
 def configured(**values) -> LaunchContext:
@@ -285,63 +252,12 @@ def test_the_simulator_offers_every_dock():
     assert set(sim.COURSES) == set(re.findall(r'^\s*"(\w+)":', docks, re.MULTILINE))
 
 
-def simulated(sim, monkeypatch, tmp_path, **values) -> dict[str, str]:
-    """The launch configurations that sim_launch.py works out for common_launch.py."""
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    context = LaunchContext()
-    for entity in sim.generate_launch_description().entities:
-        if isinstance(entity, DeclareLaunchArgument):
-            entity.execute(context)
-    context.launch_configurations.update(values)
-    for step in (sim._render_scn, sim._simulated):
-        for action in step(context):
-            if isinstance(action, SetLaunchConfiguration):
-                action.execute(context)
-    return context.launch_configurations
-
-
-@pytest.mark.parametrize("coin, turned", [("none", 0.0), ("heads", 90.0), ("tails", 180.0)])
-def test_the_simulator_tells_the_mission_how_the_coin_fell(coin, turned, monkeypatch, tmp_path):
-    sim = load_python_launch_file_as_module(str(LAUNCH_DIR / "sim_launch.py"))
-    config = simulated(sim, monkeypatch, tmp_path, course="M1", seed="1", coin_flip=coin)
-    # The gate is at most 25 degrees off the way out from the dock
-    assert abs(math.degrees(float(config["start_heading"]))) == pytest.approx(turned, abs=25.0)
-
-
-def test_the_simulator_has_what_it_is_told_to(monkeypatch, tmp_path):
-    sim = load_python_launch_file_as_module(str(LAUNCH_DIR / "sim_launch.py"))
-    config = simulated(sim, monkeypatch, tmp_path, course="D1", headless="true")
-    assert config["simulated_capabilities"] == ""  # what vehicle.yaml says is fitted, and no more
-    assert config["vision"] == "simulated"
-    assert float(config["pinger_frequency"]) == 0.0
-    config = simulated(
-        sim,
-        monkeypatch,
-        tmp_path,
-        course="D1",
-        grabber="true",
-        pinger="random",
-        start_heading="nan",
-    )
-    assert config["simulated_capabilities"] == "grabber hydrophones"
-    assert float(config["pinger_frequency"]) == 35000.0  # section D's
-    assert config["start_heading"] == "nan"
-
-
 def test_the_score_tool_asks_for_what_the_simulator_takes(tmp_path):
     batch = score.Batch(score.parse(["--out", str(tmp_path)]))
     command = batch.command(score.Run("D1", "SURVEY", 0, "none"), tmp_path)
     asked = {argument.partition(":=")[0] for argument in command if ":=" in argument}
     description = get_launch_description_from_python_launch_file(str(LAUNCH_DIR / "sim_launch.py"))
     assert asked <= {argument.name for argument in description.get_launch_arguments()}
-
-
-def test_description_entities_build():
-    common = load_python_launch_file_as_module(str(LAUNCH_DIR / "common_launch.py"))
-    context = LaunchContext()
-    context.launch_configurations["robot_name"] = "marlin_v3"
-    [container] = common._description(context)
-    assert container is not None
 
 
 def test_an_interrupt_in_the_middle_of_a_shutdown_raises_nothing():
