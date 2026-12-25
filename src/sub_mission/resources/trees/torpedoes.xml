@@ -41,9 +41,7 @@
         </Sequence>
       </ForceSuccess>
       <!-- Far enough to turn and go past it. -->
-      <ForceSuccess>
-        <Move name="back_off" frame="relative" x="-2.0" blind="true"/>
-      </ForceSuccess>
+      <Move name="back_off" optional="true" frame="relative" x="-2.0" blind="true"/>
       <ScriptCondition name="any_fired" code="@torpedo &gt; 0"/>
     </Sequence>
   </BehaviorTree>
@@ -55,10 +53,8 @@
       <ForceSuccess>
         <SubTree ID="ReadBoard"/>
       </ForceSuccess>
-      <ForceSuccess>
-        <Move name="square_up" frame="torpedo_board" tool="front_camera_link" x="-1.1" y="0.0" z="0.0" yaw="0.0"
-              tolerance="0.1" angle_tolerance="0.035" timeout_msec="20000" blind="true"/>
-      </ForceSuccess>
+      <Move name="square_up" optional="true" frame="torpedo_board" tool="front_camera_link" x="-1.1" y="0.0" z="0.0"
+            yaw="0.0" tolerance="0.1" angle_tolerance="0.035" timeout_msec="20000" blind="true"/>
       <!-- What was seen from the side or from further away is not exact enough. A sub_vision that just died is back within
            that time; if there is nothing to be seen from here all the same, better come back later. -->
       <Fallback name="fresh_look">
@@ -81,9 +77,7 @@
        it was within 4 m of one of the first two places, and faced it. -->
   <BehaviorTree ID="FindBoard">
     <Sequence name="find_board">
-      <ForceSuccess>
-        <Move name="depth" z="-0.9" yaw="{@home_yaw}"/>
-      </ForceSuccess>
+      <Move name="depth" optional="true" z="-0.9" yaw="{@home_yaw}"/>
       <Fallback name="find">
         <!-- What looked like it in passing may be nothing from in front of it. -->
         <Sequence name="seen">
@@ -106,12 +100,10 @@
                 <PropSeen prop="torpedo_board" within="8.0"/>
                 <ForceFailure>
                   <Sequence>
-                    <ForceSuccess>
-                      <Move name="to_its_left" frame="torpedo_board" x="-3.0" y="2.2" yaw="0.0" around="true" blind="true"/>
-                    </ForceSuccess>
-                    <ForceSuccess>
-                      <Move name="past_it" frame="torpedo_board" x="-3.0" y="-2.2" yaw="0.0" speed="0.4" blind="true"/>
-                    </ForceSuccess>
+                    <Move name="to_its_left" optional="true" frame="torpedo_board" x="-3.0" y="2.2" yaw="0.0"
+                          around="true" blind="true"/>
+                    <Move name="past_it" optional="true" frame="torpedo_board" x="-3.0" y="-2.2" yaw="0.0" speed="0.4"
+                          blind="true"/>
                   </Sequence>
                 </ForceFailure>
               </ReactiveFallback>
@@ -122,9 +114,7 @@
               <PropSeen prop="torpedo_board" within="8.0"/>
               <ForceFailure>
                 <Sequence>
-                  <ForceSuccess>
-                    <Move name="down" z="-1.1"/>
-                  </ForceSuccess>
+                  <Move name="down" optional="true" z="-1.1"/>
                   <SubTree ID="LookAt" prop="torpedo_board" view_x="-1.8"/>
                 </Sequence>
               </ForceFailure>
@@ -152,9 +142,7 @@
       <ForceSuccess>
         <SubTree ID="GoTo" prop="torpedo_board" x="-2.8" y="0.0"/>
       </ForceSuccess>
-      <ForceSuccess>
-        <Move name="face_it" frame="torpedo_board" yaw="0.0"/>
-      </ForceSuccess>
+      <Move name="face_it" optional="true" frame="torpedo_board" yaw="0.0"/>
     </Sequence>
   </BehaviorTree>
 
@@ -164,21 +152,17 @@
     <ReactiveFallback name="until_read">
       <PropSeen prop="opening_*"/>
       <Sequence>
-        <ForceSuccess>
-          <Move name="in_front" frame="torpedo_board" tool="front_camera_link" x="-2.2" y="0.0" z="0.0" yaw="0.0"/>
-        </ForceSuccess>
+        <Move name="in_front" optional="true" frame="torpedo_board" tool="front_camera_link" x="-2.2" y="0.0" z="0.0"
+              yaw="0.0"/>
         <Wait msec="4000"/>
-        <ForceSuccess>
-          <Move name="from_the_left" frame="torpedo_board" tool="front_camera_link" x="-1.5" y="1.5" yaw="-0.7854"/>
-        </ForceSuccess>
+        <Move name="from_the_left" optional="true" frame="torpedo_board" tool="front_camera_link" x="-1.5" y="1.5"
+              yaw="-0.7854"/>
         <Wait msec="3000"/>
-        <ForceSuccess>
-          <Move name="from_the_right" frame="torpedo_board" tool="front_camera_link" x="-1.5" y="-1.5" yaw="0.7854"/>
-        </ForceSuccess>
+        <Move name="from_the_right" optional="true" frame="torpedo_board" tool="front_camera_link" x="-1.5" y="-1.5"
+              yaw="0.7854"/>
         <Wait msec="3000"/>
-        <ForceSuccess>
-          <Move name="further_back" frame="torpedo_board" tool="front_camera_link" x="-3.0" y="0.0" yaw="0.0"/>
-        </ForceSuccess>
+        <Move name="further_back" optional="true" frame="torpedo_board" tool="front_camera_link" x="-3.0" y="0.0"
+              yaw="0.0"/>
         <Wait msec="4000"/>
         <AlwaysFailure name="not_read"/>
       </Sequence>

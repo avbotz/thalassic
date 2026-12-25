@@ -155,6 +155,7 @@
             <input_port name="max_shift" default="0.000000">FAILURE if the prop turns out to be this far from where it was; 0 follows it anywhere</input_port>
             <input_port name="blind" default="false">Without the DVL, go on by dead reckoning, and let being there by it do</input_port>
             <input_port name="timeout_msec" default="0">FAILURE after this long; 0 scales it with the move</input_port>
+            <input_port name="optional" default="false">SUCCESS whatever comes of it</input_port>
         </Action>
         <Action ID="NearestProp">
             <input_port name="to">Prop name</input_port>

@@ -11,9 +11,7 @@
       <Sequence>
         <!-- Of the slalom, passed: PassRows counts them, but may never come to it. -->
         <Script code="@rows := 0"/>
-        <ForceSuccess>
-          <Move name="dive" z="-1.1" yaw="{@start_heading}"/>
-        </ForceSuccess>
+        <Move name="dive" optional="true" z="-1.1" yaw="{@start_heading}"/>
         <!-- Not a step in the dark: an unknown heading is nan, which equals nothing. -->
         <Script code="steps := @start_heading == @start_heading ? 1 : 0"/>
         <ForceSuccess>
@@ -93,9 +91,7 @@
       <PropSeen prop="gate" within="{reach}"/>
       <Task name="pass_gate" budget_sec="150" props="gate">
         <Sequence>
-          <ForceSuccess>
-            <Move name="in_front" frame="gate" x="-2.0" y="0.0" yaw="0.0" around="true" blind="true"/>
-          </ForceSuccess>
+          <Move name="in_front" optional="true" frame="gate" x="-2.0" y="0.0" yaw="0.0" around="true" blind="true"/>
           <ChooseGateLane name="lane" y="{lane}" side="{@side}"/>
           <SubTree ID="Style"/>
           <RetryUntilSuccessful name="twice" num_attempts="2">
@@ -149,13 +145,10 @@
       </Sequence>
       <Sequence name="unseen">
         <Script code="side := @left_role == '' || @left_role == @role ? 1 : -1; lane := aside + 0.3 * side"/>
-        <ForceSuccess>
-          <Move name="line_up" frame="{frame}" x="{before}" y="{lane}" yaw="0.0" around="true" blind="true"/>
-        </ForceSuccess>
+        <Move name="line_up" optional="true" frame="{frame}" x="{before}" y="{lane}" yaw="0.0" around="true"
+              blind="true"/>
         <SubTree ID="Style"/>
-        <ForceSuccess>
-          <Move name="under_the_divider" z="-1.37"/>
-        </ForceSuccess>
+        <Move name="under_the_divider" optional="true" z="-1.37"/>
         <Fallback name="either_way">
           <Move name="through" frame="{frame}" x="{beyond}" y="{lane}" yaw="0.0" blind="true"/>
           <!-- Stuck: most likely at the leg on that side, and a meter to the other is clear of both. -->
@@ -184,9 +177,7 @@
             <!-- If the first pass got stuck, nobody has noted anything yet. -->
             <Script code="noted := @passed_unseen; @side := @left_role == '' || @left_role == @role ? 1 : -1; @passed_unseen := 1"/>
             <SavePose name="save_home" x="{@home_x}" y="{@home_y}" yaw="{@home_yaw}" _skipIf="noted &gt; 0"/>
-            <ForceSuccess>
-              <Move name="under_the_divider" z="-1.37"/>
-            </ForceSuccess>
+            <Move name="under_the_divider" optional="true" z="-1.37"/>
             <Locate frame="gate" y="{from_y}"/>
             <Script code="from_x := -1.6; lane := 0.3 * @side"/>
             <Repeat num_cycles="4">
@@ -207,12 +198,8 @@
                   <AlwaysSuccess/>
                 </Fallback>
                 <Script code="from_x := x - 1.6; from_y := y + lane; to_x := x + 1.5"/>
-                <ForceSuccess>
-                  <Move name="aside" frame="gate" x="{from_x}" y="{from_y}" yaw="0.0" blind="true"/>
-                </ForceSuccess>
-                <ForceSuccess>
-                  <Move name="through" frame="gate" x="{to_x}" y="{from_y}" yaw="0.0" blind="true"/>
-                </ForceSuccess>
+                <Move name="aside" optional="true" frame="gate" x="{from_x}" y="{from_y}" yaw="0.0" blind="true"/>
+                <Move name="through" optional="true" frame="gate" x="{to_x}" y="{from_y}" yaw="0.0" blind="true"/>
                 <SavePose name="save_home" x="{@home_x}" y="{@home_y}" yaw="{@home_yaw}" _skipIf="noted &gt; 0"/>
               </Sequence>
             </Repeat>
@@ -299,9 +286,7 @@
         <PropSeen prop="gate" within="9.0"/>
         <Sequence name="look">
           <!-- As before the first pass: from as deep as it goes under the divider, the bar is hardly in the picture. -->
-          <ForceSuccess>
-            <Move name="depth" z="-1.1"/>
-          </ForceSuccess>
+          <Move name="depth" optional="true" z="-1.1"/>
           <SubTree ID="LookRound" frame="relative" x="0.0" y="0.0"/>
           <Inverter>
             <PropSeen name="slalom_known" prop="slalom_*" min_seen="0"/>
@@ -325,18 +310,12 @@
        fails. -->
   <BehaviorTree ID="LookRound">
     <Sequence name="look_round">
-      <ForceSuccess>
-        <Move name="there" frame="{frame}" x="{x}" y="{y}" blind="true"/>
-      </ForceSuccess>
+      <Move name="there" optional="true" frame="{frame}" x="{x}" y="{y}" blind="true"/>
       <Fallback name="all_the_way">
         <Spin name="around"/>
         <Sequence name="further_back">
-          <ForceSuccess>
-            <Move name="as_it_came" yaw="{@start_heading}"/>
-          </ForceSuccess>
-          <ForceSuccess>
-            <Move name="back" frame="relative" x="-1.0" blind="true"/>
-          </ForceSuccess>
+          <Move name="as_it_came" optional="true" yaw="{@start_heading}"/>
+          <Move name="back" optional="true" frame="relative" x="-1.0" blind="true"/>
           <Spin name="around"/>
         </Sequence>
         <AlwaysSuccess/>

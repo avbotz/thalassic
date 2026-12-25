@@ -34,9 +34,7 @@
           <SubTree ID="DropAnywhere" bin="{empty}"/>
         </Fallback>
       </ForceSuccess>
-      <ForceSuccess>
-        <Move name="up_and_away" z="-0.65" yaw="{@home_yaw}"/>
-      </ForceSuccess>
+      <Move name="up_and_away" optional="true" z="-0.65" yaw="{@home_yaw}"/>
       <ScriptCondition name="any_dropped" code="@marker &gt; 0"/>
     </Sequence>
   </BehaviorTree>
@@ -71,9 +69,7 @@
        below the octagon's pictures; over them it goes up to where the camera sees most. -->
   <BehaviorTree ID="FindBins">
     <Sequence name="find_bins">
-      <ForceSuccess>
-        <Move name="depth" z="-0.9" tolerance="0.1"/>
-      </ForceSuccess>
+      <Move name="depth" optional="true" z="-0.9" tolerance="0.1"/>
       <Fallback name="where">
         <!-- What looked like a crate on the way past may be nothing from right above it. -->
         <Sequence name="seen">
@@ -81,9 +77,7 @@
           <ForceSuccess>
             <SubTree ID="GoTo" prop="{near}" x="0.0" y="0.0"/>
           </ForceSuccess>
-          <ForceSuccess>
-            <Move name="rise" z="-0.65" tolerance="0.1"/>
-          </ForceSuccess>
+          <Move name="rise" optional="true" z="-0.65" tolerance="0.1"/>
           <WaitForProp prop="bin_*" fresh="3" timeout_msec="3000"/>
         </Sequence>
         <Sequence name="on_the_map">
@@ -132,21 +126,13 @@
                   <Move name="on_the_line" frame="path_2" x="2.3" y="0.0" yaw="0.0" speed="0.7" blind="true"/>
                 </Sequence>
               </ForceSuccess>
-              <ForceSuccess>
-                <Move name="out" frame="path_2" x="10.5" y="0.0" yaw="0.0" speed="0.7" blind="true"/>
-              </ForceSuccess>
-              <ForceSuccess>
-                <Move name="to_the_left" frame="path_2" x="9.5" y="1.4" yaw="0.0" speed="0.7" blind="true"/>
-              </ForceSuccess>
-              <ForceSuccess>
-                <Move name="back" frame="path_2" x="6.5" y="1.1" yaw="0.0" speed="0.7" blind="true"/>
-              </ForceSuccess>
-              <ForceSuccess>
-                <Move name="across" frame="path_2" x="6.5" y="-1.1" yaw="0.0" speed="0.7" blind="true"/>
-              </ForceSuccess>
-              <ForceSuccess>
-                <Move name="out_on_the_right" frame="path_2" x="9.5" y="-1.4" yaw="0.0" speed="0.7" blind="true"/>
-              </ForceSuccess>
+              <Move name="out" optional="true" frame="path_2" x="10.5" y="0.0" yaw="0.0" speed="0.7" blind="true"/>
+              <Move name="to_the_left" optional="true" frame="path_2" x="9.5" y="1.4" yaw="0.0" speed="0.7"
+                    blind="true"/>
+              <Move name="back" optional="true" frame="path_2" x="6.5" y="1.1" yaw="0.0" speed="0.7" blind="true"/>
+              <Move name="across" optional="true" frame="path_2" x="6.5" y="-1.1" yaw="0.0" speed="0.7" blind="true"/>
+              <Move name="out_on_the_right" optional="true" frame="path_2" x="9.5" y="-1.4" yaw="0.0" speed="0.7"
+                    blind="true"/>
               <AlwaysFailure name="not_there"/>
             </Sequence>
           </ReactiveFallback>
@@ -154,9 +140,7 @@
         <!-- By the map alone, then. -->
         <PropSeen prop="bin_*" min_seen="0"/>
       </Fallback>
-      <ForceSuccess>
-        <Move name="rise" z="-0.65" tolerance="0.1"/>
-      </ForceSuccess>
+      <Move name="rise" optional="true" z="-0.65" tolerance="0.1"/>
     </Sequence>
   </BehaviorTree>
 
@@ -164,9 +148,7 @@
        turn of the spiral before that. -->
   <BehaviorTree ID="SearchCrates">
     <Sequence name="search_crates">
-      <ForceSuccess>
-        <Move name="rise" z="-0.65" tolerance="0.1"/>
-      </ForceSuccess>
+      <Move name="rise" optional="true" z="-0.65" tolerance="0.1"/>
       <ForceSuccess>
         <Sequence name="over_their_middle">
           <Locate prop="bin_SURVEY_2" frame="bin_SURVEY_1" x="{x}" y="{y}"/>
@@ -186,9 +168,7 @@
       <PropSeen prop="path_2"/>
       <PropSeen name="not_needed" prop="bin_*"/>
       <Sequence name="look">
-        <ForceSuccess>
-          <Move name="rise" z="-0.65" tolerance="0.1"/>
-        </ForceSuccess>
+        <Move name="rise" optional="true" z="-0.65" tolerance="0.1"/>
         <ForceSuccess>
           <Sequence name="past_the_slalom">
             <PropSeen name="last_row" prop="slalom_*" min_seen="0" within="2.5" found="{last}"/>
@@ -198,9 +178,7 @@
             <Move name="right" frame="{last}" tool="down_camera_link" x="1.0" y="-1.6" speed="0.7" blind="true"/>
           </Sequence>
         </ForceSuccess>
-        <ForceSuccess>
-          <Move name="depth" z="-1.0"/>
-        </ForceSuccess>
+        <Move name="depth" optional="true" z="-1.0"/>
         <ForceSuccess>
           <Spin name="around"/>
         </ForceSuccess>
@@ -212,9 +190,7 @@
   <!-- Whether it is one, and which way it points, is only seen from above. -->
   <BehaviorTree ID="LookAtMarker">
     <Sequence name="look_at_marker">
-      <ForceSuccess>
-        <Move name="up" z="-0.65" tolerance="0.1"/>
-      </ForceSuccess>
+      <Move name="up" optional="true" z="-0.65" tolerance="0.1"/>
       <Move name="over_it" frame="path_2" tool="down_camera_link" x="0.0" y="0.0" yaw="0.0" blind="true"/>
       <WaitForProp prop="path_2" fresh="10" timeout_msec="4000"/>
     </Sequence>
@@ -264,9 +240,8 @@
         <!-- In simulated flights 95 of 100 markers would have hit by a sigma of 0.2 to 0.25 m, and by more than that a third. -->
         <PropSeen name="by_a_neighbour" prop="{bin}" min_seen="0" max_sigma="0.25"/>
         <Sequence name="look_around_another">
-          <ForceSuccess>
-            <Move name="over_it" frame="{other}" tool="down_camera_link" x="0.0" y="0.0" tolerance="0.2" blind="true"/>
-          </ForceSuccess>
+          <Move name="over_it" optional="true" frame="{other}" tool="down_camera_link" x="0.0" y="0.0" tolerance="0.2"
+                blind="true"/>
           <SubTree ID="FindBelow" prop="{bin}" timeout_msec="25000"/>
         </Sequence>
       </ReactiveFallback>

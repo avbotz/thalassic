@@ -38,9 +38,7 @@
   <!-- Under its middle, which a pinger may mark. -->
   <BehaviorTree ID="ReachOctagon">
     <Sequence name="reach_octagon">
-      <ForceSuccess>
-        <Move name="depth" z="-0.95"/>
-      </ForceSuccess>
+      <Move name="depth" optional="true" z="-0.95"/>
       <Fallback name="where">
         <Sequence name="known">
           <SubTree ID="OursKnown"/>
@@ -100,14 +98,10 @@
   <!-- Under the middle of the one that is known, and up. -->
   <BehaviorTree ID="StandInOctagon">
     <Sequence name="stand_in_octagon">
-      <ForceSuccess>
-        <Move name="depth" z="-0.95"/>
-      </ForceSuccess>
+      <Move name="depth" optional="true" z="-0.95"/>
       <SubTree ID="GoUnderOctagon"/>
       <!-- High enough to see the pictures from inside, which say best where the middle is: but not one of them alone. -->
-      <ForceSuccess>
-        <Move name="higher" z="-0.65"/>
-      </ForceSuccess>
+      <Move name="higher" optional="true" z="-0.65"/>
       <Script code="first := 'image_' .. @role .. '_1'"/>
       <ForceSuccess>
         <ReactiveFallback name="until_seen">
@@ -163,10 +157,9 @@
       <PropSeen name="sure_enough" prop="octagon" min_seen="0" max_sigma="{max_sigma}"/>
       <RetryUntilSuccessful name="three_times" num_attempts="3">
         <Sequence name="up_in_the_middle">
-          <ForceSuccess>
-            <!-- Deep enough to pass under the pictures, in case it came up at one of them. -->
-            <Move name="middle" frame="octagon" x="0.0" y="0.0" z="-0.75" tolerance="0.15" timeout_msec="10000" blind="true"/>
-          </ForceSuccess>
+          <!-- Deep enough to pass under the pictures, in case it came up at one of them. -->
+          <Move name="middle" optional="true" frame="octagon" x="0.0" y="0.0" z="-0.75" tolerance="0.15"
+                timeout_msec="10000" blind="true"/>
           <Surface hold_msec="2000"/>
         </Sequence>
       </RetryUntilSuccessful>
@@ -217,9 +210,8 @@
       <!-- The table stands under the octagon's middle, which is known better by now than from any map. It hardly fits into
            the picture from this high, 0.55 m, and depending on how the vehicle is turned. Any further to the side the
            pictures are in the way. -->
-      <ForceSuccess>
-        <Move name="over_it" frame="octagon" tool="down_camera_link" x="0.0" y="0.0" z="-0.67" tolerance="0.1"/>
-      </ForceSuccess>
+      <Move name="over_it" optional="true" frame="octagon" tool="down_camera_link" x="0.0" y="0.0" z="-0.67"
+            tolerance="0.1"/>
       <ReactiveFallback name="until_seen">
         <PropSeen prop="table"/>
         <Sequence name="look">
@@ -241,9 +233,7 @@
           <SubTree ID="DeliverBoth" role="{other}" _skipIf="@objects &lt; 1"/>
         </Sequence>
       </Repeat>
-      <ForceSuccess>
-        <Move name="middle" frame="octagon" x="0.0" y="0.0" z="-0.75"/>
-      </ForceSuccess>
+      <Move name="middle" optional="true" frame="octagon" x="0.0" y="0.0" z="-0.75"/>
       <!-- And a little more, so that nobody doubts the last one. -->
       <Script code="turns := @objects * 6.2832 + 0.2"/>
       <Spin name="a_turn_each" yaw="{turns}" rate="1.0"/>

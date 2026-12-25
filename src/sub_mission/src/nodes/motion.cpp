@@ -97,10 +97,20 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             BT::InputPort<bool>("blind", false,
                                 "Without the DVL, go on by dead reckoning, and let being there by it do"),
             timeoutPort(0, "FAILURE after this long; 0 scales it with the move"),
+            BT::InputPort<bool>("optional", false, "SUCCESS whatever comes of it"),
         };
     }
 
-    BT::NodeStatus onStart() override {
+    BT::NodeStatus onStart() override { return result(begin()); }
+    BT::NodeStatus onRunning() override { return result(goOn()); }
+    void onHalted() override { vehicle.hold(axes); }
+
+   private:
+    BT::NodeStatus result(const BT::NodeStatus status) const {
+        return optional && status == BT::NodeStatus::FAILURE ? BT::NodeStatus::SUCCESS : status;
+    }
+
+    BT::NodeStatus begin() {
         std::string where, tool;
         int timeout_msec = 0;
         int settle_msec = 0;
@@ -110,7 +120,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             !read("speed", speed) || !read("tolerance", tolerance) || !read("angle_tolerance", angle_tolerance) ||
             !read("aim", aim) || !read("settle_msec", settle_msec) || !read("loose_tolerance", loose_tolerance) ||
             !read("rests", rests) || !read("max_shift", max_shift) || !read("blind", blind) ||
-            !read("timeout_msec", timeout_msec)) {
+            !read("timeout_msec", timeout_msec) || !read("optional", optional)) {
             return BT::NodeStatus::FAILURE;
         }
         if (!(tolerance > 0.0 && angle_tolerance > 0.0 && speed > 0.0 && speed <= 1.0)) {
@@ -188,7 +198,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         return check();
     }
 
-    BT::NodeStatus onRunning() override {
+    BT::NodeStatus goOn() {
         if (backing) {
             const auto progress = vehicle.progress(id, HORIZONTAL);
             const bool moving = progress == Vehicle::Progress::PENDING || progress == Vehicle::Progress::MOVING;
@@ -238,9 +248,6 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         return check();
     }
 
-    void onHalted() override { vehicle.hold(axes); }
-
-   private:
     static constexpr double RETARGET = 0.1;  // m
     static constexpr double DOUBT = 0.5;     // m
     static constexpr auto PLAN_EVERY = 250ms;
@@ -483,6 +490,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
     bool rests = false;
     bool aim = false;
     bool blind = false;
+    bool optional = false;
     bool face = false;
     double heading = 0.0;  // to look along
     bool around = false;

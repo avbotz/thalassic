@@ -15,26 +15,20 @@
   <!-- @rows counts them. -->
   <BehaviorTree ID="PassRows">
     <Sequence name="pass_rows">
-      <ForceSuccess>
-        <Move name="depth" z="-1.2"/>
-      </ForceSuccess>
+      <Move name="depth" optional="true" z="-1.2"/>
       <Script code="@rows := 0; beside := 0; further := 0.0"/>
       <ForceSuccess>
         <SubTree ID="FindSlalom"/>
       </ForceSuccess>
       <!-- Which side of them that makes. -->
       <SubTree ID="TellTheLane"/>
-      <ForceSuccess>
-        <Move name="depth" z="-1.2"/>
-      </ForceSuccess>
+      <Move name="depth" optional="true" z="-1.2"/>
       <!-- One more than there are, as one may turn out to be none. -->
       <Repeat num_cycles="4">
         <SubTree ID="Row" beside="{beside}" further="{further}" _skipIf="@rows &gt; 2"/>
       </Repeat>
       <!-- The bins may lie back beside the slalom: far enough past it to turn that way clear of the last poles. -->
-      <ForceSuccess _skipIf="@rows &lt; 1">
-        <Move name="clear_of_it" frame="relative" x="1.0" blind="true"/>
-      </ForceSuccess>
+      <Move name="clear_of_it" optional="true" frame="relative" x="1.0" blind="true" _skipIf="@rows &lt; 1"/>
       <ScriptCondition name="any_passed" code="@rows &gt; 0"/>
     </Sequence>
   </BehaviorTree>

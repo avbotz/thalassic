@@ -160,16 +160,12 @@
       <ForceSuccess _skipIf="@rows &gt; 0">
         <Task name="slalom_again" budget_sec="300" reserve_sec="110" props="slalom_*;path_1">
           <Sequence>
-            <ForceSuccess>
-              <Move name="depth" z="-0.9"/>
-            </ForceSuccess>
+            <Move name="depth" optional="true" z="-0.9"/>
             <Fallback name="past_the_gate">
               <SubTree ID="GoTo" prop="gate" x="1.2" y="0.0"/>
               <Move name="where_it_was_then" x="{@home_x}" y="{@home_y}" around="true" blind="true"/>
             </Fallback>
-            <ForceSuccess>
-              <Move name="down_the_course" yaw="{@home_yaw}"/>
-            </ForceSuccess>
+            <Move name="down_the_course" optional="true" yaw="{@home_yaw}"/>
             <SubTree ID="PassRows"/>
           </Sequence>
         </Task>

@@ -7,9 +7,7 @@
     <ReactiveFallback name="find">
       <PropSeen prop="{prop}" within="8.0"/>
       <Sequence name="look">
-        <ForceSuccess>
-          <Move name="depth" z="{view_z}"/>
-        </ForceSuccess>
+        <Move name="depth" optional="true" z="{view_z}"/>
         <ForceSuccess>
           <Sequence name="on_the_map">
             <PropSeen name="mapped" prop="{prop}" min_seen="0"/>
@@ -21,9 +19,7 @@
         </ForceSuccess>
         <Repeat num_cycles="{steps}">
           <Sequence>
-            <ForceSuccess>
-              <Move name="step" frame="relative" x="{step}"/>
-            </ForceSuccess>
+            <Move name="step" optional="true" frame="relative" x="{step}"/>
             <ForceSuccess>
               <Spin name="around"/>
             </ForceSuccess>
@@ -37,12 +33,8 @@
   <!-- To both sides, from {view_x} in front of where the course map has {prop}, {look_z} deep there. -->
   <BehaviorTree ID="LookAt">
     <Sequence name="look_at">
-      <ForceSuccess>
-        <Move name="view" frame="{prop}" x="{view_x}" y="0.0" yaw="0.0" around="true"/>
-      </ForceSuccess>
-      <ForceSuccess _skipIf="look_z &gt;= 0">
-        <Move name="down" z="{look_z}"/>
-      </ForceSuccess>
+      <Move name="view" optional="true" frame="{prop}" x="{view_x}" y="0.0" yaw="0.0" around="true"/>
+      <Move name="down" optional="true" z="{look_z}" _skipIf="look_z &gt;= 0"/>
       <Wait msec="2000"/>
       <Spin name="left" yaw="0.7854"/>
       <Spin name="right" yaw="-1.5708"/>
@@ -55,9 +47,7 @@
        slalom. Never fails: whoever looks for something stops it once that is seen. -->
   <BehaviorTree ID="LookFrom">
     <Sequence name="look_from">
-      <ForceSuccess>
-        <Move name="depth" z="-0.8" tolerance="0.05"/>
-      </ForceSuccess>
+      <Move name="depth" optional="true" z="-0.8" tolerance="0.05"/>
       <ForceSuccess>
         <SubTree ID="GoTo" prop="{from}" x="{x}" y="{y}"/>
       </ForceSuccess>
@@ -84,9 +74,7 @@
     <ReactiveFallback name="find_below">
       <PropSeen prop="{prop}"/>
       <Sequence name="look">
-        <ForceSuccess>
-          <Move name="depth" z="-0.65"/>
-        </ForceSuccess>
+        <Move name="depth" optional="true" z="-0.65"/>
         <Wait msec="2000"/>
         <Fallback name="how_fast">
           <Sequence>
