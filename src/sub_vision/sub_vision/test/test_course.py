@@ -255,28 +255,95 @@ def test_a_run_keeps_the_maps_yaw_of_what_it_did_not_see_turned(tmp_path):
     assert abs(wrap(yaw - 0.4)) < 0.05
 
 
+def four_crates(said: float = 0.7) -> dict[str, np.ndarray]:
+    """In their places and as high as drawn, standing at 0.7 rad, whatever yaw the map ``said``."""
+    props = {}
+    for role in GAME.roles:
+        for n, crate in enumerate(c for c in GAME.crates if GAME.role_of[c.art] == role):
+            x, y = rot_z(0.7)[:2, :2] @ crate.at + (9.0, 2.0)
+            props[f"bin_{role}_{n + 1}"] = np.array([x, y, crate.rim - 2.1, said])
+    return props
+
+
+def exchange(props: dict[str, np.ndarray], one: str, other: str, numbers: int) -> None:
+    """The first so many of their numbers."""
+    a, b = props[one], props[other]
+    a[:numbers], b[:numbers] = b[:numbers].copy(), a[:numbers].copy()
+
+
 @pytest.mark.parametrize("wrong", [0.0, 0.3, 1.4, -1.4])
 def test_crates_are_turned_as_they_stand(wrong):
     """Whatever yaw is written beside them, but for which end is which."""
-    said = 0.7 + wrong
-    props = {
-        f"bin_{GAME.role_of[c.art]}_{1 + n % 2}": np.array(
-            [*(rot_z(0.7)[:2, :2] @ c.at + (9.0, 2.0)), -1.5, said]
-        )
-        for n, c in enumerate(sorted(GAME.crates, key=lambda c: c.art))
-    }
-    props |= {"octagon": np.array([12.0, 0.0, 0.0, 0.3])}
-    course, turned = CourseMap(dict(props), 0.5).with_crates_turned(GAME)
-    assert abs(wrap(turned + wrong)) < 1e-6
+    props = four_crates(0.7 + wrong) | {"octagon": np.array([12.0, 0.0, 0.0, 0.3])}
+    course, doubt = CourseMap(dict(props), 0.5).with_crates_turned(GAME)
+    assert not course.unturned and ("turned by 80 deg" in doubt) == (abs(wrong) > 1.0)
     for name, pose in course.props.items():
         yaw = 0.7 if name.startswith("bin_") else 0.3
         np.testing.assert_allclose(pose, [*props[name][:3], yaw], atol=1e-6)
     # Those that were all given one place, or that are alone, say nothing of it
-    for name in [name for name in props if name.startswith("bin_")]:
+    for name in four_crates():
         props[name][:2] = 9.0, 2.0
     for some in (props, {"bin_SURVEY_1": props["bin_SURVEY_1"]}):
-        course, turned = CourseMap(dict(some), 0.5).with_crates_turned(GAME)
-        assert turned == 0.0 and course.props["bin_SURVEY_1"][3] == said
+        course, doubt = CourseMap(dict(some), 0.5).with_crates_turned(GAME)
+        assert not doubt and not course.unturned
+        assert course.props["bin_SURVEY_1"][3] == 0.7 + wrong
+
+
+@pytest.mark.parametrize("flat", [False, True])
+@pytest.mark.parametrize("wrong", [1.7, -2.4, np.pi])
+def test_a_yaw_that_has_the_crates_the_wrong_way_round_is_not_believed(wrong, flat):
+    """Half of those that somebody copied are more than a quarter of a turn off."""
+    props = four_crates(0.7 + wrong)
+    for pose in props.values():
+        pose[2] = -1.3 if flat else pose[2]
+    course, doubt = CourseMap(props, 0.5).with_crates_turned(GAME)
+    assert course.unturned == props.keys() and "cameras have to tell" in doubt
+
+
+@pytest.mark.parametrize("measured", [True, False])
+def test_crates_that_have_each_others_names(measured):
+    """A run may call them so, and then their heights go with their places. A crew that copied the heights
+    beside the names has either those wrong or the yaw."""
+    props = four_crates()
+    exchange(props, "bin_SURVEY_1", "bin_SURVEY_2", 3 if measured else 2)
+    course, doubt = CourseMap(props, 0.5).with_crates_turned(GAME)
+    assert bool(course.unturned) == bool(doubt) == (not measured)
+    assert all(abs(wrap(pose[3] - 0.7)) < 0.02 for pose in course.props.values()) or not measured
+
+
+def test_roles_that_contradict_each_other_leave_the_crates_as_they_are():
+    """Their mean would be anything."""
+    props = four_crates(1.0)
+    exchange(props, "bin_SURVEY_2", "bin_SEARCH_1", 2)
+    course, doubt = CourseMap(props, 0.5).with_crates_turned(GAME)
+    assert "contradicts" in doubt and not course.unturned
+    assert all(pose[3] == 1.0 for pose in course.props.values())
+
+
+def test_what_nobody_saw_turned_has_no_yaw_in_a_map(tmp_path):
+    """The next run took the guess for a fact: it dropped one marker of eight beside its crate."""
+    seen = {
+        name: (np.array([*at, -1.4, 0.0]), np.diag([0.01, 0.01, 0.01, 4.0]))
+        for name, at in (("bin_SURVEY_1", (9.0, 2.0)), ("octagon", (14.0, -2.0)))
+    }
+    first = replace(CourseMap({}, 0.3).corrected(seen, 0.3), gate=np.array([4.0, 0.0, 0.0]))
+    assert not any("yaw" in first.to_dict()["props"][name] for name in seen)
+    course, doubt = load(tmp_path, yaml.safe_dump(first.to_dict())).with_crates_turned(GAME)
+    assert course.unturned == seen.keys() and not doubt
+    assert course.corrected({}, 0.3).unturned == seen.keys()
+    # Seen again, and how they are turned as well, they do not turn the map by that
+    start = np.array([0.0, 0.0, 0.0, 0.2]), np.diag([0.1, 0.1, 0.1, 0.03])
+    again = {name: put(course, name, (3.92, 0.79, 0.2)) for name in seen}
+    for pose, _ in again.values():
+        pose[3] += 2.0
+    placed, _ = course.place(again, start)
+    assert abs(wrap(placed["gate"][0][3] - 0.2)) < 0.05
+    assert all(placed[name][1][3, 3] > 1.0 for name in seen)
+    # The next map has it
+    told = course.corrected(
+        {name: (pose, 0.01 * np.eye(4)) for name, (pose, _) in seen.items()}, 0.3
+    )
+    assert not told.unturned
 
 
 def test_one_false_prop_does_not_make_a_map_doubtful(tmp_path):
