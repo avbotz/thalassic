@@ -1694,7 +1694,7 @@ def test_a_crate_that_is_alone_on_the_map_keeps_its_name(name, twin, off):
     only = f"{name[:-1]}{3 - int(name[-1])}" if twin else name
     mapped.props[only][0] += off
     props = {k: v for k, v in mapped.props.items() if k == only or not k.startswith("bin_")}
-    perception = Perception(GAME, replace(mapped, props=props, unturned=frozenset({only})))
+    perception = Perception(GAME, replace(mapped, props=props))
     perception.set_start_heading(0.0)
     x, y, *still = camera_over(crate)
     way = [(x - 0.1, y, *still), (x + 0.1, y, *still, 2.0), (x, y + 0.1, *still, 2.0)]

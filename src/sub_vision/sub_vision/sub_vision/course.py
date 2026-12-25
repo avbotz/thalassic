@@ -25,12 +25,10 @@ ON_ONE_FRAME = {"bin": (0.1, 0.03, 0.05)}
 # Yaws known worse than this [rad] do not turn the map; nor do those farther off, which are the wrong
 # way round: the crates look much the same from the other side
 MAX_YAW_SIGMA = 0.6
-# The sigma of a yaw that nobody has measured [rad]
+# The sigma of the yaw of what was not seen turned [rad]
 ANY_YAW = 2.0
 # The two crates of a role were measured one by one if they are as far apart as drawn, but for this [m]
 MEASURED = 0.5
-# What may be without a yaw in a map: a run can see these and not tell how they are turned
-MAYBE_UNTURNED = ("bin_", "octagon")
 
 # [x, y, z, yaw] in odom, and its covariance
 Pose = tuple[np.ndarray, np.ndarray]
@@ -43,15 +41,13 @@ class CourseMap:
     """``props`` are ``[x, y, z, yaw]``: x, y and yaw in the gate's frame, z in odom. ``sigma`` [m]
     is how far off they may be, but for those that have one of their own in ``sigmas``. ``gate`` is
     ``[x, y, yaw]`` from where the vehicle is released, x being straight towards the gate, and
-    ``left_role`` the role whose pictures hang on its left side. Of the ``unturned`` nobody knows the
-    yaw, and the one in ``props`` is a guess."""
+    ``left_role`` the role whose pictures hang on its left side."""
 
     props: Mapping[str, np.ndarray]
     sigma: float
     gate: np.ndarray | None = None
     sigmas: Mapping[str, float] = field(default_factory=dict)
     left_role: str | None = None
-    unturned: frozenset[str] = frozenset()
 
     @classmethod
     def load(cls, path: str | Path) -> CourseMap:
@@ -63,10 +59,6 @@ class CourseMap:
                 raise ValueError(f"unknown {', '.join(sorted(map(str, unknown)))}")
             gate, props = data.get("gate"), data["props"] or {}
             own = {name: values["sigma"] for name, values in props.items() if "sigma" in values}
-            unturned = {
-                k for k, v in props.items() if k.startswith(MAYBE_UNTURNED) and "yaw" not in v
-            }
-            props = {k: {"yaw": 0.0, **v} if k in unturned else v for k, v in props.items()}
             return cls(
                 props={
                     k: _numbers(k, v, ("x", "y", "z", "yaw"), "sigma") for k, v in props.items()
@@ -75,7 +67,6 @@ class CourseMap:
                 gate=None if gate is None else _numbers("gate", gate, ("x", "y", "yaw")),
                 sigmas={name: _sigma(f"{name}'s sigma", sigma) for name, sigma in own.items()},
                 left_role=data.get("left_role"),
-                unturned=frozenset(unturned),
             )
         except KeyError as e:
             raise ValueError(f"{path}: missing key {e}") from e
@@ -92,8 +83,6 @@ class CourseMap:
         if self.left_role is not None:
             gate["left_role"] = self.left_role
         props = {name: flow(("x", "y", "z", "yaw"), pose) for name, pose in self.props.items()}
-        for name in self.unturned & props.keys():
-            del props[name]["yaw"]
         for name, sigma in self.sigmas.items():
             props[name] |= flow(("sigma",), (sigma,))
         return {**gate, "sigma": round(float(self.sigma), 3), "props": props}
@@ -124,7 +113,7 @@ class CourseMap:
             for name, pose in self.props.items()
             if name.startswith("bin_")
         }
-        return replace(self, props={**self.props, **turned}, unturned=self.unturned - turned.keys())
+        return replace(self, props={**self.props, **turned})
 
     def gate_at(self, start: np.ndarray, heading: float) -> Pose:
         """The gate in odom, for a release at ``start`` ``[x, y, yaw]`` with the gate at a bearing
@@ -157,11 +146,6 @@ class CourseMap:
         is placed as well."""
         fixed = {"gate": np.zeros(4)} | ({} if start is None else {"start": self.from_start()})
         seen = seen if start is None else {**seen, "start": start}
-        # How something lies says nothing about the map if that does not know it
-        seen = {
-            name: (pose, _without_yaw(covariance) if name in self.unturned else covariance)
-            for name, (pose, covariance) in seen.items()
-        }
         names = [name for name in seen if name in fixed or name in self.props]
         if not names or not (self.props or start is not None):
             return {}, {}
@@ -222,9 +206,6 @@ class CourseMap:
         for what, sigmas in ON_ONE_FRAME.items():
             frame = {name: pose for name, pose in placed.items() if together(name) == what}
             placed |= _by_the_others(frame, seen, *sigmas)
-        for name in self.unturned & placed.keys():
-            pose, doubt = placed[name]
-            placed[name] = pose, _without_yaw(doubt)
         return placed, off
 
     def corrected(self, seen: Mapping[str, Pose], sigma: float) -> CourseMap:
@@ -234,24 +215,24 @@ class CourseMap:
         nobody saw them, and no worse from run to run."""
         gate = {"gate": AT_THE_GATE}
         alone, _ = self.place(gate)
-        # What was seen worse than the map has it is no news
+        # What was seen worse than the map has it is no news. Nor does a map take what it does not have if
+        # nobody saw how that is turned
         seen = {
             name: (pose, covariance)
             for name, (pose, covariance) in seen.items()
-            if name not in alone or spread(covariance) < spread(alone[name][1])
+            if (
+                spread(covariance) < spread(alone[name][1])
+                if name in alone
+                else covariance[3, 3] < ANY_YAW**2
+            )
         }
         placed, _ = self.place(gate | seen)
         poses = {name: pose.copy() for name, (pose, _) in (placed | seen).items()}
-        unturned = {*self.unturned} - seen.keys()
         for name, (_, covariance) in seen.items():
-            if covariance[3, 3] < ANY_YAW**2:
-                continue
-            if name in placed and name not in self.unturned:
+            if covariance[3, 3] >= ANY_YAW**2:
                 poses[name][3] = placed[name][0][3]
-            elif name.startswith(MAYBE_UNTURNED):
-                unturned.add(name)
         sigmas = {name: math.hypot(sigma, spread(doubt)) for name, (_, doubt) in seen.items()}
-        course = CourseMap(poses, sigma, sigmas=sigmas, unturned=frozenset(unturned))
+        course = CourseMap(poses, sigma, sigmas=sigmas)
         after, _ = course.place(gate | seen)
         for name in placed.keys() - seen.keys():
             more = spread(placed[name][1]) ** 2 - spread(after[name][1]) ** 2
@@ -260,7 +241,7 @@ class CourseMap:
 
     def without_props(self) -> CourseMap:
         """What is left of a map that is another course's: where the gate was found is not in doubt."""
-        return replace(self, props={}, sigmas={}, left_role=None, unturned=frozenset())
+        return replace(self, props={}, sigmas={}, left_role=None)
 
     @staticmethod
     def _turn(there, here, yaw_known: np.ndarray, kinds: list[str]) -> float | None:
@@ -323,13 +304,6 @@ def _by_the_others(
         z = pose[2] + up @ off[:, 2] / lifted
         placed[name] = np.array([*(middle + shift + (x, y)), z, wrap(pose[3] + turn)]), covariance
     return placed
-
-
-def _without_yaw(covariance: np.ndarray) -> np.ndarray:
-    free = covariance.copy()
-    free[3, :] = free[:, 3] = 0.0
-    free[3, 3] = ANY_YAW**2
-    return free
 
 
 def together(name: str) -> str:

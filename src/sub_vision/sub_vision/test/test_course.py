@@ -300,30 +300,10 @@ def test_which_end_of_the_pipeline_is_which(flat, exchanged):
     assert all(abs(wrap(pose[3] - yaw)) < 0.02 for pose in course.props.values())
 
 
-def test_what_nobody_saw_turned_has_no_yaw_in_a_map(tmp_path):
-    """The next run took the guess for a fact: it dropped one marker of eight beside its crate."""
-    seen = {
-        name: (np.array([*at, -1.4, 0.0]), np.diag([0.01, 0.01, 0.01, 4.0]))
-        for name, at in (("bin_SURVEY_1", (9.0, 2.0)), ("octagon", (14.0, -2.0)))
-    }
-    first = replace(CourseMap({}, 0.3).corrected(seen, 0.3), gate=np.array([4.0, 0.0, 0.0]))
-    assert not any("yaw" in first.to_dict()["props"][name] for name in seen)
-    course = load(tmp_path, yaml.safe_dump(first.to_dict())).with_crates_turned(GAME)
-    assert course.unturned == seen.keys()
-    assert course.corrected({}, 0.3).unturned == seen.keys()
-    # Seen again, and how they are turned as well, they do not turn the map by that
-    start = np.array([0.0, 0.0, 0.0, 0.2]), np.diag([0.1, 0.1, 0.1, 0.03])
-    again = {name: put(course, name, (3.92, 0.79, 0.2)) for name in seen}
-    for pose, _ in again.values():
-        pose[3] += 2.0
-    placed, _ = course.place(again, start)
-    assert abs(wrap(placed["gate"][0][3] - 0.2)) < 0.05
-    assert all(placed[name][1][3, 3] > 1.0 for name in seen)
-    # The next map has it
-    told = course.corrected(
-        {name: (pose, 0.01 * np.eye(4)) for name, (pose, _) in seen.items()}, 0.3
-    )
-    assert not told.unturned
+def test_what_was_not_seen_turned_is_not_put_on_a_map():
+    """The next run would take the guess for a fact, and drop its markers beside the crates."""
+    unturned = np.array([9.0, 2.0, -1.4, 0.0]), np.diag([0.01, 0.01, 0.01, 4.0])
+    assert not CourseMap({}, 0.3).corrected({"bin_SURVEY_1": unturned}, 0.3).props
 
 
 def test_one_false_prop_does_not_make_a_map_doubtful(tmp_path):
