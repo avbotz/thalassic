@@ -9,30 +9,25 @@ naviguider_imu:
     default_value: 100
     description: "Gyroscope output rate, and so the imu/data rate [Hz]"
     read_only: true
-    validation:
-      bounds<>: [1, 400]
+    validation: {bounds<>: [1, 400]}
   orientation_rate:
     type: int
     default_value: 50
     description: "Game rotation vector (accelerometer + gyro quaternion) output rate [Hz]; 0 disables it"
     read_only: true
-    validation:
-      bounds<>: [0, 400]
+    validation: {bounds<>: [0, 400]}
   accel_rate:
     type: int
     default_value: 0
     description: "Accelerometer output rate [Hz]; 0 disables it"
     read_only: true
-    validation:
-      bounds<>: [0, 400]
+    validation: {bounds<>: [0, 400]}
   max_sample_age:
     type: double
     default_value: 0.2
     description: "Oldest accelerometer or orientation sample a gyro sample is published with [s]"
     read_only: true
-    validation:
-      sub_serial_drivers::finite: null
-      gt<>: [0.0]
+    validation: {gt<>: [0.0]}
   frame_id:
     type: string
     default_value: "imu_link"

@@ -68,7 +68,7 @@ class KinematicShaper {
 
     static void limit_length(Vector& v, double max_length) {
         const double length = v.norm();
-        if (max_length >= 0.0 && length > max_length) {
+        if (!(length <= max_length)) {
             v *= max_length / length;
         }
     }

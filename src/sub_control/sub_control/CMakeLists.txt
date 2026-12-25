@@ -48,11 +48,7 @@ target_include_directories(${PROJECT_NAME}_core PUBLIC include PRIVATE ${THRUST_
 target_link_libraries(${PROJECT_NAME}_core PUBLIC Eigen3::Eigen)
 set_target_properties(${PROJECT_NAME}_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-generate_parameter_library(${PROJECT_NAME}_parameters
-  src/sub_control_parameters.yaml
-  src/sub_control_validators.hpp)
-# The validators header is copied at configure time, so reconfigure when it changes.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/sub_control_validators.hpp)
+generate_parameter_library(${PROJECT_NAME}_parameters src/sub_control_parameters.yaml)
 
 # Everything but main(): the executable and the test link it.
 add_library(${PROJECT_NAME}_node STATIC src/sub_control.cpp)

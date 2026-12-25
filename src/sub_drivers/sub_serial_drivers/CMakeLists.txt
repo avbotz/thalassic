@@ -23,10 +23,8 @@ find_package(sub_driver_interfaces REQUIRED)
 
 # Each generates sub_serial_drivers/<name>.hpp from its YAML.
 foreach(parameters serial_node_parameters sub_low_parameters naviguider_imu_parameters)
-  generate_parameter_library(${parameters} src/${parameters}.yaml src/sub_serial_drivers_validators.hpp)
+  generate_parameter_library(${parameters} src/${parameters}.yaml)
 endforeach()
-# The validators header is copied when CMake configures, so reconfigure when it changes.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/sub_serial_drivers_validators.hpp)
 
 add_library(${PROJECT_NAME} SHARED
   src/serial_port.cpp

@@ -1,5 +1,5 @@
-# A batch with any invalid value is rejected whole. Custom validators: sub_control_validators.hpp. Sizes are
-# NUM_THRUSTERS (8) and NUM_DOF (6) from utils.hpp. Doubles are checked finite first: rsl's bounds let NaN through.
+# A batch with any invalid value is rejected whole. Sizes are NUM_THRUSTERS (8) and NUM_DOF (6) from utils.hpp. A NaN that
+# gets past the bounds ends as a wrench that is not finite, and that stops the thrusters.
 # Values: in sub_bringup's config/control, vehicle.yaml and, for the model, gains and trajectory,
 # gains*.yaml (https://sw.avbotz.com/thalassic/control/#configuration).
 sub_control:
@@ -9,26 +9,20 @@ sub_control:
     default_value: 50.0
     description: "Control loop rate [Hz]"
     read_only: true
-    validation:
-      finite: null
-      gt<>: [0.0]
+    validation: {gt<>: [0.0]}
 
   thruster_voltage:
     type: double
     default_value: 16.0
     description: "Battery voltage the thrust curve is taken at [V]; the ESCs are open loop"
-    validation:
-      finite: null
-      bounds<>: [10.0, 20.0]  # data/t200_thrust.csv's range
+    validation: {bounds<>: [10.0, 20.0]}  # data/t200_thrust.csv's range
   # The firmware scales every thruster down together past 75 A counted at 18 V, without telling us or knowing the
   # priorities: 60 A at 20 V stays below that.
   current_limit:
     type: double
     default_value: 60.0
     description: "Most the eight thrusters may draw together [A]"
-    validation:
-      finite: null
-      gt_eq<>: [0.0]
+    validation: {gt_eq<>: [0.0]}
 
   allocation:
     # From sub_description's vehicle.yaml via launch, base_link FLU; no default.
@@ -36,37 +30,27 @@ sub_control:
       type: double_array
       description: "x, y, z per thruster in base_link [m]"
       read_only: true
-      validation:
-        fixed_size<>: 24
-        finite_elements: null
+      validation: {fixed_size<>: 24}
     thruster_directions:
       type: double_array
       description: "Each thruster's mounted +X in base_link, x, y, z per thruster"
       read_only: true
-      validation:
-        fixed_size<>: 24
-        finite_elements: null
+      validation: {fixed_size<>: 24}
     thruster_reversed:
       type: bool_array
       description: "Left-hand propellers"
       read_only: true
-      validation:
-        fixed_size<>: 8
+      validation: {fixed_size<>: 8}
     power_limit:
       type: double
       default_value: 1.0
       description: "Most any one thruster may be commanded, |normalized|; 1 is all its ESC has"
-      validation:
-        finite: null
-        bounds<>: [0.0, 1.0]
+      validation: {bounds<>: [0.0, 1.0]}
     axis_weights:
       type: double_array
       default_value: [1.0, 1.0, 100.0, 450.0, 450.0, 10.0]
       description: "Priorities [x, y, z, roll, pitch, yaw] when the wrench is out of reach, per N and per N m"
-      validation:
-        fixed_size<>: 6
-        finite_elements: null
-        gt_elements: [0.0]
+      validation: {fixed_size<>: 6, lower_element_bounds<>: [1.0e-9]}
 
   # From the vehicle description, like allocation. No health default either, so a thruster that
   # config/control/vehicle.yaml does not name fails at startup.
@@ -74,79 +58,55 @@ sub_control:
     type: string_array
     description: "A name for each thruster, in allocation order"
     read_only: true
-    validation:
-      fixed_size<>: 8
-      unique<>: null
+    validation: {fixed_size<>: 8, unique<>: null}
   thrusters:
     __map_thruster_names:
       health:
         type: double
         description: "Fraction of nominal thrust the thruster delivers; 0 failed"
-        validation:
-          finite: null
-          bounds<>: [0.0, 1.0]
+        validation: {bounds<>: [0.0, 1.0]}
 
   model:
     mass:
       type: double_array
       default_value: [30.0, 30.0, 30.0]
       description: "Rigid-body plus added mass per body axis [kg]"
-      validation:
-        fixed_size<>: 3
-        finite_elements: null
-        gt_elements: [0.0]
+      validation: {fixed_size<>: 3, lower_element_bounds<>: [1.0e-9]}
     inertia:
       type: double_array
       default_value: [1.0, 1.0, 1.0]
       description: "Rigid-body plus added inertia per body axis [kg m^2]"
-      validation:
-        fixed_size<>: 3
-        finite_elements: null
-        gt_elements: [0.0]
+      validation: {fixed_size<>: 3, lower_element_bounds<>: [1.0e-9]}
     restoring:
       net_buoyancy:
         type: double
         default_value: 0.0
         description: "Buoyancy minus weight [N]; positive floats"
-        validation:
-          finite: null
       buoyancy:
         type: double
         default_value: 0.0
         description: "Buoyancy alone [N], for its righting moment"
-        validation:
-          finite: null
       center_of_gravity:
         type: double_array
         default_value: [0.0, 0.0, 0.0]
         description: "base_link [x, y, z] [m]; thruster moments are about it"
-        validation:
-          fixed_size<>: 3
-          finite_elements: null
+        validation: {fixed_size<>: 3}
       center_of_buoyancy:
         type: double_array
         default_value: [0.0, 0.0, 0.0]
         description: "base_link [x, y, z] [m]"
-        validation:
-          fixed_size<>: 3
-          finite_elements: null
+        validation: {fixed_size<>: 3}
     drag:
       linear:
         type: double_array
         default_value: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
         description: "[x, y, z, roll, pitch, yaw] [N/(m/s), N m/(rad/s)]"
-        validation:
-          fixed_size<>: 6
-          finite_elements: null
-          lower_element_bounds<>: [0.0]
+        validation: {fixed_size<>: 6, lower_element_bounds<>: [0.0]}
       quadratic:
         type: double_array
         default_value: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
         description: "[x, y, z, roll, pitch, yaw] [N/(m/s)^2, N m/(rad/s)^2]"
-        validation:
-          fixed_size<>: 6
-          finite_elements: null
-          lower_element_bounds<>: [0.0]
+        validation: {fixed_size<>: 6, lower_element_bounds<>: [0.0]}
 
   gains:
     # No defaults: with a profile in an older format it would run, and without any feedback.
@@ -154,21 +114,15 @@ sub_control:
       kp:
         type: double
         description: "Proportional gain [1/s^2]"
-        validation:
-          finite: null
-          gt_eq<>: [0.0]
+        validation: {gt_eq<>: [0.0]}
       ki:
         type: double
         description: "Integral gain [1/s^3]"
-        validation:
-          finite: null
-          gt_eq<>: [0.0]
+        validation: {gt_eq<>: [0.0]}
       kd:
         type: double
         description: "Derivative gain [1/s]"
-        validation:
-          finite: null
-          gt_eq<>: [0.0]
+        validation: {gt_eq<>: [0.0]}
     y: *gains
     z: *gains
     roll: *gains
@@ -181,42 +135,27 @@ sub_control:
       type: double_array
       default_value: [0.5, 0.25, 0.5]
       description: "x/y together: [max velocity, max acceleration, max jerk]"
-      validation:
-        fixed_size<>: 3
-        finite_elements: null
-        gt_elements: [0.0]
+      validation: {fixed_size<>: 3, lower_element_bounds<>: [1.0e-9]}
     vertical:
       type: double_array
       default_value: [0.3, 0.2, 0.4]
       description: "z: [max velocity, max acceleration, max jerk]"
-      validation:
-        fixed_size<>: 3
-        finite_elements: null
-        gt_elements: [0.0]
+      validation: {fixed_size<>: 3, lower_element_bounds<>: [1.0e-9]}
     roll:
       type: double_array
       default_value: [0.5, 1.0, 2.0]
       description: "[max velocity, max acceleration, max jerk]"
-      validation:
-        fixed_size<>: 3
-        finite_elements: null
-        gt_elements: [0.0]
+      validation: {fixed_size<>: 3, lower_element_bounds<>: [1.0e-9]}
     pitch:
       type: double_array
       default_value: [0.5, 1.0, 2.0]
       description: "[max velocity, max acceleration, max jerk]"
-      validation:
-        fixed_size<>: 3
-        finite_elements: null
-        gt_elements: [0.0]
+      validation: {fixed_size<>: 3, lower_element_bounds<>: [1.0e-9]}
     yaw:
       type: double_array
       default_value: [0.6, 0.8, 2.0]
       description: "[max velocity, max acceleration, max jerk]"
-      validation:
-        fixed_size<>: 3
-        finite_elements: null
-        gt_elements: [0.0]
+      validation: {fixed_size<>: 3, lower_element_bounds<>: [1.0e-9]}
 
   # Arming and watchdogs (https://sw.avbotz.com/thalassic/control/#safety): ages [s]
   # by message stamp, and variances from odometry/filtered's covariance.
@@ -230,60 +169,44 @@ sub_control:
       type: double
       default_value: 5.0
       description: "A sub_control that died while armed carries on with the run if it is back within this [s]; 0: never"
-      validation:
-        finite: null
-        gt_eq<>: [0.0]
+      validation: {gt_eq<>: [0.0]}
     # A breach outside the octagon ends the run.
     min_depth:
       type: double
       default_value: 0.0
       description: "z targets stop this deep unless they say surfacing [m]; 0 off"
-      validation:
-        finite: null
-        gt_eq<>: [0.0]
+      validation: {gt_eq<>: [0.0]}
     max_stamp_lead:
       type: double
       default_value: 0.25
       description: "A stamp further ahead of this node's clock counts as no message [s]"
-      validation:
-        finite: null
-        gt_eq<>: [0.0]
+      validation: {gt_eq<>: [0.0]}
     odometry:
       thrusters_off_after:
         type: double
         default_value: 0.5
         description: "No odometry: thrusters off [s]"
-        validation:
-          finite: null
-          gt<>: [0.0]
+        validation: {gt<>: [0.0]}
     imu:
       thrusters_off_after:
         type: double
         default_value: 1.0
         description: "No IMU: thrusters off [s]"
-        validation:
-          finite: null
-          gt<>: [0.0]
+        validation: {gt<>: [0.0]}
     dvl:
       xy_feedback_off_after:
         type: double
         default_value: 1.0
         description: "No DVL velocity: x/y feedback off [s]; it can be as slow as 4 Hz, and 0.2 s late"
-        validation:
-          finite: null
-          gt<>: [0.0]
+        validation: {gt<>: [0.0]}
       xy_feedback_off_above:
         type: double
         default_value: 0.1
         description: "x/y feedback off above this x/y velocity variance in odometry/filtered [m^2/s^2]"
-        validation:
-          finite: null
-          gt<>: [0.0]
+        validation: {gt<>: [0.0]}
     depth:
       z_feedback_off_above:
         type: double
         default_value: 0.07
         description: "z feedback off, float up, above this z variance in odometry/filtered [m^2]"
-        validation:
-          finite: null
-          gt<>: [0.0]
+        validation: {gt<>: [0.0]}

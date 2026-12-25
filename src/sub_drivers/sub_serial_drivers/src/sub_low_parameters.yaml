@@ -5,25 +5,19 @@ sub_low:
     default_value: 0.5
     description: "A thruster command older than this when it arrives is not acted on [s]"
     read_only: true
-    validation:
-      sub_serial_drivers::finite: null
-      gt<>: [0.0]
+    validation: {gt<>: [0.0]}
   esc_startup:
     type: double
     default_value: 3.0
     description: "How long the ESCs take to arm once a release gives them power [s]: kill_switch stays true until then"
     read_only: true
-    validation:
-      sub_serial_drivers::finite: null
-      bounds<>: [0.0, 10.0]
+    validation: {bounds<>: [0.0, 10.0]}
   depth_afloat:
     type: double
     default_value: 0.0
     description: "Depth of the pressure sensor with the vehicle afloat [m], which the board calls zero"
     read_only: true
-    validation:
-      sub_serial_drivers::finite: null
-      bounds<>: [0.0, 1.0]
+    validation: {bounds<>: [0.0, 1.0]}
   depth_frame_id:
     type: string
     default_value: "odom"
@@ -39,14 +33,10 @@ sub_low:
     default_value: [0.0, 0.0, 0.0]
     description: "Where the pressure sensor is in the vehicle's frame: x forward, y left, z up [m]"
     read_only: true
-    validation:
-      fixed_size<>: [3]
-      sub_serial_drivers::all_finite: null
+    validation: {fixed_size<>: [3]}
   depth_z_variance:
     type: double
     default_value: 0.01
     description: "Variance of the published depth [m^2]"
     read_only: true
-    validation:
-      sub_serial_drivers::finite: null
-      gt<>: [0.0]
+    validation: {gt<>: [0.0]}
