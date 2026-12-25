@@ -32,6 +32,8 @@ constexpr double GOES = 0.1;
 constexpr double TURNED_BY = 0.1;
 constexpr double TURNING = 0.4;
 constexpr double KEPT = 0.99;
+// So does a turn with each cycle, and is forgotten some seconds later.
+constexpr double TURN_KEPT = 0.995;
 
 // One that the DVL has go this much slower [m/s] than the EKF, in so many readings no further apart than this in time
 // [s] and speed [m/s], was stopped by something. The DVL's delay alone, while it brakes or sets off, is half of it.
@@ -107,6 +109,7 @@ void Hindrance::measured(double time, const Eigen::Vector2d& velocity, double es
     place_.reset();
     if (pull.norm() < HELD_ABOVE || speed > HELD_SHARE * pull.norm()) {
         since_.reset();
+        way_.setZero();
         return;
     }
     since_ = since_.value_or(time);
@@ -122,19 +125,24 @@ void Hindrance::turned(double now, double heading_error, double rate, const Eige
         left_ = std::max(KEPT * left_, heading_error);
         right_ = std::min(KEPT * right_, heading_error);
         fastest_ = 0.0;
-        pushed_ = false;
+        pushed_ = by_heading_ = false;
     }
-    fastest_ = std::max(fastest_, std::abs(rate));
+    fastest_ = std::max(TURN_KEPT * fastest_, std::abs(rate));
     const double limit = TURNED_BY + TURNING * fastest_;
     const double off = std::max(heading_error - left_, right_ - heading_error);
+    // On the way back its heading swings over as it comes free, and nothing new is in its way then.
+    const bool back = pull.dot(way_) < 0.0;
     if (off < limit / 2.0) {
         pushed_ = false;
-    } else if (off > limit && !pushed_ && silent(now) && pull.norm() >= HELD_ABOVE) {
-        // Once each time: sent back, with its heading still off, it is free to go.
-        pushed_ = true;
+    } else if (off > limit && !pushed_ && !back && silent(now) && pull.norm() >= HELD_ABOVE) {
+        pushed_ = by_heading_ = true;
         since_ = last_->time - HELD_AFTER;
         way_ = pull;
         place_.reset();
+    }
+    if (back && by_heading_) {
+        since_.reset();
+        by_heading_ = false;
     }
 }
 

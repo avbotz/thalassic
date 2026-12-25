@@ -61,7 +61,7 @@ class Hindrance {
     void measured(double time, const Eigen::Vector2d& velocity, double estimated, const Eigen::Vector2d& pull);
     // In every cycle: how far its heading is off its reference's [rad], and how fast that turns [rad/s]. What stops a
     // vehicle also turns it, as that is hardly ever right ahead of its middle, and nothing else turns it so far within
-    // a silence of the DVL: from then on it is held.
+    // a silence of the DVL: from then on it is held, until it is pulled back, as that may have given way.
     void turned(double now, double heading_error, double rate, const Eigen::Vector2d& pull);
     // How many of the last readings say that something stopped it, once for each reading, else none. The EKF, which
     // does not expect it of a vehicle that cannot brake like that, takes them for nonsense. So may two be; it takes a
@@ -90,8 +90,9 @@ class Hindrance {
     // [rad] So far off its heading to either side it lately was by itself, at the DVL's readings, up to this one.
     double left_{0.0}, right_{0.0};
     std::optional<double> heading_at_;
-    double fastest_{0.0};  // [rad/s] that its reference has turned since then
-    bool pushed_{false};   // farther than that, since then
+    double fastest_{0.0};     // [rad/s] that its reference has turned since then
+    bool pushed_{false};      // farther than that, since then
+    bool by_heading_{false};  // nothing else says that it is held
     std::optional<double> since_;
     Eigen::Vector2d way_{Eigen::Vector2d::Zero()};
     std::optional<Eigen::Vector2d> place_;              // [m] where it was held without readings

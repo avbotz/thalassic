@@ -292,14 +292,19 @@ TEST_F(Collision, TurnsAVehicleWhileNobodyHearsHowFastItGoes) {
     heading = 0.2;
     EXPECT_FALSE(held(0.3, ahead)) << "the next reading may still come";
     EXPECT_TRUE(held(0.7, ahead));
-    EXPECT_FALSE(held(0.8, -ahead)) << "it cannot get free";
-    EXPECT_FALSE(held(0.9, -ahead));
-    // On its way around, still by dead reckoning, it comes up against something else.
-    const Eigen::Vector2d across(-0.1, 0.5);
+    // Without thrust its heading comes back. That does not say that the way is free, or the estimate would walk on bit
+    // by bit.
     heading = 0.05;
-    EXPECT_FALSE(held(3.0, across));
+    EXPECT_TRUE(held(3.0, ahead));
+    // Sent back, it swings over, and is free to go. Then it may try again: that may have been something that gives way.
+    heading = -0.2;
+    EXPECT_FALSE(held(3.1, -ahead)) << "it cannot get free";
+    EXPECT_FALSE(held(3.2, -ahead));
+    heading = 0.05;
+    EXPECT_FALSE(held(6.0, ahead));
+    // On its way, still by dead reckoning, it comes up against something else.
     heading = -0.15;
-    EXPECT_TRUE(held(4.0, across));
+    EXPECT_TRUE(held(7.0, ahead));
     // The DVL has it go on, with its heading as far off as before.
     reads(0.5, 0.0, 0.5);
     EXPECT_FALSE(held(0.0, ahead));
@@ -314,10 +319,37 @@ TEST_F(Collision, TurnsAVehicleWhileNobodyHearsHowFastItGoes) {
     heading = -0.2;
     EXPECT_FALSE(held(0.7, ahead));
     rate = 0.0;
-    heading = 0.5;
-    EXPECT_FALSE(held(2.0, ahead));
-    heading = 0.8;
-    EXPECT_TRUE(held(2.1, ahead));
+    heading = 0.4;
+    EXPECT_FALSE(held(0.9, ahead));
+    // Some seconds later that turn is no excuse any more.
+    heading = 0.2;
+    for (double silent = 1.0; silent < 10.0; silent += 0.02) {
+        ASSERT_FALSE(held(silent, ahead)) << silent;
+    }
+    heading = 0.4;
+    EXPECT_TRUE(held(10.0, ahead));
+}
+
+TEST_F(Collision, WhichTheReadingsToldOfIsNoneOnTheWayBack) {
+    // Something holds it, by the DVL. It is sent back, comes free, swings over, and the DVL falls silent.
+    for (int i = 0; i < 15; ++i) {
+        reads(0.0, 0.0, 0.0);
+        hindrance.turned(time, 0.3, 0.0, ahead);
+    }
+    ASSERT_TRUE(holds(ahead));
+    hindrance.turned(time + 0.7, -0.2, 0.0, -ahead);
+    EXPECT_FALSE(holds(-ahead, 0.7));
+    EXPECT_TRUE(holds(ahead, 0.7)) << "that is still there";
+}
+
+TEST_F(Collision, IsNoticedAnyWayThatItIsSentInASilence) {
+    // It set off ahead, and got there. The DVL falls silent, and it is sent back to where it came from.
+    reads(0.0, 0.0, 0.0);
+    reads(0.5, 0.0, 0.5);
+    hindrance.measured(time += 0.1, Eigen::Vector2d::Zero(), 0.0, Eigen::Vector2d::Zero());
+    hindrance.turned(time, 0.0, 0.0, Eigen::Vector2d::Zero());
+    hindrance.turned(time + 2.0, 0.2, 0.0, -ahead);
+    EXPECT_TRUE(holds(-ahead, 2.0));
 }
 
 TEST_F(Collision, IsNotWhatAVehicleThatSwingsTakesItselfFor) {
