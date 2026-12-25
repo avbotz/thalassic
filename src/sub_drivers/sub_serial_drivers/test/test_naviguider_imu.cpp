@@ -50,8 +50,6 @@ TEST(NaviGuider, Restarted) {
     const double second = naviguider::TICKS_PER_SECOND;
     EXPECT_FALSE(naviguider::restarted(100 * second, 100.02 * second, 0.0));
     EXPECT_TRUE(naviguider::restarted(100 * second, 0.5 * second, 0.0));
-    // Its clock wraps.
-    EXPECT_FALSE(naviguider::restarted(4294967000, 344, 0.0));
     // Its USB port was gone for 5 s, with or without its power.
     EXPECT_FALSE(naviguider::restarted(100 * second, 105 * second, 5.0));
     EXPECT_TRUE(naviguider::restarted(100 * second, 3 * second, 5.0));
@@ -61,7 +59,6 @@ TEST(NaviGuider, Restarted) {
 
 constexpr std::string_view GYRO = "1.0,4,0.1,0.2,0.3,3\n";
 constexpr std::string_view ORIENTATION = "1.0,15,0.0,0.0,0.0,1.0,3\n";
-constexpr std::string_view ACCEL = "1.0,1,0.0,0.0,9.8,3\n";
 
 // The module's orientation at `ticks` of its clock, pitched 0.2 rad.
 std::string orientation(int ticks, double yaw) {
@@ -74,9 +71,8 @@ std::string orientation(int ticks, double yaw) {
 class NaviGuiderImuTest : public ::testing::Test {
    protected:
     void start(const std::vector<rclcpp::Parameter>& overrides = {}) {
-        rig = std::make_unique<Rig<NaviGuiderImu>>(merged(
-            {{"device", module.path()}, {"reconnect_period", 0.1}, {"max_sample_age", 0.2}, {"data_timeout", 30.0}},
-            overrides));
+        rig = std::make_unique<Rig<NaviGuiderImu>>(
+            merged({{"device", module.path()}, {"reconnect_period", 0.1}, {"data_timeout", 30.0}}, overrides));
         subscription =
             rig->peer->create_subscription<Imu>("imu/data", 10, [this](const Imu& msg) { received.add(msg); });
         // Connecting sets the module up and starts the sensors, the orientation last.
@@ -107,52 +103,50 @@ class NaviGuiderImuTest : public ::testing::Test {
 
 TEST_F(NaviGuiderImuTest, ConnectingSetsTheModuleUp) {
     ASSERT_NO_FATAL_FAILURE(start());
-    // Non-verbose, no meta events, data shown; the accelerometer off by default.
+    // Non-verbose, no meta events, data shown, no accelerometer.
     EXPECT_EQ(start_commands, (std::vector<std::string>{"M1", "V0", "J4", "m0", "D1", "s 1,0", "s 4,100", "s 15,50"}));
 }
 
-TEST_F(NaviGuiderImuTest, PublishesEachGyroSampleOnceAccelAndOrientationHaveReported) {
-    ASSERT_NO_FATAL_FAILURE(start({{"accel_rate", 50}}));
+TEST_F(NaviGuiderImuTest, PublishesEachGyroSampleOnceTheOrientationHasReported) {
+    ASSERT_NO_FATAL_FAILURE(start());
     module.send(GYRO);
     std::this_thread::sleep_for(200ms);
     EXPECT_EQ(received.size(), 0u);
     // Two gyro samples, two messages.
-    module.send(std::string(ACCEL) + std::string(ORIENTATION) + std::string(GYRO) + std::string(GYRO));
+    module.send(std::string(ORIENTATION) + std::string(GYRO) + std::string(GYRO));
     ASSERT_TRUE(eventually([this]() { return received.size() == 2; }));
     const Imu msg = received.items()[0];
     EXPECT_DOUBLE_EQ(msg.angular_velocity.z, 0.3);
     EXPECT_DOUBLE_EQ(msg.orientation.w, 1.0);
-    EXPECT_DOUBLE_EQ(msg.linear_acceleration.z, 9.8);
     EXPECT_GT(msg.orientation_covariance[0], 0.0);
-    EXPECT_GT(msg.linear_acceleration_covariance[0], 0.0);
-    // The second carries no new orientation or acceleration: marked not provided, so the EKF does not fuse it twice.
+    EXPECT_EQ(msg.linear_acceleration_covariance[0], -1.0);
+    // The second carries no new orientation: marked not provided, so the EKF does not fuse it twice.
     const Imu again = received.items()[1];
     EXPECT_EQ(again.orientation_covariance[0], -1.0);
-    EXPECT_EQ(again.linear_acceleration_covariance[0], -1.0);
     EXPECT_EQ(again.angular_velocity_covariance, naviguider::GYRO_COVARIANCE);
 }
 
 TEST_F(NaviGuiderImuTest, ASensorThatStopsStopsTheMessages) {
     ASSERT_NO_FATAL_FAILURE(start());
-    module.send(std::string(ACCEL) + std::string(ORIENTATION) + std::string(GYRO));
+    module.send(std::string(ORIENTATION) + std::string(GYRO));
     ASSERT_TRUE(eventually([this]() { return received.size() == 1; }));
-    // The orientation goes quiet; the gyro and the accelerometer keep coming.
+    // The orientation goes quiet; the gyro keeps coming.
     std::this_thread::sleep_for(300ms);
-    module.send(std::string(ACCEL) + std::string(GYRO));
+    module.send(std::string(GYRO));
     std::this_thread::sleep_for(200ms);
     EXPECT_EQ(received.size(), 1u);
     // The orientation is back.
-    module.send(std::string(ORIENTATION) + std::string(ACCEL) + std::string(GYRO));
+    module.send(std::string(ORIENTATION) + std::string(GYRO));
     EXPECT_TRUE(eventually([this]() { return received.size() == 2; }));
 }
 
 TEST_F(NaviGuiderImuTest, GarbageAndNonFiniteValuesAreIgnored) {
     ASSERT_NO_FATAL_FAILURE(start());
-    module.send("junk\n1.0,15,nan,0.0,0.0,1.0,3\n" + std::string(ACCEL) + std::string(GYRO));
+    module.send("junk\n1.0,15,nan,0.0,0.0,1.0,3\n" + std::string(GYRO));
     std::this_thread::sleep_for(150ms);
     EXPECT_EQ(received.size(), 0u);
     // A gyro line short of its accuracy is not a gyro sample.
-    module.send(std::string(ACCEL) + std::string(ORIENTATION) + "1.0,4,0.1,0.2,0.3\n");
+    module.send(std::string(ORIENTATION) + "1.0,4,0.1,0.2,0.3\n");
     // Nor is one the gyro cannot have measured.
     module.send("1.0,4,0.1,40.0,0.3,3\n");
     std::this_thread::sleep_for(100ms);
@@ -162,24 +156,16 @@ TEST_F(NaviGuiderImuTest, GarbageAndNonFiniteValuesAreIgnored) {
     module.send("1.0,15,0.0,0.0,0.0,0.5,3\n" + std::string(GYRO));
     std::this_thread::sleep_for(100ms);
     EXPECT_EQ(received.size(), 0u);
-    module.send(std::string(ACCEL) + std::string(ORIENTATION) + std::string(GYRO));
+    module.send(std::string(ORIENTATION) + std::string(GYRO));
     EXPECT_TRUE(eventually([this]() { return received.size() == 1; }));
 }
 
 TEST_F(NaviGuiderImuTest, GyroAccuracySetsTheRateCovariance) {
     ASSERT_NO_FATAL_FAILURE(start());
-    module.send(std::string(ACCEL) + std::string(ORIENTATION) + "1.0,4,0.1,0.2,0.3,3\n1.0,4,0.1,0.2,0.3,1\n");
+    module.send(std::string(ORIENTATION) + "1.0,4,0.1,0.2,0.3,3\n1.0,4,0.1,0.2,0.3,1\n");
     ASSERT_TRUE(eventually([this]() { return received.size() == 2; }));
     EXPECT_EQ(received.items()[0].angular_velocity_covariance, naviguider::GYRO_COVARIANCE);
     EXPECT_EQ(received.items()[1].angular_velocity_covariance, naviguider::GYRO_COVARIANCE_UNCALIBRATED);
-}
-
-TEST_F(NaviGuiderImuTest, ADisabledAccelerometerIsNotWaitedFor) {
-    ASSERT_NO_FATAL_FAILURE(start());
-    module.send(std::string(ORIENTATION) + std::string(GYRO));
-    ASSERT_TRUE(eventually([this]() { return received.size() == 1; }));
-    EXPECT_EQ(received.items()[0].linear_acceleration_covariance[0], -1.0);
-    EXPECT_GT(received.items()[0].orientation_covariance[0], 0.0);
 }
 
 TEST_F(NaviGuiderImuTest, ASilentModuleIsRestarted) {
@@ -187,7 +173,7 @@ TEST_F(NaviGuiderImuTest, ASilentModuleIsRestarted) {
     // Nothing comes back: the port is reopened and the sensors started again.
     ASSERT_TRUE(module.wait_for(starts_with("s 15,")));
     connected();
-    module.send(std::string(ACCEL) + std::string(ORIENTATION) + std::string(GYRO));
+    module.send(std::string(ORIENTATION) + std::string(GYRO));
     EXPECT_TRUE(eventually([this]() { return received.size() == 1; }));
 }
 
@@ -212,17 +198,4 @@ TEST_F(NaviGuiderImuTest, TheHeadingCarriesOnAcrossAModuleRestart) {
     // Again, without the port noticing.
     EXPECT_NEAR(yaw(orientation(640, -1.0) + orientation(1280, -1.0), 4), 2.3, 1e-5);
     EXPECT_NEAR(yaw(orientation(1920, -1.1), 5), 2.2, 1e-5);
-}
-
-TEST_F(NaviGuiderImuTest, ATimestampThatLostDigitsIsNoRestart) {
-    ASSERT_NO_FATAL_FAILURE(start());
-    module.send(orientation(3200000, 1.0) + std::string(GYRO));
-    // 3200640 without a digit, while turning.
-    module.send(orientation(320064, 1.1) + std::string(GYRO));
-    module.send(orientation(3201280, 1.2) + std::string(GYRO));
-    ASSERT_TRUE(eventually([this]() { return received.size() == 3; }));
-    // That one is left out, and the heading stays the module's.
-    EXPECT_EQ(received.items()[1].orientation_covariance[0], -1.0);
-    const auto q = received.items()[2].orientation;
-    EXPECT_NEAR(std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)), 1.2, 1e-5);
 }

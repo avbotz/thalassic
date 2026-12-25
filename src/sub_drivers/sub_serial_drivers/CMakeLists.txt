@@ -22,7 +22,7 @@ find_package(sub_control_interfaces REQUIRED)
 find_package(sub_driver_interfaces REQUIRED)
 
 # Each generates sub_serial_drivers/<name>.hpp from its YAML.
-foreach(parameters serial_node_parameters sub_low_parameters naviguider_imu_parameters)
+foreach(parameters serial_node_parameters sub_low_parameters)
   generate_parameter_library(${parameters} src/${parameters}.yaml)
 endforeach()
 
@@ -32,7 +32,7 @@ add_library(${PROJECT_NAME} SHARED
   src/sub_low.cpp
   src/naviguider_imu.cpp)
 target_include_directories(${PROJECT_NAME} PUBLIC include)
-target_link_libraries(${PROJECT_NAME} serial_node_parameters sub_low_parameters naviguider_imu_parameters)
+target_link_libraries(${PROJECT_NAME} serial_node_parameters sub_low_parameters)
 ament_target_dependencies(${PROJECT_NAME} diagnostic_msgs diagnostic_updater nav_msgs rclcpp rclcpp_components
   sensor_msgs std_msgs sub_control_interfaces sub_driver_interfaces)
 
