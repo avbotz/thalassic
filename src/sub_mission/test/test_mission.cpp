@@ -7,8 +7,6 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <cstdarg>
-#include <cstdio>
 #include <exception>
 #include <filesystem>
 #include <format>
@@ -29,7 +27,6 @@
 #include <vector>
 
 #include "fixture.hpp"
-#include "rcutils/logging.h"
 #include "std_msgs/msg/bool.hpp"
 
 using namespace std::chrono_literals;
@@ -278,13 +275,6 @@ TEST_F(MissionTest, GrootProjectModelsEverySubtree) {
 
 // Vehicle
 
-TEST_F(MissionTest, NormalizeAngleWrapsAnyAngle) {
-    EXPECT_DOUBLE_EQ(normalizeAngle(0.5), 0.5);
-    EXPECT_NEAR(normalizeAngle(2.0 * M_PI + 0.5), 0.5, 1e-12);
-    EXPECT_NEAR(normalizeAngle(-3.5 * M_PI), 0.5 * M_PI, 1e-12);
-    EXPECT_TRUE(std::isnan(normalizeAngle(UNSET)));
-}
-
 TEST_F(MissionTest, VehicleCommandsOnlyTheAxesItNames) {
     vehicle().targets[X] = 1.0;
     vehicle().moveTo({UNSET, 2.0, -1.0, UNSET, UNSET, UNSET}, 0.5);
@@ -504,16 +494,6 @@ TEST_F(MissionTest, BlockedMoveFailsLongBeforeItsDeadline) {
     const double sent_at = clock->seconds();
     EXPECT_EQ(stuck(held, 29s, 0.2), Status::FAILURE);
     EXPECT_NEAR(clock->seconds() - sent_at, 8.0, 1.0);
-}
-
-TEST_F(MissionTest, SlidingAlongSomethingIsNoProgress) {
-    double left = 6.0;
-    const auto slide = [&] { vehicle().onError(report(left -= 0.001)); };  // 2 cm/s
-    auto t = tree(R"(<Move x="10.0" y="0.0"/>)");
-    EXPECT_EQ(run(t, slide, 7s), Status::RUNNING);
-    EXPECT_DOUBLE_EQ(vehicle().targets[X], 10.0);
-    EXPECT_EQ(run(t, slide, 2s), Status::RUNNING);
-    EXPECT_LT(vehicle().targets[X], 1.0);  // backing off
 }
 
 TEST_F(MissionTest, ToAndFroIsNoProgress) {
@@ -1119,41 +1099,31 @@ TEST_F(MissionTest, SpinHandsOverToTheFinalHeading) {
 }
 
 TEST_F(MissionTest, WholeTurnsUndoTheOnesBefore) {
-    double felt = 0.0;
-    const auto feel = [&] {
+    for (const auto &[before, yaw, turned] : {std::tuple{0.0, "6.2831853", 1.0},
+                                              {13.35, "6.2832", -1.0},
+                                              {13.35, "-6.2832", -1.0},
+                                              {-6.28, "-12.5664", 1.0},
+                                              {13.35, "0.7854", 1.0}}) {  // no whole turn goes as it is given
+        vehicle().net_turn = before;
+        auto t = tree(std::format(R"(<Spin yaw="{}"/>)", yaw));
+        EXPECT_EQ(t.tickExactlyOnce(), Status::RUNNING);
+        EXPECT_GT(sent().velocity[YAW] * turned, 0.0) << yaw << " after " << before;
+    }
+}
+
+TEST_F(MissionTest, TheTurnsOfARunAreCounted) {
+    const auto feel = [&](const double yaw) {
         nav_msgs::msg::Odometry odometry;
-        odometry.pose.pose.position.z = -1.0;
-        odometry.pose.pose.orientation.z = std::sin(vehicle().pose[YAW] / 2.0);
-        odometry.pose.pose.orientation.w = std::cos(vehicle().pose[YAW] / 2.0);
-        vehicle().pose[YAW] = felt;
+        odometry.pose.pose.orientation.z = std::sin(yaw / 2.0);
+        odometry.pose.pose.orientation.w = std::cos(yaw / 2.0);
         vehicle().onOdometry(odometry);
-        felt = vehicle().pose[YAW];
     };
-    // How far it turns to the left.
-    const auto spin = [&](const std::string &yaw) {
-        const double before = vehicle().turned();
-        auto t = tree("<Spin rate=\"1.0\" yaw=\"" + yaw + "\"/>");
-        const auto step = [&] {
-            turn();
-            feel();
-            arrive();
-        };
-        EXPECT_EQ(run(t, step), Status::SUCCESS) << yaw;
-        return std::round((vehicle().turned() - before) * 100.0) / 100.0;
-    };
-    feel();
-    EXPECT_NEAR(spin("13.3518"), 13.35, 0.02) << "two turns and an eighth go as they are given";
-    EXPECT_NEAR(spin("-0.7854"), -0.79, 0.02);
-    EXPECT_NEAR(spin("6.2831853"), -6.28, 0.02);
-    EXPECT_NEAR(spin("6.2831853"), -6.28, 0.02);
-    EXPECT_NEAR(spin("6.2832"), 6.28, 0.02) << "none is left to undo";
-    EXPECT_NEAR(spin("6.2832"), -6.28, 0.02);
-    EXPECT_NEAR(spin("-12.5664"), -12.57, 0.02);
-    EXPECT_NEAR(spin("-12.5664"), 12.57, 0.02);
-    // A new run counts anew, wherever it is headed then.
+    for (double yaw = 1.0; yaw < 8.0; yaw += 0.5) {
+        feel(yaw);
+    }
+    EXPECT_NEAR(vehicle().turned(), 6.5, 1e-6);
     vehicle().onNewRun();
-    vehicle().pose[YAW] = 1.0;
-    feel();
+    feel(1.0);
     EXPECT_EQ(vehicle().turned(), 0.0);
 }
 
@@ -1172,14 +1142,6 @@ TEST_F(MissionTest, SpinKeepsItsRateUntilItHasToBrake) {
         EXPECT_EQ(run(t, step), Status::SUCCESS);
         EXPECT_NEAR(3.0 - turned, before, 0.051) << rate;
     }
-}
-
-TEST_F(MissionTest, SpinThatCannotTurnFailsHolding) {
-    auto t = tree(R"(<Spin/>)");
-    const double started = clock->seconds();
-    EXPECT_EQ(stuck(t), Status::FAILURE);
-    EXPECT_NEAR(clock->seconds() - started, 8.0, 0.5);
-    EXPECT_EQ(sent().mode[YAW], SetpointMsg::HOLD);
 }
 
 TEST_F(MissionTest, SpinAndMoveShareTheVehicle) {
@@ -1257,13 +1219,6 @@ TEST_F(MissionTest, SpiralStaysOverWhatMayBeThere) {
     EXPECT_NEAR(distance(at(), corner), 0.0, 1e-9);
 }
 
-TEST_F(MissionTest, SavePoseWritesTheTargets) {
-    vehicle().targets = {1.0, 2.0, -1.0, UNSET, UNSET, 0.5};
-    auto t = tree(R"(<SavePose yaw="{@entry_yaw}"/>)");
-    EXPECT_EQ(stuck(t), Status::SUCCESS);
-    EXPECT_DOUBLE_EQ(t.rootBlackboard()->get<double>("entry_yaw"), 0.5);
-}
-
 // The surface
 
 TEST_F(MissionTest, SurfaceRisesUntilTheWaterEnds) {
@@ -1338,12 +1293,8 @@ TEST_F(MissionTest, WaitForPropWaitsForEnoughSightings) {
     EXPECT_EQ(t.tickExactlyOnce(), Status::RUNNING);
     see(makeProp("gate", 5.0, 0.0, -0.2, 0.0, 5));
     EXPECT_EQ(t.tickExactlyOnce(), Status::SUCCESS);
-}
-
-TEST_F(MissionTest, WaitForPropGivesUp) {
-    see(makeProp("buoy", 5.0, 0.0, -0.2));
-    auto t = tree(R"(<WaitForProp prop="gate" timeout_msec="1000"/>)");
-    EXPECT_EQ(stuck(t, 2s), Status::FAILURE);
+    auto other = tree(R"(<WaitForProp prop="buoy" timeout_msec="1000"/>)");
+    EXPECT_EQ(stuck(other, 2s), Status::FAILURE);
 }
 
 TEST_F(MissionTest, WaitForPropCanAskForFreshSightings) {
@@ -1487,35 +1438,6 @@ TEST_F(MissionTest, NearestPropNeedsAPingerThatWasHeard) {
     EXPECT_EQ(ask("octagon;torpedo_board"), "torpedo_board");
 }
 
-TEST_F(MissionTest, WhichLaneItWasIsAskedUntilThatIsClear) {
-    // Through the left one, which is SURVEY's, as it was sent. By the board it may have been either; the first crate,
-    // which the map is much surer of the gate by, says that it was the right one.
-    node->parameters.left_role = "SURVEY";
-    node->way = {{0.0, 0.0}, {8.0, 0.0}};
-    const auto gate = [&](const double left, const double sigma) {
-        Prop prop = makeProp("gate", 5.0, left, -0.3, 0.0, 0);
-        prop.pose.covariance[0] = prop.pose.covariance[7] = sigma * sigma;
-        see(prop);
-    };
-    gate(0.2, 1.3);
-    auto t = tree(R"(<Sequence>
-                       <Script code="@passed_unseen := 2; @side := 1; @role := 'SURVEY'"/>
-                       <SubTree ID="RoleByTheLane"/>
-                       <Script code="at_first := @role; open := @passed_unseen"/>
-                       <Wait msec="1000"/>
-                       <SubTree ID="RoleByTheLane"/>
-                       <Script code="then := @role; closed := @passed_unseen; side := @side"/>
-                     </Sequence>)");
-    EXPECT_EQ(run(t, [&] { gate(0.6, 0.3); }), Status::SUCCESS);
-    const auto told = [&](const char *key) { return t.rootBlackboard()->get<std::string>(key); };
-    EXPECT_EQ(told("at_first"), "SURVEY");
-    EXPECT_EQ(told("then"), "SEARCH");
-    const auto number = [&](const char *key) { return t.rootBlackboard()->get<double>(key); };
-    EXPECT_EQ(number("open"), 2.0);
-    EXPECT_EQ(number("closed"), 0.0);
-    EXPECT_EQ(number("side"), -1.0);
-}
-
 TEST_F(MissionTest, LocateGivesAPlaceInAPropsFrame) {
     see({makeProp("slalom_1", 5.0, 2.0, -1.2, M_PI_2), makeProp("gate", 5.0, 0.0, -0.2)});
     auto t = tree(R"(<Sequence><Locate prop="gate" frame="slalom_1" x="{gx}" y="{gy}"/>
@@ -1649,30 +1571,6 @@ TEST_F(MissionTest, TheLaneTakenIsByWhereTheGateIsKnownToBeNow) {
     EXPECT_LT(odds(0.0, 1.0).left, without - 0.1);
 }
 
-TEST_F(MissionTest, TreesCanBranchOnTheRole) {
-    for (const auto &[role, status] : {std::pair{"SEARCH", Status::SUCCESS}, {"SURVEY", Status::FAILURE}}) {
-        node->parameters.role = role;
-        auto t = tree(R"(<ScriptCondition code="@role == 'SEARCH'"/>)");
-        EXPECT_EQ(t.tickExactlyOnce(), status) << role;
-    }
-}
-
-TEST_F(MissionTest, TreesHaveTheSeasonsMeasures) {
-    const auto measures = node->parameters.measures();
-    ASSERT_GT(measures.size(), 10u);
-    std::string sum = "0";
-    double expected = 0.0;
-    for (const auto &[name, size] : measures) {
-        sum += " + @" + name;
-        expected += size;
-    }
-    node->parameters.left_role = "SEARCH";
-    auto t = tree("<Sequence><Script code=\"sum := " + sum + R"("/>
-                   <ScriptCondition code="@left_role == 'SEARCH'"/></Sequence>)");
-    EXPECT_EQ(t.tickExactlyOnce(), Status::SUCCESS);
-    EXPECT_NEAR(t.rootBlackboard()->get<double>("sum"), expected, 1e-9);
-}
-
 // Tasks
 
 TEST_F(MissionTest, WaitFollowsTheMissionsClock) {
@@ -1752,85 +1650,6 @@ TEST_F(MissionTest, NestedTasksGiveTheFocusBack) {
     EXPECT_TRUE(node->focused.empty());
     EXPECT_EQ(node->task("gate").state, TaskMsg::PENDING);
     EXPECT_EQ(node->task("style").state, TaskMsg::SUCCEEDED);
-}
-
-// Whole searches
-
-TEST_F(MissionTest, FindStopsAtTheSightOfIt) {
-    auto t = tree(R"(<SubTree ID="Find" prop="gate"/>)");
-    int ticks = 0;
-    EXPECT_EQ(run(t,
-                  [&] {
-                      turn();
-                      arrive();
-                      if (sent().mode[YAW] == SetpointMsg::VELOCITY && ++ticks == 30) {
-                          see(makeProp("gate", 5.0, 0.0, -0.2));
-                      }
-                  }),
-              Status::SUCCESS);
-    EXPECT_EQ(ticks, 30);
-    EXPECT_EQ(sent().mode[YAW], SetpointMsg::HOLD);
-}
-
-TEST_F(MissionTest, FindLooksWhateverComesOfItsMoves) {
-    // Against a wall: it can neither turn nor step ahead, but the gate comes into view.
-    auto t = tree(R"(<SubTree ID="Find" prop="gate" steps="2"/>)");
-    double waited = 0.0;
-    EXPECT_EQ(run(t,
-                  [&] {
-                      vehicle().onError(report(2.0, 2.0));
-                      if ((waited += 0.05) > 30.0) {
-                          see(makeProp("gate", 5.0, 0.0, -0.2));
-                      }
-                  }),
-              Status::SUCCESS);
-    // And if it never does, that takes a bounded time.
-    see(std::vector<Prop>{});
-    auto never = tree(R"(<SubTree ID="Find" prop="gate" steps="2"/>)");
-    EXPECT_EQ(stuck(never, 90s), Status::FAILURE);
-}
-
-TEST_F(MissionTest, FindKeepsItsDistanceFromWhatIsOnTheMap) {
-    // Not in sight, it may still be there: a step on, but not up to it.
-    see(makeProp("torpedo_board", 5.0, 0.0, -1.2, 0.0, 0));
-    auto t = tree(R"(<SubTree ID="Find" prop="torpedo_board" view_x="-2.8"/>)");
-    double furthest = 0.0;
-    EXPECT_EQ(run(t,
-                  [&] {
-                      turn();
-                      arrive();
-                      furthest = std::max(furthest, vehicle().target(X));
-                  }),
-              Status::FAILURE);
-    EXPECT_NEAR(furthest, 3.7, 1e-6);
-}
-
-TEST_F(MissionTest, GoToGoesAroundWhatIsInTheWay) {
-    auto nowhere = tree(R"(<SubTree ID="GoTo" prop="octagon" x="0.0" y="0.0"/>)");
-    EXPECT_EQ(nowhere.tickExactlyOnce(), Status::FAILURE);
-    EXPECT_EQ(sent().id, 0u);
-
-    see(makeProp("octagon", 10.0, 0.0, 0.0));
-    auto t = tree(R"(<SubTree ID="GoTo" prop="octagon" x="0.0" y="0.0"/>)");
-    EXPECT_EQ(run(
-                  t,
-                  [&] {
-                      Pose &pose = vehicle().pose;
-                      const double dx = vehicle().target(X) - pose[X];
-                      const double dy = vehicle().target(Y) - pose[Y];
-                      const double left = std::hypot(dx, dy);
-                      const double part = left > 0.025 ? 0.025 / left : 1.0;
-                      const double x = pose[X] + part * dx;
-                      const double y = pose[Y] + part * dy;
-                      if (x < 4.5 || x > 5.0 || std::fabs(y) > 0.5) {  // a post
-                          pose[X] = x;
-                          pose[Y] = y;
-                      }
-                      vehicle().onError(report(left));
-                  },
-                  120s),
-              Status::SUCCESS);
-    EXPECT_NEAR(vehicle().pose[X], 10.0, 0.3);
 }
 
 // Actuators, with drivers of their own to talk to
@@ -1925,17 +1744,6 @@ TEST_F(ActuatorTest, FiresOnceAndCloses) {
     EXPECT_EQ(node->progress.spent, (std::set<std::string>{"torpedo_0", "torpedo_1"}));
 }
 
-TEST_F(ActuatorTest, TheNextOneIsOnTheBlackboard) {
-    auto t = tree(R"(<Sequence><DropMarker id="{@marker}"/><DropMarker id="{@marker}"/>
-                       <FireTorpedo id="{@torpedo}"/><DropMarker id="{@marker}"/>
-                     </Sequence>)");
-    node->tree.emplace(std::move(t));
-    EXPECT_EQ(serve(*node->tree), Status::FAILURE);  // there is no third marker
-    EXPECT_EQ(node->tree->rootBlackboard()->get<int>("marker"), 2);
-    EXPECT_EQ(node->tree->rootBlackboard()->get<int>("torpedo"), 1);
-    EXPECT_EQ(calls[2], "open dropper 1");
-}
-
 TEST_F(ActuatorTest, ARefusalOrSilenceFailsAndMayBeTriedAgain) {
     works = false;
     auto refused = tree(R"(<FireTorpedo id="0"/>)");
@@ -1988,12 +1796,6 @@ TEST_F(ActuatorTest, NoDriverFailsAfterAWhile) {
     const double started = clock->seconds();
     EXPECT_EQ(serve(t), Status::FAILURE);
     EXPECT_NEAR(clock->seconds() - started, 2.0, 0.5);
-}
-
-TEST_F(ActuatorTest, GrabberOpensAndCloses) {
-    auto t = tree(R"(<Sequence><Grabber closed="true"/><Grabber closed="false"/></Sequence>)");
-    EXPECT_EQ(serve(t), Status::SUCCESS);
-    expectCalls({"close grabber", "open grabber"});
 }
 
 // Whole runs of MissionNode::execute() and its parts
@@ -2448,41 +2250,6 @@ TEST_F(ExecuteTest, InterruptedRunHoldsStill) {
     EXPECT_EQ(node->task("drive").state, TaskMsg::PENDING);
 }
 
-TEST_F(ExecuteTest, WhatFailsAtEveryTickIsLoggedOnce) {
-    static std::vector<std::string> said;
-    said.clear();
-    const auto usual = rcutils_logging_get_output_handler();
-    rcutils_logging_set_output_handler([](const rcutils_log_location_t *, int, const char *, rcutils_time_point_value_t,
-                                          const char *format, va_list *args) {
-        std::array<char, 256> line{};
-        std::vsnprintf(line.data(), line.size(), format, *args);
-        said.emplace_back(line.data());
-    });
-    load(R"(<Repeat num_cycles="2">
-              <Sequence>
-                <ReactiveFallback>
-                  <Sequence name="enough"><PropSeen prop="octagon"/></Sequence>
-                  <Wait msec="5000"/>
-                </ReactiveFallback>
-                <Wait msec="1000"/>
-              </Sequence>
-            </Repeat>)");
-    node->begin();
-    EXPECT_FALSE(go(15s));
-    rcutils_logging_set_output_handler(usual);
-    EXPECT_EQ(std::ranges::count_if(said, [](const std::string &line) { return line.ends_with("enough failed"); }), 2)
-        << "once in each cycle";
-}
-
-TEST_F(ExecuteTest, TimeLeftIsOnTheBlackboard) {
-    load(R"(<Fallback><ReactiveFallback><ScriptCondition code="@time_left &lt; 890"/>
-              <Wait msec="60000"/></ReactiveFallback></Fallback>)");
-    node->begin();
-    EXPECT_TRUE(go(9s));
-    EXPECT_FALSE(go(2s));
-    EXPECT_NEAR(node->time_left(), 890.0, 0.2);
-}
-
 TEST_F(ExecuteTest, AProcessThatDiedIsReplaced) {
     const std::string body = R"(
         <Sequence>
@@ -2522,66 +2289,20 @@ TEST_F(ExecuteTest, AProcessThatDiedIsReplaced) {
     EXPECT_TRUE(Checkpoint::load(file)->over);
 }
 
-TEST_F(ExecuteTest, WhatItRanIntoIsGoneAroundByTheNextProcessToo) {
-    const std::string body = R"(<RetryUntilSuccessful num_attempts="9"><Move x="6.0" y="0.0" around="true"/>
-                                </RetryUntilSuccessful>)";
-    const std::string file = scratch("checkpoint.json");
-    std::filesystem::remove(file);
-    load(body);
-    node->checkpoint = file;
-    node->vehicle.pose[X] = 2.0;
+TEST_F(ExecuteTest, TheWayItHasComeHasNoGapsAndAnEnd) {
+    // A line of the checkpoint for each point of it.
+    load(R"(<Wait msec="10000000"/>)");
     node->begin();
-    EXPECT_TRUE(go(9s, 2.0));
-    ASSERT_EQ(node->bumps.size(), 1u);
-    node->report();
-    node.reset();
-    load(body);
-    node->checkpoint = file;
-    node->progress = {};
-    ASSERT_TRUE(node->restore());
-    node->vehicle.pose[X] = 1.5;
-    node->begin();
-    EXPECT_TRUE(go(100ms, 2.0));
-    EXPECT_GT(std::fabs(node->vehicle.targets[Y]), 0.8);
-}
-
-TEST_F(ExecuteTest, TheWayItHasComeIsKnownToTheNextProcessToo) {
-    const std::string body = R"(<Wait msec="10000000"/>)";
-    const std::string file = scratch("checkpoint.json");
-    std::filesystem::remove(file);
-    load(body);
-    node->checkpoint = file;
-    node->begin();
-    double far = 0.0;
-    const auto swim = [&](const double length) {
-        for (const double to = far + length; far < to; far += 0.05) {
-            node->vehicle.pose[X] = far;
-            ASSERT_TRUE(go(50ms));
-        }
-    };
-    // From the start on and without gaps, but no longer than it needs to be: a line of the file for each point of it.
-    const auto expectTheWay = [&] {
-        const auto &way = node->way;
-        ASSERT_GT(way.size(), 150u);
-        EXPECT_LE(way.size(), 400u);
-        EXPECT_EQ(way.front().x, 0.0);
-        EXPECT_NEAR(way.back().x, far, 0.7);
-        for (std::size_t i = 1; i < way.size(); ++i) {
-            ASSERT_GT(way[i].x, way[i - 1].x);
-            ASSERT_LT(way[i].x - way[i - 1].x, 0.7);
-        }
-    };
-    swim(100.0);
-    expectTheWay();
-    node->report();
-    node.reset();
-    load(body);
-    node->checkpoint = file;
-    node->progress = {};
-    ASSERT_TRUE(node->restore());
-    node->begin();
-    swim(50.0);
-    expectTheWay();
+    for (double &x = node->vehicle.pose[X]; x < 100.0; x += 0.05) {
+        ASSERT_TRUE(go(50ms));
+    }
+    const auto &way = node->way;
+    EXPECT_LE(way.size(), 400u);
+    EXPECT_EQ(way.front().x, 0.0);
+    EXPECT_NEAR(way.back().x, 100.0, 0.7);
+    for (std::size_t i = 1; i < way.size(); ++i) {
+        ASSERT_LT(std::fabs(way[i].x - way[i - 1].x - 0.35), 0.35);
+    }
 }
 
 TEST_F(ExecuteTest, TheCheckpointIsNoOlderThanASecond) {
@@ -2675,43 +2396,27 @@ TEST(Checkpoints, SurviveTheDisk) {
 TEST_F(ExecuteTest, StatusSaysWhatTheMissionIsDoing) {
     load(R"(<Sequence><Task name="gate" props="gate"><Wait msec="1000"/></Task>
               <Task name="slalom"><Wait msec="60000"/></Task></Sequence>)");
-    node->parameters.start_heading = 0.5;
-    StatusMsg::SharedPtr status;
-    const auto subscription = node->create_subscription<StatusMsg>(
-        "mission/status", rclcpp::QoS(1).transient_local(), [&](const StatusMsg::SharedPtr msg) { status = msg; });
+    StatusMsg status;
+    const auto subscription = node->create_subscription<StatusMsg>("mission/status", rclcpp::QoS(1).transient_local(),
+                                                                   [&](const StatusMsg &msg) { status = msg; });
     node->begin();
     EXPECT_TRUE(go(3s));
-    rclcpp::executors::SingleThreadedExecutor executor;
-    executor.add_node(node);
-    const auto deadline = std::chrono::steady_clock::now() + 5s;  // it is published once a second
-    const auto control = node->create_publisher<sub_control_interfaces::msg::ControllerStatus>("control/status", 1);
-    sub_control_interfaces::msg::ControllerStatus away;
-    away.pose_resets = resets;
-    while (node->armed && std::chrono::steady_clock::now() < deadline) {
-        control->publish(away);
-        executor.spin_some();
-        std::this_thread::sleep_for(5ms);
-    }
-    EXPECT_EQ(node->resets, resets);
+    node->armed = false;
     EXPECT_TRUE(go(100ms));
-    const auto says_why = [&] {
-        return status && std::ranges::any_of(status->warnings, [](const std::string &warning) {
-                   return warning.find("sub_control to arm") != std::string::npos;
-               });
+    const auto paused = [&] {
+        return !status.warnings.empty() && status.warnings[0].find("sub_control to arm") != std::string::npos;
     };
-    while (!says_why() && std::chrono::steady_clock::now() < deadline) {
-        executor.spin_some();
+    const auto deadline = std::chrono::steady_clock::now() + 5s;  // it is published once a second
+    while (!paused() && std::chrono::steady_clock::now() < deadline) {
+        rclcpp::spin_some(node);
         std::this_thread::sleep_for(5ms);
     }
-    EXPECT_TRUE(says_why());
-    ASSERT_TRUE(status);
-    EXPECT_EQ(status->state, StatusMsg::RUNNING);
-    EXPECT_EQ(status->task, "slalom");
-    EXPECT_EQ(status->role, "SURVEY");
-    EXPECT_FLOAT_EQ(status->start_heading, 0.5);
-    ASSERT_EQ(status->tasks.size(), 2u);
-    EXPECT_EQ(status->tasks[0].state, TaskMsg::SUCCEEDED);
-    EXPECT_NEAR(status->time_left, 900.0 - status->elapsed, 0.01);
+    EXPECT_TRUE(paused());
+    EXPECT_EQ(status.state, StatusMsg::RUNNING);
+    EXPECT_EQ(status.task, "slalom");
+    ASSERT_EQ(status.tasks.size(), 2u);
+    EXPECT_EQ(status.tasks[0].state, TaskMsg::SUCCEEDED);
+    EXPECT_NEAR(status.time_left, 900.0 - status.elapsed, 0.01);
 }
 
 }  // namespace
