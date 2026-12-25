@@ -158,7 +158,7 @@ def watch(
     began = moved = time.monotonic()
     first: tuple[float, float] | None = None  # wall and simulated time of the first report
     simulated, read = -math.inf, 0
-    while not stopping.wait(0.5):
+    while not stopping.wait(0.1):
         now = time.monotonic()
         with open(log, errors="replace") as lines:
             lines.seek(read)
@@ -174,7 +174,9 @@ def watch(
             if report["ended"].startswith(BLEW_UP):
                 raise Broken(f"{report['ended']} after {report['time']:.0f} s")
             wall, start = now - first[0], first[1]
-            report["real_time_factor"] = round((simulated - start) / wall, 2) if wall > 1 else None
+            report["real_time_factor"] = (
+                round((simulated - start) / wall, 2) if wall > 0.0 else None
+            )
             return report
         if process.poll() is not None:
             raise Broken(f"the launch ended by itself ({process.returncode})")

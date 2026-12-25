@@ -57,7 +57,7 @@ FAKE_ROS2 = """
         time.sleep(600)
     if how == "exits":
         sys.exit(3)
-    time.sleep(1.2)
+    time.sleep(0.3)
     report(9.0, "over")
     time.sleep(600)
 """
@@ -72,8 +72,8 @@ def batch(tmp_path, monkeypatch):
     fake.write_text(f"#!{sys.executable}\n" + textwrap.dedent(FAKE_ROS2))
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
-    monkeypatch.setattr(score, "START_TIMEOUT", 3.0)
-    monkeypatch.setattr(score, "STALL_TIMEOUT", 3.0)
+    monkeypatch.setattr(score, "START_TIMEOUT", 2.0)
+    monkeypatch.setattr(score, "STALL_TIMEOUT", 1.0)
     # Whatever is fitted to the real one by now
     vehicle = replace(load_vehicle("marlin_v3"), devices={}, actuators=Actuators(2, 2, False))
     monkeypatch.setattr(score, "load_vehicle", lambda _: vehicle)
@@ -106,7 +106,7 @@ def test_a_batch(batch, tmp_path, capsys):
     assert len(found) == 8
     one = found["A1_SEARCH_1_none"]
     assert (one["score"], one["ended"], one["broken"]) == (1001.0, "mission finished", [])
-    assert one["real_time_factor"] == pytest.approx(8 / 1.2, rel=0.6)
+    assert one["real_time_factor"] == pytest.approx(8 / 0.3, rel=0.6)
     assert (one["start"], one["errors"]) == ({"x": 1.0}, {"bearing": 1})
     arguments = json.loads((tmp_path / "out" / "A1_SEARCH_1_none" / "arguments.json").read_text())
     assert arguments["headless"] == "true" and arguments["rate"] == "3"
@@ -181,9 +181,9 @@ def test_the_worst_tenth():
 @pytest.mark.parametrize(
     "how, why",
     [
-        ("silent", "no odometry in 3 s"),
+        ("silent", "no odometry in 2 s"),
         ("died", "sub_control-4]: process has died"),
-        ("stuck", "no simulated progress for 3 s"),
+        ("stuck", "no simulated progress for 1 s"),
         ("exits", "the launch ended by itself (3)"),
         ("blows up", "the simulation blew up during slalom after 61 s"),
     ],
