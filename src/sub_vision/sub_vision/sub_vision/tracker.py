@@ -79,9 +79,9 @@ FORGET_AFTER = 15.0
 # a time, so one that finds a crate every other second is no worse a witness than one that finds it all
 # the time. Not so many that a single one could decide anything, which takes three
 VOTE_EVERY, SELDOM = 0.25, 2.9
-# Sightings near a track that do not fit it are errors, until for this long [s] so many of them, none
-# longer apart than so long [s], are at one place and show more than those that fit meanwhile
-DISPUTE_AFTER, DISPUTES, DISPUTE_GAP = 0.5, 4, 5.0
+# Sightings near a track that do not fit it are errors, until there are so many more than of those that
+# do, each counting by its image coordinates
+DISPUTES = 4
 # Of a prop put together from single things, at most so many other places are looked into. On average
 # its things are off by less than this [chi²] if they are two, or more, each in its worst edge
 RIVALS, TWO_FIT, MORE_FIT = 6, 4.0, 6.0
@@ -328,10 +328,9 @@ class Track:
         self.kept = False  # it is there whether it is seen or not
         self.expected = False  # the course map has one here
         self.unseen = 0.0  # for how much of the time that it takes to lose it, it was not found
-        # When and where it was seen elsewhere, and by how many image coordinates; and by how many it
-        # was seen where it is since then
-        self.disputes: list[tuple[float, np.ndarray, int]] = []
-        self.supported = 0
+        self.against = (
+            0  # image coordinates that were seen near it and do not fit it, less those that do
+        )
         self.shown: frozenset[int] = frozenset()  # things on it seen while it is not confirmed
         self.explained = 0  # image coordinates in the last frame that it was seen in
         self.labels: set[str] = set()  # by which it was found
@@ -410,8 +409,9 @@ class Track:
         if not made or min(fitted.rms for _, fitted, _ in made) > worst:
             return None
         if afresh:
-            self._forget()
-            self.begun = frame.moment
+            # What was read off it at the wrong place is void
+            self.scatter, self.settled, self.begun = 1.0, None, frame.moment
+            self.votes.clear()
         best, fitted, seen = min(made, key=lambda m: m[0].cost)
         self.estimates, self.explained = [best], len(seen.rays)
         for other, *_ in made:
@@ -419,10 +419,7 @@ class Track:
             if other is not best and differ and other.odds(best) > UNLIKELY:
                 self.estimates.append(other)
         self.scatter += 0.1 * (fitted.scatter - self.scatter)
-        if self.disputes:
-            self.supported += len(seen.rays)
-            if self.supported >= sum(n for *_, n in self.disputes):
-                self.disputes.clear()
+        self.against = 0 if afresh else max(0, self.against - len(seen.rays))
         if not self.confirmed:
             self.shown |= seen.things
         self._saw(frame, seen.votes, kind.needs)
@@ -463,31 +460,13 @@ class Track:
         self.unseen = min(1.0, self.unseen + frame.period / patience)
         self.lost = self.lost or self.unseen >= 1.0
 
-    def disputed(self, state: np.ndarray, near: float, seen: int, stamp: float) -> bool:
-        """Counts a sighting at ``state``, of so many image coordinates, that does not fit. Whether
-        by now those are right, and the track is wrong."""
-        if self.disputes:
-            last, at, _ = self.disputes[-1]
-            if stamp - last > DISPUTE_GAP or apart(state, at) > near:
-                self.disputes.clear()
-        if not self.disputes:
-            self.supported = 0
-        self.disputes.append((stamp, state, seen))
-        return len(self.disputes) >= DISPUTES and stamp - self.disputes[0][0] >= DISPUTE_AFTER
-
-    def _forget(self) -> None:
-        """What was read off it at the wrong place."""
-        self.scatter, self.settled = 1.0, None
-        self.votes.clear()
-        self.disputes.clear()
-
     def become(self, other: Track) -> None:
         """The same prop as ``other``, which is where it is seen."""
         self.estimates, self.stamp, self.moment = other.estimates, other.stamp, other.moment
         self.camera, self.seen_from = other.camera, other.seen_from
         self.times_seen += other.times_seen
         self.views.extend(other.views)
-        self.disputes.clear()
+        self.against = 0
         self.labels |= other.labels
         self.shown |= other.shown
         self.confirmed, self.lost = self.confirmed or other.confirmed, other.lost
@@ -506,7 +485,6 @@ class Track:
             e.covariance[:, :3] = e.covariance[:, :3] @ turn.T
             e.along[:3] = turn @ e.along[:3]
         self.seen_from = turn @ (self.seen_from - shift)
-        self.disputes.clear()
         for i, (position, sides) in enumerate(self.views):
             self.views[i] = turn @ (position - shift), sides @ turn.T
         stamp, position, axis = self.first
@@ -1063,9 +1041,8 @@ class PropTracker:
             # the track explains as much of this frame
             if made is None and distance < self.reach:
                 seen = len(self.sighting(frame, state, found).rays)
-                if (not taken or seen > track.explained) and track.disputed(
-                    state, self.spacing / 3.0, seen, frame.stamp
-                ):
+                track.against += seen * (not taken or seen > track.explained)
+                if track.against >= DISPUTES * seen:
                     made = self._measure(track, found, frame, states, afresh=True)
             return made
         track = Track(next(self._numbers), self._anywhere(states, frame), frame)

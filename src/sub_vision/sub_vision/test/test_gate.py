@@ -276,7 +276,7 @@ def test_the_panels_hang_where_the_crew_hung_them(gates, sideways):
     for i in range(10):
         near = view(3.0 + 0.2 * i, (3.2 + 0.05 * i, 0.3, -0.7))
         gates.process(Frame(near, found(near), period=0.2))
-        assert not gates.tracks[0].disputes
+        assert not gates.tracks[0].against
     assert track.times_seen == 22 and np.hypot(*(track.mean - GATE)[:2]) < 0.05
 
 
