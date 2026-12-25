@@ -168,18 +168,6 @@ def test_a_new_camera_gets_a_moment_to_say_its_calibration():
     assert c.next(lambda _: True, 2 * S) is not None  # with nominal ones, then
 
 
-def test_the_share_of_images_that_arrive():
-    c = camera(info=False)
-    assert c.arriving() == 1.0
-    for i in range(20):
-        c.calibrate(calibration(*SIZE))
-        if i % 2:
-            c.receive(raw(i), i, i / 24)
-    assert c.arriving() == 0.5
-    c.calibrate(calibration(*SIZE))
-    assert c.arriving() == 1.0  # one says nothing
-
-
 def test_every_encoding_reads_as_bgr():
     c = camera()
     red = np.zeros((SIZE[1], SIZE[0], 3), np.uint8)

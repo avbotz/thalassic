@@ -97,8 +97,6 @@ class Camera:
         # was last processed or not needed
         self.appeared = self.last_received = self.last_attended = -math.inf
         self._horizontal_fov = horizontal_fov
-        self._infos = 0
-        self._counted = (0, 0)  # images and calibrations, when last asked what share arrives
         self._waiting: deque[Frame] = deque()
         self._bridge = CvBridge()
 
@@ -108,14 +106,6 @@ class Camera:
 
     def calibrate(self, message: CameraInfo) -> None:
         self.info = message
-        self._infos += 1
-
-    def arriving(self) -> float:
-        """The share of its images that arrived since this was last asked: each comes with a small
-        camera_info, which is not lost as easily. 1 if there were too few to tell."""
-        (images, infos), self._counted = self._counted, (self.received, self._infos)
-        images, infos = self.received - images, self._infos - infos
-        return images / infos if infos >= 8 else 1.0
 
     def receive(self, message: Image, now: int, arrived: float) -> None:
         if self.last_received < arrived - self.clock.WINDOW:

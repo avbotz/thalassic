@@ -711,9 +711,6 @@ def test_diagnostics_name_what_is_wrong(make):
     assert (values["received"], values["processed"]) == ("1", "1") and int(
         values["frame_age_p95_ms"]
     ) < 5000
-    for _ in range(10):
-        front.calibrate(front.info)
-    assert camera().level == DiagnosticStatus.WARN and camera().level == DiagnosticStatus.OK
     front.clock.offset = 3600.0
     assert camera().level == DiagnosticStatus.ERROR and "-3600.0 s" in camera().message
     front.last_received -= 3.0

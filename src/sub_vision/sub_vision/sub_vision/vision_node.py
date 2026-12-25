@@ -57,8 +57,6 @@ RESET_MARGIN = 0.1
 SILENT_AFTER, BLIND_AFTER, GONE_AFTER = 1.0, 5.0, 3.0
 # A frame that takes this long [s] never ends, not even if it has to open every network again
 STUCK_AFTER = 60.0
-# Of a camera's images, by its camera_info, fewer than this arrive: too little shared memory
-FEW_IMAGES = 0.8
 DETECTIONS = {"front": "vision/detections", "down": "vision/detections_down"}
 
 OK, WARN, ERROR = DiagnosticStatus.OK, DiagnosticStatus.WARN, DiagnosticStatus.ERROR
@@ -490,8 +488,6 @@ class VisionNode(Node):
         elif problems:
             # What it measures by its nominal field of view is less exact, but no reason to stay
             stat.summary(ERROR if camera.clock.offset else WARN, "; ".join(problems))
-        elif (share := camera.arriving()) < FEW_IMAGES:
-            stat.summary(WARN, f"only {share:.0%} of its images arrive")
         else:
             stat.summary(OK, camera.why or "looking")
         stat.add("received", str(camera.received))
