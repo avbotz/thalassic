@@ -25,6 +25,14 @@ constexpr double BESIDE_IT = 0.5;
 // Faster than this [m/s] it goes by itself.
 constexpr double GOES = 0.1;
 
+// Pushed so much farther [rad] off its reference's heading than it lately was by itself, something is in its way: by
+// more if it was told to turn since the DVL's last reading, for each rad/s. In simulated runs one with nothing in its
+// way was off by 0.02 more at most. What it did lately counts for less with each reading: one whose gains do not fit
+// swings slowly.
+constexpr double TURNED_BY = 0.1;
+constexpr double TURNING = 0.4;
+constexpr double KEPT = 0.99;
+
 // One that the DVL has go this much slower [m/s] than the EKF, in so many readings no further apart than this in time
 // [s] and speed [m/s], was stopped by something. The DVL's delay alone, while it brakes or sets off, is half of it.
 constexpr double STOPPED_BY = 0.2;
@@ -103,6 +111,31 @@ void Hindrance::measured(double time, const Eigen::Vector2d& velocity, double es
     }
     since_ = since_.value_or(time);
     way_ = pull;
+}
+
+void Hindrance::turned(double now, double heading_error, double rate, const Eigen::Vector2d& pull) {
+    if (!last_) {
+        return;
+    }
+    if (heading_at_ != last_->time) {
+        heading_at_ = last_->time;
+        left_ = std::max(KEPT * left_, heading_error);
+        right_ = std::min(KEPT * right_, heading_error);
+        fastest_ = 0.0;
+        pushed_ = false;
+    }
+    fastest_ = std::max(fastest_, std::abs(rate));
+    const double limit = TURNED_BY + TURNING * fastest_;
+    const double off = std::max(heading_error - left_, right_ - heading_error);
+    if (off < limit / 2.0) {
+        pushed_ = false;
+    } else if (off > limit && !pushed_ && silent(now) && pull.norm() >= HELD_ABOVE) {
+        // Once each time: sent back, with its heading still off, it is free to go.
+        pushed_ = true;
+        since_ = last_->time - HELD_AFTER;
+        way_ = pull;
+        place_.reset();
+    }
 }
 
 int Hindrance::stopped(double now) {

@@ -992,6 +992,8 @@ void SubControl::run() {
         limits.z_max = pose[Z] - state_.position.z() - params_.safety.min_depth;
     }
     generator_.update(now.seconds(), dt, pose, limits);
+    hindrance_.turned(now.seconds(), wrap_angle(pose[YAW] - generator_.position()[YAW]), generator_.velocity()[YAW],
+                      pull());
     pass_on_stop(now);
     publish_expected_velocity(now);
     ControlReference reference{generator_.position(), generator_.velocity(), generator_.acceleration()};

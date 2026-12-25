@@ -163,7 +163,8 @@ class SubControlTest : public ::testing::Test {
         pose.header.frame_id = "odom";
         pose.child_frame_id = "base_link";
         pose.pose.pose.position.z = -1.0;
-        pose.pose.pose.orientation.w = 1.0;
+        pose.pose.pose.orientation.w = std::cos(heading / 2.0);
+        pose.pose.pose.orientation.z = std::sin(heading / 2.0);
         pose.pose.covariance[14] = pose.twist.covariance[0] = pose.twist.covariance[7] = 0.01;
         pose.twist.twist.linear.x = believed;
         odometry->publish(pose);
@@ -171,7 +172,7 @@ class SubControlTest : public ::testing::Test {
         sensor_msgs::msg::Imu attitude;
         attitude.header.stamp = pose.header.stamp;
         attitude.header.frame_id = "base_link";
-        attitude.orientation.w = 1.0;
+        attitude.orientation = pose.pose.pose.orientation;
         imu->publish(attitude);
         if (bottom) {
             geometry_msgs::msg::TwistWithCovarianceStamped velocity;
@@ -285,6 +286,7 @@ class SubControlTest : public ::testing::Test {
     bool bottom = true;     // under the DVL
     double speed = 0.0;     // [m/s] over it
     double believed = 0.0;  // by the EKF
+    double heading = 0.0;   // [rad]
     std::chrono::steady_clock::time_point sensed;
     std::uint64_t id = 0;
 
@@ -441,6 +443,27 @@ TEST_F(SubControlTest, DeadReckoningStaysWhereSomethingHoldsTheVehicle) {
     // Back is another way.
     ASSERT_TRUE(ahead(-10.0));
     EXPECT_TRUE(until([this] { return *reckoned < -0.1; }));
+}
+
+TEST_F(SubControlTest, DeadReckoningStaysWhereSomethingTurnedTheVehicle) {
+    for (const bool stopped : {false, true}) {
+        bottom = true;
+        heading = 0.0;
+        ASSERT_TRUE(at_full_speed());
+        ASSERT_TRUE(until([this] { return expected > 0.3; }));
+        bottom = false;
+        until([] { return false; }, 200ms);
+        heading = stopped ? 0.2 : 0.08;
+        until([] { return false; }, 1500ms);
+        ASSERT_TRUE(reckoned);
+        if (stopped) {
+            EXPECT_NEAR(*reckoned, 0.0, 1e-3);
+            EXPECT_NEAR(expected, 0.0, 1e-3);
+        } else {
+            EXPECT_GT(*reckoned, 0.3);
+            EXPECT_GT(expected, 0.3);
+        }
+    }
 }
 
 TEST_F(SubControlTest, AStopThatTheEkfDoesNotBelieveGoesPastItsGate) {

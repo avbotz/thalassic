@@ -280,6 +280,60 @@ class Collision : public ::testing::Test {
     double time{100.0};
 };
 
+TEST_F(Collision, TurnsAVehicleWhileNobodyHearsHowFastItGoes) {
+    double heading = 0.05;  // [rad] off its reference's, as it always is by a little
+    double rate = 0.0;
+    const auto held = [&](double silent, const Eigen::Vector2d& pull) {
+        hindrance.turned(time + silent, heading, rate, pull);
+        return holds(pull, silent);
+    };
+    reads(0.5, 0.0, 0.5);
+    EXPECT_FALSE(held(0.0, ahead));
+    heading = 0.2;
+    EXPECT_FALSE(held(0.3, ahead)) << "the next reading may still come";
+    EXPECT_TRUE(held(0.7, ahead));
+    EXPECT_FALSE(held(0.8, -ahead)) << "it cannot get free";
+    EXPECT_FALSE(held(0.9, -ahead));
+    // On its way around, still by dead reckoning, it comes up against something else.
+    const Eigen::Vector2d across(-0.1, 0.5);
+    heading = 0.05;
+    EXPECT_FALSE(held(3.0, across));
+    heading = -0.15;
+    EXPECT_TRUE(held(4.0, across));
+    // The DVL has it go on, with its heading as far off as before.
+    reads(0.5, 0.0, 0.5);
+    EXPECT_FALSE(held(0.0, ahead));
+    EXPECT_FALSE(held(0.7, ahead));
+    // Nothing is in the way of one that waits somewhere,
+    heading = 0.2;
+    EXPECT_FALSE(held(0.8, 0.1 * ahead));
+    // or that was told to turn, and does not keep up, or goes on for a moment.
+    reads(0.5, 0.0, 0.5);
+    EXPECT_FALSE(held(0.0, ahead));
+    rate = 1.0;
+    heading = -0.2;
+    EXPECT_FALSE(held(0.7, ahead));
+    rate = 0.0;
+    heading = 0.5;
+    EXPECT_FALSE(held(2.0, ahead));
+    heading = 0.8;
+    EXPECT_TRUE(held(2.1, ahead));
+}
+
+TEST_F(Collision, IsNotWhatAVehicleThatSwingsTakesItselfFor) {
+    // Its gains do not fit: its heading goes to and fro by 0.15 rad.
+    for (int i = 0; i < 80; ++i) {
+        reads(0.5, 0.0, 0.5);
+        hindrance.turned(time, 0.15 * std::sin(time), 0.0, ahead);
+    }
+    for (double silent = 0.0; silent < 7.0; silent += 0.02) {
+        hindrance.turned(time + silent, 0.15 * std::sin(time + silent), 0.0, ahead);
+        ASSERT_FALSE(holds(ahead, silent)) << silent;
+    }
+    hindrance.turned(time + 7.0, 0.5, 0.0, ahead);
+    EXPECT_TRUE(holds(ahead, 7.0));
+}
+
 TEST_F(Collision, StopsAVehicleAtOnce) {
     reads(0.5, 0.0, 0.5);
     EXPECT_EQ(reads(0.02, 0.05, 0.5), 0);
