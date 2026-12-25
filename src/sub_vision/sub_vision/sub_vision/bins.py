@@ -16,8 +16,6 @@ from sub_vision.tracker import Track
 
 # How well the crates keep their places [m], and the most a picture may be off to be the crate's
 PLACE_SIGMA, MAX_OFF = 0.03, 0.10
-# One that somebody pushed aside is still within this of its place [m]
-PUSHED = 0.45
 # What a picture was called speaks against another crate (chi²) by as many votes as it leads by, but
 # no more than this: for a second or two, and from close up, a model may take one for the other. And
 # a picture that no crate shows is an error, the less likely (chi²) the more often it was seen. That
@@ -129,10 +127,9 @@ class Bins:
         if any(of.get(number, crate) != crate for number, crate in self._of.items()):
             self._ids.clear()
         self._of, self._were = of, best.places(self._crates)
-        which = best.tracks | self._pushed(best, [t for t in tracks if t.id not in of])
-        for crate, track in which.items():
+        for crate, track in best.tracks.items():
             track.settled, track.confirmed = self._crates[crate].art, True
-        return self._placed(best, which, now), shown
+        return self._placed(best, now), shown
 
     def rebase(self, origin: tuple[float, float, float]) -> None:
         """Odom has a new origin: ``x, y, yaw`` in the old frame."""
@@ -223,19 +220,7 @@ class Bins:
             dict(zip(crates, tracks, strict=True)),
         )
 
-    def _pushed(self, fit: _Fit, left_out: list[Track]) -> dict[int, Track]:
-        """The crates that stand aside of their places: a picture of theirs is seen there."""
-        places, pushed = fit.places(self._crates), {}
-        for i, crate in enumerate(self._crates):
-            if i in fit.tracks:
-                continue
-            for track in left_out:
-                near = apart(track.mean, places[i]) < PUSHED
-                if near and track.confirmed and _misread(track, crate.art) == 0.0:
-                    pushed.setdefault(i, track)
-        return pushed
-
-    def _placed(self, fit: _Fit, tracks: dict[int, Track], now: Moment | None) -> list[Placed]:
+    def _placed(self, fit: _Fit, now: Moment | None) -> list[Placed]:
         placed, own = [], np.diag([PLACE_SIGMA**2] * 3 + [0.0])
         for i, crate in enumerate(self._crates):
             x, y = rot_z(fit.pose[3])[:2, :2] @ crate.at
@@ -243,7 +228,7 @@ class Bins:
             jacobian[0, 3], jacobian[1, 3] = -y, x
             covariance = jacobian @ fit.covariance @ jacobian.T + own
             pose = fit.pose + np.array([x, y, crate.rim, 0.0])
-            track = tracks.get(i)
+            track = fit.tracks.get(i)
             if track is not None:
                 # Where it was seen beats where it should be
                 pose[:2], covariance[:2], covariance[:, :2] = track.mean[:2], 0.0, 0.0
