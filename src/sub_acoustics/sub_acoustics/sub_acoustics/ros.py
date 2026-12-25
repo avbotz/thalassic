@@ -3,14 +3,10 @@
 from __future__ import annotations
 
 import array
-import signal
-from collections.abc import Callable
 
 import numpy as np
-import rclpy
 from builtin_interfaces.msg import Time as TimeMessage
 from diagnostic_msgs.msg import KeyValue
-from rclpy.node import Node
 from rclpy.time import Time
 
 from sub_acoustics.detector import Block, Ping
@@ -74,21 +70,3 @@ def prop_message(pinger: Estimate, z: float, stamp: float, frame: str) -> Prop:
     if pinger.at is not None:
         message.labels = [KeyValue(key="at", value=pinger.at)]
     return message
-
-
-def run(node_type: Callable[[], Node], args=None) -> None:
-    """A node's main(). An exception ends it, and launch starts it again."""
-    # rclpy's handler ends spin(). Python's would raise KeyboardInterrupt wherever it is
-    signal.signal(signal.SIGINT, lambda *_: None)
-    rclpy.init(args=args)
-    node = None
-    try:
-        node = node_type()
-        rclpy.spin(node)
-    except Exception:
-        if rclpy.ok():  # else it was told to end, which stops it anywhere
-            raise
-    finally:
-        if node is not None:
-            node.destroy_node()
-        rclpy.try_shutdown()

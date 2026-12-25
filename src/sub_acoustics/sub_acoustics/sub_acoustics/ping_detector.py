@@ -20,6 +20,7 @@ from sub_acoustics.calibration import load_offsets
 from sub_acoustics.detector import HALF_WIDTH, MIN_FIT, Detector, Ping, Tone, decibels
 from sub_acoustics_interfaces.msg import HydrophoneBlock
 from sub_acoustics_interfaces.msg import Ping as PingMessage
+from sub_description.node import spin
 
 # All can be set while it runs, which starts the detector again
 PARAMETERS = {
@@ -173,7 +174,7 @@ class PingDetector(Node):
 
 
 def main(args=None):
-    ros.run(PingDetector, args)
+    spin(PingDetector, args)
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ from sub_acoustics_interfaces.msg import Ping
 from sub_control_interfaces.msg import PoseReset
 from sub_description.floor import Floor
 from sub_description.game import DEFAULT_GAME, load_game
+from sub_description.node import spin
 from sub_vision_interfaces.msg import PropArray
 
 # [s] a ping's stamp may be away from now for odometry to reach it yet
@@ -209,7 +210,7 @@ class PingerLocator(Node):
 
 
 def main(args=None):
-    ros.run(PingerLocator, args)
+    spin(PingerLocator, args)
 
 
 if __name__ == "__main__":
