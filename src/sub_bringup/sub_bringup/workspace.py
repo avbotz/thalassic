@@ -16,8 +16,7 @@ VEHICLE = os.environ.get("THALASSIC_VEHICLE", "avbotz@192.168.5.245")
 # scripts/deploy.sh leaves these on the vehicle, whose git knows nothing of the laptop's commits:
 # `version`, as git describe had it on the laptop, `changes.diff`, what was not committed there,
 # `commit`, `by` and `date`. deploy-vehicle.sh adds `head`, the vehicle's own commit at that time,
-# `files`, the sources with their checksums, and until all of it is in place `unfinished`; after a
-# sync-mission `missions_by`, whose trees are there since, and `trees`, those that the deploy brought.
+# `files`, the sources with their checksums, and until all of it is in place `unfinished`.
 DEPLOYED = Path("install", "deployed")
 UNFINISHED = DEPLOYED / "unfinished"
 # What a deploy brings, and people then edit on the vehicle

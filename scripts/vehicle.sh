@@ -4,8 +4,6 @@
 
 VEHICLE="${THALASSIC_VEHICLE:-avbotz@192.168.5.245}"
 REMOTE=thalassic # the checkout there, from its user's home
-# shellcheck disable=SC2034 # those scripts use it
-ME="$(id -un)@$(uname -n)"
 
 die() {
   echo "$(basename "$0"): $*" >&2
@@ -37,21 +35,6 @@ script_there() { # SCRIPT WORD ...
 # What runs there is not changed under a vehicle that could be moving.
 require_still() {
   script_there stack.sh still || die "nothing was changed at $VEHICLE"
-}
-
-# The trees there that another laptop's sync-mission brought, and that this checkout has not.
-others_trees() { # what deploy-vehicle.sh's look printed
-  local key value by=""
-  while read -r key value; do
-    case $key in
-    missions_by) by=$value ;;
-    tree)
-      # As it is here, or in a commit that is, it is not lost.
-      [ "$by" = "$ME" ] || [ "$(git hash-object "${value#*  }" 2>/dev/null)" = "${value%%  *}" ] ||
-        git cat-file -e "${value%%  *}" 2>/dev/null || echo "${value#*  }, as $by synced it"
-      ;;
-    esac
-  done <<<"$1"
 }
 
 # What is not committed here of the PATHs, as one diff; it goes into the vehicle's bags.

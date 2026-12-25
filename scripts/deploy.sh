@@ -16,8 +16,7 @@ fails, the vehicle gets back what it had; if the tether is pulled, its stack doe
 a deploy or a rollback is complete.
 
   --overwrite   also when the vehicle has work that this checkout does not: files changed there since
-                the last deploy, trees that another laptop's sync-mission brought, or commits. The files
-                are then kept in ~/thalassic.edited there
+                the last deploy, or commits. The files are then kept in ~/thalassic.edited there
 
 A pixi.lock that changes the vehicle's packages needs --pack once, where this laptop has internet.
 What was not committed is recorded there as a diff, which each bag holds a copy of. Bags, maps, and
@@ -29,6 +28,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 PACKAGES="$ROOT/.cache/jetson"
 # shellcheck source=scripts/vehicle.sh
 . "$ROOT/scripts/vehicle.sh"
+ME="$(id -un)@$(uname -n)"
 cd "$ROOT"
 
 action=deploy overwrite=""
@@ -126,7 +126,6 @@ deploy() {
   step "At $VEHICLE"
   require_still
   facts=$(script_there deploy-vehicle.sh look) || die "cannot tell what is there: see above"
-  mapfile -t work < <(others_trees "$facts")
   while read -r key value; do
     case $key in
     version) theirs=$value ;;

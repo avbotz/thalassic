@@ -5,15 +5,13 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: sync-mission.sh [USER@HOST] [--overwrite]      (pixi run sync-mission)
+usage: sync-mission.sh [USER@HOST]      (pixi run sync-mission)
 
 Tests sub_mission here, and copies src/sub_mission/resources to ~/thalassic at avbotz@192.168.5.245
 (or $THALASSIC_VEHICLE). Nothing is copied if a test fails, if the vehicle's sub_mission has other
 C++ than this checkout, so that the tests do not cover it, or while the vehicle is released.
 The next release runs the new trees. What they replace goes to ~/thalassic.edited there.
 For all of the code: pixi run deploy
-
-  --overwrite   also when another laptop's sync-mission brought trees that this checkout does not have
 EOF
 }
 
@@ -22,21 +20,17 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 . "$ROOT/scripts/vehicle.sh"
 cd "$ROOT"
 
-overwrite=""
-for argument in "$@"; do
-  case $argument in
-  -h | --help)
-    usage
-    exit
-    ;;
-  --overwrite) overwrite=yes ;;
-  -*)
-    usage >&2
-    exit 2
-    ;;
-  *) VEHICLE=$argument ;;
-  esac
-done
+case ${1:-} in
+-h | --help)
+  usage
+  exit
+  ;;
+-*)
+  usage >&2
+  exit 2
+  ;;
+?*) VEHICLE=$1 ;;
+esac
 
 echo "==> Testing sub_mission"
 colcon build --packages-select sub_mission
@@ -48,14 +42,6 @@ fi
 
 connect
 require_still
-
-facts=$(script_there deploy-vehicle.sh look) || die "cannot tell what is there: see above"
-theirs=$(others_trees "$facts")
-if [ -n "$theirs" ] && [ -z "$overwrite" ]; then
-  echo "The vehicle has trees that are not in this checkout:" >&2
-  echo "  ${theirs//$'\n'/$'\n'  }" >&2
-  die "nothing copied. Take over what is worth keeping (scp $VEHICLE:$REMOTE/<file> <file>), then add --overwrite"
-fi
 
 # The C++ the tests ran against, as one hash; run here and on the vehicle.
 sources_hash='cd src/sub_mission && find src include -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum'
@@ -81,7 +67,6 @@ else
     echo "sync-mission brought src/sub_mission/resources of $(git describe --always), changed by:"
     uncommitted src/sub_mission/resources
   } | there "[ ! -e $REMOTE/install/deployed/files ] || cat >>$REMOTE/install/deployed/changes.diff"
-  script_there deploy-vehicle.sh synced "$(printf %q "$ME")"
 fi
 
 if grep -q '^<f+++++++++ ' <<<"$changes"; then

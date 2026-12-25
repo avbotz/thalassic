@@ -953,12 +953,9 @@ def test_sync_mission_loses_nothing(laptop):
     assert laptop.saved_there(f"{trees}/gate.xml") == ["tuned at the pool"]
     assert laptop.saved_there(f"{trees}/old.xml") == ["old"]
     # The bags say so.
-    assert "+missions." in laptop.there("install/deployed/version")
     changes = laptop.there("install/deployed/changes.diff")
     assert "+one" in changes and "+two" in changes.partition("sync-mission brought")[2]
-    # What it brought is not somebody's work there, also once it is changed here again.
-    assert workspace.edited(laptop.vehicle) == []
-    fill(laptop.root, {f"{trees}/gate.xml": "three"})
+    # What is here too is no work that a deploy would lose.
     assert laptop.deploy().returncode == 0
 
     # Python's idea of what was edited is the script's.
@@ -967,56 +964,6 @@ def test_sync_mission_loses_nothing(laptop):
     edited = [line.split()[-1] for line in look.splitlines() if line.startswith("edited ")]
     assert sorted(edited) == ["deploy/new", "pixi.toml", "src/a.cpp"], look
     assert sorted(workspace.edited(laptop.vehicle)) == sorted(edited)
-
-
-@needs_rsync
-def test_a_laptop_does_not_undo_what_another_one_synced(laptop):
-    bin = Path(laptop.env["VEHICLE_HOME"]).parent / "bin"
-    program(bin / "colcon", "#!/bin/bash\n")  # tests pass
-    trees = "src/sub_mission/resources/trees"
-    fill(laptop.root, {f"{trees}/gate.xml": "one", f"{trees}/bins.xml": "one"})
-    fill(laptop.root, {"src/sub_mission/src/main.cpp": "", "src/sub_mission/include/a.hpp": ""})
-    assert laptop.deploy().returncode == 0
-    # Bob, whose checkout is this one with another tree
-    program(bin / "uname", "#!/bin/bash\necho bob\n")
-    fill(laptop.root, {f"{trees}/bins.xml": "tuned by bob"})
-    assert run(laptop.root / "scripts/sync-mission.sh", env=laptop.env).returncode == 0
-    (bin / "uname").unlink()
-    fill(laptop.root, {f"{trees}/bins.xml": "one", "src/a.cpp": "three\n"})
-    refused = laptop.deploy()
-    assert refused.returncode == 1 and f"{trees}/bins.xml, as " in refused.stdout, refused.stdout
-    assert "@bob synced it" in refused.stdout and "gate.xml" not in refused.stdout
-    fill(laptop.root, {f"{trees}/gate.xml": "tuned by us"})
-    refused = run(laptop.root / "scripts/sync-mission.sh", env=laptop.env)
-    assert refused.returncode == 1 and "nothing copied" in refused.stdout, refused.stdout
-    assert f"\n  {trees}/bins.xml, as " in refused.stdout and "gate.xml" not in refused.stdout
-    assert laptop.there(f"{trees}/bins.xml") == "tuned by bob"
-
-    assert laptop.deploy("--overwrite").returncode == 0
-    assert laptop.there(f"{trees}/bins.xml") == "one"
-    assert "tuned by bob" in laptop.saved_there(f"{trees}/bins.xml")
-    # Then it is ours again, to change and deploy as we like.
-    fill(laptop.root, {f"{trees}/bins.xml": "two"})
-    assert laptop.deploy().returncode == 0
-
-    # Committed, and pulled by us, it is no quarrel, also with a change of ours on top.
-    program(bin / "uname", "#!/bin/bash\necho bob\n")
-    fill(laptop.root, {f"{trees}/bins.xml": "tuned again"})
-    assert run(laptop.root / "scripts/sync-mission.sh", env=laptop.env).returncode == 0
-    git(laptop.root, "add", trees)
-    git(laptop.root, "commit", "-qm", "bins")
-    (bin / "uname").unlink()
-    fill(laptop.root, {f"{trees}/bins.xml": "and mine"})
-    deployed = laptop.deploy()
-    assert deployed.returncode == 0, deployed.stdout
-    program(bin / "uname", "#!/bin/bash\necho bob\n")
-    fill(laptop.root, {f"{trees}/bins.xml": "for the last run"})
-    assert run(laptop.root / "scripts/sync-mission.sh", env=laptop.env).returncode == 0
-    (bin / "uname").unlink()
-    fill(laptop.root, {f"{trees}/bins.xml": "for this one"})
-    synced = run(laptop.root / "scripts/sync-mission.sh", "--overwrite", env=laptop.env)
-    assert synced.returncode == 0 and laptop.there(f"{trees}/bins.xml") == "for this one"
-    assert "for the last run" in laptop.saved_there(f"{trees}/bins.xml")
 
 
 @needs_rsync
