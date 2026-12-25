@@ -122,6 +122,14 @@ def test_the_newest_frame_with_a_pose_goes_first():
     assert c.next(lambda f: f.time <= odometry, S // 12) is None and c.waiting
 
 
+def test_a_simulated_cameras_clock_is_right():
+    """However late a picture is by it, in a simulation faster than this computer."""
+    c = Camera("front", FOV, simulated=True)
+    for i in range(10):
+        c.receive(raw(i * S), (i + 3) * S, i / 5)
+    assert times(c) == [i * S for i in range(10)]
+
+
 def test_frames_without_a_pose_do_not_pile_up():
     c = camera()
     for i in range(WAITING + 6):

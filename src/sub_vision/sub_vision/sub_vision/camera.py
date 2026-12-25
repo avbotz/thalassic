@@ -83,8 +83,11 @@ def intrinsics(
 class Camera:
     """``receive`` and ``next`` are called under the same lock."""
 
-    def __init__(self, name: str, horizontal_fov: float):
+    def __init__(self, name: str, horizontal_fov: float, simulated: bool = False):
         self.name = name
+        self._simulated = (
+            simulated  # its stamps are right, and a second of them may be over at once
+        )
         self.info: CameraInfo | None = None
         self.clock = Clock()
         self.problem = ""  # with its calibration
@@ -116,7 +119,8 @@ class Camera:
         if len(self._waiting) == WAITING:
             self._waiting.popleft()
             self.drop("newer came")
-        self._waiting.append(Frame(message, self.clock.correct(stamp, now, arrived)))
+        time = stamp if self._simulated else self.clock.correct(stamp, now, arrived)
+        self._waiting.append(Frame(message, time))
 
     def next(self, has_pose: Callable[[Frame], bool], now: int) -> Frame | None:
         """The newest frame that can be placed. Later ones wait on, earlier ones are dropped."""

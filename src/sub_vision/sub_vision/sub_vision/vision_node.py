@@ -77,7 +77,11 @@ class VisionNode(Node):
             raise ValueError(f"device '{device}' is not one of {detector.DEVICES}")
         config = Config.load(self._fixed("networks", str(share / "config" / "models.yaml")))
         self._cameras = {
-            name: Camera(name, math.radians(self._fixed(f"{name}_camera.horizontal_fov", 0.0)))
+            name: Camera(
+                name,
+                math.radians(self._fixed(f"{name}_camera.horizontal_fov", 0.0)),
+                self.get_parameter("use_sim_time").value,
+            )
             for name in CAMERAS
         }
         self._gate_within = float(self._fixed("gate_within", 7.0))
