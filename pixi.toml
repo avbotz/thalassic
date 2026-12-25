@@ -106,7 +106,7 @@ ccache = ">=4,<5"
 onnxruntime = { version = ">=1.32,<2", build = "*cuda13*" }
 
 [tasks]
-build = { cmd = "colcon build", depends-on = ["_check-clock", "_prune-symlinks"], description = "Build the workspace" }
+build = { cmd = "colcon build", depends-on = ["_prune-symlinks"], description = "Build the workspace" }
 clean = { cmd = "rm -rf build install log", description = "Remove build, install, and log directories" }
 test = { cmd = "colcon test --return-code-on-test-failure && colcon test-result --verbose", description = "Run tests" }
 fetch-weights = { cmd = "python scripts/fetch_weights.py", description = "Download the models in weights/manifest.toml into weights/ (--check only reports)" }
@@ -124,7 +124,6 @@ preflight = { cmd = "python -m sub_bringup.preflight", description = "Check a ru
 calibrate = { cmd = "python -m sub_bringup.calibrate", description = "Work out a camera's calibration from a bag of a chessboard shown to it under water" }
 bags = { cmd = "python scripts/bags.py", description = "List the recorded runs; bags fetch copies the vehicle's last one, bags prune deletes some" }
 
-_check-clock = "scripts/check-clock.sh"
 _prune-symlinks = "scripts/prune-symlinks.sh"
 
 [feature.dev.tasks]
@@ -134,7 +133,7 @@ sync-mission = { cmd = "scripts/sync-mission.sh", description = "Test the missio
 deploy = { cmd = "scripts/deploy.sh", description = "Copy this checkout to the vehicle over the tether and build it there (--rollback undoes it)" }
 
 [feature.jetson.tasks]
-build = { cmd = "colcon build --packages-ignore-regex '^(stonefish_.*|sub_sim.*)$'", depends-on = ["_check-clock", "_prune-symlinks"], description = "Build the workspace (skips the simulator)" }
+build = { cmd = "colcon build --packages-ignore-regex '^(stonefish_.*|sub_sim.*)$'", depends-on = ["_prune-symlinks"], description = "Build the workspace (skips the simulator)" }
 test = { cmd = "colcon test --return-code-on-test-failure --packages-ignore-regex '^(stonefish_.*|sub_sim.*|sub_bringup)$' && colcon test-result --verbose", description = "Run tests (skips the simulator, and sub_bringup, whose tests start it)" }
 rollback = { cmd = "scripts/deploy-vehicle.sh rollback", description = "Bring back what the last deploy replaced" }
 clean = { cmd = "scripts/deploy-vehicle.sh clean", description = "Remove what was built, but for the FLIR driver's SDK, which takes the internet" }

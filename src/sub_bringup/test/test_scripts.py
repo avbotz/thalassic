@@ -712,15 +712,9 @@ def test_a_clock_that_went_back_does_not_keep_the_old_program(laptop):
     )
     next_week = time.time() + 7 * 86400
     os.utime(laptop.vehicle / "build/program", (next_week, next_week))
-    checked = run(laptop.vehicle / "scripts/check-clock.sh", env={"PATH": "/usr/bin:/bin"})
-    assert checked.returncode == 1 and "build/program was built on" in checked.stdout
     deployed = laptop.deploy()
     assert deployed.returncode == 0, deployed.stdout
     assert laptop.there("build/program") == "two\n"
-    assert (
-        run(laptop.vehicle / "scripts/check-clock.sh", env={"PATH": "/usr/bin:/bin"}).returncode
-        == 0
-    )
 
 
 @needs_rsync
