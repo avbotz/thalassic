@@ -247,8 +247,7 @@ def test_a_range_that_nobody_measured_is_about_right(drive):
 
 
 def test_how_far_a_marker_ahead_is_its_size_does_not_tell():
-    """It lies: the lower one flies, the flatter it looks. Told from its length it was 1.8 times as
-    far as it is."""
+    """It lies: the lower one flies, the flatter it looks."""
     label = Label("path", box(400, 400, 160, 20))
     ahead = dataset.Frame("images/s/0.jpg", "s", "front", SIZE, [label])
     assert evaluate.measured(ahead).labels[0].range is None
@@ -271,7 +270,6 @@ def over_a_marker():
 
 
 def test_a_marker_that_the_picture_cuts_is_not_lost():
-    """Its hidden corners were taken for the picture's own, and it was not found at all."""
     frames = list(over_a_marker())
     hidden = [f for f in frames if any((x.keypoints[:, 2] == 0).any() for x in f.labels)]
     assert len(hidden) > 5

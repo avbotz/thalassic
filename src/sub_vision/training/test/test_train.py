@@ -63,8 +63,7 @@ def test_there_is_always_something_to_learn_from_and_something_to_test_on(tmp_pa
 
 
 def test_no_real_picture_is_held_out_unasked(tmp_path, capsys):
-    """At an event there is one session, and its name comes before the synthetic ones' in the
-    alphabet: it was the first to be spared, and nothing was learnt from it."""
+    """At an event there is only one session."""
     practice = make(tmp_path / "practice", {"dive-1": 10})
     synthetic = make(tmp_path / "synthetic", {f"s0w{i:04d}": 4 for i in range(20)})
     shares = train.share_out([synthetic], [practice], [])
@@ -74,8 +73,6 @@ def test_no_real_picture_is_held_out_unasked(tmp_path, capsys):
 
 
 def test_things_are_learnt_as_large_as_the_vehicle_sees_them(tmp_path):
-    """Those below were learnt 1.4 times too large: in an input of the vehicle's shape a network that
-    knew its pictures by heart found nothing from above, and everything ahead."""
     root = tmp_path / "march"
     crate = np.array([(300, 200, 2), (700, 200, 2), (700, 500, 2), (0, 0, 0)], float)
     sizes = {"front": (1920, 1080), "down": (1280, 1024), "phone": (1080, 1920)}
@@ -139,8 +136,6 @@ GATE = "0 0.5 0.5 0.4 0.4"
 
 
 def test_a_set_may_hold_a_run_and_a_divers_video(tmp_path):
-    """The video was learnt from, but no table had it; and a picture that somebody had thrown away
-    stopped the evaluation."""
     root, size = tmp_path / "march", (64, 64)
     jpeg = cv2.imencode(".jpg", np.zeros((64, 64, 3), np.uint8))[1].tobytes()
     frames = [dataset.Frame(f"images/run/{n}.jpg", "run", "down", size, None) for n in range(3)]
@@ -264,8 +259,7 @@ def test_a_model_says_where_it_comes_from(tmp_path):
 
 
 def test_a_stage_that_ended_does_not_begin_again():
-    """What Ultralytics leaves of a checkpoint when it is done cannot be resumed: it would train
-    anew, with mirrored pictures."""
+    """What Ultralytics leaves of a checkpoint when it is done cannot be resumed."""
     assert train.is_finished({"epoch": -1, "optimizer": None})
     assert not train.is_finished({"epoch": 7, "optimizer": {"state": {}}})
 

@@ -58,7 +58,7 @@ def run(*command, env=None, cwd=None, stdin=None) -> subprocess.CompletedProcess
 
 def test_every_script_has_help_and_refuses_nonsense(tmp_path):
     """From any directory. scripts/setup.sh and vehicle.sh are not run but sourced."""
-    # Copies, without pixi and colcon: one that took nonsense for a host once built this workspace.
+    # Copies, without pixi and colcon: none may build this workspace.
     root = tmp_path / "thalassic"
     for folder in ("scripts", "deploy"):
         shutil.copytree(REPO / folder, root / folder)

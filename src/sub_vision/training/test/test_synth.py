@@ -108,8 +108,7 @@ def overlap(a, b) -> float:
 
 @pytest.mark.parametrize("art", ["blood", "fire", "plug", "pill"])
 def test_a_box_is_around_what_is_printed_however_that_is_turned(art):
-    """Not around the corners of the upright rectangle that it fits into: of a drop that lies at 45
-    degrees those are half as far apart again."""
+    """Not around the corners of the upright rectangle that it fits into."""
     made = (
         props.bins(GAME, rng(), 1.0) if art in GAME.art["bins"] else props.table_object(GAME, art)
     )
