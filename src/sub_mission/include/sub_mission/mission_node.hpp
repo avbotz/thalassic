@@ -80,7 +80,8 @@ class MissionNode : public rclcpp::Node {
     //   @surfaced           1 once it was up in the octagon
     //   @start_heading      parameter, nan if unknown
     //   @home_x _y _yaw     the start, then just past the gate, facing down the course
-    //   @torpedo @marker    the next one to let go, 2 when both are gone
+    //   @torpedo @marker    the next one to let go, 2 when both are gone or none can be
+    //   @grabber            1 if there is one
     //   @filled             the crate with a marker in it
     //   @time_left          of the run, s, set before every tick
     //   @gate_lane ...      the season's measures, m (parameter sizes)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -34,6 +35,7 @@ struct MissionParameters {
     double floor = -1.75;
     // What is fitted: torpedoes, droppers, grabber, hydrophones.
     std::vector<std::string> capabilities = {"torpedoes", "droppers"};
+    bool fitted(const std::string &device) const { return std::ranges::count(capabilities, device) > 0; }
     // Each a Solid in words: "slalom_* 1.524 0.02", or with a top "table 0.0 0.72 0.11".
     std::vector<std::string> obstacles;
     // The season's measures, m, which trees have as @gate_lane and so on: sub_description's Game.sizes says what each

@@ -85,9 +85,6 @@
         <Action ID="Grabber">
             <input_port name="closed">true grabs, false lets go</input_port>
         </Action>
-        <Condition ID="Has">
-            <input_port name="device">torpedoes, droppers, grabber or hydrophones</input_port>
-        </Condition>
         <SubTree ID="Home"/>
         <Action ID="LaneTaken">
             <output_port name="through">How likely it has been through the gate: 0 to 1</output_port>

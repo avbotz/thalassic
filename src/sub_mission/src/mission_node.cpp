@@ -362,13 +362,14 @@ void MissionNode::refresh_blackboard() {
     if (!tree) {
         return;
     }
-    const auto next = [this](const std::string &payload) {
-        return static_cast<int>(progress.spent.count(payload + "_0") + progress.spent.count(payload + "_1"));
+    const auto next = [this](const std::string &payload, const char *device) {
+        const auto spent = progress.spent.count(payload + "_0") + progress.spent.count(payload + "_1");
+        return parameters.fitted(device) ? static_cast<int>(spent) : 2;
     };
     const auto blackboard = tree->rootBlackboard();
     blackboard->set("time_left", time_left());
-    blackboard->set("torpedo", next("torpedo"));
-    blackboard->set("marker", next("marker"));
+    blackboard->set("torpedo", next("torpedo", "torpedoes"));
+    blackboard->set("marker", next("marker", "droppers"));
     blackboard->set("left_role", leftRole());
     const Prop *gate = prop("gate");
     blackboard->set("panel_read", gate != nullptr && !leftPanel(*gate).empty() ? 1 : 0);
@@ -458,6 +459,7 @@ void MissionNode::initBlackboard(BT::Blackboard &blackboard) const {
     blackboard.set("panel_read", 0);
     blackboard.set("side", 1.0);
     blackboard.set("passed_unseen", 0.0);
+    blackboard.set("grabber", parameters.fitted("grabber") ? 1 : 0);
     blackboard.set("objects", 0.0);
     blackboard.set("surfaced", 0);
     blackboard.set("start_heading", parameters.start_heading);

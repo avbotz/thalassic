@@ -162,27 +162,9 @@ class Wait : public MissionAction<BT::StatefulActionNode> {
     MissionClock::time_point end;
 };
 
-// Whether something is fitted (parameter capabilities, from the vehicle's description).
-class Has : public MissionAction<BT::ConditionNode> {
-   public:
-    using MissionAction::MissionAction;
-
-    static BT::PortsList providedPorts() {
-        return {BT::InputPort<std::string>("device", "torpedoes, droppers, grabber or hydrophones")};
-    }
-
-    BT::NodeStatus tick() override {
-        std::string device;
-        return read("device", device) && std::ranges::count(mission.parameters.capabilities, device) > 0
-                   ? BT::NodeStatus::SUCCESS
-                   : BT::NodeStatus::FAILURE;
-    }
-};
-
 }  // namespace
 
 void registerTaskNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission) {
     factory.registerNodeType<Task>("Task", std::ref(mission));
     factory.registerNodeType<Wait>("Wait", std::ref(mission));
-    factory.registerNodeType<Has>("Has", std::ref(mission));
 }

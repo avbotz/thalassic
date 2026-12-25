@@ -16,11 +16,8 @@
     <Sequence name="visit_octagon">
       <SubTree ID="ReachOctagon"/>
       <!-- It surfaces with each of them, and without the gate a run that surfaces is over, and worth nothing. -->
-      <ForceSuccess _skipIf="@passed_unseen == 1">
-        <Sequence name="objects">
-          <Has device="grabber"/>
-          <SubTree ID="Objects"/>
-        </Sequence>
+      <ForceSuccess _skipIf="@passed_unseen == 1 || @grabber &lt; 1">
+        <SubTree ID="Objects"/>
       </ForceSuccess>
       <!-- Where its place is not known well, a breach may end the run: that can wait until there is nothing left to lose. In 60
            runs in the simulator all 49 that said they knew it to a meter would have come up inside, 8 of them partly. Coming

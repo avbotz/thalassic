@@ -1673,14 +1673,6 @@ TEST_F(MissionTest, TreesHaveTheSeasonsMeasures) {
     EXPECT_NEAR(t.rootBlackboard()->get<double>("sum"), expected, 1e-9);
 }
 
-TEST_F(MissionTest, HasIsWhatIsFitted) {
-    node->parameters.capabilities = {"droppers"};
-    auto fitted = tree(R"(<Has device="droppers"/>)");
-    EXPECT_EQ(fitted.tickExactlyOnce(), Status::SUCCESS);
-    auto missing = tree(R"(<Has device="grabber"/>)");
-    EXPECT_EQ(missing.tickExactlyOnce(), Status::FAILURE);
-}
-
 // Tasks
 
 TEST_F(MissionTest, WaitFollowsTheMissionsClock) {

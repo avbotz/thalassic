@@ -29,7 +29,6 @@
       </ForceSuccess>
       <ForceSuccess _skipIf="@marker &gt; 1">
         <Sequence name="with_markers">
-          <Has device="droppers"/>
           <SubTree ID="AsSureAsItGets" prop="bin_*"/>
           <SubTree ID="Bins"/>
         </Sequence>
@@ -37,26 +36,19 @@
       <!-- A random pinger pays 500 for doing the task it marks first, and 1500 for the other one after. Unheard, the
            torpedoes are right half the time, and nearer. -->
       <Fallback name="first">
-        <Sequence name="ask_the_pinger">
-          <Has device="hydrophones"/>
-          <NearestProp to="pinger" among="torpedo_board;octagon" prop="{first}"/>
-        </Sequence>
+        <NearestProp to="pinger" among="torpedo_board;octagon" prop="{first}"/>
         <Script code="first := 'torpedo_board'"/>
       </Fallback>
       <ForceSuccess _skipIf="first != 'octagon'">
         <SubTree ID="Octagon"/>
       </ForceSuccess>
       <ForceSuccess _skipIf="@torpedo &gt; 1">
-        <Sequence name="with_torpedoes">
-          <Has device="torpedoes"/>
-          <SubTree ID="Torpedoes"/>
-        </Sequence>
+        <SubTree ID="Torpedoes"/>
       </ForceSuccess>
       <!-- A Task is done once in a run, by its name: these pass at once if they came first. If the board was not found, the
            markers are kept until it has been looked for once more. -->
       <ForceSuccess _skipIf="@marker &gt; 1">
         <Sequence name="with_markers">
-          <Has device="droppers"/>
           <SubTree ID="AsSureAsItGets" prop="bin_*"/>
           <SubTree ID="Bins"/>
         </Sequence>
@@ -131,7 +123,6 @@
       </Sequence>
       <ForceSuccess _skipIf="@torpedo &gt; 1">
         <Sequence name="torpedoes_left">
-          <Has device="torpedoes"/>
           <PropSeen prop="torpedo_board" min_seen="0"/>
           <Task name="torpedoes_again" budget_sec="150" reserve_sec="110" props="torpedo_board;opening_*">
             <SubTree ID="FireTorpedoes" insist="1"/>
@@ -140,7 +131,6 @@
       </ForceSuccess>
       <ForceSuccess _skipIf="@marker &gt; 1">
         <Sequence name="markers_left">
-          <Has device="droppers"/>
           <PropSeen prop="bin_*" min_seen="0"/>
           <Task name="bins_again" budget_sec="200" reserve_sec="110" props="bin_*">
             <SubTree ID="FillBins"/>
