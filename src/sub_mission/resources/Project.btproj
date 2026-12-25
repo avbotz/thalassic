@@ -48,7 +48,6 @@
         </SubTree>
         <Action ID="DropMarker">
             <input_port name="id">0 or 1, and 0 first; {@torpedo} and {@marker} are the next</input_port>
-            <input_port name="dwell_msec" default="0">Keep still this much longer than the servo takes</input_port>
         </Action>
         <SubTree ID="FaceBoard">
             <input_port name="insist">1 to go on even if it is out of sight then</input_port>
@@ -73,7 +72,6 @@
         <SubTree ID="FindSlalom"/>
         <Action ID="FireTorpedo">
             <input_port name="id">0 or 1, and 0 first; {@torpedo} and {@marker} are the next</input_port>
-            <input_port name="dwell_msec" default="0">Keep still this much longer than the servo takes</input_port>
         </Action>
         <SubTree ID="FireTorpedoes">
             <input_port name="insist">1 to fire even if the board is out of sight by then</input_port>
@@ -92,7 +90,6 @@
         </SubTree>
         <Action ID="Grabber">
             <input_port name="closed">true grabs, false lets go</input_port>
-            <input_port name="dwell_msec" default="0">Keep still this much longer than the servo takes</input_port>
         </Action>
         <Condition ID="Has">
             <input_port name="device">torpedoes, droppers, grabber or hydrophones</input_port>

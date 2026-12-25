@@ -11,12 +11,8 @@ using namespace std::chrono_literals;
 
 namespace {
 
-BT::PortsList::value_type dwellPort() {
-    return BT::InputPort<int>("dwell_msec", 0, "Keep still this much longer than the servo takes");
-}
-
 // Asks a driver to move a servo, without ever waiting inside a tick. SUCCESS once the driver has said yes, which it
-// does when the servo has had its time and let go of what it held, and dwell_msec has passed.
+// does when the servo has had its time and let go of what it held.
 template <class Service>
 class ServoAction : public MissionAction<BT::StatefulActionNode> {
    public:
@@ -26,13 +22,8 @@ class ServoAction : public MissionAction<BT::StatefulActionNode> {
     using Answer = typename rclcpp::Client<Service>::SharedFuture;
 
     BT::NodeStatus onStart() override {
-        int dwell_msec = 0;
-        if (!read("dwell_msec", dwell_msec)) {
-            return BT::NodeStatus::FAILURE;
-        }
-        dwell = std::chrono::milliseconds(dwell_msec);
         request = std::make_shared<Request>();
-        phase = Phase::FINDING;
+        asking = false;
         since = MissionClock::now();
         const BT::NodeStatus prepared = prepare(*request);
         return prepared == BT::NodeStatus::RUNNING ? onRunning() : prepared;
@@ -40,34 +31,26 @@ class ServoAction : public MissionAction<BT::StatefulActionNode> {
 
     BT::NodeStatus onRunning() override {
         const auto now = MissionClock::now();
-        if (phase == Phase::FINDING) {
+        if (!asking) {
             if (!client()->service_is_ready()) {
                 return now - since < SERVICE_WAIT ? BT::NodeStatus::RUNNING
                                                   : refuse(std::string("no ") + client()->get_service_name());
             }
             answer = client()->async_send_request(request).future.share();
             asked(answer);
-            phase = Phase::ASKED;
+            asking = true;
             since = now;
         }
-        if (phase == Phase::ASKED) {
-            if (answer.wait_for(0s) != std::future_status::ready) {
-                return now - since < ANSWER_WAIT
-                           ? BT::NodeStatus::RUNNING
-                           : refuse(std::string(client()->get_service_name()) + " does not answer");
-            }
-            const auto response = answer.get();
-            if (!response->success) {
-                return refuse(response->message);
-            }
-            RCLCPP_INFO(logger(), "%s: %s", name().c_str(), response->message.c_str());
-            mission.collect();
-            phase = Phase::DWELLING;
-            since = now;
+        if (answer.wait_for(0s) != std::future_status::ready) {
+            return now - since < ANSWER_WAIT ? BT::NodeStatus::RUNNING
+                                             : refuse(std::string(client()->get_service_name()) + " does not answer");
         }
-        if (now - since < dwell) {
-            return BT::NodeStatus::RUNNING;
+        const auto response = answer.get();
+        if (!response->success) {
+            return refuse(response->message);
         }
+        RCLCPP_INFO(logger(), "%s: %s", name().c_str(), response->message.c_str());
+        mission.collect();
         release();
         return BT::NodeStatus::SUCCESS;
     }
@@ -80,20 +63,17 @@ class ServoAction : public MissionAction<BT::StatefulActionNode> {
     virtual BT::NodeStatus prepare(Request &request) = 0;
     // The request is out, and the driver may act on it whatever becomes of this node.
     virtual void asked(const Answer &) {}
-    // The dwell is over.
+    // The driver has said yes.
     virtual void release() {}
 
    private:
     static constexpr auto SERVICE_WAIT = 2s;
     static constexpr auto ANSWER_WAIT = 3s;
 
-    enum class Phase { FINDING, ASKED, DWELLING };
-
     std::shared_ptr<Request> request;
     Answer answer;
-    Phase phase = Phase::FINDING;
+    bool asking = false;  // or still looking for the service
     MissionClock::time_point since;
-    MissionClock::duration dwell{};
 };
 
 // Lets one torpedo or marker go, once in a run: a tree that comes back to it after that carries on at once.
@@ -105,7 +85,7 @@ class LetGo : public ServoAction<Service> {
     using typename ServoAction<Service>::Answer;
 
     static BT::PortsList providedPorts() {
-        return {BT::InputPort<int>("id", "0 or 1, and 0 first; {@torpedo} and {@marker} are the next"), dwellPort()};
+        return {BT::InputPort<int>("id", "0 or 1, and 0 first; {@torpedo} and {@marker} are the next")};
     }
 
    protected:
@@ -184,9 +164,7 @@ class Grabber : public ServoAction<MissionNode::SetGrabber> {
    public:
     using ServoAction::ServoAction;
 
-    static BT::PortsList providedPorts() {
-        return {BT::InputPort<bool>("closed", "true grabs, false lets go"), dwellPort()};
-    }
+    static BT::PortsList providedPorts() { return {BT::InputPort<bool>("closed", "true grabs, false lets go")}; }
 
    protected:
     const Client &client() const override { return mission.set_grabber; }

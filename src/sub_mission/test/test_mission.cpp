@@ -2002,34 +2002,16 @@ class ActuatorTest : public MissionTest {
 };
 
 TEST_F(ActuatorTest, FiresOnceAndCloses) {
-    auto t = tree(R"(<Sequence><FireTorpedo id="0" dwell_msec="100"/><FireTorpedo id="0" dwell_msec="100"/>
-                       <FireTorpedo id="1" dwell_msec="100"/></Sequence>)");
+    auto t = tree(R"(<Sequence><FireTorpedo id="0"/><FireTorpedo id="0"/>
+                       <FireTorpedo id="1"/></Sequence>)");
     EXPECT_EQ(serve(t), Status::SUCCESS);
     expectCalls({"open torpedo 0", "close torpedo 0", "open torpedo 1", "close torpedo 1"});
     EXPECT_EQ(node->progress.spent, (std::set<std::string>{"torpedo_0", "torpedo_1"}));
 }
 
-TEST_F(ActuatorTest, KeepsStillUntilThePayloadHasLeft) {
-    auto t = tree(R"(<DropMarker id="0" dwell_msec="60000"/>)");
-    EXPECT_EQ(t.tickExactlyOnce(), Status::RUNNING);
-    spinUntil([this] { return !calls.empty(); });
-    for (int i = 0; i < 100 && node->progress.spent.empty(); ++i) {
-        executor.spin_some();
-        std::this_thread::sleep_for(5ms);
-        EXPECT_EQ(t.tickExactlyOnce(), Status::RUNNING);
-    }
-    EXPECT_TRUE(node->progress.spent.contains("marker_0"));
-    clock->advance(59s);
-    EXPECT_EQ(t.tickExactlyOnce(), Status::RUNNING);
-    EXPECT_EQ(calls.size(), 1u);
-    clock->advance(2s);
-    EXPECT_EQ(t.tickExactlyOnce(), Status::SUCCESS);
-    expectCalls({"open dropper 0", "close dropper 0"});
-}
-
 TEST_F(ActuatorTest, TheNextOneIsOnTheBlackboard) {
-    auto t = tree(R"(<Sequence><DropMarker id="{@marker}" dwell_msec="50"/><DropMarker id="{@marker}" dwell_msec="50"/>
-                       <FireTorpedo id="{@torpedo}" dwell_msec="50"/><DropMarker id="{@marker}" dwell_msec="50"/>
+    auto t = tree(R"(<Sequence><DropMarker id="{@marker}"/><DropMarker id="{@marker}"/>
+                       <FireTorpedo id="{@torpedo}"/><DropMarker id="{@marker}"/>
                      </Sequence>)");
     node->tree.emplace(std::move(t));
     EXPECT_EQ(serve(*node->tree), Status::FAILURE);  // there is no third marker
@@ -2039,7 +2021,7 @@ TEST_F(ActuatorTest, TheNextOneIsOnTheBlackboard) {
 }
 
 TEST_F(ActuatorTest, TorpedoOneTakesZeroAlong) {
-    auto t = tree(R"(<Sequence><FireTorpedo id="1" dwell_msec="50"/><FireTorpedo id="0" dwell_msec="50"/></Sequence>)");
+    auto t = tree(R"(<Sequence><FireTorpedo id="1"/><FireTorpedo id="0"/></Sequence>)");
     EXPECT_EQ(serve(t), Status::SUCCESS);
     expectCalls({"open torpedo 1", "close torpedo 1"});
 }
@@ -2056,7 +2038,7 @@ TEST_F(ActuatorTest, ARefusalOrSilenceFailsAndMayBeTriedAgain) {
     EXPECT_EQ(serve(silent), Status::FAILURE);
     EXPECT_NEAR(clock->seconds() - started, 3.0, 0.5);
     answers = true;
-    auto again = tree(R"(<FireTorpedo id="0" dwell_msec="50"/>)");
+    auto again = tree(R"(<FireTorpedo id="0"/>)");
     EXPECT_EQ(serve(again), Status::SUCCESS);
 }
 
@@ -2099,8 +2081,7 @@ TEST_F(ActuatorTest, NoDriverFailsAfterAWhile) {
 }
 
 TEST_F(ActuatorTest, GrabberOpensAndCloses) {
-    auto t = tree(
-        R"(<Sequence><Grabber closed="true" dwell_msec="50"/><Grabber closed="false" dwell_msec="50"/></Sequence>)");
+    auto t = tree(R"(<Sequence><Grabber closed="true"/><Grabber closed="false"/></Sequence>)");
     EXPECT_EQ(serve(t), Status::SUCCESS);
     expectCalls({"close grabber", "open grabber"});
 }
