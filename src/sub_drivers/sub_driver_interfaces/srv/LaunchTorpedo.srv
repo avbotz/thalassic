@@ -1,5 +1,5 @@
 # Opens or closes a torpedo tube. Answers once the servo has had time to move and the torpedo to leave (1 s).
-# One servo serves both tubes and passes 0 on its way to 1, so 1 is refused while 0 is still loaded.
+# One servo serves both tubes and passes 0 on its way to 1: opening 1 while 0 is loaded releases both.
 # A kill closes both.
 uint8 torpedo_id  # 0 or 1
 bool open         # true = open (launch), false = close (both)

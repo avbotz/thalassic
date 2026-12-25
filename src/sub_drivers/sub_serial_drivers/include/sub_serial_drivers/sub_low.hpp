@@ -153,12 +153,12 @@ class SubLow : public SerialNode {
     // How far the sensor is above base_link [m]: as if level while there is no recent attitude.
     double sensor_height() const;
     void thrusters_callback(const sub_control_interfaces::msg::ThrusterCommand& msg);
-    // Closes the tubes and droppers on a kill, and notes when a torpedo may have been loaded.
+    // Closes the tubes and droppers on a kill.
     void tend_tubes(const maritime::State& state);
     // Opens or closes torpedo or dropper `id` (`type` TORPEDO or DROPPER).
     void actuate(std::uint8_t type, const char* name, int id, bool open, const Answer& answer);
-    // Sends a servo's `frame`, and answers `done` once the servo has had time to move. False if it could not be sent.
-    bool move_servo(const std::string& frame, const std::string& done, const Answer& answer);
+    // Sends a servo's `frame`, and answers `done` once the servo has had time to move.
+    void move_servo(const std::string& frame, const std::string& done, const Answer& answer);
     void answer_moved();
     // Fails every move under way.
     void answer_failed(const std::string& reason);
@@ -198,10 +198,6 @@ class SubLow : public SerialNode {
 
     // On this kill.
     bool tubes_closed_{false};
-    // The one shooter servo passes tube 0 on its way to tube 1: opening 1 with torpedo 0 in its tube releases both.
-    bool torpedo_0_loaded_{false};
-    // Since when someone could have been loading it while killed [ms, by the board's uptime].
-    std::uint32_t tubes_empty_ms_{0};
 
     struct Move {
         SteadyTime done_at;
