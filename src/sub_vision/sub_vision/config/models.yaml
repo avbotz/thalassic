@@ -9,14 +9,11 @@
 #            best is neither lost in a wide view nor fills it. Without one it only sees whole frames
 # zoom       how many times a closer look may magnify the camera's own pixels
 #
-# Every score here is unproven in real water. They and the spans come from renders of the simulator's props, 2 to 15 m away, and
-# from small, partly drawn-on pictures of the 2026 finals, in which only torp.onnx found much. Try them on footage of the pool
-# with `ros2 run sub_vision detect`; `ros2 run sub_vision benchmark` says how long they take on this computer.
-# Released ones that are left out, from the same pictures: torp_find.onnx takes bare pool walls for the torpedo board (0.9),
-# slalom.onnx found none of the white poles but others where there were none, gate.onnx finds gates in every cross on the wall.
+# Every score here is unproven in real water: they and the spans come from renders and from small, partly drawn-on pictures of the
+# 2026 finals. Try them on footage of the pool with `ros2 run sub_vision detect`; `... benchmark` says how long they take here.
+# Released ones that are left out, as they find in bare pool walls what they look for: torp_find, slalom and gate.onnx.
 networks:
-  # The gate and its two panels. Trained on the simulator only, where it scores 0.85 and more to 15 m. In the finals' pictures it
-  # sees gates at up to 0.83 in the torpedo board, the slalom and a bare wall.
+  # The gate and its two panels. Trained on the simulator only; in the finals' pictures it sees gates at up to 0.83 where none is.
   - file: gate_pose.onnx
     cameras: [front]
     keypoints: true
@@ -24,9 +21,8 @@ networks:
       - [gate, gate, 0.8]
     spans: {gate: 7.0}
 
-  # Trained on real footage, but in the finals' pictures it only found the torpedo board's openings from close by. On renders it
-  # is good at all of them. Boxes are around the art, not the white square it is printed on; its poles are the red ones, and the
-  # gate's legs and divider.
+  # Trained on real footage, but in the finals' pictures it only found the torpedo board's openings from close by. Its poles are
+  # the red ones, and the gate's legs and divider.
   - file: ffc_rs_26.onnx
     cameras: [front, down]
     classes:
@@ -41,9 +37,8 @@ networks:
     spans: {gate: 2.2, slalom_*: 3.6, torpedo_board: 1.6, octagon: 2.2, image_*: 1.5}
     zoom: 2.0
 
-  # The board's openings from 2 to 12 m; closer they are too large for it and ffc_rs_26's part. Trained on the simulator only, yet
-  # the one that works on real pictures, where it also finds the lamps and drains in pool walls. Its boxes are around the hole, not
-  # the ring. Its board is wrong in every real picture.
+  # The board's openings from 2 to 12 m; closer they are ffc_rs_26's part. Trained on the simulator only, yet the one that works on
+  # real pictures, lamps and drains included. Its boxes are around the hole, not the ring. Its board is wrong in every real picture.
   - file: torp.onnx
     cameras: [front]
     classes:
@@ -75,7 +70,7 @@ networks:
     spans: {path_*: 1.7}
     zoom: 2.0
 
-# ONNX Runtime's options by execution provider, https://onnxruntime.ai/docs/execution-providers. benchmark tries others.
+# ONNX Runtime's options by execution provider, https://onnxruntime.ai/docs/execution-providers
 providers:
   CUDAExecutionProvider:
     arena_extend_strategy: kSameAsRequested  # the Jetson's GPU shares the computer's memory
