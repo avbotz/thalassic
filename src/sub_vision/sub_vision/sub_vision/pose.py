@@ -53,9 +53,8 @@ class Camera:
 
 @dataclass(frozen=True)
 class Fit:
-    """``state`` is ``[x, y, z, yaw]`` of the prop in odom; ``covariance`` is over the fitted part
-    of it: all four, or ``[x, y, z]`` with yaw held. ``other`` is a second state that explains the
-    points about as well: a flat thing seen from afar may be turned either way."""
+    """``state`` is ``[x, y, z, yaw]`` of the prop in odom. ``other`` is a second one that explains
+    the points about as well: a flat thing seen from afar may be turned either way."""
 
     state: np.ndarray
     covariance: np.ndarray
@@ -81,7 +80,7 @@ def project(
     return ray, jacobian, depth
 
 
-def _seeds(points, rays, across, weights, camera: Camera, yaw: float | None) -> list[np.ndarray]:
+def _seeds(points, rays, across, weights, camera: Camera) -> list[np.ndarray]:
     """In closed form: for a given yaw, putting the points on their rays is linear in the position,
     and what is left over is linear in the yaw's cosine and sine, so its cost over all yaws takes
     one small matrix."""
@@ -91,33 +90,25 @@ def _seeds(points, rays, across, weights, camera: Camera, yaw: float | None) -> 
     b[:, 1] = a[:, 0] * points[:, 0] + a[:, 1] * points[:, 1]
     b[:, 2] = a[:, 1] * points[:, 0] - a[:, 0] * points[:, 1]
     solution = np.linalg.solve(a.T @ a, a.T @ b)
-    if yaw is None:
-        left_over = b - a @ solution
-        cost = np.einsum("ij,ij->i", _YAW_BASIS @ (left_over.T @ left_over), _YAW_BASIS)
-        yaws = _YAWS[(cost < np.roll(cost, 1)) & (cost <= np.roll(cost, -1))]
-    else:
-        yaws = [yaw]
+    left_over = b - a @ solution
+    cost = np.einsum("ij,ij->i", _YAW_BASIS @ (left_over.T @ left_over), _YAW_BASIS)
+    yaws = _YAWS[(cost < np.roll(cost, 1)) & (cost <= np.roll(cost, -1))]
     return [
         np.array([*(camera.position - solution @ (1.0, math.cos(psi), math.sin(psi))), psi])
         for psi in yaws
     ]
 
 
-def _refine(state, points, rays, across, weights, camera: Camera, free: int):
-    """Levenberg-Marquardt with Huber weights over the first ``free`` entries of ``state``. Returns
-    the state, the cost, the normal matrix and the residuals [sigma]; None when a point falls behind
-    the camera."""
+def _refine(state, points, rays, across, weights, camera: Camera):
+    """Levenberg-Marquardt with Huber weights. Returns the state, the cost, the normal matrix and the
+    residuals [sigma]; None when a point falls behind the camera."""
 
     def evaluate(at):
         ray, jacobian, depth = project(at, points, across, camera)
         residuals = (rays - ray) * weights
         size = np.abs(residuals)
         cost = np.where(size < HUBER, size**2, 2.0 * HUBER * size - HUBER**2).sum()
-        return (
-            cost if (depth > 0.0).all() else np.inf,
-            residuals,
-            jacobian[:, :free] * weights[:, None],
-        )
+        return cost if (depth > 0.0).all() else np.inf, residuals, jacobian * weights[:, None]
 
     damping = 1e-3
     cost, residuals, jacobian = evaluate(state)
@@ -128,8 +119,7 @@ def _refine(state, points, rays, across, weights, camera: Camera, free: int):
         normal = weighted.T @ jacobian
         damped = normal + np.diag(damping * np.diag(normal))
         step = np.linalg.solve(damped, weighted.T @ residuals)
-        trial = state.copy()
-        trial[:free] += step
+        trial = state + step
         new = evaluate(trial)
         if new[0] < cost:
             (cost, residuals, jacobian), state, damping = new, trial, damping * 0.1
@@ -143,41 +133,30 @@ def _refine(state, points, rays, across, weights, camera: Camera, free: int):
 
 
 def fit(
-    points: np.ndarray,
-    rays: np.ndarray,
-    camera: Camera,
-    sigma_px: float | np.ndarray,
-    yaw: float | None = None,
+    points: np.ndarray, rays: np.ndarray, camera: Camera, sigma_px: float | np.ndarray
 ) -> Fit | None:
     """The prop pose that best reprojects ``points`` (``(N, 3)`` in the prop frame) onto ``rays``
-    (``(N, 2)``, undistorted and normalized). ``sigma_px`` broadcasts to ``rays``. ``yaw`` holds the
-    prop's yaw.
+    (``(N, 2)``, undistorted and normalized). ``sigma_px`` broadcasts to ``rays``.
 
     None if the points do not fix the pose, or every solution puts one behind the camera."""
     sigma = np.broadcast_to(np.asarray(sigma_px, dtype=float), rays.shape)
     axis = np.tile([0, 1], len(points))
-    return solve(np.repeat(points, 2, axis=0), axis, rays.ravel(), sigma.ravel(), camera, yaw)
+    return solve(np.repeat(points, 2, axis=0), axis, rays.ravel(), sigma.ravel(), camera)
 
 
 def solve(
-    points: np.ndarray,
-    axis: np.ndarray,
-    rays: np.ndarray,
-    sigma: np.ndarray,
-    camera: Camera,
-    yaw: float | None = None,
+    points: np.ndarray, axis: np.ndarray, rays: np.ndarray, sigma: np.ndarray, camera: Camera
 ) -> Fit | None:
     """As :func:`fit`, from single image coordinates: ``rays[i]`` is ``points[i]``'s on ``axis[i]``
     (0: x, 1: y). A few wrong ones do not throw it."""
-    free = 4 if yaw is None else 3
-    if len(points) < free or not np.isfinite(rays).all():
+    if len(points) < 4 or not np.isfinite(rays).all():
         return None
     weights = camera.focal / sigma
     across = camera.rotation.T[axis]
     try:
         fits = [
-            _refine(seed, points, rays, across, weights, camera, free)
-            for seed in _seeds(points, rays, across, weights, camera, yaw)
+            _refine(seed, points, rays, across, weights, camera)
+            for seed in _seeds(points, rays, across, weights, camera)
         ]
         fits = sorted((f for f in fits if f is not None), key=lambda f: f[1])
         if not fits:

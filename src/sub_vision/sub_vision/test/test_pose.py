@@ -61,12 +61,6 @@ def test_corners_in_one_line_fix_the_pose_too(some):
     assert np.isfinite(fit.covariance).all()
 
 
-def test_a_held_yaw_leaves_the_position():
-    fit = pose.fit(GATE[1:3], rays(TRUTH)[1:3], CAMERA, 5.0, TRUTH[3])
-    np.testing.assert_allclose(fit.state, TRUTH, atol=1e-6)
-    assert fit.covariance.shape == (3, 3)
-
-
 def test_one_wrong_point_does_not_throw_it():
     seen = rays(TRUTH)
     seen[7] += 0.15  # 150 px
