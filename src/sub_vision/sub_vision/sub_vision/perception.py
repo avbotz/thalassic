@@ -80,10 +80,6 @@ STRAYED = 2.0
 # How far away a leg is by how long it looks, as a share of that, one sigma; and so many sigmas from
 # where ours should be there is none
 LEG_SIGMA, NO_LEG = 0.1, 3.0
-# What has moved by less than this share of the way since it was first seen, so many metres ago, is no
-# leg: in simulated drives legs that were taken for poles had moved by 0.14 to 0.29 of it, and poles by
-# 0.09 at most
-STAYS_THERE, LEG_AFTER = 0.12, 2.0
 # A red pole that was seen so many times is there, whether it is seen now or not
 OFTEN = 40
 # The first marker is nearer the gate than this, the second farther [m]
@@ -654,10 +650,6 @@ class Perception:
 
         def is_one(pole: Track) -> bool:
             seen_from, at = pole.seen_from[:2], pole.mean[:2]
-            came = math.dist(seen_from, pole.first[1][:2])
-            if came > LEG_AFTER and pole.fixed is not None:
-                if apart(at, pole.fixed[0]) < STAYS_THERE * came:
-                    return False
             away = longer * (at - seen_from)
             doubt = around[:2, :2] + (LEG_SIGMA * math.hypot(*away)) ** 2 * np.eye(2)
             legs = (gate[:2] + across, gate[:2] - across)
