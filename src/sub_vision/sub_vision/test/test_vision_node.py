@@ -816,10 +816,11 @@ def test_an_error_inside_rclpy_does_not_end_it(monkeypatch):
         get_logger=lambda: SimpleNamespace(error=lambda text, **_: said.append(text)),
     )
 
-    def spin(_node):
+    def spin():
         raise errors.pop()
 
-    monkeypatch.setattr(vision_node.rclpy, "spin", spin)
+    executor = SimpleNamespace(add_node=lambda _: None, spin=spin)
+    monkeypatch.setattr(vision_node, "EventsExecutor", lambda: executor)
     vision_node.spin(node)
     assert not errors
     assert len(said) == 1 and "MemoryError" in said[0]  # the other is of the shutdown itself

@@ -22,6 +22,7 @@ from diagnostic_msgs.msg import DiagnosticStatus
 from diagnostic_updater import DiagnosticStatusWrapper, Updater
 from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.executors import ExternalShutdownException
+from rclpy.experimental import EventsExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
@@ -548,9 +549,13 @@ class VisionNode(Node):
 
 def spin(node: Node) -> None:
     """Until the shutdown. No exception ends a run, not even one from inside rclpy."""
+    executor = (
+        EventsExecutor()
+    )  # to wait for a hundred poses a second costs the default one the most
+    executor.add_node(node)
     while node.context.ok():
         try:
-            rclpy.spin(node)
+            executor.spin()
         except Exception:
             if node.context.ok():
                 node.get_logger().error(traceback.format_exc(), throttle_duration_sec=5.0)
