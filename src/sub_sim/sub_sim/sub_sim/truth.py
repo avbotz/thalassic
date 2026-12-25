@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from sub_description.game import Crate, Game
-from sub_description.vehicle import Transform, Vehicle
+from sub_description.vehicle import Transform
 
 # Inside of the walls and floor of pools/woollett [m]: half the length, half the width, the depth
 POOL = (24.95, 11.37, 2.146)
@@ -262,8 +262,3 @@ def basket_poses(game: Game) -> dict[str, Transform]:
 def object_height(game: Game, art: str) -> float:
     table = game.props["table"]
     return table["objects"][table["object_shapes"][art]]["height"]
-
-
-def vehicle_pose(vehicle: Vehicle, base_link_ned: Transform) -> Transform:
-    """base_link in the pool frame, from the simulator's pose of base_link_ned in its world."""
-    return Transform(FLIP @ base_link_ned.M @ vehicle.pose("base_link", "base_link_ned").M)

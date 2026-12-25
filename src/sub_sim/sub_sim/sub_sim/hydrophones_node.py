@@ -8,7 +8,6 @@ frequency and time.
 
 from __future__ import annotations
 
-from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from std_msgs.msg import String
 
@@ -17,7 +16,7 @@ from sub_acoustics.simulate import SECTIONS, SQUARE, Bearings, Hydrophones, Ping
 from sub_acoustics_interfaces.msg import HydrophoneBlock, Ping
 from sub_description.game import load_game
 from sub_description.vehicle import load_vehicle
-from sub_sim.ros import LATCHED, seconds, spin, transform
+from sub_sim.ros import LATCHED, Sample, listen, spin
 from sub_sim.truth import Truth
 
 BLOCK_PERIOD = 0.035  # [s] every second sample of sim/odometry
@@ -55,7 +54,7 @@ class SimHydrophones(Node):
             self._pub = self.create_publisher(Ping, "acoustics/ping", 10)
         self._listened_at = 0.0
         self.create_subscription(String, "sim/pinger", self._on_pinger, LATCHED)
-        self.create_subscription(Odometry, "sim/odometry", self._on_odometry, 50)
+        listen(self, "sim/odometry", self._on_odometry, 50)
 
     def _pinger_of(self, area: str, task: str) -> Pinger:
         """The one at a task of an area, silent if `task` is off."""
@@ -73,12 +72,12 @@ class SimHydrophones(Node):
     def _on_pinger(self, msg: String) -> None:
         self._pinger.position = self._place(self._truth.area, msg.data)
 
-    def _on_odometry(self, msg: Odometry) -> None:
-        now = seconds(msg.header.stamp)
+    def _on_odometry(self, vehicle: Sample) -> None:
+        now = vehicle.t
         if now - self._listened_at < BLOCK_PERIOD:
             return
         self._listened_at = now
-        array = transform(msg.pose.pose).M @ self._mount
+        array = vehicle.pose.M @ self._mount
         if isinstance(self._array, Bearings):
             for ping in self._array.hear(now, array[:3, 3], array[:3, :3]):
                 self._pub.publish(ping_message(ping, self._frame))

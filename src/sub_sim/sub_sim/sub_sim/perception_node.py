@@ -13,7 +13,6 @@ from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
-from nav_msgs.msg import Odometry
 from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.node import Node
 from rclpy.parameter import Parameter
@@ -28,9 +27,9 @@ from sub_description.game import load_game
 from sub_description.vehicle import Transform, load_vehicle
 from sub_mission_interfaces.msg import MissionStatus
 from sub_sim.conditions import Conditions
-from sub_sim.ros import LATCHED, seconds, spin, transform
+from sub_sim.ros import LATCHED, Sample, listen, seconds, spin
 from sub_sim.simulated_detector import Camera, SimulatedDetector
-from sub_sim.truth import Truth, from_ned, vehicle_pose
+from sub_sim.truth import FLIP, Truth, from_ned
 from sub_vision.course import CourseMap
 from sub_vision.detection import Detection, View
 from sub_vision.messages import detection_array, prop_array, rotation_matrix
@@ -73,6 +72,7 @@ class SimPerception(Node):
 
         truth = Truth.load(fixed("truth_file", ""))
         self._vehicle = load_vehicle(fixed("robot_name", "marlin_v3"))
+        self._base_link = self._vehicle.pose("base_link", "base_link_ned").M
         game = load_game(truth.game)
         given = {name: fixed(name, "") for name in ("quality", "networks")}
         networks = Conditions.load(fixed("conditions", "ideal"), given).networks
@@ -115,14 +115,12 @@ class SimPerception(Node):
             )
         }
         self._props_pub = self.create_publisher(PropArray, "vision/props", 10)
-        self.create_subscription(Odometry, "sim/odometry", self._on_odometry, 50)
+        listen(self, "sim/odometry", self._on_odometry, 50)
         for prop in truth.of("object"):
-            self.create_subscription(
-                Odometry,
+            listen(
+                self,
                 f"/sim/objects/{prop.name}/odometry",
-                lambda msg, name=prop.name: self._detector.move(
-                    name, from_ned(transform(msg.pose.pose))
-                ),
+                lambda thing, name=prop.name: self._detector.move(name, from_ned(thing.pose)),
                 10,
             )
         # What nobody sees becomes unsure while the DVL is silent
@@ -160,11 +158,10 @@ class SimPerception(Node):
         if math.isfinite(msg.start_heading):  # the mission turns to it, whatever our parameter says
             self._perception.set_start_heading(msg.start_heading)
 
-    def _on_odometry(self, msg: Odometry) -> None:
-        now = self._now = seconds(msg.header.stamp)
-        self._poses.append((now, vehicle_pose(self._vehicle, transform(msg.pose.pose))))
-        rates = msg.twist.twist.angular
-        turning = math.hypot(rates.x, rates.y, rates.z)
+    def _on_odometry(self, vehicle: Sample) -> None:
+        now = self._now = vehicle.t
+        stamp = Time(nanoseconds=round(now * 1e9)).to_msg()
+        self._poses.append((now, Transform(FLIP @ vehicle.pose.M @ self._base_link)))
         for eye in self._eyes:
             camera = eye.described
             if now < self._due[camera.name]:
@@ -174,10 +171,8 @@ class SimPerception(Node):
             frame = self._vehicle.devices[f"{camera.name}_camera"].frame
             # Where it was when the frame was taken, to the next sample
             pose = next(pose for t, pose in self._poses if t >= now - eye.late)
-            detections = self._detector.detect(eye.real, pose, now, turning)
-            self._frames.append(
-                Frame(camera, Header(stamp=msg.header.stamp, frame_id=frame), now, detections)
-            )
+            detections = self._detector.detect(eye.real, pose, now, vehicle.turning)
+            self._frames.append(Frame(camera, Header(stamp=stamp, frame_id=frame), now, detections))
         while self._frames and self._frames[0].time + self._quality.latency <= now:
             if not self._look(self._frames[0]) and now - self._frames[0].time < MAX_WAIT:
                 break  # until odometry has reached it

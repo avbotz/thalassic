@@ -10,10 +10,10 @@ import json
 import math
 import time
 from collections import deque
+from functools import partial
 from pathlib import Path
 
 import numpy as np
-from nav_msgs.msg import Odometry
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
 from rclpy.parameter import Parameter
@@ -25,8 +25,8 @@ from sub_description.vehicle import Transform, load_vehicle
 from sub_mission_interfaces.msg import MissionStatus
 from sub_sim.contacts import Contacts
 from sub_sim.referee import Event, Referee
-from sub_sim.ros import LATCHED, seconds, spin, transform
-from sub_sim.truth import FLIP, PINGER_TASKS, Truth, at, vehicle_pose
+from sub_sim.ros import LATCHED, Sample, listen, seconds, spin, transform
+from sub_sim.truth import FLIP, PINGER_TASKS, Truth, at
 from sub_vision_interfaces.msg import Prop, PropArray
 
 LAUNCH_AXIS = at(0.0, 0.0, yaw=-math.pi / 2)  # a torpedo's mesh points along -y
@@ -55,31 +55,31 @@ class Estimates:
         self._reset_at, self._estimate, self.props = t, None, {}
 
     def truth(self, t: float, pose: Transform) -> None:
-        self._truth.append((t, level(pose)))
+        self._truth.append((t, pose))
 
     def estimate(self, t: float, pose: Transform) -> None:
         if t < self._reset_at + RESET_MARGIN:
             return
-        self._estimate = t, level(pose)
+        self._estimate = t, pose
         # Right after a run's zero the estimate is as good as it gets: that says where odom is
         if self._odom is None and (true := self._true()) is not None:
             x, y, _ = true.xyz
             here = at(x, y, 0.0, true.rpy[2])
-            x, y, _ = self._estimate[1].xyz
-            self._odom = here @ at(x, y, 0.0, self._estimate[1].rpy[2]).inverse()
+            x, y, _ = pose.xyz
+            self._odom = here @ at(x, y, 0.0, pose.rpy[2]).inverse()
 
     def _true(self) -> Transform | None:
         """The vehicle when it was last estimated."""
         when = self._estimate[0]
         t, pose = min(self._truth, key=lambda s: abs(s[0] - when), default=(math.inf, None))
-        return pose if abs(t - when) < 0.05 else None
+        return level(pose) if abs(t - when) < 0.05 else None
 
     def errors(self, prop: str | None, place: Transform | None) -> dict:
         """[m] ahead, left and up of the truth, and [deg]: the vehicle's own position and heading,
         and where it had the prop from itself."""
         if self._odom is None or self._estimate is None or (true := self._true()) is None:
             return {}
-        own = self._estimate[1]
+        own = level(self._estimate[1])
         off = true.inverse() @ self._odom @ own
         errors = {
             "position": [round(v, 3) for v in off.xyz],
@@ -111,6 +111,7 @@ class SimReferee(Node):
         super().__init__("sim_referee")
         truth = Truth.load(self.declare_parameter("truth_file", "").value)
         self._vehicle = load_vehicle(self.declare_parameter("robot_name", "marlin_v3").value)
+        self._base_link = self._vehicle.pose("base_link", "base_link_ned").M
         game = load_game(truth.game)
         role = self.declare_parameter("role", "SURVEY").value  # may change from run to run
         if role not in game.roles:
@@ -145,39 +146,27 @@ class SimReferee(Node):
         self._pinger_pub = self.create_publisher(String, "sim/pinger", LATCHED)
         self._pinger = ""
         self._publish_pinger()
-        self.create_subscription(Odometry, "sim/odometry", self._on_vehicle, 100)
+        listen(self, "sim/odometry", self._on_vehicle, 100)
         for i in range(2):
-            self.create_subscription(
-                Odometry,
-                f"sim/torpedo_{i}/odometry",
-                lambda msg, i=i: self._on_torpedo(i, msg),
-                200,
-            )
-            self.create_subscription(
-                Odometry,
+            listen(self, f"sim/torpedo_{i}/odometry", partial(self._on_torpedo, i), 200)
+            listen(
+                self,
                 f"sim/dropper_ball_{i}/odometry",
-                lambda msg, i=i: self._referee.marker(i, *_position(msg)),
+                lambda ball, i=i: self._referee.marker(i, *_position(ball)),
                 100,
             )
         for prop in truth.of("object"):
-            self.create_subscription(
-                Odometry,
+            listen(
+                self,
                 f"/sim/objects/{prop.name}/odometry",
-                lambda msg, name=prop.name: self._referee.object(name, *_position(msg)),
+                lambda thing, name=prop.name: self._referee.object(name, *_position(thing)),
                 20,
             )
         self.create_subscription(Bool, "kill_switch", self._on_kill, LATCHED)
         self.create_subscription(MissionStatus, "mission/status", self._on_status, LATCHED)
         # Only for Estimates
         self.create_subscription(PoseReset, "control/pose_reset", self._on_pose_reset, LATCHED)
-        self.create_subscription(
-            Odometry,
-            "odometry/filtered",
-            lambda msg: self._estimates.estimate(
-                seconds(msg.header.stamp), transform(msg.pose.pose)
-            ),
-            10,
-        )
+        listen(self, "odometry/filtered", lambda own: self._estimates.estimate(own.t, own.pose), 10)
         self.create_subscription(PropArray, "vision/props", self._on_props, 10)
 
     def _on_parameters(self, parameters: list[Parameter]) -> SetParametersResult:
@@ -203,15 +192,15 @@ class SimReferee(Node):
         origin = None if msg.new_run else at(msg.x, msg.y, 0.0, msg.yaw)
         self._estimates.reset(seconds(msg.header.stamp), origin)
 
-    def _on_vehicle(self, msg: Odometry) -> None:
-        self._now = seconds(msg.header.stamp)
+    def _on_vehicle(self, vehicle: Sample) -> None:
+        self._now = vehicle.t
         for killed in self._kills:
             if not killed:
                 self._referee.role = self._role
             self._referee.kill_switch(self._now, killed)
             self._report()
         self._kills.clear()
-        pose = vehicle_pose(self._vehicle, transform(msg.pose.pose))
+        pose = Transform(FLIP @ vehicle.pose.M @ self._base_link)
         self._estimates.truth(self._now, pose)
         self._referee.vehicle(self._now, pose)
         if self._status_at is not None and self._now - self._status_at > SILENCE:
@@ -219,9 +208,9 @@ class SimReferee(Node):
             self._referee.mission_over(self._now, "the mission fell silent")
         self._report()
 
-    def _on_torpedo(self, i: int, msg: Odometry) -> None:
-        pose = Transform(FLIP @ (transform(msg.pose.pose) @ LAUNCH_AXIS).M @ FLIP)
-        self._referee.torpedo(i, seconds(msg.header.stamp), pose)
+    def _on_torpedo(self, i: int, torpedo: Sample) -> None:
+        pose = Transform(FLIP @ (torpedo.pose @ LAUNCH_AXIS).M @ FLIP)
+        self._referee.torpedo(i, torpedo.t, pose)
 
     def _on_kill(self, msg: Bool) -> None:
         """Counts with the vehicle's next sample, whose time it gets: a release may come before the
@@ -299,10 +288,9 @@ class SimReferee(Node):
         return found | ({"prop": event.prop} if event.prop else {}) | {"off": errors}
 
 
-def _position(msg: Odometry) -> tuple[float, np.ndarray]:
+def _position(thing: Sample) -> tuple[float, np.ndarray]:
     """When, and where in the pool frame."""
-    p = msg.pose.pose.position
-    return seconds(msg.header.stamp), np.array([p.x, -p.y, -p.z])
+    return thing.t, thing.pose.M[:3, 3] * (1.0, -1.0, -1.0)
 
 
 def clock(t: float) -> str:

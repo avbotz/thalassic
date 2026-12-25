@@ -12,7 +12,7 @@ import math
 import zlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from functools import cached_property
+from functools import cached_property, lru_cache
 
 import numpy as np
 
@@ -497,15 +497,15 @@ class SimulatedDetector:
 
         camera_key = zlib.crc32(camera.name.encode())
         rng = np.random.default_rng((self.seed, key, camera_key, round(t * 1000)))
-        episode = np.random.default_rng((self.seed, key, camera_key, int(t // EPISODE), 1))
+        lost, mistaken = _episode(self.seed, key, camera_key, int(t // EPISODE))
         clear = recall
         if quality.pixels:
             clear /= 1.0 + math.exp((SMALL - math.sqrt(area)) / SMALL_SLOPE)
             clear *= math.exp(-((blur / BLUR) ** 2))
-        if episode.random() < quality.lost or rng.random() >= clear:
+        if lost < quality.lost or rng.random() >= clear:
             return None
         label = thing.label
-        if episode.random() < quality.mistaken * (1.0 + 4.0 * away):
+        if mistaken < quality.mistaken * (1.0 + 4.0 * away):
             label = self._mistaken.get(label, label)
 
         keypoints = None
@@ -623,9 +623,20 @@ def _through(
     return np.column_stack([np.clip(outline[:, :2], seen_low, seen_high), outline[:, 2]])
 
 
+@lru_cache(4096)
+def _episode(seed: int, key: int, camera: int, number: int) -> tuple[float, float]:
+    """What decides for a while whether a thing is lost, and whether it is mistaken."""
+    rng = np.random.default_rng((seed, key, camera, number, 1))
+    return rng.random(), rng.random()
+
+
+@lru_cache(4096)
+def _waves(seed: int, key: int, count: int) -> tuple[np.ndarray, np.ndarray]:
+    rng = np.random.default_rng((seed, key, 2))
+    return rng.uniform(6.0, 25.0, (3, count)), rng.uniform(0.0, math.tau, (3, count))
+
+
 def _wander(seed: int, key: int, t: float, count: int) -> np.ndarray:
     """`count` numbers of unit variance that change over 6 to 25 s, the same for the same time."""
-    rng = np.random.default_rng((seed, key, 2))
-    periods = rng.uniform(6.0, 25.0, (3, count))
-    phases = rng.uniform(0.0, math.tau, (3, count))
+    periods, phases = _waves(seed, key, count)
     return math.sqrt(2.0 / 3.0) * np.sin(math.tau * t / periods + phases).sum(axis=0)

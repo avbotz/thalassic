@@ -22,6 +22,7 @@ from nav_msgs.msg import Odometry
 from rclpy.executors import SingleThreadedExecutor, TimeoutException
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.serialization import serialize_message
 from rclpy.time import Time
 from sensor_msgs.msg import Range
 from std_msgs.msg import Bool, String
@@ -46,7 +47,7 @@ from sub_sim.hydrophones_node import SimHydrophones
 from sub_sim.perception_node import SimPerception
 from sub_sim.randomize_locs import nominal_truth
 from sub_sim.referee_node import Estimates, SimReferee
-from sub_sim.ros import LATCHED
+from sub_sim.ros import LATCHED, sample
 from sub_sim.truth import FLIP, Errors, at
 from sub_vision_interfaces.msg import DetectionArray, Prop, PropArray
 
@@ -228,6 +229,22 @@ def world(tmp_path):
 
 def props(message) -> dict[str, Prop]:
     return {prop.name: prop for prop in message.props}
+
+
+def test_an_odometry_is_read_as_rclpy_reads_it():
+    """Whatever the length of the frames' names, which come before the numbers."""
+    message = Odometry()
+    message.header.stamp = Time(nanoseconds=437_020_000_001).to_msg()
+    p, q, w = message.pose.pose.position, message.pose.pose.orientation, message.twist.twist.angular
+    p.x, p.y, p.z, w.x, w.y, w.z = 1.5, -2.25, 3.125, 0.3, 0.0, -0.4
+    q.x, q.y, q.z, q.w = tft.quaternion_from_euler(0.1, -0.2, 2.5)
+    for length in range(9):
+        message.header.frame_id, message.child_frame_id = "f" * length, "c" * (length // 2)
+        t, pose, turning = sample(serialize_message(message))
+        assert t == pytest.approx(437.020000001, abs=1e-9)
+        assert pose.xyz == (1.5, -2.25, 3.125)
+        assert pose.rpy == pytest.approx((0.1, -0.2, 2.5))
+        assert turning == pytest.approx(0.5)
 
 
 # sim_perception
