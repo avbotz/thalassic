@@ -1,6 +1,5 @@
 """preflight's checks on made-up measurements, and all of it against a stand-in for the stack."""
 
-import hashlib
 import math
 import os
 import shutil
@@ -9,6 +8,7 @@ import sys
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -28,7 +28,23 @@ from sub_control_interfaces.msg import ControllerStatus
 from sub_description.vehicle import load_vehicle
 from sub_driver_interfaces.srv import LaunchTorpedo, SetDropper
 
+REPO = Path(__file__).resolve().parents[3]
 pytestmark = pytest.mark.usefixtures("own_domain")  # nor is a stack already running changed
+
+
+def fill(root, files):
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+def with_weights(root, *names) -> Path:
+    """A workspace whose manifest has these models."""
+    entries = "".join(f'["{name}"]\nurl = "x"\nsha256 = "0"\n' for name in names)
+    script = REPO / "scripts/fetch_weights.py"
+    fill(root, {"weights/manifest.toml": entries, "scripts/fetch_weights.py": script.read_text()})
+    return root
 
 
 def worst(results) -> str:
@@ -250,17 +266,12 @@ def test_what_runs_the_networks_not_what_could():
 
 
 def test_weights_are_the_manifests(tmp_path):
-    weights = tmp_path / "weights"
-    weights.mkdir()
-    (weights / "gate.onnx").write_bytes(b"this year's")
-    good = hashlib.sha256(b"this year's").hexdigest()
-    (weights / "manifest.toml").write_text(f'["gate.onnx"]\nurl = "x"\nsha256 = "{good}"\n')
-    assert worst(checks.check_weights(tmp_path)) == OK
-    (weights / "gate.onnx").write_bytes(b"last year's")
-    assert "gate.onnx is not the manifest's" in said(checks.check_weights(tmp_path))
-    (weights / "gate.onnx").unlink()
-    assert "gate.onnx is missing" in said(checks.check_weights(tmp_path))
-    assert worst(checks.check_weights(tmp_path / "nowhere")) == FAIL
+    fill(tmp_path, {"weights/gate.onnx": "last year's"})
+    assert worst(checks.check_weights(with_weights(tmp_path, "gate.onnx", "bins.onnx"))) == FAIL
+    text = said(checks.check_weights(tmp_path))
+    assert "differs gate.onnx, missing bins.onnx" in text
+    assert "0 weights match" in said(checks.check_weights(with_weights(tmp_path)))
+    assert "cannot check" in said(checks.check_weights(tmp_path / "nowhere"))
 
 
 # Nodes
@@ -379,13 +390,6 @@ def test_clock():
     )
     assert host.clock("506 Cannot talk to daemon\n") is None
     assert "chronyd does not answer" in said(checks.check_clock(None, now, written, vehicle=True))
-
-
-def fill(root, files):
-    for name, text in files.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
 
 
 JETSON = {
@@ -628,10 +632,16 @@ class FakeStack:
 
 
 def run_preflight(tmp_path, capsys, *options):
-    (tmp_path / "weights").mkdir(exist_ok=True)
-    (tmp_path / "weights" / "manifest.toml").write_text("")
     code = preflight.main(
-        ["--seconds", "2", "--root", str(tmp_path), "--file", str(tmp_path / "run.env"), *options]
+        [
+            "--seconds",
+            "2",
+            "--root",
+            str(with_weights(tmp_path)),
+            "--file",
+            str(tmp_path / "run.env"),
+            *options,
+        ]
     )
     out = capsys.readouterr().out
     print(out, file=sys.stderr)

@@ -1,9 +1,9 @@
 """What preflight checks, as functions of what it measured. What is not good says what to do about
 it."""
 
-import hashlib
 import math
-import tomllib
+import subprocess
+import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -272,23 +272,15 @@ def check_vision(diagnostics: Mapping, on_gpu: bool) -> list[Result]:
 
 
 def check_weights(root: Path) -> list[Result]:
-    manifest = root / "weights" / "manifest.toml"
-    if not manifest.is_file():
-        return [Result(FAIL, "vision", f"no {manifest}", "--root must be the workspace")]
-    wrong = []
-    entries = tomllib.loads(manifest.read_text())
-    for name, entry in entries.items():
-        path = root / "weights" / name
-        if not path.is_file():
-            wrong.append(f"{name} is missing")
-            continue
-        with path.open("rb") as file:
-            if hashlib.file_digest(file, "sha256").hexdigest() != entry["sha256"]:
-                wrong.append(f"{name} is not the manifest's")
-    if wrong:
+    script = [sys.executable, root / "scripts" / "fetch_weights.py", "--check"]
+    run = subprocess.run(script, capture_output=True, text=True, check=False)
+    files = [" ".join(line.split()) for line in run.stdout.splitlines()]
+    wrong = [file for file in files if file.startswith(("missing ", "differs "))]
+    if run.returncode:
         fix = f"{task('fetch-weights')}; without internet, pixi run deploy on a laptop"
-        return [Result(FAIL, "vision", ", ".join(wrong), fix)]
-    return [Result(OK, "vision", f"{len(entries)} weights match")]
+        text = ", ".join(wrong) or f"cannot check the weights: {run.stderr.strip()[-200:]}"
+        return [Result(FAIL, "vision", text, fix)]
+    return [Result(OK, "vision", f"{sum(file.startswith('ok ') for file in files)} weights match")]
 
 
 def check_diagnostics(
