@@ -47,16 +47,15 @@ class Simulation:
 
 
 @pytest.fixture(scope="module")
-def simulation(request, tmp_path_factory) -> Iterator[Simulation]:
-    """Launched with the arguments that the module has in LAUNCH. Nothing of it outlives the tests,
-    however they end: no process, nor what launch leaves in the temporary folder."""
+def simulation(tmp_path_factory) -> Iterator[Simulation]:
+    """Without a mission. Nothing of it outlives the tests, however they end: no process, nor what
+    launch leaves in the temporary folder."""
     from sub_sim import score
 
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
     arguments = {"headless": "true", "seed": "3", "groot_port": "0", "foxglove_port": port}
-    arguments |= request.module.LAUNCH
     command = ["ros2", "launch", "sub_bringup", "sim_launch.py"]
     command += [f"{name}:={value}" for name, value in arguments.items()]
     folder = tmp_path_factory.mktemp("simulation")

@@ -1,6 +1,6 @@
-"""What must not end a run, in the headless simulator: a lost DVL, a gap in the IMU's data, a crashed EKF and a crashed
-sub_control. And what must: a kill. Nor may any of it start a vehicle that was let go. Judged by the simulator's
-ground truth. Takes four minutes of simulation."""
+"""What must not end a run, in the headless simulator: a lost DVL or depth sensor, a gap in the IMU's data, a crashed
+EKF and a crashed sub_control. And what must: a kill, and losing what no other sensor makes up for. Nor may any of it
+start a vehicle that was let go. Judged by the simulator's ground truth. Takes three minutes of simulation."""
 
 import math
 import os
@@ -24,7 +24,6 @@ from std_srvs.srv import Trigger
 from sub_control_interfaces.msg import Error, MotionSetpoint, PoseReset, ThrusterCommand
 from sub_description.vehicle import load_vehicle
 
-LAUNCH = {}  # no mission
 ROBOT = "marlin_v3"
 WALL_LIMIT = (
     6.0  # a slow computer runs the simulation this many times slower than real time at worst
@@ -178,8 +177,9 @@ def crash(executable: str) -> None:
 
 
 @pytest.fixture
-def heard(simulation):
+def heard(simulation, request):
     """What the stack said during a test, for one that fails."""
+    request.cls.simulation = simulation
     before = len(simulation.said())
     yield
     print(simulation.said()[before:])
@@ -285,10 +285,26 @@ class TestFaults(unittest.TestCase):
         self.assertLess(np.linalg.norm(gained), 0.15, f"{gained} further off than before")
         self.assertLess(abs(pilot.pose()[1]), math.radians(5.0))
 
-    def test_6_lost_dvl(self):
+    def test_6_lost_depth_and_lost_dvl(self):
         pilot = self.pilot
         pilot.go(x=0.0, y=0.0, z=-1.0)
         pilot.wait(12.0)
+        # Without the depth sensor the DVL's vertical velocity carries z on.
+        unload(pilot, "sim_pressure_to_depth")
+        self.simulation.wait_for("no depth for 2 s: z goes on by the DVL alone", timeout=20)
+        pilot.wait(4.0)
+        self.assertLess(abs(pilot.pose()[0][2] + 1.0), 0.2)
+        vehicle = load_vehicle(ROBOT)
+        load(
+            pilot,
+            "sim_pressure_to_depth",
+            "SimPressureToDepth",
+            frame_id=vehicle.frame("odom"),
+            child_frame_id=vehicle.frame("base_link"),
+            sensor_position=list(vehicle.depth_position),
+            z_variance=vehicle.depth.z_variance,
+        )
+        pilot.wait(2.0)
         start = pilot.pose()[0]
         pilot.go(x=3.0, y=0.0)
         pilot.wait(2.0)
@@ -317,6 +333,18 @@ class TestFaults(unittest.TestCase):
                 self.assertTrue(pilot.still(5.0), "the thrusters started by themselves")
         pilot.go(z=-1.0)
         self.assertFalse(pilot.still(3.0), "it obeys no command any more")
+
+    def test_8_without_depth_and_dvl_it_floats_up_and_without_imu_it_stops(self):
+        pilot = self.pilot
+        pilot.wait(5.0)
+        before = pilot.pose()[0][2]
+        unload(pilot, "sim_pressure_to_depth")
+        self.simulation.wait_for(r"\(no depth\?\): z feedback off, floating up", timeout=20)
+        pilot.wait(3.0)
+        self.assertGreater(pilot.pose()[0][2], before + 0.1)
+        unload(pilot, "sim_imu_remapper")
+        self.simulation.wait_for("no IMU for 1.00 s: thrusters off", timeout=20)
+        self.assertTrue(pilot.still(1.0))
 
 
 CONTAINER = f"/{ROBOT}/sim_sensors_container/_container"
