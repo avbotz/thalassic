@@ -1280,6 +1280,20 @@ def test_a_row_in_front_of_the_gate_is_no_leg():
     assert props["slalom_1"].times_seen > 10 and off(props["slalom_1"], course) < 0.2
 
 
+def test_rows_before_the_gate_are_no_legs_though_the_bearing_is_wrong(monkeypatch):
+    """From the pool's other end the slalom comes first. With the bearing 20 degrees off a pole looks
+    like a leg farther on, but that would come along with the vehicle."""
+    for label, reach in (("gate", 4.0), ("red_pole", 8.0), ("white_pole", 8.0)):
+        monkeypatch.setitem(REACH, label, reach)
+    places = {"gate": (18.3, 0.6, 0.06), "slalom_1": (15.5, -2.3, -3.1)}
+    places |= {"slalom_2": (13.6, -3.2, -3.1), "slalom_3": (11.8, -2.9, -3.1)}
+    course = Course(places, seed=1)
+    perception = Perception(GAME, a_map(course))
+    perception.set_start_heading(np.radians(-20.0))
+    props, _ = last(drive(perception, [course], [START, (13.0, 0.5, -1.1, 0.03)], rate=8.0))
+    assert not props["gate"].times_seen and off(props["gate"], course) < 0.5
+
+
 @pytest.mark.parametrize("mapped", [False, True])
 def test_a_slalom_is_known_though_the_gate_never_was(mapped):
     """No network finds it, or its pictures, only its posts, and the vehicle passed it blind."""
