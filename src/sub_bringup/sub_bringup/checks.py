@@ -13,7 +13,7 @@ from statistics import median
 from diagnostic_msgs.msg import DiagnosticStatus
 
 from sub_bringup.host import Clock, Jetson, Launch
-from sub_bringup.run_config import OLD, RUN_ENV, TITLES, differences, is_doubtful, same, say
+from sub_bringup.run_config import RUN_ENV, TITLES, differences, is_doubtful, same, say
 from sub_bringup.workspace import VEHICLE, task
 
 OK, WARN, FAIL = "ok", "WARN", "FAIL"
@@ -28,6 +28,7 @@ SLOT = 20.0  # [min] of a time slot, which the disk must hold
 SLOT_GB = 15.0  # ... at a rate not measured yet
 
 JITTER, GAP = 0.025, 0.1  # [s] between two thruster commands: the 99th percentile, and the longest
+OLD = 3 * 3600.0  # [s] choices made longer ago are probably those of another slot
 HOT, TOO_HOT = 80.0, 92.0  # [C]; an Orin slows itself down at 99
 VEHICLES = "vehicle.yaml"  # what is in it holds for every gains file
 # The focal length a calibration gives over the nominal one: a flat window makes it 1.33 times

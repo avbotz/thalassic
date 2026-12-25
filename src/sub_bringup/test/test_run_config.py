@@ -1,6 +1,5 @@
 import math
 import os
-import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -12,7 +11,7 @@ from launch_ros.actions import Node
 from launch_ros.utilities import evaluate_parameters
 
 from sub_bringup import entities, host, preflight, run_config
-from sub_bringup.run_config import DEFAULTS, OLD, Stack, parse, report
+from sub_bringup.run_config import DEFAULTS, Stack, parse, report
 
 VEHICLE_LAUNCH = Path(__file__).resolve().parents[1] / "launch" / "pool_test_launch.py"
 MISSIONS = ["competition", "gate", "pid_tuning"]
@@ -91,33 +90,24 @@ def test_the_last_map_is_a_runs_and_todays(maps, tmp_path):
     with pytest.raises(ValueError, match="no run has written a map yet"):
         parse(["map=last"], MISSIONS, maps)
     old = written_by_a_run(tmp_path, 40 * 3600.0)
-    with pytest.raises(ValueError, match=rf"40 h OLD, NOT FROM TODAY.*map={old.stem}; else map="):
+    with pytest.raises(ValueError, match=rf"40.0 h old, NOT FROM TODAY.*map={old.stem}; else map="):
         parse(["map=last"], MISSIONS, run_config.course_maps())
     # Somebody who says which one it is has looked.
     assert parse([f"map={old.stem}"], MISSIONS, run_config.course_maps())
-    new = written_by_a_run(tmp_path, 12 * 60.0)
+    new = written_by_a_run(tmp_path, 1.0)
     os.utime(new, (1e9, 1e9))
     maps = run_config.course_maps()
     assert parse(["map=last"], MISSIONS, maps) == {"course_map": str(new.resolve())}
 
 
-def test_how_old_a_map_is(maps, tmp_path):
-    def about(ago: float) -> str:
-        return run_config.say("course_map", str(written_by_a_run(tmp_path, ago)))
-
-    assert about(12 * 60.0).endswith(", 12 min old, 1 prop")
-    assert about(95 * 60.0).endswith(", 95 min old, 1 prop")
-    assert re.search(r", \d+ h OLD(, NOT FROM TODAY)?, 1 prop$", about(OLD + 3600.0))
-    assert about(3 * 86400.0).endswith(", 3 days OLD, NOT FROM TODAY, 1 prop")
+def test_a_map_is_read_out(maps, tmp_path):
+    written = written_by_a_run(tmp_path, 3 * 86400.0)
+    assert run_config.about_map(written) == f"{written.stem}, 72.0 h old, NOT FROM TODAY, 1 prop"
     # The clock of a vehicle without a battery for it may have gone back
-    assert "OLD" in about(-2 * 86400.0)
-    # Of one made by hand nobody can say when it was measured, and of an installed one not even that
-    byhand = run_config.say("course_map", str(maps["Woollett_D1"]))
-    assert byhand == f"Woollett_D1, changed on {datetime.now():%Y-%m-%d}, 1 prop"
-    assert run_config.say("course_map", str(maps["sim_D1"])) == "sim_D1, 12 props"
-    gone = written_by_a_run(tmp_path, 60.0)
-    gone.unlink()
-    assert "CANNOT BE READ" in run_config.say("course_map", str(gone))
+    assert "NOT FROM TODAY" in run_config.about_map(written_by_a_run(tmp_path, -2 * 86400.0))
+    assert run_config.about_map(maps["Woollett_D1"]) == "Woollett_D1, 1 prop"
+    written.unlink()
+    assert "CANNOT BE READ" in run_config.about_map(written)
 
 
 @pytest.mark.parametrize(

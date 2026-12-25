@@ -111,8 +111,6 @@ SIMULATOR = "sim_"  # its own nodes, of which some are there long before others
 DISCOVERY, SETTLE, ANSWER = 5.0, 1.5, 2.0
 # sub_mission_restart loads a new mission, to check it, before it answers
 CHECKED = 35.0
-# [s] A course map that a run wrote longer ago is probably another slot's, perhaps another course's
-OLD = 3 * 3600.0
 
 
 def missions() -> list[str]:
@@ -123,11 +121,11 @@ def missions() -> list[str]:
     return sorted(p.stem for p in folder.glob("*.xml") if p.exists())
 
 
-def _made(course_map: Path) -> float | None:
-    """When a run wrote it [s], by the name that sub_vision gives: copying it changes its file's
-    time. None if somebody made it by hand."""
+def _made(course_map: Path) -> datetime | None:
+    """When a run wrote it, by the name that sub_vision gives: copying it changes its file's time.
+    None if somebody made it by hand."""
     try:
-        return datetime.strptime(course_map.stem, "%Y-%m-%d_%H-%M-%S").timestamp()
+        return datetime.strptime(course_map.stem, "%Y-%m-%d_%H-%M-%S")
     except ValueError:
         return None
 
@@ -147,42 +145,25 @@ def course_maps() -> dict[str, Path]:
     return maps
 
 
-def _is_old(made: float) -> bool:
-    """Also if it is from later than now: then the clock has gone back since."""
-    return not -60.0 <= time.time() - made <= OLD
-
-
-def _is_todays(made: float) -> bool:
-    return date.fromtimestamp(made) == date.today()
-
-
 def is_doubtful(course_map: Path) -> bool:
-    """Whether it is probably not of the run before: one that never saw its gate writes no map, and
-    the last that there is is then an older one."""
+    """Whether it is of another day's run: one that never saw its gate writes no map, and the last
+    that there is is then an older one."""
     made = _made(course_map)
-    return made is not None and _is_old(made)
+    return made is not None and made.date() != date.today()
 
 
 def about_map(course_map: Path) -> str:
     """Its name, how old it is if a run wrote it, and how much is in it."""
     try:
         props = len(yaml.safe_load(course_map.read_text())["props"] or ())
-        changed = datetime.fromtimestamp(course_map.stat().st_mtime)
     except (KeyError, OSError, TypeError, yaml.YAMLError):
         return f"{course_map.stem}, WHICH CANNOT BE READ ANY MORE"
-    said = [course_map.stem]
-    if (made := _made(course_map)) is not None:
-        age, unit = (time.time() - made) / 60.0, "min"
-        for more, larger in ((60.0, "h"), (24.0, "days")):
-            if age < 2 * more:
-                break
-            age, unit = age / more, larger
-        said.append(f"{max(age, 0.0):.0f} {unit} {'OLD' if _is_old(made) else 'old'}")
-        if _is_old(made) and not _is_todays(made):
-            said.append("NOT FROM TODAY")
-    elif course_map.parent.name != "courses":  # whose files have the time of a clone or a deploy
-        said.append(f"changed on {changed:%Y-%m-%d}")
-    return ", ".join([*said, f"{props} prop{'' if props == 1 else 's'}"])
+    said = f"{course_map.stem}, "
+    if made := _made(course_map):
+        said += f"{(datetime.now() - made).total_seconds() / 3600.0:.1f} h old, "
+    if is_doubtful(course_map):
+        said += "NOT FROM TODAY, "
+    return f"{said}{props} prop{'' if props == 1 else 's'}"
 
 
 def _did_you_mean(word: str, known: Iterable[str]) -> str:
@@ -215,7 +196,7 @@ def _course_map(name: str, maps: Mapping[str, Path]) -> str:
         raise ValueError(
             "map=last: no run has written a map yet, as one does that saw its gate. Say map=none."
         )
-    if name.lower() == "last" and is_doubtful(path) and not _is_todays(_made(path)):
+    if name.lower() == "last" and is_doubtful(path):
         raise ValueError(
             f"map=last: the last that a run wrote is {about_map(path)}. If this is the same "
             f"course, map={path.stem}; else map=none."

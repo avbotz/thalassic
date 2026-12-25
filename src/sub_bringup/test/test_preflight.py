@@ -166,7 +166,7 @@ def test_a_mission_that_no_longer_loads_fails():
 
 @pytest.mark.parametrize(
     "ago, level, words",
-    [(600.0, OK, "10 min old, 2 props"), (30 * 3600.0, WARN, "30 h OLD, NOT FROM TODAY, 2 props")],
+    [(1.0, OK, "0.0 h old, 2 props"), (30 * 3600.0, WARN, "30.0 h old, NOT FROM TODAY, 2 props")],
 )
 def test_a_course_map_of_another_day_is_looked_at_again(tmp_path, ago, level, words):
     """map=last is the last that a run wrote, which need not be the last run."""
