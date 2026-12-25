@@ -171,9 +171,10 @@ def pings_from(task: str, start: float, count: int) -> list[Ping]:
 
 def diagnose(node, at: float) -> tuple[bytes, str, dict[str, str]]:
     """What ``node`` reports at a time."""
-    node._now = lambda: at
+    before = node._now
+    node._now = at if isinstance(before, float) else lambda: at
     stat = node._diagnose(DiagnosticStatusWrapper())
-    del node._now
+    node._now = before
     return stat.level, stat.message, {value.key: value.value for value in stat.values}
 
 
@@ -378,7 +379,8 @@ def test_the_places_of_a_map_that_is_given_up_are_none(bench, times):
     known = stack.nodes[0]._locator.probabilities
     stack.spin(0.7 if times else 5.0, lambda: not known())
     assert bool(known()) == bool(times)
-    stack.spin(0.7)
+    stack.pose(now + 1.0)
+    stack.spin(0.2)
     labels = [label.value for label in stack.pinger.labels] if stack.pinger else []
     assert labels == (["octagon"] if times else [])
 
@@ -409,12 +411,12 @@ def test_pings_that_cannot_be_used_are_left_out(bench):
 def test_a_ping_waits_for_odometry_to_reach_it(bench):
     stack = bench(PingerLocator)
     locator, now = stack.nodes[0]._locator, time.time()
-    stack.pose(now - 1.0)
+    stack.pose(now - 0.3)
+    stack.spin(0.1)
     stack.hear(*pings_from("octagon", now, 1))
     assert locator.times_heard == 0 and not stack.nodes[0]._ignored
     stack.pose(now + 0.2)
     assert stack.spin(0.3, lambda: locator.times_heard == 1)
-    assert stack.nodes[0]._retry.is_canceled()
 
 
 def test_the_floor_is_where_the_dvl_finds_it(bench):

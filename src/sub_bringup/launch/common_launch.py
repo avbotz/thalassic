@@ -170,7 +170,7 @@ def _acoustics(context: LaunchContext):
         Node(
             executable="pinger_locator",
             name="pinger_locator",
-            parameters=[{"game": LaunchConfiguration("game")}],
+            parameters=[{"game": LaunchConfiguration("game"), "use_sim_time": False}],
             **common,
         )
     ]

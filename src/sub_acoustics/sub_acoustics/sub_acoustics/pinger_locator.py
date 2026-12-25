@@ -1,5 +1,7 @@
 """Finds the pinger from its bearings: acoustics/ping, /tf and the tasks' places in vision/props in,
-acoustics/props out, which is the prop `pinger` or nothing."""
+acoustics/props out, which is the prop `pinger` or nothing.
+
+It keeps time by the stamps on /tf: to follow the simulator's /clock takes more than all it does."""
 
 from __future__ import annotations
 
@@ -14,7 +16,8 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import Range
-from tf2_ros import Buffer, TransformException, TransformListener
+from tf2_msgs.msg import TFMessage
+from tf2_ros import Buffer, TransformException
 
 from sub_acoustics import ros
 from sub_acoustics.detector import MIN_FIT
@@ -26,8 +29,9 @@ from sub_description.game import DEFAULT_GAME, load_game
 from sub_description.node import spin
 from sub_vision_interfaces.msg import PropArray
 
-# [s] a ping's stamp may be away from now for odometry to reach it yet
+# [s] a ping's stamp may be away from the newest pose for odometry to reach it yet
 MAX_POSE_WAIT = 0.5
+PERIOD = 0.5  # [s] acoustics/props comes at least so often
 # After a pose reset [s]: odometry around it mixes the two frames, and sub_vision's props are still
 # in the old one until it has heard of it too
 RESET_MARGIN, SETTLE = 0.1, 1.0
@@ -53,29 +57,23 @@ class PingerLocator(Node):
         namespace = self.get_namespace().strip("/")
         self._odom_frame = f"{namespace}/odom" if namespace else "odom"
         self._tf = Buffer()
-        self._tf_listener = TransformListener(self._tf, self)
+        self._now = self._published = -np.inf  # [s] the newest pose, and our newest message
         # Pings and their stamps, until odometry reaches those
         self._pending: deque[tuple[Time, Ping]] = deque(maxlen=20)
-        self._started, self._reset = self._now(), -np.inf  # [s] this node, and the pose anew
+        self._started, self._reset = np.inf, -np.inf  # [s] the first pose, and odometry anew
         self._settled = 0.0  # [s] on time.monotonic(), sub_vision after that
         self._last_ping: float | None = None  # [s]
         self._azimuth = np.nan
         self._ignored: Counter[str] = Counter()
 
+        latched = QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self._props_pub = self.create_publisher(PropArray, "acoustics/props", 10)
+        self.create_subscription(TFMessage, "/tf_static", self._on_mounts, latched)
+        self.create_subscription(TFMessage, "/tf", self._on_poses, 100)
         self.create_subscription(Ping, "acoustics/ping", self._on_ping, 10)
         self.create_subscription(PropArray, "vision/props", self._on_props, 1)
         self.create_subscription(Range, "altitude", self._on_altitude, qos_profile_sensor_data)
-        self.create_subscription(
-            PoseReset,
-            "control/pose_reset",
-            self._on_pose_reset,
-            QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL),
-        )
-        # At the odometry rate, but only while a ping waits for it
-        self._retry = self.create_timer(0.02, self._process_pending)
-        self._retry.cancel()
-        self.create_timer(0.5, self._publish)
+        self.create_subscription(PoseReset, "control/pose_reset", self._on_pose_reset, latched)
 
         self._diagnostics = Updater(self, period=2.0)
         self._diagnostics.setHardwareID("hydrophones")
@@ -85,6 +83,19 @@ class PingerLocator(Node):
     def _floor_z(self) -> float:
         """In odom: by the pool's known depth until the DVL has measured it."""
         return -self._pool_depth if self._floor.z is None else self._floor.z
+
+    def _on_mounts(self, message: TFMessage) -> None:
+        for mount in message.transforms:
+            self._tf.set_transform_static(mount, "")
+
+    def _on_poses(self, message: TFMessage) -> None:
+        for pose in message.transforms:
+            self._tf.set_transform(pose, "")
+            self._now = ros.seconds(pose.header.stamp)
+        self._started = min(self._started, self._now)
+        self._process_pending()
+        if not self._published <= self._now < self._published + PERIOD:
+            self._publish()
 
     def _on_altitude(self, message: Range) -> None:
         if not message.min_range <= message.range <= message.max_range:
@@ -134,16 +145,13 @@ class PingerLocator(Node):
         while self._pending:
             stamp, message = self._pending[0]
             known = self._tf.can_transform(self._odom_frame, message.header.frame_id, stamp)
-            if not known and abs(self._now() - stamp.nanoseconds * 1e-9) < MAX_POSE_WAIT:
-                if self._retry.is_canceled():
-                    self._retry.reset()
+            if not known and abs(self._now - stamp.nanoseconds * 1e-9) < MAX_POSE_WAIT:
                 return
             self._pending.popleft()
             if why_not := self._hear(message, stamp) if known else "no pose":
                 self._ignored[why_not] += 1
             else:
                 self._publish()
-        self._retry.cancel()
 
     def _hear(self, message: Ping, stamp: Time) -> str:
         """Takes in one ping, or says why it is of no use."""
@@ -177,9 +185,7 @@ class PingerLocator(Node):
             z = self._floor_z + self._height
             message.props = [ros.prop_message(self._pinger, z, self._last_ping, self._odom_frame)]
         self._props_pub.publish(message)
-
-    def _now(self) -> float:
-        return self.get_clock().now().nanoseconds * 1e-9
+        self._published = self._now
 
     def _diagnose(self, stat: DiagnosticStatusWrapper) -> DiagnosticStatusWrapper:
         pinger, locator = self._pinger, self._locator
@@ -191,12 +197,12 @@ class PingerLocator(Node):
         else:
             x, y = pinger.place.position
             stat.summary(DiagnosticStatus.OK, f"at x {x:.1f}, y {y:.1f}, not known at which task")
-        if self._last_ping is None or self._now() - self._last_ping > SILENCE:
+        if self._last_ping is None or self._now - self._last_ping > SILENCE:
             stat.mergeSummary(DiagnosticStatus.WARN, f"no ping for over {SILENCE:.0f} s")
 
         stat.add("pings", str(locator.times_heard))
         if self._last_ping is not None:
-            stat.add("last_ping_age_s", f"{self._now() - self._last_ping:.1f}")
+            stat.add("last_ping_age_s", f"{self._now - self._last_ping:.1f}")
             stat.add("azimuth_in_odom_deg", f"{np.degrees(self._azimuth):.0f}")
         stat.add(
             "tasks", " ".join(f"{task} {p:.2f}" for task, p in likely.items()) or "places unknown"
