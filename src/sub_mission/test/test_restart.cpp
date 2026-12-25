@@ -13,6 +13,7 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -80,6 +81,13 @@ while :; do sleep 0.02; done
     }
 
     void start() { supervisor = std::make_shared<Supervisor>((directory / "mission").string(), directory); }
+
+    // Another takes the place of one that died.
+    void respawn() {
+        supervisor->stop();
+        supervisor.reset();
+        start();
+    }
 
     // Runs the supervisor until `done`, or for as long as `limit`.
     bool until(const std::function<bool()> &done, const std::chrono::milliseconds limit = 10s) {
@@ -213,15 +221,12 @@ TEST_F(RestartTest, BadParametersAreRefusedAndTheLastGoodOnesKept) {
     const auto refused = set(rclcpp::Parameter("role", "PILOT"));
     EXPECT_FALSE(refused.successful);
     EXPECT_TRUE(has(refused.reason, "SURVEY or SEARCH")) << refused.reason;
-    EXPECT_FALSE(set(rclcpp::Parameter("run_time", -5.0)).successful);
-    EXPECT_FALSE(set(rclcpp::Parameter("ceiling", 0.5)).successful);
     EXPECT_FALSE(set(rclcpp::Parameter("mission", "broken")).successful);  // it was tried
     EXPECT_TRUE(set(rclcpp::Parameter("mission", "bins")).successful);
     release(100);
     ASSERT_TRUE(started(1));
     EXPECT_TRUE(has(lines("starts")[0], "role:=SURVEY"));
     EXPECT_TRUE(has(lines("starts")[0], "mission:=bins"));
-    EXPECT_TRUE(has(lines("starts")[0], "run_time:=900"));
 }
 
 TEST_F(RestartTest, AMissionThatDoesNotLoadIsToldBeforeTheRelease) {
@@ -330,9 +335,7 @@ TEST_F(RestartTest, ARunGoesOnWithTheParametersOfItsRelease) {
     ASSERT_TRUE(started(2));
     EXPECT_TRUE(has(lines("starts")[1], "role:=SEARCH"));
     // Also under a new supervisor.
-    supervisor->stop();
-    supervisor.reset();
-    start();
+    respawn();
     ASSERT_TRUE(started(3));
     EXPECT_TRUE(has(lines("starts")[2], "resume:=true"));
     EXPECT_TRUE(has(lines("starts")[2], "role:=SEARCH"));
@@ -368,24 +371,18 @@ TEST_F(RestartTest, ARespawnedSupervisorCarriesOnWithTheRun) {
     release(100);
     ASSERT_TRUE(started(1));
     save(100);
-    supervisor->stop();
-    supervisor.reset();
-    start();
+    respawn();
     ASSERT_TRUE(started(2));  // from the latched reset
     EXPECT_TRUE(has(lines("starts")[1], "resume:=true"));
     // Which may be a later one, during the run.
     release(150, false);
-    supervisor->stop();
-    supervisor.reset();
-    start();
+    respawn();
     ASSERT_TRUE(started(3));
     EXPECT_TRUE(has(lines("starts")[2], "resume:=true"));
     for (const bool finished : {true, false}) {  // or killed meanwhile
         save(100, finished);
         kill(!finished);
-        supervisor->stop();
-        supervisor.reset();
-        start();
+        respawn();
         EXPECT_FALSE(until([&] { return lines("starts").size() > 3; }, 500ms)) << "the run is over";
     }
     release(200);
@@ -464,28 +461,24 @@ TEST(MissionParametersTest, NothingCanBeSaidOnACommandLine) {
 }
 
 TEST(MissionParametersTest, NameWhatIsWrong) {
-    MissionParameters parameters;
-    EXPECT_NO_THROW(parameters.validate());
-    parameters.groot_port = 65535;
-    EXPECT_THROW(parameters.validate(), std::invalid_argument);
-    parameters = {};
-    parameters.floor = -0.3;
-    EXPECT_THROW(parameters.validate(), std::invalid_argument);
-    parameters = {};
-    parameters.start_heading = INFINITY;
-    EXPECT_THROW(parameters.validate(), std::invalid_argument);
-    parameters = {};
-    parameters.left_role = "LEFT";
-    EXPECT_THROW(parameters.validate(), std::invalid_argument);
-    parameters = {};
-    parameters.sizes[0] = "gate_lane wide";
-    EXPECT_THROW(parameters.validate(), std::invalid_argument);
-    parameters.sizes.erase(parameters.sizes.begin());
-    try {
-        parameters.validate();
-        ADD_FAILURE() << "a tree would miss it in the water";
-    } catch (const std::invalid_argument &error) {
-        EXPECT_TRUE(has(error.what(), "gate_lane")) << error.what();
+    EXPECT_NO_THROW(MissionParameters().validate());
+    for (const auto &[name, spoil] : std::map<std::string, std::function<void(MissionParameters &)>>{
+             {"run_time", [](auto &parameters) { parameters.run_time = -5.0; }},
+             {"groot_port", [](auto &parameters) { parameters.groot_port = 65535; }},
+             {"floor", [](auto &parameters) { parameters.floor = -0.3; }},
+             {"ceiling", [](auto &parameters) { parameters.ceiling = 0.5; }},
+             {"start_heading", [](auto &parameters) { parameters.start_heading = INFINITY; }},
+             {"left_role", [](auto &parameters) { parameters.left_role = "LEFT"; }},
+             {"sizes", [](auto &parameters) { parameters.sizes[0] = "gate_lane wide"; }},
+             {"gate_lane", [](auto &parameters) { parameters.sizes.erase(parameters.sizes.begin()); }}}) {
+        MissionParameters parameters;
+        spoil(parameters);
+        try {
+            parameters.validate();
+            ADD_FAILURE() << name << ": a tree would find out in the water";
+        } catch (const std::invalid_argument &error) {
+            EXPECT_TRUE(has(error.what(), name)) << error.what();
+        }
     }
 }
 
