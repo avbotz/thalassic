@@ -280,6 +280,42 @@ TEST_F(CourseTest, AGateInDoubtIsLookedForAgain) {
     }
 }
 
+TEST_F(CourseTest, AGateThatItGotStuckAtIsStillInDoubt) {
+    // It hangs so low that the hull does not fit under its divider, and the bearing leads right there. The gate task
+    // failed, nobody had noted a pass, and the vehicle went up in the octagon, which ended the run with nothing.
+    for (const unsigned seed : {3045U, 3068U, 3134U}) {
+        Scenario scenario = pool(seed);
+        scenario.recall.insert_or_assign("gate", 0.02);
+        scenario.recall.insert_or_assign("panel", 0.0);
+        scenario.left_role = scenario.swapped ? "SEARCH" : "SURVEY";
+        scenario.meanwhile = [this, low = false](const double) mutable {
+            course->props.at("gate")[Z] -= std::exchange(low, true) ? 0.0 : 0.05;
+        };
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(std::to_string(seed) + "\n" + flown.report());
+        EXPECT_GE(flown.points("gate"), 100);
+        EXPECT_GE(flown.score(), 3000.0);
+    }
+}
+
+TEST_F(CourseTest, AGateSeenOnTheWayBackToItIsPassed) {
+    // 27 degrees off it goes by beside it, and nothing that it sees tells. Only when it is back there to look once more
+    // the gate is recognized, before it has gone through where else that might have been.
+    Scenario scenario;
+    scenario.layout = ACROSS.name;
+    scenario.unseen = {"slalom_", "torpedo_board", "opening_", "path_"};
+    scenario.errors.bearing = 27.0 * M_PI / 180.0;
+    scenario.meanwhile = [this](double) {
+        const bool back = task("gate_again") != TaskMsg::PENDING;
+        course->overlooked = back ? std::set<std::string>{} : std::set<std::string>{"gate"};
+    };
+    const Course &flown = fly(scenario);
+    SCOPED_TRACE(flown.report());
+    EXPECT_EQ(task("gate_again"), TaskMsg::SUCCEEDED);
+    EXPECT_GE(flown.points("gate"), 100);
+    EXPECT_GE(flown.points("surface"), 400);
+}
+
 TEST_F(CourseTest, TheGateIsFoundBetweenThePoolsWalls) {
     // From the far starts of A2, B2 and C2 in 2026, by networks that recognize little but the board. The vehicle ran
     // into a wall there, or into the gate's leg, took it for something else, and tried the same again.

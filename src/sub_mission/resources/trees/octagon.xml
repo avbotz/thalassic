@@ -15,7 +15,8 @@
   <BehaviorTree ID="VisitOctagon">
     <Sequence name="visit_octagon">
       <SubTree ID="ReachOctagon"/>
-      <ForceSuccess>
+      <!-- It surfaces with each of them, and without the gate a run that surfaces is over, and worth nothing. -->
+      <ForceSuccess _skipIf="@passed_unseen == 1">
         <Sequence name="objects">
           <Has device="grabber"/>
           <SubTree ID="Objects"/>
@@ -23,8 +24,7 @@
       </ForceSuccess>
       <!-- Where its place is not known well, a breach may end the run: that can wait until there is nothing left to lose. In 60
            runs in the simulator all 49 that said they knew it to a meter would have come up inside, 8 of them partly. Coming
-           back later cost time, and was no surer. And if it is in doubt whether it has been through the gate, that comes first:
-           without the gate a run that surfaces is over, and worth nothing. -->
+           back later cost time, and was no surer. If the gate is in doubt, that comes first here as well. -->
       <SubTree ID="SurfaceInside" max_sigma="1.0" _failureIf="@passed_unseen == 1"/>
       <!-- Whatever it takes: any higher it would run into the pictures. -->
       <ForceSuccess>
@@ -171,6 +171,7 @@
         </Sequence>
       </RetryUntilSuccessful>
       <Script code="@surfaced := 1"/>
+      <SubTree ID="RoleByTheLane"/>
       <!-- One object in the baskets: the role's first picture. More: its second. None: either scores a little less. -->
       <Script code="image := 'image_' .. @role .. (@objects &gt; 1 ? '_2' : @objects &gt; 0 ? '_1' : '_*')"/>
       <ForceSuccess>
@@ -227,6 +228,7 @@
           <AlwaysFailure name="not_there"/>
         </Sequence>
       </ReactiveFallback>
+      <SubTree ID="RoleByTheLane"/>
       <!-- Nobody knows what the jaws were left at. -->
       <Script code="other := @role == 'SURVEY' ? 'SEARCH' : 'SURVEY'; @shut := 1"/>
       <!-- As long as there are some left: one may have been overlooked, or pushed away. -->

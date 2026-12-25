@@ -10,9 +10,11 @@
 <root BTCPP_format="4">
   <BehaviorTree ID="Competition">
     <Sequence name="competition">
-      <ForceSuccess>
+      <!-- If all ways of that failed, one of them may have led through all the same: in doubt, as after a pass unseen. -->
+      <Fallback name="the_gate">
         <SubTree ID="Gate"/>
-      </ForceSuccess>
+        <Script code="@passed_unseen := 1"/>
+      </Fallback>
       <!-- The whole course is ahead: let every model have a look at it. -->
       <Wait name="look_down_the_course" msec="2000"/>
       <!-- Or on the way home, as one of the second chances. -->
@@ -104,23 +106,25 @@
   <BehaviorTree ID="SecondChances">
     <Sequence name="second_chances">
       <!-- Nothing that was seen has told whether it was through the gate, and without that nothing counts. -->
-      <Sequence name="gate_in_doubt" _skipIf="@passed_unseen &lt; 1">
+      <Sequence name="gate_in_doubt" _skipIf="@passed_unseen != 1">
         <ForceSuccess>
           <Sequence name="not_sure">
             <LaneTaken through="{through}"/>
             <ScriptCondition code="through &lt; 0.95"/>
-            <Task name="gate_again" budget_sec="150" reserve_sec="110" props="gate" points="1800">
+            <Task name="gate_again" budget_sec="150" reserve_sec="250" props="gate" points="1800">
               <Sequence>
                 <ForceSuccess>
                   <SubTree ID="GoTo" prop="gate" x="-1.6" y="0.0"/>
                 </ForceSuccess>
                 <SubTree ID="PassBeside" reach="8.0" enough="0.95"/>
+                <!-- It may have come into view on the way back. -->
+                <SubTree ID="TellTheLane"/>
               </Sequence>
             </Task>
           </Sequence>
         </ForceSuccess>
         <!-- More cannot be done about it, until something is seen that tells. -->
-        <Script code="@passed_unseen := 2"/>
+        <Script code="@passed_unseen := @passed_unseen &gt; 0 ? 2 : 0"/>
       </Sequence>
       <ForceSuccess _skipIf="@torpedo &gt; 1">
         <Sequence name="torpedoes_left">

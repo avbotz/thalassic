@@ -63,6 +63,11 @@
             <SubTree ID="GoTo" prop="gate" x="-2.0" y="0.0"/>
             <SubTree ID="PassUnseen" frame="gate" before="-2.0" beyond="1.5" reach="9.0"/>
           </Sequence>
+          <!-- Stuck every time: by what was in the way, it stands a little to one side. -->
+          <Sequence name="beside_that">
+            <PropSeen prop="gate" min_seen="0"/>
+            <SubTree ID="PassBeside" reach="{reach}" enough="0.85"/>
+          </Sequence>
         </Fallback>
         <SubTree ID="TellTheLane"/>
         <!-- The lane passed makes the role, whichever way it was passed: a panel read late tells which one that was. -->
@@ -141,7 +146,7 @@
         </ForceSuccess>
         <SubTree ID="Style"/>
         <ForceSuccess>
-          <Move name="under_the_divider" z="-1.35"/>
+          <Move name="under_the_divider" z="-1.37"/>
         </ForceSuccess>
         <Fallback name="either_way">
           <Move name="through" frame="{frame}" x="{beyond}" y="{lane}" yaw="0.0" blind="true"/>
@@ -172,7 +177,7 @@
             <Script code="noted := @passed_unseen; @side := @left_role == '' || @left_role == @role ? 1 : -1; @passed_unseen := 1"/>
             <SavePose name="save_home" x="{@home_x}" y="{@home_y}" yaw="{@home_yaw}" _skipIf="noted &gt; 0"/>
             <ForceSuccess>
-              <Move name="under_the_divider" z="-1.35"/>
+              <Move name="under_the_divider" z="-1.37"/>
             </ForceSuccess>
             <Locate frame="gate" y="{from_y}"/>
             <Script code="from_x := -1.6; lane := 0.3 * @side"/>
@@ -223,7 +228,7 @@
           <PropSeen prop="slalom_*"/>
           <PropSeen prop="torpedo_board"/>
         </Fallback>
-        <LaneTaken left="{left}" through="{through}" x="{x}" y="{y}"/>
+        <LaneTaken through="{through}" x="{x}" y="{y}"/>
         <!-- A pass more than there had to be costs a tenth of what a run is worth that was not through. -->
         <Repeat num_cycles="2">
           <Sequence name="once_more" _skipIf="through &gt; 0.6">
@@ -234,10 +239,24 @@
             <ForceSuccess>
               <SubTree ID="PassUnseen" frame="gate" before="{before}" beyond="{beyond}" aside="{y}" reach="9.0"/>
             </ForceSuccess>
-            <LaneTaken left="{left}" through="{through}" x="{x}" y="{y}"/>
+            <LaneTaken through="{through}" x="{x}" y="{y}"/>
           </Sequence>
         </Repeat>
-        <Script code="@passed_unseen := 0"/>
+        <!-- Else it stays in doubt: then surfacing waits until it has been back there. -->
+        <Script code="@passed_unseen := through &gt; 0.6 ? 2 : 1"/>
+        <SubTree ID="RoleByTheLane"/>
+      </Sequence>
+    </ForceSuccess>
+  </BehaviorTree>
+
+  <!-- With each thing more that is seen the map says better where the gate stands: from the far docks the torpedo board alone
+       often leaves open which lane that was, and the first crate tells. So whatever depends on the role asks again, until
+       the answer is clear. Never fails. -->
+  <BehaviorTree ID="RoleByTheLane">
+    <ForceSuccess _skipIf="@passed_unseen &lt; 1">
+      <Sequence name="role_by_the_lane">
+        <LaneTaken left="{left}"/>
+        <Script code="@passed_unseen := @passed_unseen &gt; 1 &amp;&amp; (left &gt; 0.9 || left &lt; 0.1) ? 0 : @passed_unseen"/>
         <ScriptCondition name="the_other_one" code="(@side &gt; 0 ? 1 - left : left) &gt; 0.6"/>
         <Script code="@side := -@side"/>
         <ScriptCondition name="whose_is_whose" code="@left_role != ''"/>

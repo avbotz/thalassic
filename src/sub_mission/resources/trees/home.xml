@@ -41,7 +41,7 @@
       <SubTree ID="GoTo" prop="gate" x="{room}" y="0.0"/>
       <Move name="turn_to_it" frame="gate" yaw="3.1416"/>
       <ForceSuccess>
-        <Move name="under_the_divider" z="-1.35"/>
+        <Move name="under_the_divider" z="-1.37"/>
       </ForceSuccess>
       <ForceSuccess>
         <WaitForProp prop="gate" fresh="5" timeout_msec="2000"/>
@@ -57,7 +57,7 @@
       <Script code="back := @home_yaw + 3.1416"/>
       <Move name="to_the_gate" x="{@home_x}" y="{@home_y}" yaw="{back}" around="true" blind="true"/>
       <ForceSuccess>
-        <Move name="under_the_divider" z="-1.35"/>
+        <Move name="under_the_divider" z="-1.37"/>
       </ForceSuccess>
       <Move name="through" frame="relative" x="4.0" blind="true"/>
     </Sequence>

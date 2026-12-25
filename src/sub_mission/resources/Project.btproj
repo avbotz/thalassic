@@ -204,6 +204,7 @@
             <output_port name="value">What it says</output_port>
             <input_port name="timeout_msec" default="0">FAILURE after this long</input_port>
         </Action>
+        <SubTree ID="RoleByTheLane"/>
         <SubTree ID="Row">
             <inout_port name="beside">1 to pass where the map has the red poles, as they are not there; else 0</inout_port>
             <inout_port name="further">Meters that the rows stand further on than the map has them, or nearer (below 0)</inout_port>

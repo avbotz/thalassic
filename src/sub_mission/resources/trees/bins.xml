@@ -18,6 +18,7 @@
     <Sequence name="fill_bins">
       <SubTree ID="FindBins"/>
       <SubTree ID="TellThemApart"/>
+      <SubTree ID="RoleByTheLane"/>
       <Script code="own := 'bin_' .. @role .. '_*'; one := 'bin_' .. @role .. '_1'; two := 'bin_' .. @role .. '_2'"/>
       <ForceSuccess _skipIf="@marker &gt; 0">
         <Fallback name="first_marker">
@@ -41,7 +42,7 @@
   </BehaviorTree>
 
   <!-- A crate alone may be either of its role's two. The course map and its height say which, and by simulation they are wrong
-       in one case of six; but all the others are placed by that, and a marker would fall a meter beside them. A second one
+       in one case of five; but all the others are placed by that, and a marker would fall a meter beside them. A second one
        settles it: from over the middle of the four, or if none is there, from the other side of the first. Never fails. -->
   <BehaviorTree ID="TellThemApart">
     <ForceSuccess>

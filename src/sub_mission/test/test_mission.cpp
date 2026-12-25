@@ -1607,6 +1607,35 @@ TEST_F(MissionTest, NearestPropNeedsAPingerThatWasHeard) {
     EXPECT_EQ(ask("octagon;torpedo_board"), "torpedo_board");
 }
 
+TEST_F(MissionTest, WhichLaneItWasIsAskedUntilThatIsClear) {
+    // Through the left one, which is SURVEY's, as it was sent. By the board it may have been either; the first crate,
+    // which the map is much surer of the gate by, says that it was the right one.
+    node->parameters.left_role = "SURVEY";
+    node->way = {{0.0, 0.0}, {8.0, 0.0}};
+    const auto gate = [&](const double left, const double sigma) {
+        Prop prop = makeProp("gate", 5.0, left, -0.3, 0.0, 0);
+        prop.pose.covariance[0] = prop.pose.covariance[7] = sigma * sigma;
+        see(prop);
+    };
+    gate(0.2, 1.3);
+    auto t = tree(R"(<Sequence>
+                       <Script code="@passed_unseen := 2; @side := 1; @role := 'SURVEY'"/>
+                       <SubTree ID="RoleByTheLane"/>
+                       <Script code="at_first := @role; open := @passed_unseen"/>
+                       <Wait msec="1000"/>
+                       <SubTree ID="RoleByTheLane"/>
+                       <Script code="then := @role; closed := @passed_unseen; side := @side"/>
+                     </Sequence>)");
+    EXPECT_EQ(run(t, [&] { gate(0.6, 0.3); }), Status::SUCCESS);
+    const auto told = [&](const char *key) { return t.rootBlackboard()->get<std::string>(key); };
+    EXPECT_EQ(told("at_first"), "SURVEY");
+    EXPECT_EQ(told("then"), "SEARCH");
+    const auto number = [&](const char *key) { return t.rootBlackboard()->get<double>(key); };
+    EXPECT_EQ(number("open"), 2.0);
+    EXPECT_EQ(number("closed"), 0.0);
+    EXPECT_EQ(number("side"), -1.0);
+}
+
 TEST_F(MissionTest, LocateGivesAPlaceInAPropsFrame) {
     see({makeProp("slalom_1", 5.0, 2.0, -1.2, M_PI_2), makeProp("gate", 5.0, 0.0, -0.2)});
     auto t = tree(R"(<Sequence><Locate prop="gate" frame="slalom_1" x="{gx}" y="{gy}"/>
