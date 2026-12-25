@@ -219,8 +219,8 @@ FRONT, BEHIND, ABOVE = (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)
 # How much of a side a picture does not reach at each end: the boxes are then those that training
 # takes from the pictures themselves (sub_vision/training/props.py), to 15 %
 CUT = 0.35
-# The width and height of the art as a share of the object's side, and the baskets' sheets [m], as made
-# by scripts/make_octagon_props.py
+# The width and height of the art as a share of the object's side, and the baskets' sheets [m], as in the
+# textures
 OBJECT_ART = {
     "nut_bolt": (0.62, 0.62),
     "plug": (0.33, 0.72),

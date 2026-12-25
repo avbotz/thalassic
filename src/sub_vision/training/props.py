@@ -42,8 +42,8 @@ PICTURES = {
 }
 PRINTED = {*PICTURES, "back v1", "back v2", "round nut_bolt", "round pill", "sheet"}
 LARGEST = 1024  # [px] nothing is seen from nearer than that shows
-# The art's share of an object's top and of a basket's sheet, and that sheet [m]: sub_sim's
-# scripts/make_octagon_props.py
+# The art's share of an object's top and of a basket's sheet, and that sheet [m]: as in sub_sim's
+# textures
 OBJECT_ART = {"jar": 0.62, "box": 0.72}
 SHEET, SHEET_ART = (0.26, 0.178), (0.15, 0.15)
 # These look the same turned by so many corners: which is the first depends on how one is seen
