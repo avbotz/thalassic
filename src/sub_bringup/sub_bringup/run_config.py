@@ -583,20 +583,16 @@ def ask_stack(node, robot: str, changes: Mapping, discovery: float = DISCOVERY) 
     return stack
 
 
-def report(
-    asked: Mapping, saved: Mapping, stack: Stack, path: Path, unsaved: str = ""
-) -> tuple[list[str], bool]:
-    """What to print, and whether the next release runs what was asked. `unsaved`: why `saved`, what
-    is in the file `path`, does not have it."""
+def report(asked: Mapping, saved: Mapping, stack: Stack, path: Path) -> tuple[list[str], bool]:
+    """What to print, and whether the next release runs what was asked. `saved`: what is in the file
+    `path`."""
     file = str(path).replace(str(Path.home()), "~")
-    if unsaved:
-        unsaved = f"NOT SAVED: its next start does not have this. {unsaved}"
     if not stack.nodes:
         state = "DOES NOT ANSWER (yet?)" if stack.launched else "IS NOT RUNNING"
         lines = [f"THE STACK {state} on {platform.node()}. Its next start runs:", *summary(saved)]
-        lines.append(unsaved or f"Saved in {file}. To start it: {workspace.task('start')}")
+        lines.append(f"Saved in {file}. To start it: {workspace.task('start')}")
         chosen = bool(saved["mission"]) or "mission" in asked
-        return lines, chosen and not stack.launched and not unsaved
+        return lines, chosen and not stack.launched
 
     mission = stack.values.get("mission")
     good = bool(mission) or (mission == "" and asked.get("mission") == "")
@@ -644,8 +640,6 @@ def report(
         lines.append(f"BUT NOTHING IS RECORDED: {stack.unrecorded}. {workspace.task('bags')}")
     good = good and not (refused or absent or wrong or stack.disagreements or stack.unrecorded)
 
-    if unsaved:
-        return [*lines, unsaved], False
     # What nobody asked for now: a stack launched by hand, or before the last change
     others = differences({n: v for n, v in saved.items() if n not in asked}, stack.values)
     if others:
@@ -728,16 +722,11 @@ def main(argv=None) -> int:
         stack.refused = {n: why if r == reason else r for n, r in stack.refused.items()}
 
     # What the stack refuses would not run after a start either.
-    unsaved = ""
     kept = {name: value for name, value in asked.items() if name not in stack.refused}
     if kept and not stack.elsewhere:
-        try:
-            values = {name: to_text(name, value) for name, value in (saved | kept).items()}
-            save(path, text | values)
-            saved |= kept
-        except OSError as error:  # such as a full disk
-            unsaved = str(error)
-    lines, good = report(asked, saved, stack, path, unsaved)
+        saved |= kept
+        save(path, text | {name: to_text(name, value) for name, value in saved.items()})
+    lines, good = report(asked, saved, stack, path)
     print("\n".join(lines))
     is_vehicles = stack.elsewhere and not stack.simulated
     if is_vehicles or not (stack.nodes or host.is_vehicle()):

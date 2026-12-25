@@ -380,23 +380,6 @@ def test_without_a_stack_it_says_so():
     assert not good  # its next start would run nothing
 
 
-def test_a_disk_that_is_full_is_said(tmp_path, capsys, monkeypatch):
-    """The stack that runs has it; one that starts after a battery swap would not."""
-    path = tmp_path / "run.env"
-    run_config.save(path, {"mission": "gate", "role": "SURVEY"})
-    values = DEFAULTS | {"mission": "gate", "role": "SEARCH"}
-    monkeypatch.setattr(run_config, "ask_stack", lambda *_: Stack(nodes=NODES, values=values))
-
-    def full(*_):
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(run_config.os, "fsync", full)
-    assert run_config.main(["search", "--file", str(path)]) == 1
-    out = capsys.readouterr().out
-    assert "SEARCH & Rescue" in out and "NOT SAVED" in out and "No space left" in out
-    assert "is saved" not in out and run_config.load(path)["role"] == "SURVEY"
-
-
 def test_a_shortened_run_is_not_overlooked():
     """Set for the second run of a slot, it would cost the next slot's first run its last tasks."""
     assert run_config.say("run_time", 900.0) == "15:00"
