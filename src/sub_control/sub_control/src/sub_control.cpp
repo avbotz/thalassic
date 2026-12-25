@@ -436,23 +436,8 @@ void SubControl::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg) {
 
 void SubControl::dvl_callback(const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr msg) {
     dvl_time_ = stamp_of(msg->header);
-    dvl_readings_.push_back(msg);
-    if (dvl_readings_.size() > 3) {
-        dvl_readings_.pop_front();
-    }
     const auto& velocity = msg->twist.twist.linear;
-    hindrance_.measured(dvl_time_->seconds(), {velocity.x, velocity.y}, state_.linear_velocity.head<2>().norm(),
-                        pull());
-    pass_on_stop(*dvl_time_);
-}
-
-void SubControl::pass_on_stop(const rclcpp::Time& now) {
-    // They have the stamps they came with, so the EKF goes back to the moment of the collision and is right about the
-    // way since, too.
-    const auto readings = std::min(static_cast<std::size_t>(hindrance_.stopped(now.seconds())), dvl_readings_.size());
-    for (std::size_t i = dvl_readings_.size() - readings; i < dvl_readings_.size(); ++i) {
-        reckoned_velocity_pub_->publish(*dvl_readings_[i]);
-    }
+    hindrance_.measured(dvl_time_->seconds(), std::hypot(velocity.x, velocity.y), pull());
 }
 
 void SubControl::altitude_callback(const sensor_msgs::msg::Range::SharedPtr msg) {
@@ -617,7 +602,7 @@ void SubControl::rebase() {
     } else {
         heading_offset_.reset();
     }
-    hindrance_.reset();
+    hindrance_ = {};
     // Currents and buoyancy errors did not turn with the frame.
     controller_.rotate_world(-Eigen::Rotation2Dd(reset_origin_.rotation()).angle());
     // The command in force is not any more, and whoever gave it has to give it again in the new frame.
@@ -747,8 +732,10 @@ void SubControl::apply_command(const MotionCommand& command, const std::string& 
     } else {
         // The last run's mission may still send its stop.
         commanded_ = commanded_ || command.asks_for_motion();
-        // Held, its reference has run on ahead, and would have to come all the way back first.
-        let_go_ = let_go_ || (held_ && hindrance_.silent(this->now().seconds()));
+        if (held_ && hindrance_.silent(this->now().seconds())) {
+            // Its reference has run on ahead of the estimate, which stands still.
+            generator_.restart(tracked_pose());
+        }
     }
     acknowledge(id, rejected);
 }
@@ -840,8 +827,8 @@ void SubControl::publish_zero_thrusters(const rclcpp::Time& now) {
     last_output_ = ThrusterOutput{};
     last_wrench_.setZero();
     // Without thrust it goes nowhere, and nothing need hold it.
-    hindrance_.reset();
-    held_ = let_go_ = false;
+    hindrance_ = {};
+    held_ = false;
 }
 
 void SubControl::update_measured(const rclcpp::Time& now) {
@@ -982,7 +969,7 @@ void SubControl::run() {
     std::array<bool, NUM_DOF> active{};
     std::array<bool, NUM_DOF> held{};
     for (int axis = 0; axis < NUM_DOF; ++axis) {
-        generator_.set_passive(axis, roles.follows[axis] || (axis <= Y && let_go_));
+        generator_.set_passive(axis, roles.follows[axis]);
         const bool pushed = generator_.mode(axis) == AxisMode::EFFORT;
         active[axis] = roles.feedback[axis] && !pushed;
         held[axis] = roles.holds[axis] && !pushed;
@@ -995,9 +982,15 @@ void SubControl::run() {
         limits.z_max = pose[Z] - state_.position.z() - params_.safety.min_depth;
     }
     generator_.update(now.seconds(), dt, pose, limits);
-    hindrance_.turned(now.seconds(), wrap_angle(pose[YAW] - generator_.position()[YAW]), generator_.velocity()[YAW],
-                      pull());
-    pass_on_stop(now);
+    const double heading_error = wrap_angle(pose[YAW] - generator_.position()[YAW]);
+    const bool was_held =
+        std::exchange(held_, hindrance_.holds(now.seconds(), pull(), heading_error, generator_.velocity()[YAW]));
+    if (held_ && !was_held) {
+        RCLCPP_WARN(this->get_logger(), "something holds the vehicle: it does not go where it is sent");
+    } else if (was_held && !held_) {
+        // What they gathered against it would go on pressing the vehicle there.
+        controller_.forget_level_forces();
+    }
     publish_expected_velocity(now);
     ControlReference reference{generator_.position(), generator_.velocity(), generator_.acceleration()};
     if (held_ && hindrance_.silent(now.seconds())) {
@@ -1046,18 +1039,6 @@ void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
     // the vehicle goes, so there it stays at the speed it has.
     Eigen::Vector3d velocity = state_.orientation * state_.linear_velocity;
     const Eigen::Vector3d asked = (generator_.velocity() + generator_.acceleration() / EKF_ACCELERATION_GAIN).head<3>();
-    const bool held = hindrance_.holds(now.seconds(), state_.position.head<2>(), pull());
-    if (held && !held_) {
-        RCLCPP_WARN(this->get_logger(), "something holds the vehicle: it does not go where it is sent");
-    }
-    // Its reference has got ahead of the estimate meanwhile. The DVL would make up for that, but without it every later
-    // move would end that much short.
-    let_go_ = held_ && !held && hindrance_.silent(now.seconds());
-    held_ = held;
-    if (hindrance_.left(velocity.head<2>(), pull())) {
-        // What the integrators gathered while it was held would go on pressing it there.
-        controller_.restore_level_forces();
-    }
     if (held_) {
         velocity.head<2>().setZero();
     } else if (generator_.mode(X) != AxisMode::EFFORT) {

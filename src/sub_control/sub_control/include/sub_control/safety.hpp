@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -50,54 +51,26 @@ struct AxisRoles {
 AxisRoles axis_roles(bool xy_measured, bool reckoned, bool z_measured, const std::array<bool, NUM_DOF>& controllable,
                      bool straight = true);
 
-// Whether something holds the vehicle: it ran into it, or it has been pulled somewhere for a while and has not gone
-// there. All that predicts its motion goes by the reference, and in a gap of the DVL's would walk away from where it
-// is.
+// Whether something holds the vehicle: by the DVL it does less than a quarter of what it is pulled at, for a second or
+// at the last two readings before a silence, or it was pushed off its heading in one. The estimate goes by the
+// reference between readings, and would walk away from it. It stays held until the DVL has it go, or until it is pulled
+// back.
 class Hindrance {
    public:
-    // At each reading of the DVL: when [s], how fast it goes over ground, in the DVL's own axes, how fast the EKF has
-    // it go, and the pull on it in x and y of odom [m/s]: how fast its reference goes, and how far that is ahead of it,
-    // to be made up in a second. The reference may have come to rest there.
-    void measured(double time, const Eigen::Vector2d& velocity, double estimated, const Eigen::Vector2d& pull);
-    // In every cycle: how far its heading is off its reference's [rad], and how fast that turns [rad/s]. What stops a
-    // vehicle also turns it, as that is hardly ever right ahead of its middle, and nothing else turns it so far within
-    // a silence of the DVL: from then on it is held, until it is pulled back, as that may have given way.
-    void turned(double now, double heading_error, double rate, const Eigen::Vector2d& pull);
-    // How many of the last readings say that something stopped it, once for each reading, else none. The EKF, which
-    // does not expect it of a vehicle that cannot brake like that, takes them for nonsense. So may two be; it takes a
-    // third that agrees, unless the DVL has fallen silent since. At any time `now` [s], and from then on it is held.
-    int stopped(double now);
-    // Whether it holds a vehicle that is `at` [m] by the EKF and pulled that way. Without readings the last ones stand,
-    // but only about there, and for the way it was held: the way back may be free, and from a little further back the
-    // way around. Straight on it would come up against the same thing again.
-    bool holds(double now, const Eigen::Vector2d& at, const Eigen::Vector2d& pull);
-    // Whether it is pulled back from what held it last, and had not got past that, going on that way at more than
-    // 0.1 m/s. Once each time.
-    bool left(const Eigen::Vector2d& velocity, const Eigen::Vector2d& pull);
-    // Whether there has been no reading for so long that it may have got free without anybody knowing.
+    // At each reading of the DVL [s]: the speed over ground, and the pull on the vehicle in x and y of odom [m/s]: how
+    // fast its reference goes, and how far that is ahead, to be made up in a second.
+    void measured(double time, double speed, const Eigen::Vector2d& pull);
+    // In every cycle, with how far its heading is off its reference's [rad] and how fast that turns [rad/s].
+    bool holds(double now, const Eigen::Vector2d& pull, double heading_error, double turn_rate);
+    // No reading for so long that it may have got free without anybody knowing.
     bool silent(double now) const;
-    void reset() { *this = Hindrance{}; }
 
    private:
-    struct Reading {
-        double time{0.0};
-        Eigen::Vector2d velocity{Eigen::Vector2d::Zero()};
-        bool slower{false};  // than the EKF had it
-    };
-    std::optional<Reading> last_;
-    int agreeing_{0};  // up to the last one
-    bool told_{false};
-    // [rad] So far off its heading to either side it lately was by itself, at the DVL's readings, up to this one.
-    double left_{0.0}, right_{0.0};
-    std::optional<double> heading_at_;
-    double fastest_{0.0};     // [rad/s] that its reference has turned since then
-    bool pushed_{false};      // farther than that, since then
-    bool by_heading_{false};  // nothing else says that it is held
-    std::optional<double> since_;
-    Eigen::Vector2d way_{Eigen::Vector2d::Zero()};
-    std::optional<Eigen::Vector2d> place_;              // [m] where it was held without readings
-    bool away_{false};                                  // it has got away from there since
-    Eigen::Vector2d against_{Eigen::Vector2d::Zero()};  // which way it was held last
+    static constexpr double NEVER = std::numeric_limits<double>::infinity();
+    double heard_{NEVER};                 // the last reading
+    double since_{NEVER};                 // it has not gone where it was pulled
+    double upset_{-NEVER};                // its heading was off for another reason
+    std::optional<Eigen::Vector2d> way_;  // it was pulled when it was held
 };
 
 // Where the origin of a new odom frame lies in the old one, if `next` cannot be where the vehicle got to in `elapsed`

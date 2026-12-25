@@ -180,288 +180,87 @@ TEST(AxisRoles, ThrustersThatOnlyPushDiagonallyLeaveItsPlaceAlone) {
     EXPECT_TRUE(roles.feedback[Z] && roles.feedback[YAW]);
 }
 
-TEST(Hindrance, HoldsAVehicleThatDoesNotFollow) {
-    const Eigen::Vector2d ahead(0.5, 0.1);
-    Hindrance hindrance;
-    double time = 100.0;
-    // It stands there, without a reading for so long.
-    const auto holds = [&](const Eigen::Vector2d& pull, double x = 0.0, double y = 0.0, double silent = 0.0) {
-        return hindrance.holds(time + silent, {x, y}, pull);
-    };
-    EXPECT_FALSE(holds(ahead));
-    // The EKF is right about its speed.
-    const auto swims = [&](double seconds, double speed, const Eigen::Vector2d& pull) {
-        for (double left = seconds; left > 1e-9; left -= 0.25) {
-            hindrance.measured(time += 0.25, {speed, 0.0}, speed, pull);
-            EXPECT_EQ(hindrance.stopped(time), 0);
-        }
-    };
-    // It sets off slowly, and is there.
-    swims(1.0, 0.02, {0.04, 0.0});
-    swims(0.75, 0.03, {0.15, 0.0});
-    swims(2.0, 0.2, ahead);
-    EXPECT_FALSE(holds(ahead));
-    // It hovers, a little beside where it should.
-    swims(5.0, 0.0, {0.1, 0.1});
-    EXPECT_FALSE(holds({0.1, 0.1}));
-    // It runs against something, and pushes.
-    swims(0.75, 0.1, ahead);
-    EXPECT_FALSE(holds(ahead));
-    swims(1.0, 0.03, ahead);
-    EXPECT_TRUE(holds(ahead));
-    // The DVL falls silent: nothing has changed, unless it is to go back. Nor if it is to stay.
-    EXPECT_FALSE(hindrance.silent(time + 0.5));
-    EXPECT_TRUE(hindrance.silent(time + 0.7));
-    EXPECT_TRUE(holds({0.3, -0.1}, 2.0, 1.0, 0.7));
-    EXPECT_FALSE(holds({-0.2, 0.0}, 2.0, 1.0, 0.8));
-    EXPECT_FALSE(holds(Eigen::Vector2d::Zero(), 2.0, 1.0, 0.9));
-    // From where it has backed off to it can go around that; but straight on it comes up against it again.
-    EXPECT_FALSE(holds(ahead, 1.5, 0.9, 5.0));
-    EXPECT_FALSE(holds({0.1, 0.5}, 1.5, 1.0, 6.0));
-    EXPECT_FALSE(holds(ahead, 1.8, 1.7, 7.0));
-    EXPECT_FALSE(holds(ahead, 2.6, 1.7, 8.0));
-    EXPECT_TRUE(holds(ahead, 1.95, 1.0, 9.0));
-    EXPECT_TRUE(holds(ahead, 2.3, 1.1, 10.0));
-    time += 2.75;
-    swims(0.25, 0.4, ahead);
-    EXPECT_FALSE(holds(ahead));
-    swims(2.0, 0.0, ahead);
-    EXPECT_TRUE(holds(ahead));
-    // Slow, against a current or with half its thrust, is not held; and it need not be pulled hard to be.
-    swims(4.0, 0.16, ahead);
-    EXPECT_FALSE(holds(ahead));
-    swims(2.0, 0.0, {0.3, 0.0});
-    EXPECT_TRUE(holds(ahead));
-    hindrance.reset();
-    EXPECT_FALSE(holds(ahead));
-    EXPECT_FALSE(hindrance.silent(time + 5.0)) << "nobody has heard it yet";
-}
-
-TEST(Hindrance, SaysOnceThatItIsLeft) {
-    const Eigen::Vector2d ahead(0.5, 0.1), still(0.0, 0.0);
-    Hindrance hindrance;
-    double time = 100.0;
-    const auto held = [&] {
-        for (int i = 0; i < 8; ++i) {
-            hindrance.measured(time += 0.25, Eigen::Vector2d::Zero(), 0.0, ahead);
-        }
-        return hindrance.holds(time, Eigen::Vector2d::Zero(), ahead);
-    };
-    EXPECT_FALSE(hindrance.left(still, -ahead)) << "nothing has held it";
-    ASSERT_TRUE(held());
-    EXPECT_FALSE(hindrance.left(still, ahead));
-    EXPECT_FALSE(hindrance.left(still, still));
-    EXPECT_TRUE(hindrance.left(still, -ahead));
-    EXPECT_FALSE(hindrance.left(still, -ahead)) << "once";
-    // On its way back before the reference has come back past it.
-    ASSERT_TRUE(held());
-    EXPECT_FALSE(hindrance.left({-0.3, 0.0}, ahead));
-    EXPECT_TRUE(hindrance.left({-0.3, 0.0}, -ahead));
-    // It got past it, and is sent back later.
-    ASSERT_TRUE(held());
-    EXPECT_FALSE(hindrance.left({0.3, 0.0}, ahead));
-    EXPECT_FALSE(hindrance.left(still, -ahead));
-}
-
-class Collision : public ::testing::Test {
+class HindranceTest : public ::testing::Test {
    protected:
-    // What it makes of the DVL's next reading, `after` [s] the last, while the EKF has the vehicle go at `estimated`.
-    int reads(double x, double y, double estimated, double after = 0.1) {
-        hindrance.measured(time += after, {x, y}, estimated, ahead);
-        return hindrance.stopped(time);
+    // So long the DVL has it go at that speed, however it is pulled.
+    void swims(double seconds, double speed, const Eigen::Vector2d& pull) {
+        for (int i = 0; i < static_cast<int>(std::round(seconds / 0.25)); ++i) {
+            hindrance.measured(time += 0.25, speed, pull);
+        }
+    }
+    // After a silence, with its heading off by so much while its reference's turns at `rate`.
+    bool holds(const Eigen::Vector2d& pull, double silence = 0.0, double heading_error = 0.0, double rate = 0.0) {
+        return hindrance.holds(time + silence, pull, heading_error, rate);
     }
 
-    bool holds(const Eigen::Vector2d& pull, double silent = 0.0, const Eigen::Vector2d& at = Eigen::Vector2d::Zero()) {
-        return hindrance.holds(time + silent, at, pull);
-    }
-
-    const Eigen::Vector2d ahead{0.5, 0.1};  // [m/s] the pull on it
+    const Eigen::Vector2d ahead{0.5, 0.1};  // [m/s]
     Hindrance hindrance;
     double time{100.0};
 };
 
-TEST_F(Collision, TurnsAVehicleWhileNobodyHearsHowFastItGoes) {
-    double heading = 0.05;  // [rad] off its reference's, as it always is by a little
-    double rate = 0.0;
-    const auto held = [&](double silent, const Eigen::Vector2d& pull) {
-        hindrance.turned(time + silent, heading, rate, pull);
-        return holds(pull, silent);
-    };
-    reads(0.5, 0.0, 0.5);
-    EXPECT_FALSE(held(0.0, ahead));
-    heading = 0.2;
-    EXPECT_FALSE(held(0.3, ahead)) << "the next reading may still come";
-    EXPECT_TRUE(held(0.7, ahead));
-    // Without thrust its heading comes back. That does not say that the way is free, or the estimate would walk on bit
-    // by bit.
-    heading = 0.05;
-    EXPECT_TRUE(held(3.0, ahead));
-    // Sent back, it swings over, and is free to go. Then it may try again: that may have been something that gives way.
-    heading = -0.2;
-    EXPECT_FALSE(held(3.1, -ahead)) << "it cannot get free";
-    EXPECT_FALSE(held(3.2, -ahead));
-    heading = 0.05;
-    EXPECT_FALSE(held(6.0, ahead));
-    // On its way, still by dead reckoning, it comes up against something else.
-    heading = -0.15;
-    EXPECT_TRUE(held(7.0, ahead));
-    // The DVL has it go on, with its heading as far off as before.
-    reads(0.5, 0.0, 0.5);
-    EXPECT_FALSE(held(0.0, ahead));
-    EXPECT_FALSE(held(0.7, ahead));
-    // Nothing is in the way of one that waits somewhere,
-    heading = 0.2;
-    EXPECT_FALSE(held(0.8, 0.1 * ahead));
-    // or that was told to turn, and does not keep up, or goes on for a moment.
-    reads(0.5, 0.0, 0.5);
-    EXPECT_FALSE(held(0.0, ahead));
-    rate = 1.0;
-    heading = -0.2;
-    EXPECT_FALSE(held(0.7, ahead));
-    rate = 0.0;
-    heading = 0.4;
-    EXPECT_FALSE(held(0.9, ahead));
-    // Some seconds later that turn is no excuse any more.
-    heading = 0.2;
-    for (double silent = 1.0; silent < 10.0; silent += 0.02) {
-        ASSERT_FALSE(held(silent, ahead)) << silent;
-    }
-    heading = 0.4;
-    EXPECT_TRUE(held(10.0, ahead));
-}
-
-TEST_F(Collision, WhichTheReadingsToldOfIsNoneOnTheWayBack) {
-    // Something holds it, by the DVL. It is sent back, comes free, swings over, and the DVL falls silent.
-    for (int i = 0; i < 15; ++i) {
-        reads(0.0, 0.0, 0.0);
-        hindrance.turned(time, 0.3, 0.0, ahead);
-    }
-    ASSERT_TRUE(holds(ahead));
-    hindrance.turned(time + 0.7, -0.2, 0.0, -ahead);
-    EXPECT_FALSE(holds(-ahead, 0.7));
-    EXPECT_TRUE(holds(ahead, 0.7)) << "that is still there";
-}
-
-TEST_F(Collision, IsNoticedAnyWayThatItIsSentInASilence) {
-    // It set off ahead, and got there. The DVL falls silent, and it is sent back to where it came from.
-    reads(0.0, 0.0, 0.0);
-    reads(0.5, 0.0, 0.5);
-    hindrance.measured(time += 0.1, Eigen::Vector2d::Zero(), 0.0, Eigen::Vector2d::Zero());
-    hindrance.turned(time, 0.0, 0.0, Eigen::Vector2d::Zero());
-    hindrance.turned(time + 2.0, 0.2, 0.0, -ahead);
-    EXPECT_TRUE(holds(-ahead, 2.0));
-}
-
-TEST_F(Collision, IsNoticedOnTheWayHomeFromAnEarlierOneToo) {
-    const auto held = [&](double silent, double heading, const Eigen::Vector2d& pull, const Eigen::Vector2d& at) {
-        hindrance.turned(time + silent, heading, 0.0, pull);
-        return holds(pull, silent, at);
-    };
-    reads(0.5, 0.0, 0.5);
-    EXPECT_FALSE(held(0.0, 0.0, ahead, {0.0, 0.0}));
-    ASSERT_TRUE(held(1.0, 0.2, ahead, {1.0, 0.0}));
-    // Sent back, it swings over; it gets past, and all is well for a while.
-    EXPECT_FALSE(held(1.1, -0.2, -ahead, {1.0, 0.0}));
-    EXPECT_FALSE(held(3.0, 0.0, -ahead, {0.6, 0.0}));
-    EXPECT_FALSE(held(5.0, 0.0, {0.0, 0.5}, {0.6, 0.6}));
-    EXPECT_FALSE(held(9.0, 0.0, ahead, {4.0, 0.6}));
-    // Home again it comes up against the same thing, from its other side.
-    EXPECT_FALSE(held(15.0, 0.0, -ahead, {2.0, 0.0}));
-    EXPECT_TRUE(held(17.0, 0.2, -ahead, {1.2, 0.0}));
-}
-
-TEST_F(Collision, IsNoticedIfTheDvlWasNeverHeard) {
-    EXPECT_FALSE(hindrance.silent(time));
-    hindrance.turned(time, 0.05, 0.0, ahead);
+TEST_F(HindranceTest, HoldsAVehicleThatDoesNotFollow) {
+    // It sets off slowly, is there, hovers a little beside where it should, and goes on with half its thrust.
+    swims(1.0, 0.02, {0.04, 0.0});
+    swims(0.75, 0.03, {0.15, 0.0});
+    swims(2.0, 0.2, ahead);
     EXPECT_FALSE(holds(ahead));
-    hindrance.turned(time + 20.0, 0.08, 0.0, ahead);
-    EXPECT_FALSE(holds(ahead, 20.0));
-    hindrance.turned(time + 21.0, 0.25, 0.0, ahead);
-    EXPECT_TRUE(holds(ahead, 21.0));
-}
-
-TEST_F(Collision, IsNotWhatAVehicleThatSwingsTakesItselfFor) {
-    // Its gains do not fit: its heading goes to and fro by 0.15 rad.
-    for (int i = 0; i < 80; ++i) {
-        reads(0.5, 0.0, 0.5);
-        hindrance.turned(time, 0.15 * std::sin(time), 0.0, ahead);
-    }
-    for (double silent = 0.0; silent < 7.0; silent += 0.02) {
-        hindrance.turned(time + silent, 0.15 * std::sin(time + silent), 0.0, ahead);
-        ASSERT_FALSE(holds(ahead, silent)) << silent;
-    }
-    hindrance.turned(time + 7.0, 0.5, 0.0, ahead);
-    EXPECT_TRUE(holds(ahead, 7.0));
-}
-
-TEST_F(Collision, StopsAVehicleAtOnce) {
-    reads(0.5, 0.0, 0.5);
-    EXPECT_EQ(reads(0.02, 0.05, 0.5), 0);
-    EXPECT_EQ(reads(0.01, -0.02, 0.5), 0);
+    swims(5.0, 0.0, {0.1, 0.1});
+    EXPECT_FALSE(holds({0.1, 0.1}));
+    swims(4.0, 0.16, ahead);
     EXPECT_FALSE(holds(ahead));
-    EXPECT_EQ(reads(0.0, 0.0, 0.5), 3);
+    // It runs against something, and pushes.
+    swims(1.0, 0.03, ahead);
+    EXPECT_FALSE(holds(ahead));
+    swims(0.25, 0.03, ahead);
     EXPECT_TRUE(holds(ahead));
-    EXPECT_FALSE(holds(-ahead));
-    EXPECT_EQ(hindrance.stopped(time + 5.0), 0) << "once is enough";
-    // The EKF has heard: there is nothing more to tell it.
-    EXPECT_EQ(reads(0.0, 0.0, 0.05), 0);
-    EXPECT_TRUE(holds(ahead));
+    // The DVL falls silent: nothing has changed until it is sent back. Then it may try again.
+    EXPECT_FALSE(hindrance.silent(time + 0.5));
+    EXPECT_TRUE(hindrance.silent(time + 0.7));
+    EXPECT_TRUE(holds({0.3, -0.1}, 5.0));
+    EXPECT_FALSE(holds(-ahead, 6.0));
+    EXPECT_FALSE(holds(ahead, 7.0));
     // It slips past.
-    EXPECT_EQ(reads(0.2, 0.0, 0.05), 0);
-    EXPECT_FALSE(holds(ahead));
-    // It is only slowed down, and goes on along something.
-    reads(0.2, 0.1, 0.5);
-    reads(0.2, 0.15, 0.5);
-    EXPECT_EQ(reads(0.2, 0.12, 0.5), 3);
+    time += 7.0;
+    swims(2.0, 0.0, ahead);
+    EXPECT_TRUE(holds(ahead));
+    swims(0.25, 0.4, ahead);
     EXPECT_FALSE(holds(ahead));
 }
 
-TEST_F(Collision, IsNotWhatTheDvlMakesUp) {
-    // One or two readings may be nonsense, and so may more that contradict each other.
-    for (const int wrong : {1, 2}) {
-        for (int i = 0; i < wrong; ++i) {
-            EXPECT_EQ(reads(0.02, 0.0, 0.5), 0);
-        }
-        EXPECT_EQ(reads(0.5, 0.0, 0.5), 0);
-        EXPECT_FALSE(holds(ahead)) << wrong;
-    }
-    for (const double y : {0.0, 0.15, 0.0, -0.15}) {
-        EXPECT_EQ(reads(0.05, y, 0.5), 0) << y;
-    }
-    for (const double y : {0.1, -0.1, 0.1, -0.1}) {
-        EXPECT_EQ(reads(0.1, y, 0.5), 0) << "as fast, but another way: " << y;
-    }
-    reads(0.5, 0.0, 0.5);
-    // Those before a gap are of another time.
-    for (int i = 0; i < 4; ++i) {
-        EXPECT_EQ(reads(0.0, 0.0, 0.5, 0.7), 0);
-    }
+TEST_F(HindranceTest, TwoSlowReadingsHoldItOnceTheDvlIsSilent) {
+    swims(1.0, 0.5, ahead);
+    swims(0.25, 0.0, ahead);
+    EXPECT_FALSE(holds(ahead, 0.7));
+    swims(0.25, 0.0, ahead);
+    EXPECT_FALSE(holds(ahead, 0.5));
+    EXPECT_TRUE(holds(ahead, 0.7));
+    EXPECT_FALSE(holds(-ahead, 0.8));
 }
 
-TEST_F(Collision, IsNotTheDvlsDelay) {
-    for (int i = 0; i < 4; ++i) {  // while it sets off
-        EXPECT_EQ(reads(0.3, 0.0, 0.4), 0);
-    }
-    for (int i = 0; i < 4; ++i) {  // and while it brakes
-        EXPECT_EQ(reads(0.5, 0.0, 0.25), 0);
-    }
-    EXPECT_FALSE(holds(ahead));
+TEST_F(HindranceTest, WhatTurnsItInASilenceHoldsIt) {
+    swims(1.0, 0.5, ahead);
+    EXPECT_FALSE(holds(ahead, 0.3, 0.2)) << "the next reading may still come";
+    EXPECT_FALSE(holds(ahead, 0.7, 0.1)) << "as it always is by a little";
+    EXPECT_FALSE(holds({0.1, 0.0}, 0.7, 0.2)) << "it only waits";
+    EXPECT_TRUE(holds(ahead, 0.7, 0.2));
+    // Without thrust its heading comes back, which does not say that the way is free.
+    EXPECT_TRUE(holds(ahead, 3.0, 0.0));
+    // Sent back it swings over, and is free. Then the next thing may be in its way.
+    EXPECT_FALSE(holds(-ahead, 3.1, -0.2));
+    EXPECT_FALSE(holds(-ahead, 5.0, -0.2));
+    EXPECT_TRUE(holds(-ahead, 5.2, -0.2));
+    // Nor is it held if it was told to turn, and does not keep up.
+    swims(1.0, 0.5, ahead);
+    EXPECT_FALSE(holds(ahead, 0.7, 0.3, 1.0));
+    EXPECT_FALSE(holds(ahead, 2.6, 0.3));
+    EXPECT_TRUE(holds(ahead, 2.8, 0.3));
 }
 
-TEST_F(Collision, TakesTwoReadingsIfTheDvlFallsSilent) {
-    // At 4 Hz the third one is there by then.
-    reads(0.0, 0.0, 0.5);
-    reads(0.01, 0.0, 0.5, 0.25);
-    EXPECT_EQ(hindrance.stopped(time + 0.5), 0);
-    EXPECT_FALSE(holds(ahead));
-    EXPECT_EQ(hindrance.stopped(time + 0.65), 2);
-    EXPECT_TRUE(holds(ahead, 0.65));
-    EXPECT_EQ(hindrance.stopped(time + 0.7), 0);
-    // But not one.
-    reads(0.5, 0.0, 0.5, 3.0);
-    reads(0.0, 0.0, 0.5);
-    EXPECT_EQ(hindrance.stopped(time + 3.0), 0);
-    EXPECT_FALSE(holds(ahead));
+TEST_F(HindranceTest, TheSilenceOfADvlThatWasNeverHeardCounts) {
+    EXPECT_FALSE(hindrance.silent(time));
+    EXPECT_FALSE(holds(ahead, 0.0, 0.2));
+    EXPECT_FALSE(holds(ahead, 0.5, 0.2));
+    EXPECT_TRUE(holds(ahead, 0.7, 0.2));
 }
 
 TEST(RunMarker, OnlyAFreshOneCounts) {

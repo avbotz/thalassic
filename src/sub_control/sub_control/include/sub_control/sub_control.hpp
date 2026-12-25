@@ -35,7 +35,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <deque>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -86,8 +85,6 @@ class SubControl : public rclcpp::Node {
     void publish_zero_thrusters(const rclcpp::Time& now);
     // What the EKF should expect of x and y until the DVL says otherwise, and take for measured while it says nothing.
     void publish_expected_velocity(const rclcpp::Time& now);
-    // To the EKF, past its gate, what the DVL said of a collision.
-    void pass_on_stop(const rclcpp::Time& now);
     void publish_diagnostics(const rclcpp::Time& now, const ThrusterOutput& output, const Vector6d& wrench);
     void diagnose_arming(diagnostic_updater::DiagnosticStatusWrapper& status);
     void diagnose_sensors(diagnostic_updater::DiagnosticStatusWrapper& status);
@@ -151,7 +148,6 @@ class SubControl : public rclcpp::Node {
     std::optional<rclcpp::Time> imu_time_;       // any IMU message: attitude is measured
     std::optional<rclcpp::Time> imu_rate_time_;  // the gyro rate in state_ came from the IMU
     std::optional<rclcpp::Time> dvl_time_;
-    std::deque<geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr> dvl_readings_;  // the last three
     std::optional<rclcpp::Time> depth_time_;
     double altitude_{NAN};
     std::optional<rclcpp::Time> altitude_time_;
@@ -203,7 +199,6 @@ class SubControl : public rclcpp::Node {
     bool reckoning_{false};
     Hindrance hindrance_;
     bool held_{false};
-    bool let_go_{false};  // by that, without readings: the reference goes on from the estimate
     std::optional<rclcpp::Time> last_update_time_;
     // The last MotionSetpoint taken up, and why it was rejected ("" if applied).
     std::uint64_t command_id_{0};

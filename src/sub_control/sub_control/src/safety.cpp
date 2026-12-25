@@ -13,34 +13,12 @@ namespace {
 // [s] A vehicle whose thrusters stopped coasts about this long.
 constexpr double COAST = 1.0;
 
-// A vehicle that is pulled at least this much [m/s], and for this long [s] does less than this share of it, is held.
-// One that sets off, with half the thrust that it should have, does more; one that hovers is less far off its mark.
-constexpr double HELD_ABOVE = 0.2;
-constexpr double HELD_AFTER = 1.0;
-constexpr double HELD_SHARE = 0.25;
-// Without readings it is held where it was, but for so much [m] back from there and to the sides. The mission backs off
-// by 0.5.
-constexpr double BACK_FROM_IT = 0.1;
-constexpr double BESIDE_IT = 0.5;
-// Faster than this [m/s] it goes by itself.
-constexpr double GOES = 0.1;
-
-// Pushed so much farther [rad] off its reference's heading than it lately was by itself, something is in its way: by
-// more if it was told to turn since the DVL's last reading, for each rad/s. In simulated runs one with nothing in its
-// way was off by 0.02 more at most. What it did lately counts for less with each reading: one whose gains do not fit
-// swings slowly.
-constexpr double TURNED_BY = 0.1;
-constexpr double TURNING = 0.4;
-constexpr double KEPT = 0.99;
-// So does a turn with each cycle, and is forgotten some seconds later.
-constexpr double TURN_KEPT = 0.995;
-
-// One that the DVL has go this much slower [m/s] than the EKF, in so many readings no further apart than this in time
-// [s] and speed [m/s], was stopped by something. The DVL's delay alone, while it brakes or sets off, is half of it.
-constexpr double STOPPED_BY = 0.2;
-constexpr int ENOUGH = 3;
-constexpr double STOPPED_WITHIN = 0.6;
-constexpr double AGREE = 0.1;
+// Pulled at least this much [m/s] and for this long [s] doing less than this share of it, it is held. One that sets off
+// with half its thrust does more.
+constexpr double HELD_ABOVE = 0.2, HELD_AFTER = 1.0, HELD_SHARE = 0.25;
+constexpr double SILENT_AFTER = 0.6;  // [s]
+// What stops a vehicle also turns it [rad]. So does a turn [rad/s], or coming free, and for a while after [s].
+constexpr double PUSHED_BY = 0.12, TURNS = 0.05, UPSET_FOR = 2.0;
 
 Eigen::Isometry2d planar(const Eigen::Vector3d& position, double yaw) {
     return Eigen::Translation2d(position.head<2>()) * Eigen::Rotation2Dd(yaw);
@@ -98,96 +76,36 @@ AxisRoles axis_roles(bool xy_measured, bool reckoned, bool z_measured, const std
     return roles;
 }
 
-void Hindrance::measured(double time, const Eigen::Vector2d& velocity, double estimated, const Eigen::Vector2d& pull) {
-    const double speed = velocity.norm();
-    const Reading reading{.time = time, .velocity = velocity, .slower = estimated - speed > STOPPED_BY};
-    const bool agrees =
-        last_ && last_->slower && time - last_->time <= STOPPED_WITHIN && (velocity - last_->velocity).norm() <= AGREE;
-    agreeing_ = !reading.slower ? 0 : agrees ? agreeing_ + 1 : 1;
-    told_ = false;
-    last_ = reading;
-    place_.reset();
+void Hindrance::measured(double time, double speed, const Eigen::Vector2d& pull) {
+    heard_ = time;
     if (pull.norm() < HELD_ABOVE || speed > HELD_SHARE * pull.norm()) {
-        since_.reset();
-        way_.setZero();
+        since_ = NEVER;
+        way_.reset();
         return;
     }
-    since_ = since_.value_or(time);
-    way_ = pull;
-    away_ = false;
-}
-
-void Hindrance::turned(double now, double heading_error, double rate, const Eigen::Vector2d& pull) {
-    if (!last_) {
-        // Its silence begins here, if the DVL is never heard at all.
-        last_ = Reading{.time = now};
-    }
-    if (heading_at_ != last_->time) {
-        heading_at_ = last_->time;
-        left_ = std::max(KEPT * left_, heading_error);
-        right_ = std::min(KEPT * right_, heading_error);
-        fastest_ = 0.0;
-        pushed_ = by_heading_ = false;
-    }
-    fastest_ = std::max(TURN_KEPT * fastest_, std::abs(rate));
-    const double limit = TURNED_BY + TURNING * fastest_;
-    const double off = std::max(heading_error - left_, right_ - heading_error);
-    // On the way back its heading swings over as it comes free, and nothing new is in its way there.
-    const bool back = !away_ && pull.dot(way_) < 0.0;
-    if (off < limit / 2.0) {
-        pushed_ = false;
-    } else if (off > limit && !pushed_ && !back && silent(now) && pull.norm() >= HELD_ABOVE) {
-        pushed_ = by_heading_ = true;
-        since_ = last_->time - HELD_AFTER;
+    since_ = std::min(since_, time);
+    if (time - since_ >= HELD_AFTER) {
         way_ = pull;
-        place_.reset();
-        away_ = false;
-    }
-    if (back && by_heading_) {
-        since_.reset();
-        by_heading_ = false;
     }
 }
 
-int Hindrance::stopped(double now) {
-    const bool enough = agreeing_ >= ENOUGH || (agreeing_ == ENOUGH - 1 && silent(now));
-    if (!enough || told_) {
-        return 0;
+bool Hindrance::holds(double now, const Eigen::Vector2d& pull, double heading_error, double turn_rate) {
+    heard_ = std::min(heard_, now);  // the silence of a DVL that was never heard begins here
+    const bool back = way_ && pull.dot(*way_) < 0.0;
+    if (back || std::abs(turn_rate) > TURNS) {
+        upset_ = now;
     }
-    told_ = true;
-    if (since_) {
-        since_ = std::min(*since_, last_->time - HELD_AFTER);
+    if (back) {
+        way_.reset();
+        since_ = NEVER;
+    } else if (!way_ && silent(now) && pull.norm() >= HELD_ABOVE &&
+               (since_ < heard_ || (now - upset_ > UPSET_FOR && std::abs(heading_error) > PUSHED_BY))) {
+        way_ = pull;
     }
-    return std::min(agreeing_, ENOUGH);
+    return way_.has_value();
 }
 
-bool Hindrance::holds(double now, const Eigen::Vector2d& at, const Eigen::Vector2d& pull) {
-    away_ = away_ || (place_ && (at - *place_).norm() > BESIDE_IT);
-    if (!since_ || last_->time - *since_ < HELD_AFTER || pull.dot(way_) <= 0.0) {
-        return false;
-    }
-    if (silent(now)) {
-        const Eigen::Vector2d off = at - place_.value_or(at);
-        if (off.dot(way_.normalized()) < -BACK_FROM_IT || off.norm() > BESIDE_IT) {
-            return false;
-        }
-        place_ = at;
-    }
-    against_ = way_;
-    return true;
-}
-
-bool Hindrance::left(const Eigen::Vector2d& velocity, const Eigen::Vector2d& pull) {
-    const double along = pull.dot(against_);
-    // It is soon that fast on its way back as well, with its reference still beyond what held it.
-    if (along == 0.0 || (along > 0.0 && velocity.dot(against_.normalized()) <= GOES)) {
-        return false;
-    }
-    against_.setZero();
-    return along < 0.0;
-}
-
-bool Hindrance::silent(double now) const { return last_ && now - last_->time > STOPPED_WITHIN; }
+bool Hindrance::silent(double now) const { return now - heard_ > SILENT_AFTER; }
 
 std::optional<Eigen::Isometry2d> frame_shift(const VehicleState& last, const VehicleState& next, double elapsed,
                                              bool restarted, std::optional<double> heading, double distance) {
