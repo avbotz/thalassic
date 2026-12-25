@@ -4,37 +4,34 @@
   <!-- With the front camera, {view_z} deep, until it is seen: from {view_x} in front of where the course map has it, if that
        does, and there {look_z} deep; and all the way round, here and {steps} times {step} m further on. -->
   <BehaviorTree ID="Find">
-    <Fallback name="find">
+    <ReactiveFallback name="find">
       <PropSeen prop="{prop}" within="8.0"/>
-      <ReactiveFallback name="until_seen">
-        <PropSeen prop="{prop}" within="8.0"/>
-        <Sequence name="look">
-          <ForceSuccess>
-            <Move name="depth" z="{view_z}"/>
-          </ForceSuccess>
-          <ForceSuccess>
-            <Sequence name="on_the_map">
-              <PropSeen name="mapped" prop="{prop}" min_seen="0"/>
-              <SubTree ID="LookAt" prop="{prop}" view_x="{view_x}" look_z="{look_z}"/>
-            </Sequence>
-          </ForceSuccess>
-          <ForceSuccess>
-            <Spin name="around"/>
-          </ForceSuccess>
-          <Repeat num_cycles="{steps}">
-            <Sequence>
-              <ForceSuccess>
-                <Move name="step" frame="relative" x="{step}"/>
-              </ForceSuccess>
-              <ForceSuccess>
-                <Spin name="around"/>
-              </ForceSuccess>
-            </Sequence>
-          </Repeat>
-          <AlwaysFailure name="not_found"/>
-        </Sequence>
-      </ReactiveFallback>
-    </Fallback>
+      <Sequence name="look">
+        <ForceSuccess>
+          <Move name="depth" z="{view_z}"/>
+        </ForceSuccess>
+        <ForceSuccess>
+          <Sequence name="on_the_map">
+            <PropSeen name="mapped" prop="{prop}" min_seen="0"/>
+            <SubTree ID="LookAt" prop="{prop}" view_x="{view_x}" look_z="{look_z}"/>
+          </Sequence>
+        </ForceSuccess>
+        <ForceSuccess>
+          <Spin name="around"/>
+        </ForceSuccess>
+        <Repeat num_cycles="{steps}">
+          <Sequence>
+            <ForceSuccess>
+              <Move name="step" frame="relative" x="{step}"/>
+            </ForceSuccess>
+            <ForceSuccess>
+              <Spin name="around"/>
+            </ForceSuccess>
+          </Sequence>
+        </Repeat>
+        <AlwaysFailure name="not_found"/>
+      </Sequence>
+    </ReactiveFallback>
   </BehaviorTree>
 
   <!-- To both sides, from {view_x} in front of where the course map has {prop}, {look_z} deep there. -->
@@ -84,26 +81,23 @@
        recognize a thing only once in many looks need them all where it most likely is: then it hardly moves, or if sub_vision
        says where there may be one ({maybe}), it stays over that. -->
   <BehaviorTree ID="FindBelow">
-    <Fallback name="find_below">
+    <ReactiveFallback name="find_below">
       <PropSeen prop="{prop}"/>
-      <ReactiveFallback name="until_seen">
-        <PropSeen prop="{prop}"/>
-        <Sequence name="look">
-          <ForceSuccess>
-            <Move name="depth" z="-0.65"/>
-          </ForceSuccess>
-          <Wait msec="2000"/>
-          <Fallback name="how_fast">
-            <Sequence>
-              <SubTree ID="SeesWell"/>
-              <Script code="speed := 1.0"/>
-            </Sequence>
-            <Script code="speed := maybe == 'none' ? 0.1 : 0.35"/>
-          </Fallback>
-          <Spiral spacing="0.7" speed="{speed}" over="{maybe}" tool="down_camera_link" timeout_msec="{timeout_msec}"/>
-        </Sequence>
-      </ReactiveFallback>
-    </Fallback>
+      <Sequence name="look">
+        <ForceSuccess>
+          <Move name="depth" z="-0.65"/>
+        </ForceSuccess>
+        <Wait msec="2000"/>
+        <Fallback name="how_fast">
+          <Sequence>
+            <SubTree ID="SeesWell"/>
+            <Script code="speed := 1.0"/>
+          </Sequence>
+          <Script code="speed := maybe == 'none' ? 0.1 : 0.35"/>
+        </Fallback>
+        <Spiral spacing="0.7" speed="{speed}" over="{maybe}" tool="down_camera_link" timeout_msec="{timeout_msec}"/>
+      </Sequence>
+    </ReactiveFallback>
   </BehaviorTree>
 
   <!-- To {x}, {y} of {prop}, looking ahead, if need be by dead reckoning, and around what stands in the way. A move that
