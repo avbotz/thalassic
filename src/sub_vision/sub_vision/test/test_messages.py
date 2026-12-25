@@ -46,7 +46,7 @@ def test_a_detection_has_the_pose_that_was_made_of_it():
 def test_a_prop_is_upright():
     prop = SimpleNamespace(
         name="gate", id=2, pose=np.array([1.0, 2.0, 3.0, -2.0]), covariance=np.arange(16.0).reshape(4, 4),
-        times_seen=7, stamp=5.25, labels={"recent": "3"},
+        times_seen=7, stamp=5.25, labels={"layout": "v2"},
     )  # fmt: skip
     [message] = prop_array("sub/odom", [prop]).props
     assert (message.header.stamp.sec, message.header.stamp.nanosec) == (5, 250_000_000)

@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import itertools
 import math
-from bisect import bisect_left
 from collections import Counter, deque
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -328,7 +327,6 @@ class Track:
         self.first = (frame.stamp, frame.camera.position, frame.camera.rotation[:, 2])
         # Some of the places it was seen from, and the sides of its box from there
         self.views: deque[tuple[np.ndarray, np.ndarray]] = deque(maxlen=VIEWS)
-        self.sightings: deque[float] = deque(maxlen=250)
         self.times_seen = 0
         self.apart = self.confirmed = self.lost = False
         # Where it was once it had been seen often enough, and the sigma of that [m]
@@ -451,7 +449,6 @@ class Track:
         )
         self.stamp, self.moment = max(self.stamp, frame.stamp), frame.moment
         self.camera, self.seen_from = frame.view.camera, frame.camera.position
-        self.sightings.append(frame.stamp)
         self.times_seen += 1
         self.passed_over = 0
         self.unseen = max(0.0, self.unseen - FOUND_FASTER * frame.period / LOST_AFTER)
@@ -471,10 +468,6 @@ class Track:
         enough = self.times_seen >= CONFIRM_SIGHTINGS and len(self.shown) >= needs - self.expected
         self.confirmed = self.confirmed or (long_enough and enough)
         self.lost = self.lost and self.unseen > 0.0
-
-    def fresh(self, since: float) -> int:
-        """The sightings since then."""
-        return len(self.sightings) - bisect_left(self.sightings, since)
 
     def missed(self, frame: Frame) -> None:
         if self.kept:
@@ -508,9 +501,6 @@ class Track:
         self.estimates, self.stamp, self.fixed = other.estimates, other.stamp, other.fixed
         self.moment = other.moment
         self.camera, self.seen_from = other.camera, other.seen_from
-        self.sightings = deque(
-            sorted([*self.sightings, *other.sightings]), maxlen=self.sightings.maxlen
-        )
         self.times_seen += other.times_seen
         self.views.extend(other.views)
         self.disputes.clear()

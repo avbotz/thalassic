@@ -33,8 +33,6 @@ __all__ = ["MAYBE_A_BIN", "Measurement", "Perception", "PropEstimate"]
 # networks that find one in 16 looks the mission stays over it, to give them some more
 MAYBE_A_BIN = "maybe_bin"
 
-# The label `recent` counts the sightings of the last seconds
-RECENT = 3.0
 # What the poles, the pictures in the crates or the octagon's make together is worked out again when
 # they were seen again, but no sooner than this [s]
 REMAKE_AFTER = 0.2
@@ -334,10 +332,6 @@ class Perception:
         """Whether the course map was found to be another course's, and is not gone by any more."""
         return self._course is not self._map
 
-    def fresh(self, name: str, since: float) -> int:
-        """How often the prop, or what it is a part of, was seen since the stamp ``since`` [s]."""
-        return self._behind[name].fresh(since) if name in self._behind else 0
-
     def props(self, stamp: float | None = None) -> list[PropEstimate]:
         """Every prop of our course that was confirmed, and the others as the course map has them;
         and MAYBE_A_BIN. ``stamp`` [s] is now, if that is later than the last frame."""
@@ -357,7 +351,6 @@ class Perception:
             fix = fix or track.fix()
             mounted = _by_the_mount(fix.pose, track.seen_from)
             fix = self._fixes[name] = Fix(fix.pose, fix.covariance + mounted, fix.moment)
-            labels["recent"] = str(track.fresh(now - RECENT))
             number = track.id if number is None else number
             seen[name] = PropEstimate(
                 name, fix.pose, fix.by(moment), track.times_seen, track.stamp, number, labels

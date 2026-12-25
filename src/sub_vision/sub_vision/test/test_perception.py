@@ -1960,17 +1960,6 @@ def test_openings_wait_for_the_layout():
 # What missions ask
 
 
-def test_recent_sightings_are_counted():
-    course, perception = Course(), Perception(GAME)
-    props, view = last(drive(perception, [course], TO_THE_GATE, Noise(miss=0.0)))
-    assert props["gate"].labels["recent"] in {"23", "24", "25"}
-    assert perception.fresh("gate", view.stamp - 1.01) in {8, 9}
-    assert perception.fresh("torpedo_board", 0.0) == 0
-    [later] = [p for p in perception.props(view.stamp + 10.0) if p.name == "gate"]
-    assert later.labels["recent"] == "0"
-    assert later.covariance[0, 0] > props["gate"].covariance[0, 0]
-
-
 def test_nothing_raises_on_garbage():
     rng = np.random.default_rng(0)
     course, perception = Course(), Perception(GAME)
@@ -2053,5 +2042,4 @@ def test_memory_is_bounded():
         perception.props()
     tracks = [t for tracker in perception._trackers() for t in tracker.tracks]
     assert len(tracks) <= sum(tracker.most for tracker in perception._trackers())
-    assert max(len(t.sightings) for t in tracks) <= 250 if tracks else True
     assert len(perception._before) <= perception._gates.most
