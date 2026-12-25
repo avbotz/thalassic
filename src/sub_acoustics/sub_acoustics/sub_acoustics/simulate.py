@@ -8,19 +8,6 @@ array's pose is its position there, and the rotation matrix from its own frame (
 time now and the array's pose, as often as is convenient (20 to 50 ms for samples), and return what
 was heard since the last call; the first only starts the clock.
 
-    from sub_acoustics.ros import block_message, ping_message
-    from sub_acoustics.simulate import SECTIONS, SQUARE, Bearings, Hydrophones, Pinger
-
-    ours = Pinger((17.4, 5.3, 1.9), *SECTIONS["D"])  # at the torpedo board, 35 kHz
-    bearings = Bearings(ours)
-    for ping in bearings.hear(now, position, rotation):
-        ping_publisher.publish(ping_message(ping, frame_id))
-
-    theirs = Pinger((10.2, 8.3, 1.9), *SECTIONS["C"])
-    hydrophones = Hydrophones(SQUARE, [ours, theirs])
-    if (block := hydrophones.record(now, position, rotation)) is not None:
-        block_publisher.publish(block_message(block, frame_id))
-
 A `Pinger` may be changed at any time: ``ours.position = (21.6, 8.3, 1.9)`` switches it to the
 octagon, ``ours.position = None`` off.
 """
