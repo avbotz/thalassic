@@ -37,7 +37,7 @@ class ServoAction : public MissionAction<BT::StatefulActionNode> {
                                                   : refuse(std::string("no ") + client()->get_service_name());
             }
             answer = client()->async_send_request(request).future.share();
-            asked(answer);
+            expect(answer);
             asking = true;
             since = now;
         }
@@ -62,7 +62,7 @@ class ServoAction : public MissionAction<BT::StatefulActionNode> {
     // Fills the request from the ports. RUNNING goes ahead with it, anything else is the node's result.
     virtual BT::NodeStatus prepare(Request &request) = 0;
     // The request is out, and the driver may act on it whatever becomes of this node.
-    virtual void asked(const Answer &) {}
+    virtual void expect(const Answer &) {}
     // The driver has said yes.
     virtual void release() {}
 
@@ -85,7 +85,8 @@ class LetGo : public ServoAction<Service> {
     using typename ServoAction<Service>::Answer;
 
     static BT::PortsList providedPorts() {
-        return {BT::InputPort<int>("id", "0 or 1, and 0 first; {@torpedo} and {@marker} are the next")};
+        return {BT::InputPort<int>(
+            "id", "0 or 1, and 0 first, as one servo opens both tubes; {@torpedo} and {@marker} are the next")};
     }
 
    protected:
@@ -107,10 +108,8 @@ class LetGo : public ServoAction<Service> {
         return BT::NodeStatus::RUNNING;
     }
 
-    void asked(const Answer &answer) override { expect(id, answer); }
-
-    void expect(const int which, const Answer &answer) {
-        this->mission.expect(payload(which), [answer]() -> std::optional<bool> {
+    void expect(const Answer &answer) override {
+        this->mission.expect(payload(id), [answer]() -> std::optional<bool> {
             return answer.wait_for(0s) == std::future_status::ready ? std::optional(answer.get()->success)
                                                                     : std::nullopt;
         });
@@ -136,14 +135,6 @@ class FireTorpedo : public LetGo<MissionNode::LaunchTorpedo> {
     void fill(Request &request, const int which, const bool open) const override {
         request.torpedo_id = static_cast<std::uint8_t>(which);
         request.open = open;
-    }
-    void asked(const Answer &answer) override {
-        // One servo opens both tubes, the first on the way to the second.
-        if (id == 1 && !mission.progress.spent.contains(payload(0))) {
-            RCLCPP_WARN(logger(), "%s: torpedo_1 before torpedo_0, which the servo lets go too.", name().c_str());
-            expect(0, answer);
-        }
-        expect(id, answer);
     }
 };
 

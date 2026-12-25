@@ -236,7 +236,7 @@ class Locate : public MissionAction<BT::SyncActionNode> {
     using MissionAction::MissionAction;
 
     static BT::PortsList providedPorts() {
-        return {BT::InputPort<std::string>("prop", "vehicle", "vehicle, start, or a prop's name"),
+        return {BT::InputPort<std::string>("prop", "vehicle", "vehicle, or a prop's name"),
                 BT::InputPort<std::string>("frame", "A prop's name"),
                 BT::OutputPort<double>("x", "Meters along the frame"), BT::OutputPort<double>("y", "Meters left")};
     }
@@ -248,12 +248,10 @@ class Locate : public MissionAction<BT::SyncActionNode> {
         }
         const Prop *prop = mission.prop(wanted);
         const Prop *frame = mission.prop(where);
-        if (frame == nullptr || (prop == nullptr && wanted != "vehicle" && wanted != "start")) {
+        if (frame == nullptr || (prop == nullptr && wanted != "vehicle")) {
             return BT::NodeStatus::FAILURE;
         }
-        const Pose at = into(origin(*frame), prop != nullptr     ? origin(*prop)
-                                             : wanted == "start" ? Pose{}
-                                                                 : vehicle.measured());
+        const Pose at = into(origin(*frame), prop != nullptr ? origin(*prop) : vehicle.measured());
         setOutput("x", at[X]);
         setOutput("y", at[Y]);
         return BT::NodeStatus::SUCCESS;

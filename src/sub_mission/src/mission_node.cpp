@@ -366,7 +366,6 @@ void MissionNode::refresh_blackboard() {
         return static_cast<int>(progress.spent.count(payload + "_0") + progress.spent.count(payload + "_1"));
     };
     const auto blackboard = tree->rootBlackboard();
-    blackboard->set("elapsed", elapsed());
     blackboard->set("time_left", time_left());
     blackboard->set("torpedo", next("torpedo"));
     blackboard->set("marker", next("marker"));
@@ -465,7 +464,6 @@ void MissionNode::initBlackboard(BT::Blackboard &blackboard) const {
     blackboard.set("torpedo", 0);
     blackboard.set("marker", 0);
     blackboard.set("filled", std::string());
-    blackboard.set("elapsed", 0.0);
     blackboard.set("time_left", parameters.run_time);
 }
 

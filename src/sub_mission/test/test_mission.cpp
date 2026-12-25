@@ -1268,14 +1268,11 @@ TEST_F(MissionTest, SpiralStaysOverWhatMayBeThere) {
     EXPECT_NEAR(distance(at(), corner), 0.0, 1e-9);
 }
 
-TEST_F(MissionTest, StopAndSavePose) {
+TEST_F(MissionTest, SavePoseWritesTheTargets) {
     vehicle().targets = {1.0, 2.0, -1.0, UNSET, UNSET, 0.5};
-    auto t = tree(R"(<Sequence><SavePose yaw="{@entry_yaw}"/><Stop/></Sequence>)");
+    auto t = tree(R"(<SavePose yaw="{@entry_yaw}"/>)");
     EXPECT_EQ(stuck(t), Status::SUCCESS);
     EXPECT_DOUBLE_EQ(t.rootBlackboard()->get<double>("entry_yaw"), 0.5);
-    for (const std::size_t axis : {X, Y, Z, YAW}) {
-        EXPECT_EQ(sent().mode[axis], SetpointMsg::HOLD);
-    }
 }
 
 // The surface
@@ -1596,12 +1593,6 @@ TEST_F(MissionTest, LocateGivesAPlaceInAPropsFrame) {
     EXPECT_NEAR(at("gy"), 0.0, 1e-9);
     EXPECT_NEAR(at("vx"), -2.0, 1e-9);
     EXPECT_NEAR(at("vy"), 5.0, 1e-9);
-    // The start is where the run began, wherever the vehicle is by now.
-    vehicle().pose[X] = 3.0;
-    auto start = tree(R"(<Locate prop="start" frame="slalom_1" x="{vx}" y="{vy}"/>)");
-    EXPECT_EQ(start.tickExactlyOnce(), Status::SUCCESS);
-    EXPECT_NEAR(start.rootBlackboard()->get<double>("vx"), -2.0, 1e-9);
-    EXPECT_NEAR(start.rootBlackboard()->get<double>("vy"), 5.0, 1e-9);
     auto unknown = tree(R"(<Locate prop="table" frame="slalom_1" x="{gx}" y="{gy}"/>)");
     EXPECT_EQ(unknown.tickExactlyOnce(), Status::FAILURE);
 }
@@ -2018,12 +2009,6 @@ TEST_F(ActuatorTest, TheNextOneIsOnTheBlackboard) {
     EXPECT_EQ(node->tree->rootBlackboard()->get<int>("marker"), 2);
     EXPECT_EQ(node->tree->rootBlackboard()->get<int>("torpedo"), 1);
     EXPECT_EQ(calls[2], "open dropper 1");
-}
-
-TEST_F(ActuatorTest, TorpedoOneTakesZeroAlong) {
-    auto t = tree(R"(<Sequence><FireTorpedo id="1"/><FireTorpedo id="0"/></Sequence>)");
-    EXPECT_EQ(serve(t), Status::SUCCESS);
-    expectCalls({"open torpedo 1", "close torpedo 1"});
 }
 
 TEST_F(ActuatorTest, ARefusalOrSilenceFailsAndMayBeTriedAgain) {
@@ -2578,7 +2563,7 @@ TEST_F(ExecuteTest, WhatFailsAtEveryTickIsLoggedOnce) {
 }
 
 TEST_F(ExecuteTest, TimeLeftIsOnTheBlackboard) {
-    load(R"(<Fallback><ReactiveFallback><ScriptCondition code="@time_left &lt; 890 &amp;&amp; @elapsed &gt; 9"/>
+    load(R"(<Fallback><ReactiveFallback><ScriptCondition code="@time_left &lt; 890"/>
               <Wait msec="60000"/></ReactiveFallback></Fallback>)");
     node->begin();
     EXPECT_TRUE(go(9s));

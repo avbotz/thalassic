@@ -7,7 +7,7 @@
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Octagon">
-    <Task name="octagon" budget_sec="480" props="octagon;image_*;table;object_*;basket_*" points="1200">
+    <Task name="octagon" budget_sec="480" props="octagon;image_*;table;object_*;basket_*">
       <SubTree ID="VisitOctagon"/>
     </Task>
   </BehaviorTree>

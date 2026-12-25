@@ -7,7 +7,7 @@
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Gate">
-    <Task name="gate" budget_sec="300" props="gate" points="1800">
+    <Task name="gate" budget_sec="300" props="gate">
       <Sequence>
         <!-- Of the slalom, passed: PassRows counts them, but may never come to it. -->
         <Script code="@rows := 0"/>
@@ -117,7 +117,7 @@
   <BehaviorTree ID="Style">
     <Sequence name="style">
       <ForceSuccess>
-        <Task name="style" budget_sec="75" props="gate" points="800">
+        <Task name="style" budget_sec="75" props="gate">
           <Sequence>
             <Spin name="two_turns" yaw="13.3518" rate="1.0"/>
             <Spin name="back" yaw="-0.7854" rate="1.0"/>

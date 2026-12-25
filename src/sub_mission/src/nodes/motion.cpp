@@ -530,13 +530,11 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
                 "yaw", 2.0 * M_PI,
                 "Radians to turn; positive turns left. Whole turns go whichever way undoes earlier ones"),
             BT::InputPort<double>("rate", 0.5, "rad/s"),
-            timeoutPort(0, "FAILURE after this long; 0 scales it with the turn"),
         };
     }
 
     BT::NodeStatus onStart() override {
-        int timeout_msec = 0;
-        if (!read("yaw", turn) || !read("rate", rate) || !read("timeout_msec", timeout_msec)) {
+        if (!read("yaw", turn) || !read("rate", rate)) {
             return BT::NodeStatus::FAILURE;
         }
         if (!std::isfinite(turn) || !std::isfinite(rate) || rate == 0.0) {
@@ -560,8 +558,7 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
         // One that slides along what it is up against still turns a little.
         least = std::max(ANGLE_PROGRESS, std::fabs(rate) * std::chrono::duration<double>(STUCK_AFTER).count() / 4.0);
         progressed = resend = MissionClock::now();
-        deadline =
-            progressed + (timeout_msec > 0 ? std::chrono::milliseconds(timeout_msec) : moveTimeout(0.0, 0.0, turn));
+        deadline = progressed + moveTimeout(0.0, 0.0, turn);
         RCLCPP_INFO(logger(), "%s: %.2f rad at %.2f rad/s", name().c_str(), turn, rate);
         return onRunning();
     }
@@ -876,19 +873,6 @@ class Surface : public MissionAction<BT::StatefulActionNode> {
     std::optional<MissionClock::time_point> up;
 };
 
-// Holds x, y, z and yaw where they come to rest, level.
-class Stop : public MissionAction<BT::SyncActionNode> {
-   public:
-    using MissionAction::MissionAction;
-
-    static BT::PortsList providedPorts() { return {}; }
-
-    BT::NodeStatus tick() override {
-        vehicle.stop();
-        return BT::NodeStatus::SUCCESS;
-    }
-};
-
 // Writes the targets (the measured pose on axes holding none) to the blackboard, e.g. to return to later.
 class SavePose : public MissionAction<BT::SyncActionNode> {
    public:
@@ -914,6 +898,5 @@ void registerMotionNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission)
     factory.registerNodeType<Spin>("Spin", std::ref(mission));
     factory.registerNodeType<Spiral>("Spiral", std::ref(mission));
     factory.registerNodeType<Surface>("Surface", std::ref(mission));
-    factory.registerNodeType<Stop>("Stop", std::ref(mission));
     factory.registerNodeType<SavePose>("SavePose", std::ref(mission));
 }

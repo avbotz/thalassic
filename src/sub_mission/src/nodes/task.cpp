@@ -28,7 +28,6 @@ class Task : public MissionAction<BT::DecoratorNode> {
                                   "Seconds of the run to keep for what comes after: cuts the budget, and skips the "
                                   "task if under a quarter of it is left"),
             BT::InputPort<std::string>("props", "", "Props the models should look for, ; between: bin_*;path_2"),
-            BT::InputPort<int>("points", 0, "The most it can score, for the log"),
         };
     }
 
@@ -78,9 +77,7 @@ class Task : public MissionAction<BT::DecoratorNode> {
 
     BT::NodeStatus start() {
         std::string props;
-        int points = 0;
-        if (!read("budget_sec", budget) || !read("reserve_sec", reserve) || !read("props", props) ||
-            !read("points", points)) {
+        if (!read("budget_sec", budget) || !read("reserve_sec", reserve) || !read("props", props)) {
             return BT::NodeStatus::FAILURE;
         }
         if (name() == registrationName()) {
@@ -103,7 +100,7 @@ class Task : public MissionAction<BT::DecoratorNode> {
             mission.report();
             return BT::NodeStatus::FAILURE;
         }
-        RCLCPP_INFO(logger(), "Task %s started: up to %d points, %s, %.0f s of the run left.", name().c_str(), points,
+        RCLCPP_INFO(logger(), "Task %s started: %s, %.0f s of the run left.", name().c_str(),
                     budget > 0.0 ? std::format("{:.0f} s for it", budget).c_str() : "no limit", mission.time_left());
         began = MissionClock::now();
         record.state = TaskMsg::RUNNING;

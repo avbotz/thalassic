@@ -8,7 +8,7 @@
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Bins">
-    <Task name="bins" budget_sec="210" reserve_sec="90" props="bin_*;path_2" points="1600">
+    <Task name="bins" budget_sec="210" reserve_sec="90" props="bin_*;path_2">
       <SubTree ID="FillBins"/>
     </Task>
   </BehaviorTree>

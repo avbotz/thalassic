@@ -47,7 +47,7 @@
             <input_port name="bin">Crate to drop the next marker into</input_port>
         </SubTree>
         <Action ID="DropMarker">
-            <input_port name="id">0 or 1, and 0 first; {@torpedo} and {@marker} are the next</input_port>
+            <input_port name="id">0 or 1, and 0 first, as one servo opens both tubes; {@torpedo} and {@marker} are the next</input_port>
         </Action>
         <SubTree ID="FaceBoard">
             <input_port name="insist">1 to go on even if it is out of sight then</input_port>
@@ -71,7 +71,7 @@
         <SubTree ID="FindMarker"/>
         <SubTree ID="FindSlalom"/>
         <Action ID="FireTorpedo">
-            <input_port name="id">0 or 1, and 0 first; {@torpedo} and {@marker} are the next</input_port>
+            <input_port name="id">0 or 1, and 0 first, as one servo opens both tubes; {@torpedo} and {@marker} are the next</input_port>
         </Action>
         <SubTree ID="FireTorpedoes">
             <input_port name="insist">1 to fire even if the board is out of sight by then</input_port>
@@ -102,7 +102,7 @@
             <output_port name="y">Meters further to the left</output_port>
         </Action>
         <Action ID="Locate">
-            <input_port name="prop" default="vehicle">vehicle, start, or a prop's name</input_port>
+            <input_port name="prop" default="vehicle">vehicle, or a prop's name</input_port>
             <input_port name="frame">A prop's name</input_port>
             <output_port name="x">Meters along the frame</output_port>
             <output_port name="y">Meters left</output_port>
@@ -221,7 +221,6 @@
         <Action ID="Spin">
             <input_port name="yaw" default="6.283185">Radians to turn; positive turns left. Whole turns go whichever way undoes earlier ones</input_port>
             <input_port name="rate" default="0.500000">rad/s</input_port>
-            <input_port name="timeout_msec" default="0">FAILURE after this long; 0 scales it with the turn</input_port>
         </Action>
         <Action ID="Spiral">
             <input_port name="spacing" default="0.250000">Meters between its turns</input_port>
@@ -235,7 +234,6 @@
         <SubTree ID="StillInSight">
             <input_port name="insist">1 to go on even if it is not</input_port>
         </SubTree>
-        <Action ID="Stop"/>
         <SubTree ID="Style"/>
         <Action ID="Surface">
             <input_port name="anywhere" default="false">Also outside the octagon, which ends the run</input_port>
@@ -248,7 +246,6 @@
             <input_port name="budget_sec" default="0.000000">FAILURE after this long; 0 is no limit</input_port>
             <input_port name="reserve_sec" default="0.000000">Seconds of the run to keep for what comes after: cuts the budget, and skips the task if under a quarter of it is left</input_port>
             <input_port name="props" default="">Props the models should look for, ; between: bin_*;path_2</input_port>
-            <input_port name="points" default="0">The most it can score, for the log</input_port>
         </Decorator>
         <SubTree ID="TellTheLane"/>
         <SubTree ID="TellThemApart"/>

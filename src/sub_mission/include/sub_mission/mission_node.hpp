@@ -81,7 +81,7 @@ class MissionNode : public rclcpp::Node {
     //   @home_x _y _yaw     the start, then just past the gate, facing down the course
     //   @torpedo @marker    the next one to let go, 2 when both are gone
     //   @filled             the crate with a marker in it
-    //   @elapsed @time_left of the run, s, set before every tick
+    //   @time_left          of the run, s, set before every tick
     //   @gate_lane ...      the season's measures, m (parameter sizes)
     void initBlackboard(BT::Blackboard &blackboard) const;
 

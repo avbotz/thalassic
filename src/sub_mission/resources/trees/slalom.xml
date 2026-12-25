@@ -7,7 +7,7 @@
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Slalom">
-    <Task name="slalom" budget_sec="200" reserve_sec="90" props="slalom_*;path_1" points="1800">
+    <Task name="slalom" budget_sec="200" reserve_sec="90" props="slalom_*;path_1">
       <SubTree ID="PassRows"/>
     </Task>
   </BehaviorTree>

@@ -7,7 +7,7 @@
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Torpedoes">
-    <Task name="torpedoes" budget_sec="210" reserve_sec="90" props="torpedo_board;opening_*" points="2200">
+    <Task name="torpedoes" budget_sec="210" reserve_sec="90" props="torpedo_board;opening_*">
       <SubTree ID="FireTorpedoes" insist="0"/>
     </Task>
   </BehaviorTree>

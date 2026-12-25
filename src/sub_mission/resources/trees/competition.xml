@@ -73,7 +73,7 @@
       <Fallback name="finish">
         <!-- With nothing left to lose, in the octagon, however uncertain its place is: it is worth 1200, and the time bonus.
              But not in the next course's, where another team's vehicle may be. -->
-        <Task name="octagon_last" props="octagon;image_*;table" points="1200" _failureIf="@surfaced &gt; 0 || @time_left &lt; 60">
+        <Task name="octagon_last" props="octagon;image_*;table" _failureIf="@surfaced &gt; 0 || @time_left &lt; 60">
           <Sequence>
             <SubTree ID="OursKnown"/>
             <SubTree ID="StandInOctagon"/>
@@ -114,7 +114,7 @@
           <Sequence name="not_sure">
             <LaneTaken through="{through}"/>
             <ScriptCondition code="through &lt; 0.95"/>
-            <Task name="gate_again" budget_sec="150" reserve_sec="250" props="gate" points="1800">
+            <Task name="gate_again" budget_sec="150" reserve_sec="250" props="gate">
               <Sequence>
                 <ForceSuccess>
                   <SubTree ID="GoTo" prop="gate" x="-1.6" y="0.0"/>
@@ -133,7 +133,7 @@
         <Sequence name="torpedoes_left">
           <Has device="torpedoes"/>
           <PropSeen prop="torpedo_board" min_seen="0"/>
-          <Task name="torpedoes_again" budget_sec="150" reserve_sec="110" props="torpedo_board;opening_*" points="2200">
+          <Task name="torpedoes_again" budget_sec="150" reserve_sec="110" props="torpedo_board;opening_*">
             <SubTree ID="FireTorpedoes" insist="1"/>
           </Task>
         </Sequence>
@@ -142,7 +142,7 @@
         <Sequence name="markers_left">
           <Has device="droppers"/>
           <PropSeen prop="bin_*" min_seen="0"/>
-          <Task name="bins_again" budget_sec="200" reserve_sec="110" props="bin_*" points="1600">
+          <Task name="bins_again" budget_sec="200" reserve_sec="110" props="bin_*">
             <SubTree ID="FillBins"/>
           </Task>
         </Sequence>
@@ -151,14 +151,14 @@
         <Sequence name="octagon_left">
           <PropSeen prop="octagon" min_seen="0" max_sigma="1.5"/>
           <SubTree ID="OursKnown"/>
-          <Task name="octagon_again" budget_sec="240" props="octagon;image_*;table;object_*;basket_*" points="1200">
+          <Task name="octagon_again" budget_sec="240" props="octagon;image_*;table;object_*;basket_*">
             <SubTree ID="VisitOctagon"/>
           </Task>
         </Sequence>
       </ForceSuccess>
       <!-- Without a row there is no time bonus either. They are on the way home: from just past the gate, as the first time. -->
       <ForceSuccess _skipIf="@rows &gt; 0">
-        <Task name="slalom_again" budget_sec="300" reserve_sec="110" props="slalom_*;path_1" points="1800">
+        <Task name="slalom_again" budget_sec="300" reserve_sec="110" props="slalom_*;path_1">
           <Sequence>
             <ForceSuccess>
               <Move name="depth" z="-0.9"/>
