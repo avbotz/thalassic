@@ -95,12 +95,3 @@ TEST(Shaper, RetargetingMidMoveStaysWithinLimits) {
     }
     EXPECT_NEAR(shaper.position()(0), -1.0, 1e-3);
 }
-
-TEST(SqrtController, LinearNearZeroAndSquareRootFar) {
-    EXPECT_NEAR(sqrt_controller(0.01, 1.0, 0.5, 0.0), 0.01, 1e-12);
-    // Far away it brakes at the given deceleration: v = sqrt(2 a (e - a/(2 p^2))).
-    EXPECT_NEAR(sqrt_controller(4.0, 1.0, 0.5, 0.0), std::sqrt(2.0 * 0.5 * (4.0 - 0.25)), 1e-12);
-    EXPECT_NEAR(sqrt_controller(-4.0, 1.0, 0.5, 0.0), -std::sqrt(2.0 * 0.5 * (4.0 - 0.25)), 1e-12);
-    // Never more than closes the error in one step.
-    EXPECT_NEAR(sqrt_controller(0.001, 100.0, 0.5, 0.1), 0.01, 1e-12);
-}

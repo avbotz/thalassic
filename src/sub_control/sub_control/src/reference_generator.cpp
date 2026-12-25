@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include <Eigen/Dense>
 
@@ -10,15 +11,7 @@ namespace {
 // A HOLD latches its position once the reference is this still.
 constexpr double STOPPED_VELOCITY = 0.02;      // [m/s] or [rad/s]
 constexpr double STOPPED_ACCELERATION = 0.05;  // [m/s^2] or [rad/s^2]
-
-template <int N>
-void leash(KinematicShaper<N>& shaper, const Eigen::Matrix<double, N, 1>& measured, double length) {
-    const Eigen::Matrix<double, N, 1> offset = shaper.position() - measured;
-    const double distance = offset.norm();
-    if (length > 0.0 && distance > length) {
-        shaper.set_position(measured + offset * (length / distance));
-    }
-}
+constexpr double UNLIMITED = std::numeric_limits<double>::infinity();
 
 Eigen::Matrix<double, 1, 1> scalar(double value) { return Eigen::Matrix<double, 1, 1>(value); }
 
@@ -162,91 +155,68 @@ void ReferenceGenerator::drop_altitude(double depth_z) {
     start_hold(Z);
 }
 
+template <int N>
+void ReferenceGenerator::advance(KinematicShaper<N>& shaper, int axis, const Eigen::Vector<double, N>& measured,
+                                 ShaperLimits limits, double leash, double dt, double low, double high) {
+    // Taking over from the vehicle starts where it is now, not where it was last cycle: the first DVL velocity after a
+    // gap can move the estimate by decimetres.
+    const bool follows = passive_[axis] || mode_[axis] == AxisMode::EFFORT;
+    if (std::exchange(followed_[axis], follows) || follows) {
+        shaper.reset(measured);
+    }
+    if (follows) {
+        return;
+    }
+    limits.max_velocity *= speed_[axis];
+    if (mode_[axis] == AxisMode::POSITION) {
+        bounded_target_.segment<N>(axis) = position_target_.segment<N>(axis).cwiseMax(low).cwiseMin(high);
+        shaper.update_position(bounded_target_.segment<N>(axis), limits, dt);
+    } else {
+        Eigen::Vector<double, N> velocity = velocity_target_.segment<N>(axis);
+        double end = UNLIMITED;
+        if constexpr (N == 1) {
+            end = velocity(0) > 0.0 ? high : velocity(0) < 0.0 ? low : UNLIMITED;
+        } else if (mode_[axis] == AxisMode::VELOCITY && velocity_frame_ == VelocityFrame::HEADING) {
+            velocity = Eigen::Rotation2Dd(rotation_[YAW - ROLL].position()(0)) * velocity;
+        }
+        if (std::isfinite(end)) {
+            // The same motion as at that velocity, but it stops there.
+            limits.max_velocity = std::min(limits.max_velocity, velocity.norm());
+            shaper.update_position(Eigen::Vector<double, N>::Constant(end), limits, dt);
+        } else {
+            shaper.update_velocity(velocity, limits, dt);
+        }
+        if (mode_[axis] == AxisMode::HOLD && shaper.stopped(STOPPED_VELOCITY, STOPPED_ACCELERATION)) {
+            const Eigen::Vector<double, N> stop = shaper.stopping_point(limits);
+            for (int i = 0; i < N; ++i) {
+                mode_[axis + i] = AxisMode::POSITION;
+                set_target(axis + i, stop(i));
+            }
+        }
+    }
+    const Eigen::Vector<double, N> ahead = shaper.position() - measured;
+    if (ahead.norm() > leash) {
+        shaper.set_position(measured + ahead * (leash / ahead.norm()));
+    }
+}
+
 void ReferenceGenerator::update(double now, double dt, const Vector6d& pose, const ReferenceLimits& limits) {
-    constexpr double UNLIMITED = std::numeric_limits<double>::infinity();
     for (int axis = 0; axis < NUM_DOF; ++axis) {
         const bool streamed = mode_[axis] == AxisMode::VELOCITY || mode_[axis] == AxisMode::EFFORT;
         if (streamed && expires_[axis] > 0.0 && now > expires_[axis]) {
             start_hold(axis);
         }
     }
-    std::array<bool, NUM_DOF> follows{};
-    for (int axis = 0; axis < NUM_DOF; ++axis) {
-        follows[axis] = passive_[axis] || mode_[axis] == AxisMode::EFFORT;
-    }
-    follows[X] = follows[Y] = follows[X] || follows[Y];
-    // Taking over from the vehicle starts where it is now, not where it was last cycle: the first DVL velocity after a
-    // gap can move the estimate by decimetres.
-    const auto follow_or_start = [&](int axis) { return follows[axis] || followed_[axis]; };
-
-    // x and y, shaped together.
-    const Eigen::Vector2d horizontal_pose = pose.head<2>();
-    if (follow_or_start(X)) {
-        horizontal_.reset(horizontal_pose);
-    }
-    if (!follows[X]) {
-        ShaperLimits horizontal = limits.horizontal;
-        horizontal.max_velocity *= speed_[X];
-        if (mode_[X] == AxisMode::POSITION) {
-            horizontal_.update_position(position_target_.head<2>(), horizontal, dt);
-        } else {
-            Eigen::Vector2d velocity = velocity_target_.head<2>();
-            if (mode_[X] == AxisMode::VELOCITY && velocity_frame_ == VelocityFrame::HEADING) {
-                velocity = Eigen::Rotation2Dd(rotation_[YAW - ROLL].position()(0)) * velocity;
-            }
-            horizontal_.update_velocity(velocity, horizontal, dt);
-            if (mode_[X] == AxisMode::HOLD && horizontal_.stopped(STOPPED_VELOCITY, STOPPED_ACCELERATION)) {
-                mode_[X] = mode_[Y] = AxisMode::POSITION;
-                const Eigen::Vector2d stop = horizontal_.stopping_point(limits.horizontal);
-                set_target(X, stop.x());
-                set_target(Y, stop.y());
-            }
-        }
-        leash(horizontal_, horizontal_pose, limits.translation_leash);
-    }
-
-    // z, and each rotation on its own, kept within [low, high].
-    const auto update_scalar = [&](KinematicShaper<1>& shaper, int axis, double measured, ShaperLimits limit,
-                                   double leash_length, double low, double high) {
-        if (follow_or_start(axis)) {
-            shaper.reset(scalar(measured));
-        }
-        if (follows[axis]) {
-            return;
-        }
-        limit.max_velocity *= speed_[axis];
-        if (mode_[axis] == AxisMode::POSITION) {
-            bounded_target_[axis] = std::min(std::max(position_target_[axis], low), high);
-            shaper.update_position(scalar(bounded_target_[axis]), limit, dt);
-        } else {
-            const double velocity = velocity_target_[axis];
-            const double end = velocity > 0.0 ? high : velocity < 0.0 ? low : UNLIMITED;
-            if (std::isfinite(end)) {
-                // The same motion as at that velocity, but it stops there.
-                ShaperLimits towards = limit;
-                towards.max_velocity = std::min(limit.max_velocity, std::fabs(velocity));
-                shaper.update_position(scalar(end), towards, dt);
-            } else {
-                shaper.update_velocity(scalar(velocity), limit, dt);
-            }
-            if (mode_[axis] == AxisMode::HOLD && shaper.stopped(STOPPED_VELOCITY, STOPPED_ACCELERATION)) {
-                mode_[axis] = AxisMode::POSITION;
-                set_target(axis, shaper.stopping_point(limit)(0));
-            }
-        }
-        leash(shaper, scalar(measured), leash_length);
-    };
-
-    update_scalar(vertical_, Z, pose[Z], limits.vertical, limits.translation_leash, -UNLIMITED,
-                  surfacing_ ? UNLIMITED : limits.z_max);
-    const std::array<const ShaperLimits*, 3> rotation_limits{&limits.roll, &limits.pitch, &limits.yaw};
+    advance<2>(horizontal_, X, pose.head<2>(), limits.horizontal, limits.translation_leash, dt, -UNLIMITED, UNLIMITED);
+    advance<1>(vertical_, Z, pose.segment<1>(Z), limits.vertical, limits.translation_leash, dt, -UNLIMITED,
+               surfacing_ ? UNLIMITED : limits.z_max);
+    const std::array<ShaperLimits, 3> rotation_limits{limits.roll, limits.pitch, limits.yaw};
     for (int i = 0; i < 3; ++i) {
         const int axis = ROLL + i;
         const double bound = axis == PITCH ? MAX_PITCH : UNLIMITED;
-        update_scalar(rotation_[i], axis, continuous_angle(axis, pose[axis]), *rotation_limits[i],
-                      limits.rotation_leash, -bound, bound);
+        advance<1>(rotation_[i], axis, scalar(continuous_angle(axis, pose[axis])), rotation_limits[i],
+                   limits.rotation_leash, dt, -bound, bound);
     }
-    followed_ = follows;
 }
 
 Vector6d ReferenceGenerator::target() const {
@@ -257,25 +227,4 @@ Vector6d ReferenceGenerator::target() const {
         }
     }
     return target;
-}
-
-Vector6d ReferenceGenerator::position() const {
-    Vector6d v;
-    v << horizontal_.position(), vertical_.position(), rotation_[0].position(), rotation_[1].position(),
-        rotation_[2].position();
-    return v;
-}
-
-Vector6d ReferenceGenerator::velocity() const {
-    Vector6d v;
-    v << horizontal_.velocity(), vertical_.velocity(), rotation_[0].velocity(), rotation_[1].velocity(),
-        rotation_[2].velocity();
-    return v;
-}
-
-Vector6d ReferenceGenerator::acceleration() const {
-    Vector6d v;
-    v << horizontal_.acceleration(), vertical_.acceleration(), rotation_[0].acceleration(), rotation_[1].acceleration(),
-        rotation_[2].acceleration();
-    return v;
 }

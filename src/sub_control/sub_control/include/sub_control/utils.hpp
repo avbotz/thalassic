@@ -16,7 +16,6 @@ enum Axis { X = 0, Y = 1, Z = 2, ROLL = 3, PITCH = 4, YAW = 5 };
 // simulator) is interpolated at this voltage, clamped to that range.
 inline constexpr double DEFAULT_THRUSTER_VOLTAGE = 16.0;
 void set_thruster_voltage(double voltage);
-double thruster_voltage();
 
 // Inverse T200 curve, right-hand propeller: force [N] along +X -> command in [-1, 1] (+/-400 us). Same curve as the
 // simulator. The deadband collapses to 0; NaN maps to 0, here and in norm_to_force().

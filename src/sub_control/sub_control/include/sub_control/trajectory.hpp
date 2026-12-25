@@ -4,6 +4,7 @@
 #include <Eigen/Dense>
 
 #include <algorithm>
+#include <cmath>
 
 // Online jerk-limited shaping of a target that may jump (every frame, when visual servoing) into a smooth position,
 // velocity and acceleration reference. ArduPilot's laws (AP_Math/control.cpp): a square-root position controller
@@ -15,10 +16,6 @@ struct ShaperLimits {
     double max_acceleration{0.25};
     double max_jerk{0.5};
 };
-
-// Velocity closing `error` braking at `accel`: linear (gain p) near zero, square-root (constant deceleration)
-// farther out, never more than closes it in one dt.
-double sqrt_controller(double error, double p, double accel, double dt);
 
 // Limits apply to the vector's length, so a diagonal move is a straight line.
 template <int N>
@@ -34,8 +31,7 @@ class KinematicShaper {
 
     // Advance by dt toward `target`, arriving at rest.
     void update_position(const Vector& target, const ShaperLimits& limits, double dt) {
-        const double accel = std::max(limits.max_acceleration, 1e-6);
-        Vector velocity = scaled_sqrt(target - position_, position_gain(limits), 0.5 * accel, dt);
+        Vector velocity = scaled_sqrt(target - position_, position_gain(limits), 0.5 * limits.max_acceleration, dt);
         limit_length(velocity, limits.max_velocity);
         shape_velocity(velocity, limits, dt);
     }
@@ -61,9 +57,7 @@ class KinematicShaper {
     const Vector& acceleration() const { return acceleration_; }
 
    private:
-    static double velocity_gain(const ShaperLimits& limits) {
-        return limits.max_jerk / std::max(limits.max_acceleration, 1e-6);
-    }
+    static double velocity_gain(const ShaperLimits& limits) { return limits.max_jerk / limits.max_acceleration; }
     static double position_gain(const ShaperLimits& limits) { return 0.25 * velocity_gain(limits); }
 
     static void limit_length(Vector& v, double max_length) {
@@ -73,18 +67,21 @@ class KinematicShaper {
         }
     }
 
+    // Velocity closing `error` braking at `accel`: linear (gain p) near zero, square-root (constant deceleration)
+    // farther out, never more than closes it in one dt, so it cannot chatter about zero.
     static Vector scaled_sqrt(const Vector& error, double p, double accel, double dt) {
         const double length = error.norm();
         if (length <= 0.0) {
             return Vector::Zero();
         }
-        return error * (sqrt_controller(length, p, accel, dt) / length);
+        const double linear = accel / (p * p);
+        const double speed = length > linear ? std::sqrt(2.0 * accel * (length - linear / 2.0)) : length * p;
+        return error * (std::min(speed, length / dt) / length);
     }
 
     void shape_velocity(const Vector& velocity_target, const ShaperLimits& limits, double dt) {
-        const double accel = std::max(limits.max_acceleration, 1e-6);
         Vector accel_target = scaled_sqrt(velocity_target - velocity_, velocity_gain(limits), limits.max_jerk, dt);
-        limit_length(accel_target, accel);
+        limit_length(accel_target, limits.max_acceleration);
 
         Vector delta = accel_target - acceleration_;
         limit_length(delta, limits.max_jerk * dt);

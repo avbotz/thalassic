@@ -80,14 +80,29 @@ class ReferenceGenerator {
     // Whether every axis is left to the water, by one command or by several.
     bool limp() const;
 
-    Vector6d position() const;
-    Vector6d velocity() const;
-    Vector6d acceleration() const;
+    Vector6d position() const {
+        return collect([](const auto& shaper) { return shaper.position(); });
+    }
+    Vector6d velocity() const {
+        return collect([](const auto& shaper) { return shaper.velocity(); });
+    }
+    Vector6d acceleration() const {
+        return collect([](const auto& shaper) { return shaper.acceleration(); });
+    }
 
    private:
     void start_hold(int axis);
     void set_target(int axis, double target);
     double continuous_angle(int axis, double angle) const;
+    // One shaper by dt: x and y together (N = 2), or a single axis kept within [low, high].
+    template <int N>
+    void advance(KinematicShaper<N>& shaper, int axis, const Eigen::Vector<double, N>& measured, ShaperLimits limits,
+                 double leash, double dt, double low, double high);
+    Vector6d collect(auto get) const {
+        Vector6d v;
+        v << get(horizontal_), get(vertical_), get(rotation_[0]), get(rotation_[1]), get(rotation_[2]);
+        return v;
+    }
 
     std::array<AxisMode, NUM_DOF> mode_{AxisMode::HOLD, AxisMode::HOLD, AxisMode::HOLD,
                                         AxisMode::HOLD, AxisMode::HOLD, AxisMode::HOLD};

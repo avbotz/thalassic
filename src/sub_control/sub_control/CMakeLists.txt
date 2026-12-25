@@ -41,7 +41,6 @@ add_library(${PROJECT_NAME}_core STATIC
   src/controller.cpp
   src/reference_generator.cpp
   src/safety.cpp
-  src/trajectory.cpp
   src/utils.cpp
   ${THRUST_TABLE_DIR}/sub_control/thrust_table.hpp)
 target_include_directories(${PROJECT_NAME}_core PUBLIC include PRIVATE ${THRUST_TABLE_DIR})

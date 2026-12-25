@@ -12,13 +12,16 @@ namespace {
 using Curve = std::array<double, THRUST_COMMAND_COUNT>;
 using CurvePerVoltage = std::array<Curve, THRUST_VOLTAGE_COUNT>;
 
+// The first point of `grid` at or past `x`, but its first one.
+template <size_t N>
+size_t upper_point(const std::array<double, N>& grid, double x) {
+    return static_cast<size_t>(std::lower_bound(grid.begin() + 1, grid.end() - 1, x) - grid.begin());
+}
+
 // `measured` interpolated between the measured voltages.
 Curve curve_at(const CurvePerVoltage& measured, double voltage) {
     voltage = std::clamp(voltage, THRUST_VOLTAGES.front(), THRUST_VOLTAGES.back());
-    size_t upper = 1;
-    while (upper < THRUST_VOLTAGES.size() - 1 && THRUST_VOLTAGES[upper] < voltage) {
-        ++upper;
-    }
+    const size_t upper = upper_point(THRUST_VOLTAGES, voltage);
     const double fraction =
         (voltage - THRUST_VOLTAGES[upper - 1]) / (THRUST_VOLTAGES[upper] - THRUST_VOLTAGES[upper - 1]);
     Curve curve{};
@@ -31,29 +34,21 @@ Curve curve_at(const CurvePerVoltage& measured, double voltage) {
 // `curve` at a command in [-1, 1].
 double interpolate(const Curve& curve, double command) {
     command = std::clamp(command, THRUST_COMMANDS.front(), THRUST_COMMANDS.back());
-    size_t i = 1;
-    while (i < curve.size() - 1 && THRUST_COMMANDS[i] < command) {
-        ++i;
-    }
+    const size_t i = upper_point(THRUST_COMMANDS, command);
     const double fraction = (command - THRUST_COMMANDS[i - 1]) / (THRUST_COMMANDS[i] - THRUST_COMMANDS[i - 1]);
     return curve[i - 1] + fraction * (curve[i] - curve[i - 1]);
 }
 
-double active_voltage = DEFAULT_THRUSTER_VOLTAGE;
 Curve active_curve = curve_at(THRUST_FORCES, DEFAULT_THRUSTER_VOLTAGE);
 const Curve current_curve = curve_at(THRUST_CURRENTS, 20.0);
 
 }  // namespace
 
 void set_thruster_voltage(double voltage) {
-    if (std::isnan(voltage)) {
-        return;
+    if (!std::isnan(voltage)) {
+        active_curve = curve_at(THRUST_FORCES, voltage);
     }
-    active_voltage = std::clamp(voltage, THRUST_VOLTAGES.front(), THRUST_VOLTAGES.back());
-    active_curve = curve_at(THRUST_FORCES, active_voltage);
 }
-
-double thruster_voltage() { return active_voltage; }
 
 double force_to_norm(double force_n) {
     // NaN fails every comparison below and would fall through to full scale.
@@ -69,27 +64,13 @@ double force_to_norm(double force_n) {
 
     // First command giving the force on its side of zero: the curve is flat across the deadband, and noise makes
     // a few neighbouring points non-monotonic.
-    const size_t zero = (active_curve.size() - 1) / 2;
-    if (force_n > 0.0) {
-        for (size_t i = zero + 1; i < active_curve.size(); ++i) {
-            if (active_curve[i] >= force_n) {
-                const double o0 = active_curve[i - 1];
-                const double o1 = active_curve[i];
-                const double t = (o1 > o0) ? (force_n - o0) / (o1 - o0) : 0.0;
-                return THRUST_COMMANDS[i - 1] + t * (THRUST_COMMANDS[i] - THRUST_COMMANDS[i - 1]);
-            }
-        }
-        return 1.0;
+    const int side = force_n > 0.0 ? 1 : -1;
+    int i = static_cast<int>(active_curve.size() - 1) / 2 + side;
+    while (side * (active_curve[i] - force_n) < 0.0) {
+        i += side;
     }
-    for (size_t i = zero; i-- > 0;) {
-        if (active_curve[i] <= force_n) {
-            const double o0 = active_curve[i + 1];
-            const double o1 = active_curve[i];
-            const double t = (o1 < o0) ? (force_n - o0) / (o1 - o0) : 0.0;
-            return THRUST_COMMANDS[i + 1] + t * (THRUST_COMMANDS[i] - THRUST_COMMANDS[i + 1]);
-        }
-    }
-    return -1.0;
+    const double t = (force_n - active_curve[i - side]) / (active_curve[i] - active_curve[i - side]);
+    return THRUST_COMMANDS[i - side] + t * (THRUST_COMMANDS[i] - THRUST_COMMANDS[i - side]);
 }
 
 double norm_to_force(double normalized) { return std::isnan(normalized) ? 0.0 : interpolate(active_curve, normalized); }
