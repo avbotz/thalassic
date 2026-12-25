@@ -223,6 +223,39 @@ TEST(ClosedLoop, WhatItLearntOfACurrentHoldsItWithoutADvl) {
     EXPECT_NEAR(loop.plant.state.position.y(), 0.0, 0.15);
 }
 
+TEST(ClosedLoop, SentBackFromWhatHeldItItKeepsWhatItLearntOfTheCurrent) {
+    // Else, if the DVL stays silent after the bump, nothing holds against the current any more.
+    ClosedLoop loop;
+    loop.plant.external_force_world = {0.0, 8.0, 0.0};
+    Vector6d goal = Vector6d::Zero();
+    goal[Z] = -1.0;
+    loop.apply(position_command(goal));
+    loop.run(40.0);
+    const Vector6d learnt = loop.controller.integral();
+    ASSERT_GT(std::fabs(learnt[Y]), 0.1);
+    // A pole stops it 0.3 m short, which the thrusters could make up for: so they push more and more.
+    goal[X] = 0.8;
+    loop.apply(position_command(goal));
+    for (int k = 0; k < 10 * 50; ++k) {
+        loop.run(loop.dt);
+        if (loop.plant.state.position.x() > 0.5) {
+            loop.plant.state.position.x() = 0.5;
+            loop.plant.state.linear_velocity.x() = 0.0;
+        }
+    }
+    EXPECT_GT(loop.controller.integral()[X], learnt[X] + 0.1);
+    loop.controller.restore_level_forces();
+    EXPECT_NEAR(loop.controller.integral()[X], learnt[X], 0.03);
+    EXPECT_NEAR(loop.controller.integral()[Y], learnt[Y], 0.03);
+    // In a frame that has turned meanwhile, too.
+    const Vector6d before = loop.controller.integral();
+    loop.controller.rotate_world(0.5 * std::numbers::pi);
+    const Vector6d turned = loop.controller.integral();
+    ASSERT_GT((turned - before).head<2>().norm(), 0.1);
+    loop.controller.restore_level_forces();
+    EXPECT_LT((loop.controller.integral() - turned).head<2>().norm(), 1e-9);
+}
+
 TEST(ClosedLoop, LosesTheDvlInAFastStartWithoutBeingPushedBack) {
     // While the thrusters saturate: whatever the integrators then have is held until the DVL is back. It once was
     // enough to go 12 m the wrong way.

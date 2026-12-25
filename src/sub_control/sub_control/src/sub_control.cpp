@@ -1050,8 +1050,8 @@ void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
     let_go_ = held_ && !held && hindrance_.silent(now.seconds());
     held_ = held;
     if (hindrance_.left(state_.linear_velocity.head<2>().norm(), pull())) {
-        // All that the integrators gathered while it was held would go on pressing it there.
-        controller_.forget_level_forces();
+        // What the integrators gathered while it was held would go on pressing it there.
+        controller_.restore_level_forces();
     }
     if (held_) {
         velocity.head<2>().setZero();

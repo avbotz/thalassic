@@ -87,6 +87,7 @@ void MotionController::set_gains(const ControlGains& gains) {
 
 void MotionController::reset() {
     integral_world_.setZero();
+    following_.setZero();
     integral_body_rotation_.setZero();
     disturbance_.setZero();
     observer_integral_.setZero();
@@ -94,10 +95,11 @@ void MotionController::reset() {
     command_.setZero();
 }
 
-void MotionController::forget_level_forces() { integral_world_.head<2>().setZero(); }
+void MotionController::restore_level_forces() { integral_world_.head<2>() = following_; }
 
 void MotionController::rotate_world(double yaw) {
     integral_world_ = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()) * integral_world_;
+    following_ = Eigen::Rotation2Dd(yaw) * following_;
     clamp_integrals();
 }
 
@@ -146,6 +148,12 @@ Vector6d MotionController::update(const VehicleState& state, const ControlRefere
         if (active[axis] || held[axis]) {
             acceleration[axis] += integral_body[axis];
         }
+    }
+
+    constexpr double FOLLOWS = 0.1;  // m, and m/s
+    if (active[X] && active[Y] && position_error_.head<2>().norm() < FOLLOWS &&
+        velocity_error_.head<2>().norm() < FOLLOWS) {
+        following_ = integral_world_.head<2>();
     }
 
     // Integrate the position errors of the axes under feedback.

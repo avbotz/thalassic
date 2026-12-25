@@ -76,8 +76,9 @@ class MotionController {
     // Zeroes the integrators and the disturbance observer.
     void reset();
 
-    // Only what the integrators have of steady forces across the water.
-    void forget_level_forces();
+    // Back to what the integrators had of steady forces across the water when the vehicle last followed its reference:
+    // that was the current, and the rest is what they gathered against something that held it.
+    void restore_level_forces();
 
     // Turns the world-frame integrators by `yaw` about z, for when the frame turns (pose reset) but the forces don't.
     void rotate_world(double yaw);
@@ -103,6 +104,7 @@ class MotionController {
 
     // World axes: buoyancy errors and currents are fixed in the world, so a yaw turn must not rotate them.
     Eigen::Vector3d integral_world_{Eigen::Vector3d::Zero()};
+    Eigen::Vector2d following_{Eigen::Vector2d::Zero()};  // its level part when the vehicle last followed its reference
     Eigen::Vector3d integral_body_rotation_{Eigen::Vector3d::Zero()};
 
     // Last update(), kept for achieved().
