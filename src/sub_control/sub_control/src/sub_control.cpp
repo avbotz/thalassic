@@ -57,10 +57,6 @@ ShaperLimits shaper_limits(const std::vector<double>& v) { return {v[0], v[1], v
 
 // Checks sub_control_parameters.yaml cannot express: why `params` are invalid, or "" if valid.
 std::string invalid_parameters(const sub_control::Params& params) {
-    // The observer error goes as (1 - K dt) per cycle: it rings past K dt = 1 and diverges past 2.
-    if (std::ranges::any_of(params.observer.bandwidth, [&](double k) { return k >= params.control_rate_hz; })) {
-        return std::format("observer.bandwidth must stay below control_rate_hz ({} rad/s)", params.control_rate_hz);
-    }
     if (params.max_thruster_voltage < params.thruster_voltage) {
         return std::format("max_thruster_voltage ({} V) is below thruster_voltage ({} V)", params.max_thruster_voltage,
                            params.thruster_voltage);
@@ -215,10 +211,7 @@ rcl_interfaces::msg::SetParametersResult SubControl::check_parameters(
     // Of what invalid_parameters() reads, these can change at runtime.
     sub_control::Params proposed = params_;
     for (const auto& change : changes) {
-        if (change.get_name() == "observer.bandwidth" &&
-            change.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE_ARRAY) {
-            proposed.observer.bandwidth = change.as_double_array();
-        } else if (change.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
+        if (change.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {
             if (change.get_name() == "thruster_voltage") {
                 proposed.thruster_voltage = change.as_double();
             } else if (change.get_name() == "max_thruster_voltage") {
@@ -263,7 +256,6 @@ void SubControl::apply_parameters(const sub_control::Params& params) {
     set_axis(PITCH, params.gains.pitch);
     set_axis(YAW, params.gains.yaw);
     gains_.anti_windup = params.gains.anti_windup;
-    gains_.observer_bandwidth = vector6(params.observer.bandwidth);
     gains_.acceleration_feedforward = params.feedforward.acceleration;
     gains_.drag_feedforward = params.feedforward.drag;
     gains_.restoring_feedforward = params.feedforward.restoring;
@@ -1132,7 +1124,6 @@ void SubControl::publish_diagnostics(const rclcpp::Time& now, const ThrusterOutp
     const Vector6d reference_velocity = generator_.velocity();
     const Vector6d reference_acceleration = generator_.acceleration();
     const Vector6d integral = controller_.integral();
-    const Vector6d disturbance = controller_.disturbance();
     status.let_go = armed_ && !commanded_;
     for (int axis = 0; axis < NUM_DOF; ++axis) {
         // Whoever watches must not take it for held.
@@ -1145,7 +1136,6 @@ void SubControl::publish_diagnostics(const rclcpp::Time& now, const ThrusterOutp
         status.wrench_command[axis] = wrench[axis];
         status.wrench_achieved[axis] = output.achieved[axis];
         status.integral[axis] = integral[axis];
-        status.disturbance[axis] = disturbance[axis];
         status.axis_controllable[axis] = controllable_[axis];
     }
     for (int t = 0; t < NUM_THRUSTERS; ++t) {

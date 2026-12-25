@@ -59,38 +59,9 @@ void MotionController::clamp_integrals() {
     }
 }
 
-void MotionController::set_model(const VehicleModel& model) {
-    // The estimate is K (M nu - p0 - integral) with p0 from the old M: shift p0 by the change in M nu, or the
-    // estimate steps by K (M_new - M_old) nu.
-    if (observer_started_) {
-        const Vector6d nu = momentum_.cwiseQuotient(model_.inertia_vector());
-        const Vector6d shift = (model.inertia_vector() - model_.inertia_vector()).cwiseProduct(nu);
-        momentum_ += shift;
-        momentum_start_ += shift;
-    }
-    model_ = model;
-}
-
-void MotionController::set_gains(const ControlGains& gains) {
-    // The observer's state is d_hat / K: rescale it, or a new bandwidth steps d_hat by K_new / K_old. The
-    // integrators store accelerations and need nothing.
-    for (int axis = 0; axis < NUM_DOF; ++axis) {
-        const double from = gains_.observer_bandwidth[axis];
-        const double to = gains.observer_bandwidth[axis];
-        if (from > 0.0 && to > 0.0 && from != to) {
-            const double residual = momentum_[axis] - momentum_start_[axis] - observer_integral_[axis];
-            observer_integral_[axis] = momentum_[axis] - momentum_start_[axis] - residual * (from / to);
-        }
-    }
-    gains_ = gains;
-}
-
 void MotionController::reset() {
     integral_world_.setZero();
     integral_body_rotation_.setZero();
-    disturbance_.setZero();
-    observer_integral_.setZero();
-    observer_started_ = false;
     command_.setZero();
 }
 
@@ -173,37 +144,6 @@ Vector6d MotionController::update(const VehicleState& state, const ControlRefere
     const Eigen::Vector3d spin = inertia.tail<3>().cwiseProduct(state.angular_velocity);
     wrench.tail<3>() += state.angular_velocity.cross(spin);
 
-    // Disturbance observer on the generalized momentum p = M nu:
-    //   dp/dt = tau + restoring - drag - coriolis + d
-    //   d_hat = K (p - p0 - integral(tau + restoring - drag - coriolis + d_hat))
-    // so d_hat follows d through a first-order lag of bandwidth K.
-    Vector6d nu;
-    nu << state.linear_velocity, state.angular_velocity;
-    momentum_ = inertia.cwiseProduct(nu);
-    Vector6d coriolis;
-    coriolis << state.angular_velocity.cross(momentum_.head<3>()), state.angular_velocity.cross(spin);
-    known_rate_ = model_.restoring(q) - model_.drag(nu) - coriolis;
-    if (!observer_started_) {
-        momentum_start_ = momentum_;
-        observer_integral_.setZero();
-        disturbance_.setZero();
-        observer_started_ = true;
-    }
-    for (int axis = 0; axis < NUM_DOF; ++axis) {
-        const double bandwidth = gains_.observer_bandwidth[axis];
-        if (bandwidth <= 0.0) {
-            disturbance_[axis] = 0.0;
-        } else if (active[axis]) {
-            disturbance_[axis] = bandwidth * (momentum_[axis] - momentum_start_[axis] - observer_integral_[axis]);
-        }
-        // An axis without feedback holds its estimate: rebase so it stays put.
-        if (bandwidth <= 0.0 || !active[axis]) {
-            observer_integral_[axis] =
-                momentum_[axis] - momentum_start_[axis] - (bandwidth > 0.0 ? disturbance_[axis] / bandwidth : 0.0);
-        }
-    }
-    wrench -= disturbance_;
-
     command_ = wrench;
     return wrench;
 }
@@ -227,6 +167,4 @@ void MotionController::achieved(const Vector6d& wrench, double dt) {
     for (int axis = 0; axis < 3; ++axis) {
         integral_world_[axis] = shed(integral_world_[axis], translation[axis]);
     }
-
-    observer_integral_ += (wrench + known_rate_ + disturbance_) * dt;
 }

@@ -41,10 +41,6 @@
       pitch: {kp: 6.75, ki: 3.375, kd: 4.5, integral_limit: 6.0}
       yaw:   {kp: 4.32, ki: 1.728, kd: 3.6, integral_limit: 6.0}
 
-    # [rad/s] per axis; 0 is off. https://sw.avbotz.com/thalassic/control/#disturbance-observer
-    observer:
-      bandwidth: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-
     allocation:
       power_limit: 1.0
       axis_weights: [1.0, 1.0, 100.0, 450.0, 450.0, 10.0]  # per N and N m: the verticals' lever is 0.22 m

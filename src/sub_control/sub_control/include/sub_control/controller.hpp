@@ -8,7 +8,7 @@
 #include <Eigen/Dense>
 
 // Low-speed 6-DOF Fossen model (diagonal mass and drag, moments about the CG), body FLU. Feedforward only: its
-// errors are a disturbance the feedback, integrators and observer remove.
+// errors are a disturbance the feedback and integrators remove.
 struct VehicleModel {
     Eigen::Vector3d mass{30.0, 30.0, 30.0};                      // rigid-body plus added mass per body axis [kg]
     Eigen::Vector3d inertia{1.0, 1.0, 1.0};                      // rigid-body plus added inertia per body axis [kg m^2]
@@ -36,7 +36,6 @@ struct ControlGains {
     Vector6d kd{Vector6d::Zero()};                                                     // [1/s]
     Vector6d integral_limit{(Vector6d() << 1.0, 1.0, 1.0, 6.0, 6.0, 6.0).finished()};  // [m/s^2], [rad/s^2]
     double anti_windup{5.0};                                                           // [1/s] back-calculation rate
-    Vector6d observer_bandwidth{Vector6d::Zero()};  // [rad/s]; 0 turns the observer off on that axis
     // Fraction applied of each feedforward: reference acceleration, drag at reference velocity, restoring hold.
     double acceleration_feedforward{1.0};
     double drag_feedforward{1.0};
@@ -60,7 +59,7 @@ struct ControlReference {
 
 // Control law partitioning (Craig, "Introduction to Robotics", ch. 9; Fossen 2021, ch. 15):
 //
-//   tau = M a* + D(nu_ref) nu_ref + g_hold(q, q_ref) + w x J w - d_hat
+//   tau = M a* + D(nu_ref) nu_ref + g_hold(q, q_ref) + w x J w
 //   a*  = a_ref + Kd (nu_ref - nu) + Kp e + I
 //
 // The model part decouples the axes into unit-mass double integrators, so one set of gains gives the same
@@ -69,11 +68,11 @@ struct ControlReference {
 // wind up.
 class MotionController {
    public:
-    // Keeps the integrators (accelerations: their force scales with a new mass) and the disturbance estimate.
-    void set_model(const VehicleModel& model);
-    void set_gains(const ControlGains& gains);
+    // Keep the integrators (accelerations: their force scales with a new mass).
+    void set_model(const VehicleModel& model) { model_ = model; }
+    void set_gains(const ControlGains& gains) { gains_ = gains; }
 
-    // Zeroes the integrators and the disturbance observer.
+    // Zeroes the integrators.
     void reset();
 
     // Drops what the integrators have across the water, gathered against something that held the vehicle.
@@ -87,13 +86,11 @@ class MotionController {
     Vector6d update(const VehicleState& state, const ControlReference& reference,
                     const std::array<bool, NUM_DOF>& active, double dt, const std::array<bool, NUM_DOF>& held = {});
 
-    // What the thrusters produced of the last update(); feeds anti-windup and the observer.
+    // What the thrusters produced of the last update(); feeds the anti-windup.
     void achieved(const Vector6d& wrench, double dt);
 
     // Body axes [m/s^2, rad/s^2].
     Vector6d integral() const;
-    // Body [N, N m].
-    const Vector6d& disturbance() const { return disturbance_; }
 
    private:
     void clamp_integrals();
@@ -111,14 +108,6 @@ class MotionController {
     Eigen::Matrix3d rotation_{Eigen::Matrix3d::Identity()};
     Vector6d position_error_{Vector6d::Zero()};
     Vector6d velocity_error_{Vector6d::Zero()};
-
-    // Momentum observer: d_hat tracks the unmodelled force at the observer bandwidth, from velocity alone.
-    Vector6d disturbance_{Vector6d::Zero()};
-    Vector6d observer_integral_{Vector6d::Zero()};
-    Vector6d momentum_start_{Vector6d::Zero()};
-    Vector6d momentum_{Vector6d::Zero()};
-    Vector6d known_rate_{Vector6d::Zero()};  // model terms of the momentum rate this cycle, less thrust
-    bool observer_started_{false};
 };
 
 #endif  // SUB_CONTROL_CONTROLLER_HPP_

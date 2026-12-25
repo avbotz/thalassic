@@ -236,17 +236,6 @@ sub_control:
     pitch: *rotation_gains
     yaw: *rotation_gains
 
-  observer:
-    # control_rate_hz bound: invalid_parameters() in sub_control.cpp.
-    bandwidth:
-      type: double_array
-      default_value: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-      description: "Disturbance observer bandwidth per axis [rad/s], below control_rate_hz; 0 off"
-      validation:
-        fixed_size<>: 6
-        finite_elements: null
-        lower_element_bounds<>: [0.0]
-
   # [max velocity, max acceleration, max jerk] per group, m and rad.
   trajectory:
     horizontal:

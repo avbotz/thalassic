@@ -15,7 +15,7 @@ float64[6] reference_acceleration
 float64[6] wrench_command   # body FLU [N, N*m] the control law asked for
 float64[6] wrench_achieved  # what the thrusters can actually produce of it
 float64[6] integral         # integral action, body [m/s^2, rad/s^2]
-float64[6] disturbance      # disturbance observer estimate, body [N, N*m]
+float64[6] disturbance      # unused
 
 float64[8] thruster_force    # [N] along each thruster's mounted +X
 float64[8] thruster_command  # normalized command sent to each thruster
