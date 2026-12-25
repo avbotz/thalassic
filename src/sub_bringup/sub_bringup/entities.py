@@ -281,8 +281,6 @@ _RUN_ARGUMENTS = (
     "conditions",
     "course",
     "coin_flip",
-    "random_role",
-    "gate_passed",
     "pinger",
     "hydrophones",
     "grabber",

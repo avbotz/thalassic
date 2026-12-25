@@ -2,7 +2,6 @@ import math
 import random
 from pathlib import Path
 
-from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
@@ -187,7 +186,6 @@ def _ground_truth(context: LaunchContext):
         "output": "both",
     }
     truth = {"truth_file": config["truth_file"], "robot_name": config["robot_name"]}
-    alone = config["mission"] in AFTER_THE_GATE
     headless = IfCondition(LaunchConfiguration("headless")).evaluate(context)
     nodes = [
         Node(
@@ -197,10 +195,8 @@ def _ground_truth(context: LaunchContext):
                 truth,
                 {
                     "role": config["role"],
-                    "random_role": ParameterValue(
-                        LaunchConfiguration("random_role"), value_type=bool
-                    ),
-                    "gate_passed": {"true": True, "false": False}.get(config["gate_passed"], alone),
+                    # Nothing scores before the gate, which these missions leave out
+                    "gate_passed": config["mission"] in AFTER_THE_GATE,
                     "output_dir": config["score_dir"],
                 },
             ],
@@ -343,20 +339,6 @@ def sim_launch_arguments() -> list[DeclareLaunchArgument]:
             description=(
                 "The dock the robot starts from on the RoboSub 2026 course map, 2 being across the "
                 "pool from 1; or a course of the event as Ohio State measured it, M1 the finals'"
-            ),
-        ),
-        DeclareLaunchArgument(
-            "random_role",
-            default_value="false",
-            description="The role was drawn by lot before the run, which scores",
-        ),
-        DeclareLaunchArgument(
-            "gate_passed",
-            default_value="auto",
-            choices=["auto", "true", "false"],
-            description=(
-                "The referee takes the gate as passed on the role's side, as nothing scores before "
-                "it; auto does for the missions of one later task"
             ),
         ),
         DeclareLaunchArgument(

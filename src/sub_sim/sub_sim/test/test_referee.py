@@ -24,23 +24,15 @@ GRASP = VEHICLE.pose("grasp_link").xyz
 DEEP = -1.2
 
 
-@pytest.fixture(autouse=True)
-def in_the_source_tree(monkeypatch):
-    package = Path(__file__).parents[1]
-    monkeypatch.setattr(sub_sim.randomize_locs, "get_package_share_directory", lambda _: package)
-
-
 class Pilot:
     """Moves the vehicle, and what it carries, and gives the referee the samples the simulator
     would: 50 Hz of the vehicle and the markers, 100 Hz of the torpedoes, 10 Hz of the objects."""
 
-    def __init__(self, course="D1", role="SURVEY", random_role=False, gate_passed=False, **truth):
+    def __init__(self, course="D1", role="SURVEY", gate_passed=False, **truth):
         self.truth = replace(nominal_truth(course), **truth)
         self.props = self.truth.named(GAME)
         self.touches: list[str] = []  # what it does
-        self.referee = Referee(
-            self.truth, GAME, VEHICLE, role, random_role, gate_passed, lambda _: self.touches
-        )
+        self.referee = Referee(self.truth, GAME, VEHICLE, role, gate_passed, lambda _: self.touches)
         self.step = 0
         self.pose = self.truth.start_frame @ at(0.0, 0.0, -0.25)
         self.torpedoes = [None, None]  # where they are once launched
@@ -272,12 +264,12 @@ def test_what_no_vehicle_can_do_is_no_run(throw):
     assert f"{BLEW_UP}: no vehicle does" in pilot.log
 
 
-def test_coin_flip_and_random_role_count_with_the_gate():
-    pilot = Pilot(role="SURVEY", random_role=True, coin_flip="tails")
+def test_the_coin_flip_counts_with_the_gate_on_either_side():
+    pilot = Pilot(role="SURVEY", coin_flip="tails")
     assert pilot.truth.gate[1]["left"] == "SURVEY"
     pilot.through_gate(lane=0.74)
-    assert pilot.tasks == {"gate": 100 + 150 + 300 + 150}
-    other = Pilot(role="SURVEY", random_role=True, coin_flip="tails")
+    assert pilot.tasks == {"gate": 100 + 150 + 300}
+    other = Pilot(role="SURVEY", coin_flip="tails")
     other.through_gate(lane=-0.74)
     assert other.tasks == {"gate": 100 + 150 + 300}
     assert "took SEARCH's side, not SURVEY's" in other.log

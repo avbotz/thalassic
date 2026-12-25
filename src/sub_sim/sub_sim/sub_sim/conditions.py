@@ -128,10 +128,10 @@ class Networks:
             return Networks.of(quality or "measured", finds or self.finds)
         return replace(self, finds=finds or self.finds)
 
-    def labels(self, keypoints: bool = False) -> dict[str, dict[str, bool]]:
-        """What SimulatedDetector takes as `finds`; `keypoints` is finds_everything's."""
+    def labels(self) -> dict[str, dict[str, bool]]:
+        """What SimulatedDetector takes as `finds`."""
         if self.finds == "all":
-            return finds_everything(keypoints)
+            return finds_everything()
         if self.finds == "nothing":
             return finds_nothing()
         models = Path(get_package_share_directory("sub_vision")) / "config" / "models.yaml"

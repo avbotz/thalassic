@@ -40,6 +40,8 @@ from sub_vision_interfaces.msg import DetectionArray, PropArray
 # As sub_vision's [s]: how long a frame waits for its pose, how often vision/props goes out without
 # frames, and how much of the odometry after a reset means nothing
 MAX_WAIT, PROPS_PERIOD, RESET_MARGIN = 0.5, 0.3, 0.1
+# [s] between two frames: what sub_vision manages, or the camera
+PERIODS = {"front": 1 / 8, "down": 1 / 5}
 
 
 @dataclass(frozen=True)
@@ -77,17 +79,13 @@ class SimPerception(Node):
         game = load_game(truth.game)
         given = {name: fixed(name, "") for name in ("quality", "networks")}
         networks = Conditions.load(fixed("conditions", "ideal"), given).networks
-        finds, self._quality = networks.labels(fixed("keypoints", False)), networks.quality
+        finds, self._quality = networks.labels(), networks.quality
         self._detector = SimulatedDetector(truth, game, self._quality, truth.seed or 0, finds)
         self._looked_for = {camera: frozenset(labels) for camera, labels in finds.items()}
         # The simulator's images, if it renders any: detections are of these, and carry their stamps
         rendered = fixed("rendered", False)
-        self._eyes, self._periods = [], {}
-        for name, rate in (("front", 8.0), ("down", 5.0)):  # what sub_vision manages, or the camera
-            rate = fixed(f"{name}_rate", rate)
-            if not rate > 0.0:
-                raise ValueError(f"{name}_rate must be positive, not {rate}")
-            self._periods[name] = 1.0 / rate
+        self._eyes = []
+        for name in PERIODS:
             camera = Camera.of(self._vehicle, name)
             *off, late = (getattr(truth.errors, f"{name}_{k}") for k in (*"xyz", "focal", "late"))
             if rendered:  # images are only turned
@@ -103,7 +101,7 @@ class SimPerception(Node):
 
         self._now = 0.0
         self._poses: deque[tuple[float, Transform]] = deque(maxlen=100)  # the last 2 s
-        self._due = dict.fromkeys(self._periods, 0.0)
+        self._due = dict.fromkeys(PERIODS, 0.0)
         self._pictures: deque[tuple[Eye, Stamp]] = (
             deque()
         )  # to look at, once it is known from where
@@ -178,8 +176,7 @@ class SimPerception(Node):
         """A picture, if the networks are through with the one before."""
         name, t = eye.described.name, seconds(stamp)
         if t >= self._due[name]:
-            period = self._periods[name]
-            self._due[name] = max(self._due[name] + period, t + period / 2)
+            self._due[name] = max(self._due[name] + PERIODS[name], t + PERIODS[name] / 2)
             self._pictures.append((eye, stamp))
 
     def _pose_at(self, t: float) -> Transform:

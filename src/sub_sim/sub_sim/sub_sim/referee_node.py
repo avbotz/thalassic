@@ -113,16 +113,12 @@ class SimReferee(Node):
         self._vehicle = load_vehicle(self.declare_parameter("robot_name", "marlin_v3").value)
         self._base_link = self._vehicle.pose("base_link", "base_link_ned").M
         game = load_game(truth.game)
-        role = self.declare_parameter("role", "SURVEY").value  # may change from run to run
+        role = self.declare_parameter("role", "SURVEY").value
         if role not in game.roles:
             raise ValueError(f"role must be one of {', '.join(game.roles)}, not {role!r}")
-        # Whether the role was drawn by lot, as a team may ask
-        random_role = self.declare_parameter("random_role", False).value
         gate_passed = self.declare_parameter("gate_passed", False).value
         contacts = Contacts(truth, self._vehicle)
-        self._referee = Referee(
-            truth, game, self._vehicle, role, random_role, gate_passed, contacts
-        )
+        self._referee = Referee(truth, game, self._vehicle, role, gate_passed, contacts)
         output = self.declare_parameter("output_dir", "").value  # empty: no score.json
         self._file = Path(output).expanduser() / "score.json" if output else None
         # Which one is on: the team lead may have it switched at any time
@@ -138,7 +134,6 @@ class SimReferee(Node):
         self._task = ""  # the mission's, until the run ended
         self._events: list[dict] = []  # of this run, with the vehicle's errors
         self._last: dict = {}  # this run's report
-        self._earlier: list[dict] = []  # those of the runs before
         self._shown: tuple[int, str, str] | None = None  # the run, state and pinger last published
         self._saved_at = -math.inf
 
@@ -170,16 +165,12 @@ class SimReferee(Node):
         self.create_subscription(PropArray, "vision/props", self._on_props, 10)
 
     def _on_parameters(self, parameters: list[Parameter]) -> SetParametersResult:
-        choices = {"pinger": ("off", *PINGER_TASKS), "role": tuple(self._referee.game.roles)}
-        told = {p.name: p.value for p in parameters if p.name in choices}
-        for name, value in told.items():
-            if value not in choices[name]:
-                reason = f"{name} must be one of {', '.join(choices[name])}, not {value!r}"
+        choices = "off", *PINGER_TASKS
+        for pinger in (p.value for p in parameters if p.name == "pinger"):
+            if pinger not in choices:
+                reason = f"pinger must be one of {', '.join(choices)}, not {pinger!r}"
                 return SetParametersResult(successful=False, reason=reason)
-        if "pinger" in told:
-            self._referee.switch_pinger(self._now, told["pinger"])
-        if "role" in told:
-            self._referee.role = self._role = told["role"]
+            self._referee.switch_pinger(self._now, pinger)
         return SetParametersResult(successful=True)
 
     def _publish_pinger(self) -> None:
@@ -241,7 +232,6 @@ class SimReferee(Node):
         if not changed and not (self._file and time.monotonic() - self._saved_at > SAVE_PERIOD):
             return
         if self._shown and shown[0] > self._shown[0] > 0:
-            self._earlier.append(self._last)
             self._events, self._task = [], ""
         self._shown = shown
         self._events += [self._explain(event) for event in events]
@@ -261,7 +251,7 @@ class SimReferee(Node):
         self._saved_at = time.monotonic()
         self._file.parent.mkdir(parents=True, exist_ok=True)
         new = self._file.with_suffix(".new")
-        new.write_text(json.dumps({**self._last, "clock": self._now, "earlier": self._earlier}))
+        new.write_text(json.dumps({**self._last, "clock": self._now}))
         new.replace(self._file)
 
     def _explain(self, event: Event) -> dict:

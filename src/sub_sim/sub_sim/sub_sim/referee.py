@@ -267,14 +267,12 @@ class Referee:
         game: Game,
         vehicle: Vehicle,
         role: str,
-        random_role: bool = False,
         gate_passed: bool = False,
         contacts: Callable[[np.ndarray], list[str]] = lambda _: [],
     ):
         self.truth, self.game = truth, game
         self._contacts = contacts
         self.role = role
-        self.random_role = random_role
         self.gate_passed = gate_passed
         self.pinger = truth.pinger  # the one that is on
         self.run: Run | None = None
@@ -480,8 +478,6 @@ class Referee:
             self._give("coin", "gate", "coin_flip", f"coin flip: {self.truth.coin_flip}", t)
         if run.taken != self.role:
             self._note(t, f"took {run.taken}'s side, not {self.role}'s", "gate")
-        elif self.random_role:
-            self._give("role", "gate", "random_role", f"the role assigned, {self.role}", t)
         self._award_style(run, t)
 
     def _from_gate(self, now: np.ndarray) -> float:

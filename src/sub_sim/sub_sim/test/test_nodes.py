@@ -10,7 +10,6 @@ import sys
 import textwrap
 import time
 from dataclasses import replace
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -32,7 +31,6 @@ import sub_sim.conditions
 import sub_sim.contacts
 import sub_sim.hydrophones_node
 import sub_sim.randomize_locs
-import sub_vision.perception
 from sub_acoustics.array import Array
 from sub_acoustics.detector import Detector
 from sub_acoustics.ros import block
@@ -55,19 +53,6 @@ GAME = load_game()
 VEHICLE = load_vehicle("marlin_v3")
 TO_NED = VEHICLE.pose("base_link_ned")
 os.environ["ROS_AUTOMATIC_DISCOVERY_RANGE"] = "OFF"
-
-
-@pytest.fixture(autouse=True)
-def in_the_source_tree(monkeypatch):
-    package = Path(__file__).parents[1]
-    shares = {"sub_sim": package, "sub_vision": package.parents[1] / "sub_vision" / "sub_vision"}
-    for module in (
-        sub_sim.conditions,
-        sub_sim.contacts,
-        sub_sim.randomize_locs,
-        sub_vision.perception,
-    ):
-        monkeypatch.setattr(module, "get_package_share_directory", shares.get)
 
 
 class Executor(SingleThreadedExecutor):
@@ -328,7 +313,7 @@ def test_a_file_says_how_well_the_networks_do(world, tmp_path):
 def test_what_a_run_is_made_with_cannot_be_set_later(world):
     """Success would be a lie: nobody looks at it again."""
     sim = world(SimPerception)
-    told = {"quality": "poor", "conditions": "dark", "course_map": "none", "front_rate": 1.0}
+    told = {"quality": "poor", "conditions": "dark", "course_map": "none"}
     for name, value in told.items():
         [result] = sim.under_test.set_parameters([Parameter(name, value=value)])
         assert not result.successful and "read-only" in result.reason, name
@@ -432,7 +417,6 @@ def test_props_keep_coming_with_nothing_in_view(world):
         ({"quality": "best"}, "quality must be one of perfect, good, poor, measured"),
         ({"networks": "some"}, "networks must be one of all, configured, nothing"),
         ({"conditions": "poll"}, "there are no conditions 'poll'"),
-        ({"down_rate": 0.0}, "down_rate must be positive"),
     ],
 )
 def test_a_wrong_parameter_is_named(world, parameters, message):
@@ -497,7 +481,6 @@ def test_the_referee_scores_and_explains(world, tmp_path, monkeypatch):
     sim.wait(0.5)
     saved = json.loads(file.read_text())
     assert (saved["run"], saved["state"], saved["score"]) == (2, "running", 0)
-    assert [run["score"] for run in saved["earlier"]] == [550]
 
 
 def test_the_referee_follows_a_change_of_role(world):
@@ -678,19 +661,6 @@ def test_the_team_lead_may_have_the_pinger_switched(world):
     sim.wait(0.1)
     assert [m.data for m in heard] == ["torpedo_board", "octagon"]
     assert score()["pinger"] == "octagon"
-
-
-def test_the_next_run_may_have_another_role(world):
-    sim, _, score = running(world)
-    [result] = sim.under_test.set_parameters([Parameter("role", value="BOTH")])
-    assert not result.successful and "role must be one of SURVEY, SEARCH" in result.reason
-    [result] = sim.under_test.set_parameters([Parameter("role", value="SEARCH")])
-    assert result.successful
-    kill = sim.publisher(Bool, "kill_switch")
-    kill(Bool(data=True))
-    kill(Bool(data=False))
-    sim.wait(0.1)
-    assert (score()["run"], score()["role"]) == (2, "SEARCH")
 
 
 # sim_hydrophones
