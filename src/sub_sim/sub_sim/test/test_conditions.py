@@ -6,50 +6,27 @@ import json
 import math
 import re
 import statistics
-import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import render
 
-import sub_sim.conditions
-import sub_sim.randomize_locs
 from sub_description.game import load_game
 from sub_description.vehicle import Transform, load_vehicle
 from sub_sim.conditions import Conditions, pretended
 from sub_sim.course_map import PROPS
 from sub_sim.generate_robot import render_robot_scenario, true_frames
-from sub_sim.randomize_locs import nominal_truth, randomize_scenario_locations, truth_file
+from sub_sim.randomize_locs import nominal_truth
 from sub_sim.simulated_detector import QUALITIES, finds_nothing
-from sub_sim.truth import EXACT, Errors, Truth, at
+from sub_sim.truth import EXACT, Errors, at
 
 PACKAGE = Path(__file__).parents[1]
 VISION = PACKAGE.parents[1] / "sub_vision"
 VEHICLE = load_vehicle("marlin_v3")
 GAME = load_game()
-
-
-@pytest.fixture(autouse=True)
-def in_the_source_tree(tmp_path, monkeypatch):
-    shares = {"sub_sim": PACKAGE, "sub_vision": VISION / "sub_vision"}
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    monkeypatch.setattr(sub_sim.randomize_locs, "get_package_share_directory", shares.get)
-    monkeypatch.setattr(sub_sim.conditions, "get_package_share_directory", shares.get)
-
-
-def render(course="D1", seed=0, **options) -> tuple[str, Truth]:
-    """In what ideal.yaml has for the props, whatever else is off."""
-    scenario = randomize_scenario_locations(
-        PACKAGE / "scenarios" / "woollett.scn.j2",
-        **{"DX": 0.25, "DY": 0.25, "DZ": 0.10, "DYAW": 0.10, **options},
-        render_robot=lambda **_: "robot.scn",
-        seed=seed,
-        course=course,
-        robot_name="marlin_v3",
-    )
-    return scenario.read_text(), Truth.load(truth_file(scenario))
 
 
 # Ideal ones
@@ -88,7 +65,7 @@ def test_a_seed_is_the_run_that_it_always_was(course, seed, digest, options):
     scenario, truth = render(course, seed, errors=errors, **ideal.props.jitter, **options)
     placed = asdict(truth)
     assert (placed.pop("conditions"), placed.pop("errors")) == ("ideal", asdict(EXACT))
-    text = scenario + json.dumps(placed, indent=1)
+    text = scenario.read_text() + json.dumps(placed, indent=1)
     assert hashlib.sha256(text.encode()).hexdigest()[:16] == digest
 
 

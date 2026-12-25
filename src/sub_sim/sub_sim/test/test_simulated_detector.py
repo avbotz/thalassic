@@ -32,12 +32,6 @@ PERFECT, GOOD = QUALITIES["perfect"], QUALITIES["good"]
 VISION = Path(__file__).parents[3] / "sub_vision"
 
 
-@pytest.fixture(autouse=True)
-def in_the_source_tree(monkeypatch):
-    package = Path(__file__).parents[1]
-    monkeypatch.setattr(sub_sim.randomize_locs, "get_package_share_directory", lambda _: package)
-
-
 @pytest.fixture
 def truth():
     return nominal_truth("D1")

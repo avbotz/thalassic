@@ -24,13 +24,6 @@ NOSE = 0.487  # to their front ends
 BELOW = 0.18  # and to their lower edges
 
 
-@pytest.fixture(autouse=True)
-def in_the_source_tree(monkeypatch):
-    for module in (sub_sim.randomize_locs, sub_sim.contacts):
-        monkeypatch.setattr(module, "get_package_share_directory", lambda _: PACKAGE)
-    surface.cache_clear()
-
-
 @pytest.fixture
 def m2():
     """A course with the pingers' posts."""
@@ -137,6 +130,7 @@ def test_a_shape_that_nobody_can_tell_is_said_at_the_start(tmp_path, monkeypatch
     file = tmp_path / "data" / "tasks" / "pinger" / "pinger.scn"
     file.write_text(file.read_text().replace('type="cylinder"', 'type="torus"'))
     monkeypatch.setattr(sub_sim.contacts, "get_package_share_directory", lambda _: tmp_path)
+    surface.cache_clear()
     with pytest.raises(ValueError, match="pinger: nobody can tell when a torus is touched"):
         surface("tasks/pinger/pinger.scn")
 

@@ -1,13 +1,12 @@
 import math
-import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import conftest
 import pytest
 
 from sub_description.vehicle import Transform, load_vehicle
 from sub_sim.generate_robot import render_robot_scenario
-from sub_sim.randomize_locs import randomize_scenario_locations
 
 PACKAGE = Path(__file__).parents[1]
 DATA = PACKAGE / "data"
@@ -16,13 +15,8 @@ COURSES += ["semi_A", "practice_B1", "practice_B2", "M1", "M2", "M3", "M4"]
 VEHICLE = load_vehicle("marlin_v3")
 
 
-@pytest.fixture(autouse=True)
-def render_into_tmp_path(tmp_path, monkeypatch):
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-
-
 def render(course="D1", seed=0, **robot_options):
-    """The scenario, and each robot it includes; `robot_options` go to render_robot_scenario()."""
+    """The scenario, and each robot it includes."""
     robots = []
 
     def render_robot(**pose):
@@ -30,18 +24,7 @@ def render(course="D1", seed=0, **robot_options):
         robots.append((pose, robot))
         return robot.as_posix()
 
-    scenario = randomize_scenario_locations(
-        PACKAGE / "scenarios" / "woollett.scn.j2",
-        DX=0.25,
-        DY=0.25,
-        DZ=0.10,
-        DYAW=0.10,
-        render_robot=render_robot,
-        seed=seed,
-        course=course,
-        start_turn=0.0,
-        robot_name=VEHICLE.name,
-    )
+    scenario, _ = conftest.render(course, seed, render_robot=render_robot)
     return scenario, robots
 
 

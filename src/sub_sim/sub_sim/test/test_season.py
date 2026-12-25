@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-import sub_sim.randomize_locs
 from sub_acoustics.simulate import SECTIONS
 from sub_description.game import load_game
 from sub_sim.randomize_locs import nominal_truth
@@ -125,10 +124,8 @@ def _blank(comment: re.Match) -> str:
     return "\n" * comment[0].count("\n")
 
 
-def test_the_drawn_courses_have_this_seasons_slalom(monkeypatch):
+def test_the_drawn_courses_have_this_seasons_slalom():
     """woollett.scn.j2's `slalom_sets`."""
-    package = Path(__file__).parents[1]
-    monkeypatch.setattr(sub_sim.randomize_locs, "get_package_share_directory", lambda _: package)
     first, *others = (row.pose for row in nominal_truth("D1").of("slalom"))
     places = [(0.0, 0.0), *((first.inverse() @ row).xyz[:2] for row in others)]
     assert places == [pytest.approx(row, abs=0.01) for row in GAME.props["slalom"]["rows"]]

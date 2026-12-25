@@ -2,18 +2,17 @@
 
 import json
 import math
-import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import render
 
-import sub_sim.randomize_locs
 from sub_description.game import DEFAULT_GAME, load_game
 from sub_sim.course_map import course_map
-from sub_sim.randomize_locs import nominal_truth, randomize_scenario_locations, truth_file
-from sub_sim.truth import POOL, Truth, at
+from sub_sim.randomize_locs import nominal_truth, truth_file
+from sub_sim.truth import POOL, at
 from sub_vision.course import CourseMap
 
 PACKAGE = Path(__file__).parents[1]
@@ -23,28 +22,6 @@ FULL = ["A1", "semi_A", "C1", "D1", *MEASURED]
 PARTIAL = ["practice_B1", "practice_B2"]
 COURSES = [*FULL, *PARTIAL]  # those that start by their gate
 FILES = PACKAGE.parents[1] / "sub_bringup" / "config" / "courses"
-
-
-@pytest.fixture(autouse=True)
-def in_the_source_tree(tmp_path, monkeypatch):
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    monkeypatch.setattr(sub_sim.randomize_locs, "get_package_share_directory", lambda _: PACKAGE)
-
-
-def render(course="D1", seed=0, **options) -> tuple[Path, Truth]:
-    scenario = randomize_scenario_locations(
-        PACKAGE / "scenarios" / "woollett.scn.j2",
-        DX=0.25,
-        DY=0.25,
-        DZ=0.10,
-        DYAW=0.10,
-        render_robot=lambda **_: "robot.scn",
-        seed=seed,
-        course=course,
-        robot_name="marlin_v3",
-        **options,
-    )
-    return scenario, Truth.load(truth_file(scenario))
 
 
 @pytest.mark.parametrize("course", [*COURSES, "A2", "B1", "D2"])

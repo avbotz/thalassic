@@ -61,7 +61,6 @@ def _render_scn(context: LaunchContext):
     jitter = conditions.props.jitter
     appearance = float(config["appearance"])
     vehicle = load_vehicle(config["robot_name"])
-    template = Path(get_package_share_directory("sub_sim")) / "scenarios" / "woollett.scn.j2"
 
     look_rng = random.Random(int(seed))
     camera_look = {
@@ -101,7 +100,6 @@ def _render_scn(context: LaunchContext):
         return rendered[-1].as_posix()
 
     scenario = randomize_scenario_locations(
-        scenario_template_file=template,
         seed=int(seed),
         render_robot=render_robot,
         appearance=appearance,

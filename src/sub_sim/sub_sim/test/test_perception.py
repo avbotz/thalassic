@@ -2,13 +2,10 @@
 the ground truth."""
 
 import math
-from pathlib import Path
 
 import numpy as np
 import pytest
 
-import sub_sim.randomize_locs
-import sub_vision.perception
 from sub_description.game import load_game
 from sub_description.vehicle import load_vehicle
 from sub_sim.randomize_locs import nominal_truth
@@ -20,14 +17,6 @@ from sub_vision.perception import Perception, PropEstimate
 GAME = load_game()
 VEHICLE = load_vehicle("marlin_v3")
 CAMERAS = [(Camera.of(VEHICLE, "front"), 8.0), (Camera.of(VEHICLE, "down"), 5.0)]
-
-
-@pytest.fixture(autouse=True)
-def in_the_source_tree(monkeypatch):
-    package = Path(__file__).parents[1]
-    vision = package.parents[1] / "sub_vision" / "sub_vision"
-    monkeypatch.setattr(sub_sim.randomize_locs, "get_package_share_directory", lambda _: package)
-    monkeypatch.setattr(sub_vision.perception, "get_package_share_directory", lambda _: vision)
 
 
 class Tour:

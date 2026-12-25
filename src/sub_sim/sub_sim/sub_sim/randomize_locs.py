@@ -53,7 +53,6 @@ def from_start(dock: dict, layout: dict) -> dict:
 
 
 def _render(
-    template: Path,
     course: str,
     start_turn: float,
     render_robot: Callable[..., str],
@@ -95,6 +94,7 @@ def _render(
         prop = next(p for p in reversed(found["props"]) if p.kind == kind)
         return moved({"x": prop.x, "y": prop.y, "yaw": prop.yaw}, ahead, left)
 
+    template = Path(get_package_share_directory("sub_sim")) / "scenarios" / "woollett.scn.j2"
     text = Template(template.read_text(), undefined=StrictUndefined).render(
         PI=math.pi,
         course=course,
@@ -116,7 +116,6 @@ def truth_file(scenario: Path | str) -> Path:
 
 
 def randomize_scenario_locations(
-    scenario_template_file: Path | str,
     DX: float,
     DY: float,
     DZ: float,
@@ -136,7 +135,6 @@ def randomize_scenario_locations(
 ) -> Path:
     """Renders the scenario, and its ground truth into truth_file(). `errors` are the run's, drawn
     from the `conditions` of that name; of theirs this needs the start's and the props'."""
-    scenario_template_file = Path(scenario_template_file)
     if pinger not in PINGERS:
         raise ValueError(f"pinger must be one of {', '.join(PINGERS)}, not {pinger!r}")
 
@@ -154,7 +152,6 @@ def randomize_scenario_locations(
         return vary_limited(rng, low, high, base, appearance)
 
     rendered, found = _render(
-        scenario_template_file,
         course,
         start_turn,
         render_robot,
@@ -172,7 +169,7 @@ def randomize_scenario_locations(
     # A draw of its own, so that asking for a random pinger moves no prop
     first = random.Random(f"pinger {seed}").choice(PINGER_TASKS) if pinger == "random" else pinger
 
-    fd, temp_path = tempfile.mkstemp(prefix=scenario_template_file.stem, suffix=".scn")
+    fd, temp_path = tempfile.mkstemp(prefix="woollett", suffix=".scn")
     with os.fdopen(fd, "w") as f:
         f.write(rendered)
     scenario = Path(temp_path)
@@ -192,9 +189,7 @@ def randomize_scenario_locations(
 
 def nominal_truth(course: str, game: str = DEFAULT_GAME) -> Truth:
     """The course as drawn or measured, before anything is moved at random."""
-    template = Path(get_package_share_directory("sub_sim")) / "scenarios" / "woollett.scn.j2"
     _, found = _render(
-        template,
         course,
         0.0,
         lambda **_: "",
