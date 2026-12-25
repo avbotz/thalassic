@@ -201,14 +201,9 @@ class ChooseGateLane : public MissionAction<BT::StatefulActionNode> {
     }
 
     BT::NodeStatus onRunning() override {
-        if (const Prop *gate = mission.prop("gate")) {
-            for (const auto &label : gate->labels) {
-                const bool left = label.key == "left_panel";
-                if ((left || label.key == "right_panel") && (label.value == "SURVEY" || label.value == "SEARCH")) {
-                    // One panel is enough: the other role's is on the other side.
-                    return choose((label.value == role) == left, "as read off the gate");
-                }
-            }
+        const Prop *gate = mission.prop("gate");
+        if (const std::string left = gate != nullptr ? leftPanel(*gate) : ""; !left.empty()) {
+            return choose(left == role, "as read off the gate");
         }
         if (MissionClock::now() < deadline) {
             return BT::NodeStatus::RUNNING;

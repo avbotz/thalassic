@@ -70,9 +70,9 @@ class MissionNode : public rclcpp::Node {
     //   @role               SURVEY or SEARCH: the parameter's, then that of the side of the gate passed
     //   @left_role          whose pictures hang on the gate's left, by leftRole(), set before every tick
     //   @side               +1 after the gate's left lane, -1 after its right
-    //   @passed_unseen      1 while that is no more than what it was sent through, as nobody had seen the gate, and it
-    //                       may not have been through at all; 2 once it most likely has, or no more can be done about
-    //                       it, but it is not clear which lane that was
+    //   @passed_unseen      1 while that is no more than what it was sent through, as nobody had seen the gate or
+    //                       something kept it from there, and it may not have been through at all; 2 once it most
+    //                       likely has, or no more can be done about it, but it is not clear which lane that was
     //   @rows               of the slalom passed
     //   @objects            in baskets
     //   @shut               1 while the gripper's jaws may be shut
@@ -95,8 +95,8 @@ class MissionNode : public rclcpp::Node {
 
     // A prop as sub_vision or else sub_acoustics has it; `min_seen` 0 takes one that is only on the course map.
     const Prop *prop(const std::string &name, unsigned min_seen = 0) const;
-    // Whose pictures hang on the gate's left as seen from the start: as the crew said, or else as the course map has
-    // it. Empty if neither does.
+    // Whose pictures hang on the gate's left as seen from the start: as was read off it, or else as the crew said, or
+    // as the course map has it. Empty if none does.
     std::string leftRole() const;
     // The names either has heard of.
     std::vector<std::string> prop_names() const;

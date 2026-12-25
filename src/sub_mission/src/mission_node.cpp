@@ -258,6 +258,9 @@ const Prop *MissionNode::prop(const std::string &name, const unsigned min_seen) 
 
 std::string MissionNode::leftRole() const {
     const Prop *gate = prop("gate");
+    if (const std::string read = gate != nullptr ? leftPanel(*gate) : ""; !read.empty()) {
+        return read;
+    }
     return !parameters.left_role.empty() ? parameters.left_role : gate != nullptr ? label(*gate, "left_role") : "";
 }
 

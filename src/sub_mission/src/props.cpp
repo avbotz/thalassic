@@ -20,6 +20,14 @@ std::string label(const Prop &prop, const std::string &key) {
     return found != prop.labels.end() ? found->value : "";
 }
 
+std::string leftPanel(const Prop &gate) {
+    const std::string left = label(gate, "left_panel"), right = label(gate, "right_panel");
+    if (left == "SURVEY" || left == "SEARCH") {
+        return left;
+    }
+    return right == "SURVEY" ? "SEARCH" : right == "SEARCH" ? "SURVEY" : "";
+}
+
 bool matches(const std::string &pattern, const std::string &name) {
     return pattern.ends_with('*') ? name.starts_with(pattern.substr(0, pattern.size() - 1)) : name == pattern;
 }

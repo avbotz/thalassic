@@ -312,6 +312,22 @@ TEST_F(CourseTest, AGateInSightThatItWasKeptFromIsStillInDoubt) {
     }
 }
 
+TEST_F(CourseTest, KeptFromTheGateForTheWholeTaskItStillPassesItsOwnLane) {
+    // It has read the panels, and passes once the slalom's task has begun. Nobody told it whose lane is whose, so it
+    // took the left one there, and went on with its own role.
+    for (const bool swapped : {false, true}) {
+        Scenario scenario;
+        scenario.layout = "M2";
+        scenario.swapped = swapped;
+        scenario.meanwhile = [&](const double t) { course->caught = t > 15.0 && t < 310.0; };
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(std::to_string(swapped) + "\n" + flown.report());
+        ASSERT_EQ(task("gate"), TaskMsg::TIMED_OUT);
+        EXPECT_POINTS(flown, "role", 150);
+        EXPECT_POINTS(flown, "marker", 1600);
+    }
+}
+
 TEST_F(CourseTest, ASlalomThatWasPutOffStaysPutOffAfterARestart) {
     // Nobody saw it, so it waits until the board has put the map right, and is flown at the end, from the gate. The
     // process dies after that, and the next one begins with the tree's first task: but beside the board.
@@ -708,10 +724,11 @@ TEST_F(CourseTest, ThePanelOverTheLanePassedMakesTheRole) {
     Scenario scenario;
     scenario.mission = "gate";
     scenario.role = "SEARCH";  // on the right
-    // Something is in the way there, so it goes through as if it saw nothing, on the left.
+    // Something is in the way there, so in the end it goes through on the left.
     scenario.meanwhile = [this](double) {
-        if (node->task("pass_gate").state == TaskMsg::RUNNING) {
-            course->pose[X] = std::min(course->pose[X], course->props.at("gate")[X] - 1.6);
+        const Pose gate = course->props.at("gate");
+        if (into(gate, course->pose)[Y] < 0.0) {
+            course->pose[X] = std::min(course->pose[X], gate[X] - 1.6);
         }
     };
     const Course &flown = fly(scenario);

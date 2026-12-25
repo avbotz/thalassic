@@ -22,6 +22,9 @@ double sigma(const Prop &prop);
 
 // What was read off the prop, e.g. the gate's left_panel; empty if nothing.
 std::string label(const Prop &prop, const std::string &key);
+// The role whose pictures hang on the gate's left, by its panels. One is enough: the other role's is on the other side.
+// Empty while none was read.
+std::string leftPanel(const Prop &gate);
 
 // Whether `name` is `pattern`, or starts with it if it ends in *: bin_*.
 bool matches(const std::string &pattern, const std::string &name);

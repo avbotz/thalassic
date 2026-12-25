@@ -265,10 +265,15 @@
       <Sequence name="role_by_the_lane">
         <LaneTaken left="{left}"/>
         <Script code="@passed_unseen := @passed_unseen &gt; 1 &amp;&amp; (left &gt; 0.9 || left &lt; 0.1) ? 0 : @passed_unseen"/>
-        <ScriptCondition name="the_other_one" code="(@side &gt; 0 ? 1 - left : left) &gt; 0.6"/>
-        <Script code="@side := -@side"/>
-        <ScriptCondition name="whose_is_whose" code="@left_role != ''"/>
-        <Script code="@role := @role == 'SURVEY' ? 'SEARCH' : 'SURVEY'"/>
+        <Script code="other := (@side &gt; 0 ? 1 - left : left) &gt; 0.6; @side := other ? -@side : @side;
+                      passed := @side &gt; 0 ? 'left_panel' : 'right_panel'"/>
+        <Fallback name="whose_is_whose">
+          <ReadLabel prop="gate" label="{passed}" value="{@role}"/>
+          <Sequence name="as_somebody_said">
+            <ScriptCondition name="the_other_one" code="other &amp;&amp; @left_role != ''"/>
+            <Script code="@role := @role == 'SURVEY' ? 'SEARCH' : 'SURVEY'"/>
+          </Sequence>
+        </Fallback>
       </Sequence>
     </ForceSuccess>
   </BehaviorTree>

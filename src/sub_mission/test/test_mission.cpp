@@ -1573,6 +1573,26 @@ TEST_F(MissionTest, TheCourseMapMaySayWhosePicturesHangOnTheLeft) {
     }
 }
 
+TEST_F(MissionTest, WhatWasReadOffTheGateGoesBeforeAnybodysWord) {
+    Prop gate = makeProp("gate", 5.0, 0.0, -0.2);
+    see(gate);
+    EXPECT_EQ(node->leftRole(), "");
+    addLabel(gate, "left_role", "SURVEY");  // by the course map
+    see(gate);
+    EXPECT_EQ(node->leftRole(), "SURVEY");
+    node->parameters.left_role = "SEARCH";
+    EXPECT_EQ(node->leftRole(), "SEARCH");
+    for (const auto &[panel, says, left] : {std::tuple{"left_panel", "SURVEY", "SURVEY"},
+                                            {"right_panel", "SEARCH", "SURVEY"},
+                                            {"right_panel", "SURVEY", "SEARCH"},
+                                            {"left_panel", "a fish", "SEARCH"}}) {
+        Prop read = gate;
+        addLabel(read, panel, says);
+        see(read);
+        EXPECT_EQ(node->leftRole(), left) << panel << says;
+    }
+}
+
 TEST_F(MissionTest, ReadLabelWritesWhatItSays) {
     Prop gate = makeProp("gate", 5.0, 0.0, -0.2);
     see(gate);
