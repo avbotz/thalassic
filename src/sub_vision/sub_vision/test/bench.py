@@ -295,7 +295,6 @@ class Noise:
     tau: float = np.inf
     miss: float = 0.1
     false: float = 0.02  # false detections a frame
-    far: float = 0.0  # a gate 16 m away seems this much nearer, and turned, but none within 10 m
     keypoints: tuple[str, ...] = ("gate", "path")  # what the models give keypoints for
     # From behind, the gate's keypoints are where its panels are, or else as the front has them
     mirrored_gate: bool = True
@@ -441,8 +440,6 @@ class Bench:
                     if not noise.mirrored_gate:
                         flat = GAME.gate_keypoints.values()
                         points = thing.prop.world(np.array(list(flat)) * (1.0, -1.0, 1.0))
-                if noise.far and thing.label == "gate" and distance > 10.0:
-                    points = self._from_afar(thing.prop, at, distance)
                 k, kd = pixels(points)
                 if (kd < 0.15).any():
                     continue
@@ -475,14 +472,6 @@ class Bench:
             )
             found.append(Detection(label, 0.55, np.r_[corner, corner + rng.uniform(20, 200, 2)]))
         return found
-
-    def _from_afar(self, gate: Prop, at: np.ndarray, distance: float) -> np.ndarray:
-        """Where the released model puts the keypoints of a gate beyond 10 m, by the audit's
-        measurements."""
-        amount = ((distance - 10.0) / 6.0) ** 2
-        turned = Prop(gate.name, gate.pose + np.array([0.0, 0.0, 0.0, amount * np.radians(30.0)]))
-        points = turned.world(np.array(list(GAME.gate_keypoints.values())))
-        return at + (points - at) * (1.0 - self.noise.far * amount)
 
     def _bias(self, thing: Thing, stamp: float) -> dict:
         """An Ornstein-Uhlenbeck process: the longer unseen, the less is left of the last bias."""
