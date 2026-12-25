@@ -1705,13 +1705,17 @@ def test_a_map_that_has_the_crates_the_wrong_way_round_places_nothing_wrong(gues
 
 
 @pytest.mark.parametrize("name", [f"bin_{role}_{n}" for role in GAME.roles for n in (1, 2)])
-def test_a_crate_that_is_alone_on_the_map_keeps_its_name(name):
-    """The next run took it for its twin, as the map says nothing of that one, and wrote it down under
-    both names. The third then dropped both markers into it."""
+@pytest.mark.parametrize(("twin", "off"), [(False, 0.0), (False, 0.75), (True, 0.0)])
+def test_a_crate_that_is_alone_on_the_map_keeps_its_name(name, twin, off):
+    """The next run took it for its twin, as the map says nothing of that one, or as odometry was off by
+    more than half of how far these are apart, and wrote it down under both names. The third then
+    dropped both markers into it. If it is the twin that the map has, this is the other one."""
     course = Course(seed=12)
     mapped, crate = a_map_with_crates(course, 0.0), course.props[name].pose
-    props = {k: v for k, v in mapped.props.items() if k == name or not k.startswith("bin_")}
-    perception = Perception(GAME, replace(mapped, props=props, unturned=frozenset({name})))
+    only = f"{name[:-1]}{3 - int(name[-1])}" if twin else name
+    mapped.props[only][0] += off
+    props = {k: v for k, v in mapped.props.items() if k == only or not k.startswith("bin_")}
+    perception = Perception(GAME, replace(mapped, props=props, unturned=frozenset({only})))
     perception.set_start_heading(0.0)
     x, y, *still = camera_over(crate)
     way = [(x - 0.1, y, *still), (x + 0.1, y, *still, 2.0), (x, y + 0.1, *still, 2.0)]

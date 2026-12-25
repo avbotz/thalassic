@@ -88,6 +88,9 @@ PATH_BREAK = 4.5
 # about this
 BINS_ACROSS = 1.3
 CRATE_HEIGHT = 0.08
+# Where the map has only the twin of a crate, on whichever side of it this one is: so that it is as far
+# from there as it should be says less [chi²] than that something is where the map has it
+ON_ANY_SIDE = 4.0
 # How far a camera's mount is off the drawings [rad], one sigma, and how many times that turns what is
 # seen with it: the keypoints of a gate then look like those of one that is turned
 MOUNT, MOUNT_TURNS = math.radians(1.0) / math.sqrt(3.0), math.sqrt(3.0)
@@ -840,6 +843,7 @@ class Perception:
                         )
                         aside -= apart(one.at, other.at)
                         higher = abs(higher) - abs(one.rim - other.rim)
+                        total += ON_ANY_SIDE
                     # Not how sure the map's place is said to be, which gives their heights too much to
                     # say: in 71 recorded searches that would have been 30 wrong names, not 18, of 284
                     total += (aside / self._course.sigma_of(mapped)) ** 2
