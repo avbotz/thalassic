@@ -108,6 +108,25 @@ def test_four_that_were_seen_a_few_times_each_place_each_other(bins):
     assert len(placed) == 4 and off(placed) < 0.12
 
 
+@pytest.mark.parametrize("pushed", range(4))
+def test_a_crate_that_was_pushed_aside_is_where_its_picture_is(bins, pushed):
+    """A vehicle ran into it: a marker has to go where it is, not where it should be."""
+    aside = np.array([0.2, -0.15, 0.0])
+    seen = [picture(i, off=aside * (i == pushed)) for i in range(4)]
+    seen[pushed].confirmed = True
+    placed, _ = bins.place(seen, FLOOR)
+    assert [p.track for p in placed] == seen
+    for i, p in enumerate(placed):
+        np.testing.assert_allclose(p.pose[:2], seen[i].mean[:2])
+        assert abs(p.pose[2] - (PIPELINE[2] + p.crate.rim)) < 0.05
+    # It keeps its role too, but a picture that was always called otherwise is not that crate's
+    seen[pushed].votes = Counter({OTHER[GAME.crates[pushed].art]: 12.0})
+    assert [p.track for p in bins.place(seen, FLOOR)[0]] == seen
+    seen[pushed].settled = None
+    placed, _ = Bins(GAME.crates, iter(range(1, 100))).place(seen, FLOOR)
+    assert placed[pushed].track is None
+
+
 @pytest.mark.parametrize("reset", [False, True])
 def test_the_crates_stay_though_a_picture_strays(bins, reset):
     """Its track has taken in something else, half a metre on, and a new one begins where the crate
