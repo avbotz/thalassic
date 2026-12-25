@@ -124,7 +124,8 @@ preflight = { cmd = "python -m sub_bringup.preflight", description = "Check a ru
 calibrate = { cmd = "python -m sub_bringup.calibrate", description = "Work out a camera's calibration from a bag of a chessboard shown to it under water" }
 bags = { cmd = "python scripts/bags.py", description = "List the recorded runs; bags fetch copies the vehicle's last one, bags prune deletes some" }
 
-_prune-symlinks = "scripts/prune-symlinks.sh"
+# colcon's --symlink-install leaves links to deleted files (colcon/colcon-core#633 and #692)
+_prune-symlinks = "find build install -xtype l -delete 2>/dev/null || true"
 
 [feature.dev.tasks]
 format = { cmd = "scripts/format.sh", description = "Format files (--check just lints)" }
