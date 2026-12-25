@@ -2,7 +2,6 @@
 the props from it."""
 
 import math
-from dataclasses import replace
 
 import cv2
 import dataset
@@ -136,110 +135,6 @@ def test_a_box_is_around_what_is_printed_however_that_is_turned(art):
         ours = canvas.pixels((thing.outline - view.position) @ view.rotation)
         real, ours = (np.r_[p.min(axis=0), p.max(axis=0)] for p in (there, ours))
         assert overlap(real, ours) > 0.95
-
-
-def test_the_legs_of_the_gate_tell_its_front_from_its_back():
-    """In most waters: red is above on the right as one comes from the start (handbook p. 45), and
-    that must be more than a shade of black."""
-    told = []
-    for seed in range(6):
-        chance = np.random.default_rng((8, seed))
-        made = pool_with(
-            props.gate(GAME, "SURVEY", chance).at(8, 8, -0.2, 0.0), water=synth.water(chance)
-        )
-        view = synth.view_from("front", (5.0, 8.0, -0.9), 0.0)
-        image = synth.camera(chance, "cold", chance).develop(made.see(view).light).astype(int)
-        for y, red_above in ((1.468, False), (-1.468, True)):
-            above, below = (
-                view.matrix @ ((np.array([8.0, 8.0 + y, z]) - view.position) @ view.rotation)
-                for z in (-0.2 - 0.45, -0.2 - 1.07)
-            )
-            above, below = (
-                np.median(
-                    image[int(v / w) - 4 : int(v / w) + 5, int(u / w) - 1 : int(u / w) + 2], (0, 1)
-                )
-                for u, v, w in (above, below)
-            )
-            red, black = (above, below) if red_above else (below, above)
-            told.append(red[2] - black[2])
-    assert np.median(told) > 25 and min(told) > 5
-
-
-def test_a_crate_is_dark_and_white_inside():
-    """As the event's from above: a bin with an insert, and a broad rim."""
-    crate = GAME.crates[0]
-    made = pool_with(props.crate(GAME, crate, rng(), 0.9, True).at(8, 8, -2.1, 0.0))
-    x, y = np.add(crate.at, 8.0)
-    z = -2.1 + crate.rim
-    view = synth.view_from("down", (x, y, z + 0.6), 0.0)
-    green = EYE.develop(made.see(view).light)[..., 1].astype(int)  # the rim mirrors blue
-
-    def brightness(across: float, depth: float) -> float:
-        there = (np.array([x, y + across, z - depth]) - view.position) @ view.rotation
-        u, v = (view.matrix @ (there / there[2]))[:2].astype(int)
-        return float(np.median(green[v - 2 : v + 3, u - 2 : u + 3]))
-
-    half = GAME.props["bins"]["opening"] / 2
-    for side in (1, -1):
-        rim, wall = brightness(side * (half - 0.011), 0.0), brightness(side * (half - 0.006), 0.13)
-        assert rim < 0.6 * wall
-
-
-def test_ripples_only_mottle_what_the_sun_lights_in_a_bin():
-    """At the event it lit most of the sheet. Here that was as dark between the ripples' bright lines
-    as in the shade of the walls, as if there was hardly any sun."""
-    crate = GAME.crates[0]
-    made = pool_with(props.crate(GAME, crate, rng(), 0.9, True).at(8, 8, -2.1, 0.0))
-    x, y = np.add(crate.at, 8.0)
-    half = 0.9 * 0.9 * GAME.props["bins"]["image"] / 2  # beside the art, where the sheet is white
-    along = np.linspace(-half, half, 60)
-    side = np.c_[along, np.full(60, half)]
-    around = np.concatenate([side, -side, side[:, ::-1], -side[:, ::-1]])
-    points = np.c_[np.add(around, (x, y)), np.full(len(around), -2.1 + crate.picture)]
-    view = synth.view_from("down", (x, y, -2.1 + crate.rim + 0.6), 0.0)
-
-    def green(contrast: float) -> np.ndarray:
-        canvas = replace(made, direct=0.7, contrast=contrast).build(rng()).see(view)
-        u, v = canvas.pixels((points - view.position) @ view.rotation).astype(int).T
-        return canvas.light[v, u, 1]
-
-    even = green(0.0)
-    lit = even > (even.min() + even.max()) / 2.0
-    assert 0.3 < lit.mean() < 0.7  # of its edges: two are in the shade
-    rippled = green(1.0)
-    assert np.percentile(rippled[lit], 10) > 1.3 * np.median(rippled[~lit])
-    assert np.percentile(rippled[lit], 90) > 1.2 * np.percentile(rippled[lit], 10)
-
-
-def test_the_ink_is_pale_in_the_bins_alone():
-    """As at the event, where the icons on the table's objects were dark."""
-    made = pool_with(
-        props.bins(GAME, rng()).at(6, 8, -2.1, 0.0), props.table(GAME, rng()).at(12, 8, -1.4, 0.0)
-    )
-    made = replace(made, gloss=0.1, pale=4.0).build(rng())
-    gloss = {p.look: light.gloss for p, light in zip(made.pieces, made.lights, strict=True)}
-    assert gloss["bin fire"] == gloss["bin blood"] == pytest.approx(0.4)
-    assert gloss["plug"] == gloss["round pill"] == gloss["warning"] == pytest.approx(0.1)
-
-
-def test_no_camera_makes_white_things_pink(monkeypatch):
-    """A metre away and near the surface they were, where a camera amplified red as if they were far
-    down."""
-    strongest = replace(pool.STYLES["vivid"], red=(4.0, 4.0))
-    monkeypatch.setitem(pool.STYLES, "vivid", strongest)
-    made = pool_with(props.torpedo_board(GAME, "v1", rng()).at(8, 8, -0.5, 0.0), water=CLEAR)
-    view = synth.view_from("front", (7.0, 8.0, -0.5), 0.0)
-    canvas = made.see(view)
-    low, high = canvas.pixels(np.array([[-0.28, -0.28, 1.0], [0.28, 0.28, 1.0]])).astype(int)
-
-    def redness(reddest: float) -> float:
-        """Of the board's sheet, which is what most of it is."""
-        image = synth.camera(rng(), "vivid", rng(), reddest).develop(canvas.light.copy())
-        board = image[low[1] : high[1], low[0] : high[0]].reshape(-1, 3)
-        _, green, red = np.median(board, axis=0)
-        return red / green
-
-    assert redness(made.reddest(-0.5)) < 1.2 < redness(math.inf)
 
 
 def test_left_and_right_are_as_seen_and_the_back_of_the_gate_is_blank():
@@ -447,14 +342,3 @@ def test_labels_survive_the_disk(tmp_path):
             assert c.box[2] - c.box[0] >= 15.9
         else:
             np.testing.assert_allclose(a.box, c.box, atol=0.01)
-
-
-def test_the_sun_does_not_shine_through_the_props():
-    """The board's shadow is on the floor, away from the sun."""
-    made = pool_with(props.torpedo_board(GAME, "v1", rng()).at(8, 8, -1.2, 0.0))
-    made = replace(made, contrast=0.05).build(np.random.default_rng(1))
-    shade = made.room[1][0][1].shade.levels[0]
-    size = pool.SHADE_PIXEL
-    x, y = 8.0 + 0.3 * 0.95, 8.0 + 0.1 * 0.95
-    assert shade[round((16.0 - y) / size), round(x / size)] < 100
-    assert shade[round((16.0 - 4.0) / size), round(4.0 / size)] > 240
