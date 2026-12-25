@@ -24,6 +24,8 @@ ON_ONE_FRAME = {"bin": (0.1, 0.03, 0.05)}
 # Yaws known worse than this [rad] do not turn the map; nor do those farther off, which are the wrong
 # way round: the crates look much the same from the other side
 MAX_YAW_SIGMA = 0.6
+# The sigma of a yaw that nobody has measured [rad]
+ANY_YAW = 2.0
 
 # [x, y, z, yaw] in odom, and its covariance
 Pose = tuple[np.ndarray, np.ndarray]
@@ -192,7 +194,10 @@ class CourseMap:
             if name not in alone or spread(covariance) < spread(alone[name][1])
         }
         placed, _ = self.place(gate | seen)
-        poses = {name: pose for name, (pose, _) in (placed | seen).items()}
+        poses = {name: pose.copy() for name, (pose, _) in (placed | seen).items()}
+        for name in placed.keys() & seen.keys():
+            if seen[name][1][3, 3] >= ANY_YAW**2:
+                poses[name][3] = placed[name][0][3]
         sigmas = {name: math.hypot(sigma, spread(doubt)) for name, (_, doubt) in seen.items()}
         course = CourseMap(poses, sigma, sigmas=sigmas)
         after, _ = course.place(gate | seen)
@@ -249,7 +254,8 @@ def _by_the_others(
     shift = weights @ off[:, :2] / total
     arms = there[:, :2] - middle
     now = arms + off[:, :2] - weights @ off[:, :2] / weights.sum()
-    stiff = weights @ (arms * now).sum(axis=1) + round_.sum() + 1.0 / YAW_SIGMA**2
+    # Two that have each other's names say nothing of that
+    stiff = max(0.0, weights @ (arms * now).sum(axis=1)) + round_.sum() + 1.0 / YAW_SIGMA**2
     across = weights @ (arms[:, 0] * now[:, 1] - arms[:, 1] * now[:, 0])
     turn = float((across + round_ @ off[:, 3]) / stiff)
     placed = {}

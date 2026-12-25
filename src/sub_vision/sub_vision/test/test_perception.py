@@ -26,7 +26,7 @@ from bench import (
 from sub_vision.course import CourseMap
 from sub_vision.detection import LABELS, Detection, View
 from sub_vision.perception import Perception
-from sub_vision.pose import relative, rot_z, spread
+from sub_vision.pose import relative, rot_z, spread, wrap
 
 LENS = MATRIX["front"], np.zeros(5), SIZE["front"]
 AHEAD = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])  # the front camera's axes
@@ -1653,6 +1653,26 @@ def test_a_crate_that_was_taken_for_its_twin_puts_the_map_right_once_there_is_a_
     for name, there in (("bin_SURVEY_2", one), ("bin_SURVEY_1", two)):
         assert np.hypot(*error(both[name].pose, there)[:2]) < 0.15, name
     assert off(both["octagon"], course) < 0.6
+
+
+@pytest.mark.parametrize("guessed", [0.0, np.pi / 2, -np.pi / 2])
+def test_where_a_map_has_the_crates_says_how_they_are_turned(guessed):
+    """Their yaw may be from the file that somebody copied. The four stand nearly in a square: a quarter
+    of a turn on, each would be the other role's."""
+    course = Course(seed=12)
+    mapped, gate = a_map(course), course.props["gate"].pose
+    for name in [name for name in mapped.props if name.startswith("bin_")]:
+        x, y, z = course.props[name].pose[:3] - gate[:3]
+        yaw = wrap(course.props[name].pose[3] - gate[3] + guessed)
+        mapped.props[name][:] = (*(rot_z(-gate[3])[:2, :2] @ (x, y)), z + gate[2], yaw)
+    perception, bench = Perception(GAME, mapped), Bench([course], Noise(false=0.0))
+    perception.set_start_heading(0.0)
+    over = camera_over(course.props["bins"].pose)
+    way = [over, (*over, 2.0)]
+    props, _ = last(drive(perception, bench, way, rate=4.0, cameras=("down",)))
+    for name in ("bin_SURVEY_1", "bin_SURVEY_2", "bin_SEARCH_1", "bin_SEARCH_2"):
+        assert props[name].times_seen and props[name].labels["which"] == "known"
+        assert np.hypot(*error(props[name].pose, course.props[name].pose)[:2]) < 0.15, name
 
 
 def test_in_a_deeper_pool_things_stand_deeper():

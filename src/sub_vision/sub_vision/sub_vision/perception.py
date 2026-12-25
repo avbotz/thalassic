@@ -16,7 +16,7 @@ from ament_index_python.packages import get_package_share_directory
 from sub_description.game import Game
 from sub_vision.bins import Bins
 from sub_vision.board import Boards
-from sub_vision.course import CourseMap, Pose
+from sub_vision.course import ANY_YAW, CourseMap, Pose
 from sub_vision.detection import Detection, View
 from sub_vision.drift import Fix, Moment, latest
 from sub_vision.frame import Frame, heading, usable
@@ -88,8 +88,6 @@ PATH_BREAK = 4.5
 # about this
 BINS_ACROSS = 1.3
 CRATE_HEIGHT = 0.08
-# The sigma of a yaw that nobody measured [rad]
-ANY_YAW = 2.0
 # How far a camera's mount is off the drawings [rad], one sigma, and how many times that turns what is
 # seen with it: the keypoints of a gate then look like those of one that is turned
 MOUNT, MOUNT_TURNS = math.radians(1.0) / math.sqrt(3.0), math.sqrt(3.0)
@@ -176,6 +174,7 @@ class Perception:
                 for track in tracker.tracks:
                     track.rebase(new_origin)
             self._start = self._gates.start = relative(self._start, new_origin)
+            self._bins.rebase(new_origin)
             self._fixes = {name: fix.rebased(new_origin) for name, fix in self._fixes.items()}
             number, fixes = self._gate_then
             self._gate_then = number, [fix.rebased(new_origin) for fix in fixes]
@@ -774,10 +773,10 @@ class Perception:
         mapped = [name for name in self._placed if name.startswith("bin_")]
         yaw = None
         if mapped:
-            pose, covariance = self._placed[
-                next((n for n in mapped if n in self._behind), mapped[0])
-            ]
-            yaw = round(float(pose[3]), 1), round(math.sqrt(covariance[3, 3]), 1)
+            name = next((n for n in mapped if n in self._behind), mapped[0])
+            pose, covariance = self._placed[name]
+            turned = wrap(float(pose[3]) + self._yaw_by_places(name))
+            yaw = round(turned, 1), round(math.sqrt(covariance[3, 3]), 1)
 
         def place() -> tuple:
             made = latest(t.moment for t in pictures)
@@ -809,6 +808,23 @@ class Perception:
             for name, (track, fix, number) in zip(names, some, strict=False):
                 self._crate_ids[name] = number
                 add(name, track, fix, number, **told)
+
+    def _yaw_by_places(self, name: str) -> float:
+        """How much the pipeline is turned from the yaw that the course map gives for the crate
+        ``name``, by where it has the two crates of each role. That yaw may be a guess, or from when a
+        crate was seen without telling which one it was: it only says which end is which."""
+        turns = []
+        for role in self.game.roles:
+            pair = [self._course.props.get(f"bin_{role}_{n}") for n in (1, 2)]
+            if any(crate is None for crate in pair):
+                continue
+            drawn = [c.at for c in self.game.crates if self.game.role_of[c.art] == role]
+            by_map, by_drawing = (math.atan2(b[1] - a[1], b[0] - a[0]) for a, b in (pair, drawn))
+            # Twice that is the same whichever of the two is called the first
+            turns.append(2.0 * (by_map - by_drawing - self._course.props[name][3]))
+        if not turns:
+            return 0.0
+        return math.atan2(sum(map(math.sin, turns)), sum(map(math.cos, turns))) / 2.0
 
     def _bin_names(
         self, role: str, some: list[tuple[Track, Fix, int]], known: bool

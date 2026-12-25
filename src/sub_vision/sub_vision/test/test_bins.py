@@ -127,6 +127,24 @@ def test_a_crate_that_was_pushed_aside_is_where_its_picture_is(bins, pushed):
     assert placed[pushed].track is None
 
 
+@pytest.mark.parametrize("reset", [False, True])
+def test_the_crates_stay_though_a_picture_strays(bins, reset):
+    """Its track has taken in something else, half a metre on, and a new one begins where the crate
+    is. With two pictures there is then another way to place them that is as good."""
+    seen = [picture(i, 6.0, 9, sigma=(0.03, 0.2)) for i in (0, 1)]
+    yaw = PIPELINE[3], 0.2
+    assert off(bins.place(seen, FLOOR, yaw=yaw)[0]) < 0.12
+    if reset:  # and back, as if odom had been elsewhere in between
+        bins.rebase((1.0, -2.0, 0.5))
+        x, y = -(rot_z(-0.5)[:2, :2] @ (1.0, -2.0))
+        bins.rebase((x, y, -0.5))
+    strayed, again = seen[1], picture(1, 6.0, 9, sigma=(0.03, 0.2))
+    strayed.mean = strayed.mean + np.array([0.3, -0.4, 0.0, 0.0])
+    again.id = 200
+    placed, _ = bins.place([seen[0], strayed, again], FLOOR, yaw=(PIPELINE[3], 3.0))
+    assert len(placed) == 4 and off(placed) < 0.12
+
+
 def test_nothing_is_placed_by_a_glance(bins):
     placed, _ = bins.place([picture(0, 1.0, 2), picture(1, 1.0, 2)], FLOOR)
     assert not placed

@@ -26,6 +26,8 @@ MISREAD, LEFT_OUT, NO_ACCIDENT = 8.0, 10.0, 6.0
 # Another way to place them must be this much worse (chi²) for crates nobody has seen to be believed,
 # and this much for what the pictures are to be
 CLEARLY, SHOWN = 9.0, 6.0
+# From one placing to the next the crates seem to move by less, as odometry drifts [m]
+STAYED = 0.25
 # The pictures seen most are looked at, up to so many: there are four, and false ones
 MOST = 6
 # How much the pipeline's yaw by the course map speaks against another one at most (chi²): the map may
@@ -84,6 +86,7 @@ class Bins:
         self._crates, self._numbers = crates, numbers
         self._apart = [[apart(a.at, b.at) for b in crates] for a in crates]
         self._of: dict[int, int] = {}  # the crate of each picture's track, when last placed
+        self._were: np.ndarray | None = None  # and the places of the pictures then
         self._ids: dict[int, int] = {}  # the crates' own
 
     def place(
@@ -116,21 +119,30 @@ class Bins:
         places = best.places(self._crates)
         likely = [f for f in fits if f.cost < best.cost + CLEARLY]
         if any(np.abs(f.places(self._crates) - places).max() > MAX_OFF for f in likely):
-            # As it was before, if it was clear then
-            likely = [
-                f for f in likely if all(self._of.get(t.id) == i for i, t in f.tracks.items())
-            ]
+            # As it was before, if it was clear then: by where the crates were, and not by the tracks of
+            # their pictures, as one of those may have strayed since
+            likely = [f for f in likely if self._stayed(f)]
             if not likely:
                 return [], shown
             best = min(likely, key=lambda f: f.cost)
         of = {track.id: crate for crate, track in best.tracks.items()}
         if any(of.get(number, crate) != crate for number, crate in self._of.items()):
             self._ids.clear()
-        self._of = of
+        self._of, self._were = of, best.places(self._crates)
         which = best.tracks | self._pushed(best, [t for t in tracks if t.id not in of])
         for crate, track in which.items():
             track.settled, track.confirmed = self._crates[crate].art, True
         return self._placed(best, which, now), shown
+
+    def rebase(self, origin: tuple[float, float, float]) -> None:
+        """Odom has a new origin: ``x, y, yaw`` in the old frame."""
+        if self._were is not None:
+            self._were = (self._were - (*origin[:2], 0.0)) @ rot_z(origin[2])
+
+    def _stayed(self, fit: _Fit) -> bool:
+        if self._were is None:
+            return False
+        return np.abs((fit.places(self._crates) - self._were)[:, :2]).max() < STAYED
 
     def _fits(
         self,

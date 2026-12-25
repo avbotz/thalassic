@@ -234,6 +234,26 @@ def test_a_crate_that_seems_to_be_turned_round_still_places_the_others(tmp_path)
         assert np.hypot(*(placed[name][0] - put(course, name, start)[0])[:2]) < 0.1
 
 
+def test_two_crates_that_have_each_others_names_leave_the_others_a_yaw(tmp_path):
+    """Until a third one tells, the first keeps the name that it got when it was alone."""
+    course, start = load(tmp_path, CRATES), np.array([2.0, 0.0, 0.3])
+    names = ("gate", "bin_SURVEY_1", "bin_SURVEY_2")
+    gate, one, two = (put(course, name, start, sigma=0.03, yaw_sigma=2.0) for name in names)
+    placed, _ = course.place({"gate": gate, "bin_SURVEY_1": two, "bin_SURVEY_2": one})
+    assert all(np.linalg.eigvalsh(covariance).min() > 0.0 for _, covariance in placed.values())
+
+
+def test_a_run_keeps_the_maps_yaw_of_what_it_did_not_see_turned(tmp_path):
+    """A crate alone has the lane's, as nobody can tell it. The next run places them all by that."""
+    course = load(tmp_path, CRATES)
+    known, guessed = (put(course, "bin_SURVEY_1", (0, 0, 0), yaw_sigma=s) for s in (0.1, 2.0))
+    for pose, _ in (known, guessed):
+        pose[3] = 0.0
+    assert course.corrected({"bin_SURVEY_1": known}, 0.3).props["bin_SURVEY_1"][3] == 0.0
+    yaw = course.corrected({"bin_SURVEY_1": guessed}, 0.3).props["bin_SURVEY_1"][3]
+    assert abs(wrap(yaw - 0.4)) < 0.05
+
+
 def test_one_false_prop_does_not_make_a_map_doubtful(tmp_path):
     course, at = load(tmp_path), (5.0, -1.0, 0.7)
     seen = {name: put(course, name, at) for name in ("gate", "path_1", "slalom_1")}
