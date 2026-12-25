@@ -20,11 +20,10 @@ DEFAULT_CAMERA_LOOK = {"exposure_compensation": -0.7, "white_balance": None}
 TORPEDO_MIDDLE = 0.065
 
 
-def thrust_curve(path: Path | str | None = None) -> dict[str, str]:
+def thrust_curve() -> dict[str, str]:
     """sub_control's data/t200_thrust.csv as the template takes it, space separated: `commands`,
     supply `voltages` [V], and the `forces` [N] of every voltage one after another."""
-    if path is None:
-        path = Path(get_package_share_directory("sub_control")) / "data" / "t200_thrust.csv"
+    path = Path(get_package_share_directory("sub_control")) / "data" / "t200_thrust.csv"
     with open(path, newline="") as f:
         rows = list(csv.reader(line for line in f if not line.startswith("#")))
     header, data = rows[0], rows[1:]
@@ -69,7 +68,6 @@ def render_robot_scenario(
     segmentation_camera: bool = False,
     depth_camera: bool = False,
     cameras: bool = True,
-    thrust: dict[str, str] | None = None,
     battery_voltage: float = 16.0,
     camera_look: Mapping | None = None,
     errors: Errors = EXACT,
@@ -111,7 +109,7 @@ def render_robot_scenario(
         segmentation_camera=segmentation_camera and cameras,
         depth_camera=depth_camera and cameras,
         cameras=cameras,
-        thrust=thrust or thrust_curve(),
+        thrust=thrust_curve(),
         battery_voltage=battery_voltage,
         camera_look={**DEFAULT_CAMERA_LOOK, **(camera_look or {})},
     )
