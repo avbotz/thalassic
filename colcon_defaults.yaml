@@ -1,5 +1,7 @@
 {
     "build": {
+        # Of the camera driver's packages, those that nothing here uses.
+        "packages-ignore": ["spinnaker_synchronized_camera_driver", "flir_camera_description"],
         "symlink-install": true,
         "merge-install": true,
         "cmake-args": [
@@ -12,6 +14,7 @@
         ]
     },
     "test": {
+        "packages-ignore": ["spinnaker_synchronized_camera_driver", "flir_camera_description"],
         "merge-install": true
     }
 }
