@@ -2,19 +2,13 @@
 
     ros2 run sub_sim score --seeds 5 --courses D1,A1 --roles SURVEY,SEARCH --coin-flip random
 
-In `pool` conditions, unless told otherwise: with all that is off on a pool day, and the networks as
-they are (config/conditions). That is the score to believe, over at least 24 runs on several courses;
-its worst and whether a run got stuck say more than the mean. `--conditions ideal` is for comparing
-two versions, and says nothing about a pool.
+The score to believe is the one in `pool` conditions, the default, over at least 24 runs on several
+courses; the worst says more than the mean. `--conditions ideal` only compares two versions, best over
+the same courses, roles and seeds (--against), which are the same props and noise.
 
-Each run is a sim_launch.py on a ROS domain of its own, and ends when sim_referee says so. One that
-fails for another reason than the mission (the simulator does not come up or stops, a node dies) is
-tried once more, and then listed apart instead of counting as zero; the exit status is 2. The same
-course, role and seed are the same props and noise, so two versions are best compared over the same
-runs (--against); no two runs are the same all the same, as the nodes' timing is not.
-
-Results go to --out as they come, a line of JSON for each run in results.jsonl beside each run's
-logs; the same command with the same --out carries on where it stopped.
+A run that fails for another reason than the mission is tried once more, and then listed apart
+instead of counting as zero; the exit status is 2. The same command with the same --out carries on
+where it stopped.
 """
 
 import argparse
@@ -84,8 +78,8 @@ def runs_of(args: argparse.Namespace) -> list[Run]:
 
 
 def interrupted_with_us() -> None:
-    """In the child: SIGINT when we die, however we do, so that launch still stops its nodes. A
-    script's background jobs ignore that signal, and hand that down."""
+    """In the child: SIGINT when we die, however we do, so that launch still stops its nodes. As a
+    script's background job we ignore it, and it would inherit that."""
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     pr_set_pdeathsig = 1
     LIBC.prctl(pr_set_pdeathsig, signal.SIGINT)

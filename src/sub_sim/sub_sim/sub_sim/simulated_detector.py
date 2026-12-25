@@ -1,9 +1,8 @@
 """What sub_vision's networks would find in a camera's image, from the ground truth. No ROS here.
 
-Only the networks are made up: which props are in view is geometry, and what they are off by, miss
-and mix up comes from a `Quality`. Most of that does not change from frame to frame, as with a real
-network: a corner is off by an amount that wanders over seconds, and a thing is lost, or taken for
-another, for up to two seconds at a time.
+Which props are in view is geometry; what the networks are off by, miss and mix up comes from a
+`Quality`. As with real ones, most of that lasts: a corner's error wanders over seconds, and a thing is
+lost or mistaken for up to two.
 """
 
 from __future__ import annotations
@@ -51,9 +50,8 @@ BLUR = 12.0  # [px] of motion that hides two things out of three
 EXPOSURE = {"front": 0.010, "down": 0.002}  # [s], as in the vehicle's layout.scn.j2
 NEAREST = 0.15  # [m] from the lens
 EPISODE = 2.0  # [s] a thing stays lost or mistaken
-# Most things that are not there are gone with the frame; one in this many lasts for so long [s],
-# which with `good` networks makes about one in ten minutes. However little the networks find of what
-# is there, they find these with this chance
+# One in this many things that are not there lasts for so long [s], the others for a frame. They are
+# found with this chance, whatever the networks find of what is there
 GHOSTS_PER_LASTING, GHOST_TIME, GHOST_RECALL = 200, 2.0, 0.9
 
 # What the down camera finds. The front one finds everything but the crates' rims
@@ -107,15 +105,10 @@ QUALITIES = {
     "perfect": Quality(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0),
     "good": Quality(0.9, 0.03, 4.0, 0.01, 0.01, 8.0, 1.0, 0.08),
     "poor": Quality(0.7, 0.10, 7.0, 0.02, 0.03, 25.0, 0.5, 0.20),
-    # The released networks in pictures of the 2026 finals: the column `real` of the table "What the
-    # released networks find" in sub_vision/training/README.md. It proves two things. Of the board's
-    # openings torp found 28 of 48 from 1.5 to 3 m, 3 of 22 nearer and none of 2 further, and of the
-    # board itself 3 of 19. And the bins' pictures, large and from above, were found once in 16.
-    # Nothing else was found: none of 7 gates, 26 red poles, 10 paths and 54 pictures from the front.
-    # That proves little, as most of those photographs are a sixth as wide as the front camera's, and
-    # drawn on: 2 in 100 is a guess. So are RANGES here, which the renders gave, and the other
-    # numbers, which are `good`'s. evaluate.py there measures all of it on the first footage of a pool:
-    # what it says belongs into a file of one's own like config/conditions/pool.yaml.
+    # The released networks in photographs of the 2026 finals (sub_vision/training/README.md, column
+    # `real`): openings and the board as below, the bins' pictures once in 16, and nothing else of 97.
+    # As most of those are small and drawn on, 0.02 is a guess, and the other numbers are `good`'s.
+    # Footage of a pool will tell: evaluate.py there, then a file like config/conditions/pool.yaml.
     "measured": Quality(
         *(0.02, 0.03, 4.0, 0.01, 0.01, 8.0, 1.0, 0.08),
         front={"opening": ((1.5, 0.14), (3.2, 0.58)), "torpedo_board": ((8.0, 0.16),)},

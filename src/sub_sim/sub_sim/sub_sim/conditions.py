@@ -1,10 +1,7 @@
-"""What is off in a pool, and exact in a simulator unless somebody says so: where the vehicle is put
-down, what the crew types in, where the props stand, the gyro, the DVL, the cameras, the torpedo
-tubes and what the networks find.
+"""What is off in a pool and exact in a simulator, unless somebody says so.
 
-The files in config/conditions say how far off each may be. A run's own errors are drawn from that
-by its course and seed: each evenly within its limit, either way, from a random stream of its own.
-So none of them moves another or a prop, and two versions of the software get the same ones.
+The files in config/conditions say how far off each thing may be. A run's errors are drawn from that
+by its course and seed, each from a random stream of its own: none moves another.
 """
 
 from __future__ import annotations

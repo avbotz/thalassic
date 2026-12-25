@@ -74,20 +74,12 @@ def render_robot_scenario(
     camera_look: Mapping | None = None,
     errors: Errors = EXACT,
 ) -> Path:
-    """Render the vehicle's Stonefish model at a pose (in the world, NED).
+    """The vehicle's Stonefish model at a pose (in the world, NED).
 
-    The template gets `vehicle`, `frames` (true_frames: base_link_ned is the simulated robot's base
-    link) and `meshes` (absolute, as Stonefish takes paths as is).
-    `segmentation_camera` labels the front camera's images for training data. Without `cameras`
-    (Stonefish without a GPU cannot render one) there is no camera at all.
-
-    `thrust` defaults to thrust_curve(); `battery_voltage` is the supply voltage at start.
-    `camera_look` is the front camera's `exposure_compensation` [EV] and `white_balance` gains
-    (red, green, blue; None leaves colours as rendered).
-
-    The template's world_pose(*poses, offset, rpy) places a free body that starts attached to the
-    robot (a torpedo): `poses`, in base_link_ned, chained onto the robot's pose, then moved by
-    `offset` and turned by `rpy` in its own frame.
+    Stonefish without a GPU takes no scenario with `cameras`. `camera_look` is the front camera's
+    `exposure_compensation` [EV] and `white_balance` gains (red, green, blue; None: as rendered). The
+    template's world_pose() places a free body that starts attached to the robot: `poses` in
+    base_link_ned, then `offset` and `rpy` in its own frame.
     """
     robot_template_file = vehicle.directory / "stonefish" / "layout.scn.j2"
     robot = Transform.from_xyz_rpy((x, y, z), (roll, pitch, yaw))
