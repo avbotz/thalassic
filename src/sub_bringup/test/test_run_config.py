@@ -48,6 +48,7 @@ def written_by_a_run(folder, ago: float) -> Path:
         ("right heads rescue", {"start_heading": RIGHT, "role": "SEARCH"}),
         ("heads gate=-75", {"start_heading": math.radians(-75)}),
         ("ahead", {"start_heading": 0.0}),
+        ("unknown", {"start_heading": math.nan}),
         ("repair 12:30 no-record", {"role": "SURVEY", "run_time": 750.0, "record": False}),
         ("map=none mission=gate", {"course_map": "", "mission": "gate"}),
         ("mission=none", {"mission": ""}),
@@ -64,14 +65,10 @@ def written_by_a_run(folder, ago: float) -> Path:
     ],
 )
 def test_words(words, asked, maps):
-    assert parse(words.split(), MISSIONS, maps) == pytest.approx(asked)
+    assert parse(words.split(), MISSIONS, maps) == pytest.approx(asked, nan_ok=True)
 
 
-def test_an_unknown_start_is_said_not_guessed(maps):
-    assert math.isnan(parse(["unknown"], MISSIONS, maps)["start_heading"])
-
-
-@pytest.mark.parametrize("name", ["woollett_d1", "Woollett_D1.yaml", "SIM_D1"])
+@pytest.mark.parametrize("name", ["woollett_d1", "Woollett_D1.yaml", "SIM_M1"])
 def test_a_map_by_name(maps, name):
     """In any case, as --help says."""
     found = Path(parse([f"map={name}"], MISSIONS, maps)["course_map"])
@@ -79,9 +76,9 @@ def test_a_map_by_name(maps, name):
 
 
 def test_a_copy_that_was_measured_anew_is_the_one(maps, tmp_path):
-    copy = tmp_path / "maps" / "sim_D1.yaml"
+    copy = tmp_path / "maps" / "sim_M1.yaml"
     copy.write_text(MAP)
-    asked = parse(["map=sim_D1"], MISSIONS, run_config.course_maps())
+    asked = parse(["map=sim_M1"], MISSIONS, run_config.course_maps())
     assert asked == {"course_map": str(copy.resolve())}
 
 
@@ -138,8 +135,8 @@ def test_a_map_is_read_out(maps, tmp_path):
         ("mission=serach", "no mission serach"),
         ("mission=", "mission=none"),
         ("map=wollett_d1", "Did you mean Woollett_D1"),
-        ("map=D1", "Did you mean .*sim_D1"),
-        ("map D1", "map=last, map=NAME"),
+        ("map=M1", "Did you mean .*sim_M1"),
+        ("map M1", "map=last, map=NAME"),
         ("pinger=30", "25k to 40k"),
         ("0:00", "is none"),
         *((time, "such as 8:00") for time in ("12:75", "8", "15m")),
