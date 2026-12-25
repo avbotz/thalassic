@@ -195,24 +195,22 @@ sub_control:
       validation:
         finite: null
         gt_eq<>: [0.0]
+    # No defaults: with a profile in an older format it would run, and without any feedback.
     x: &translation_gains
       kp:
         type: double
-        default_value: 0.0
         description: "Proportional gain [1/s^2]"
         validation:
           finite: null
           gt_eq<>: [0.0]
       ki:
         type: double
-        default_value: 0.0
         description: "Integral gain [1/s^3]"
         validation:
           finite: null
           gt_eq<>: [0.0]
       kd:
         type: double
-        default_value: 0.0
         description: "Derivative gain [1/s]"
         validation:
           finite: null

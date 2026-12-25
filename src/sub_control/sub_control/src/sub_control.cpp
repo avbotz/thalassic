@@ -118,9 +118,10 @@ SubControl::SubControl(const rclcpp::NodeOptions& options) : Node("sub_control",
         param_listener_ =
             std::make_unique<sub_control::ParamListener>(this->get_node_parameters_interface(), this->get_logger());
     } catch (const rclcpp::exceptions::ParameterUninitializedException& e) {
-        // Only the thrusters have no defaults.
+        // Only the gains and the thrusters have no defaults.
         throw std::invalid_argument(std::string(e.what()) +
-                                    ". The thruster layout comes from the vehicle description, and the thrusters' "
+                                    ". The gains come from a profile in config/control, which may be of an older "
+                                    "format, the thruster layout from the vehicle description, and the thrusters' "
                                     "health from config/control/vehicle.yaml; launch sub_control through sub_bringup.");
     }
     const std::string invalid = invalid_parameters(param_listener_->get_params());

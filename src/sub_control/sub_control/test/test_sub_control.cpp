@@ -81,7 +81,8 @@ class SubControlTest : public ::testing::Test {
 
     void TearDown() override { stop(); }
 
-    void start() {
+    // With a profile that has a gain for each axis, or one of 2025, which had them in one list.
+    void start(bool todays_profile = true) {
         std::vector<double> positions;
         std::vector<double> directions;
         std::vector<bool> reversed;
@@ -103,6 +104,17 @@ class SubControlTest : public ::testing::Test {
             reversed.push_back(thruster.reversed);
             names.push_back(std::format("t{}", names.size()));
             parameters.emplace_back("thrusters." + names.back() + ".health", 1.0);
+        }
+        for (const char* axis : {"x", "y", "z", "roll", "pitch", "yaw"}) {
+            const std::string gains = std::string("gains.") + axis;
+            for (const char* gain : {".kp", ".ki", ".kd"}) {
+                if (todays_profile) {
+                    parameters.emplace_back(gains + gain, 0.0);
+                }
+            }
+            if (!todays_profile) {
+                parameters.emplace_back(gains, std::vector<double>{7.14, 0.612, 10.2});
+            }
         }
         parameters.emplace_back("allocation.thruster_positions", positions);
         parameters.emplace_back("allocation.thruster_directions", directions);
@@ -344,6 +356,11 @@ TEST_P(FaultTest, StartsNothingOnceLetGo) {
     EXPECT_TRUE(still());
     EXPECT_TRUE(status->let_go);
     EXPECT_TRUE(dive());
+}
+
+TEST_F(SubControlTest, DoesNotRunWithoutGains) {
+    stop();
+    EXPECT_THROW(start(false), std::invalid_argument);
 }
 
 TEST_F(SubControlTest, LetGoUntilSomethingAsksForMotion) {
