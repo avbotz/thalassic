@@ -2388,34 +2388,44 @@ TEST_F(ExecuteTest, SubControlTellsThatSomebodyLetGoOfTheVehicle) {
 }
 
 TEST_F(ExecuteTest, WhoeverLetsGoWhileTheMissionIsReplacedEndsTheRunToo) {
-    // On its way up it is let go without anybody's doing: by the mission, if it is interrupted, or by a sub_control
-    // that crashed as well.
+    // Not if sub_control had not moved the vehicle yet, nor if the mission had let go of it itself: it does if it is
+    // interrupted at the surface.
+    struct Case {
+        double z;
+        bool moved, interrupted, ends;
+    };
     const std::string file = scratch("checkpoint.json");
-    for (const auto &[z, asked, ends] : {std::tuple{-1.0, true, true}, {-1.0, false, false}, {-0.31, true, false}}) {
+    for (const auto &[z, moved, interrupted, ends] : {Case{-1.0, true, false, true},
+                                                      {-1.0, false, false, false},
+                                                      {-0.31, true, false, true},
+                                                      {-0.31, true, true, false}}) {
         std::filesystem::remove(file);
         resets = 0;
-        load(R"(<Sequence><Surface anywhere="true" hold_msec="60000"/></Sequence>)");
+        load(R"(<Sequence><Surface anywhere="true" hold_msec="100"/><Wait msec="60000"/></Sequence>)");
         node->checkpoint = file;
         node->vehicle.pose[Z] = z;
         node->begin();
         if (z < -0.5) {
             node->vehicle.moveTo({1.0, 0.0, -1.0, UNSET, UNSET, UNSET});
         } else {
-            ASSERT_TRUE(go(300ms));
+            ASSERT_TRUE(go(5s));
         }
         MissionNode::ControllerStatus status;
         status.armed = true;
         status.pose_resets = resets;
-        status.command_id = asked ? sent().id : 0;
+        status.command_id = moved ? sent().id : 0;
         node->status_callback(status);
-        node->report();
+        if (interrupted) {
+            node->interrupt();
+            node->finish();
+        }
         node = std::make_shared<MissionNode>();
         clock = std::make_unique<TestClock>();
         node->checkpoint = file;
-        ASSERT_TRUE(node->restore()) << z << asked;
+        ASSERT_TRUE(node->restore()) << z << moved << interrupted;
         status.let_go = true;
         node->status_callback(status);
-        EXPECT_EQ(node->let_go, ends) << z << asked;
+        EXPECT_EQ(node->let_go, ends) << z << moved << interrupted;
     }
 }
 

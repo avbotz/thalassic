@@ -195,8 +195,8 @@ void MissionNode::status_callback(const ControllerStatus &msg) {
     const bool ours = vehicle.last_sent.id != 0 && msg.command_id == vehicle.last_sent.id;
     if (!armed || reset_to_come()) {
         followed = false;
-    } else if (state == StatusMsg::RUNNING && ours && !msg.let_go) {
-        followed = true;
+    } else if (state == StatusMsg::RUNNING && ours && !msg.let_go && !std::exchange(followed, true)) {
+        save_progress();
     }
     const bool going_on = state == StatusMsg::RUNNING || (resume && state == StatusMsg::WAITING);
     let_go = let_go || (going_on && followed && msg.let_go && !vehicle.limp);
@@ -378,8 +378,8 @@ void MissionNode::save_progress() {
     if (checkpoint.empty() || state == StatusMsg::WAITING || !tree) {
         return;
     }
-    // On its way up it is let go by the mission itself, or by a sub_control that comes back from a crash.
-    progress.followed = followed && !vehicle.surfacing();
+    // Whom it is let go by, if not by the mission itself, is somebody else.
+    progress.followed = followed && !vehicle.limp;
     progress.odom = {vehicle.origin[X], vehicle.origin[Y], vehicle.origin[YAW]};
     progress.bumps = bumps;
     progress.way = way;
@@ -713,7 +713,6 @@ void MissionNode::finish() {
         // anew.
         RCLCPP_INFO(get_logger(), "The run took %.0f of %.0f s: for another one in the same slot, set run_time.",
                     elapsed(), parameters.run_time);
-        report();
         if (vehicle.surfacing() || let_go) {
             // However it ended: the divers see it, and reach for the kill switch. Or once more, after a command that
             // was on its way.
@@ -722,6 +721,7 @@ void MissionNode::finish() {
             // Don't leave a velocity running. Submerged, as a breach outside the octagon ends a run.
             vehicle.stop();
         }
+        report();
     }
     // The process exits next, which could drop the stop before sub_control has it.
     vehicle.flush();
