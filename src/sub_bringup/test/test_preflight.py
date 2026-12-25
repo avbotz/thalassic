@@ -323,12 +323,6 @@ def test_gains():
     assert (
         "write that into config/control/vehicle.yaml" in dead and "from control/gains" not in dead
     )
-    # Nor is it to go there by habit
-    dead = {"thrusters.fwd.health": 0.0}
-    habit = files | {"gains.yaml": files["gains.yaml"] | dead}
-    warned = said(checks.check_gains(live | dead, habit, sim=False))
-    assert "control/gains.yaml has thrusters.fwd.health, which another profile would not" in warned
-    assert "move that into config/control/vehicle.yaml" in warned
     simulated = files["vehicle.yaml"] | files["gains_sim.yaml"]
     assert worst(checks.check_gains(simulated, files, sim=False)) == FAIL
     assert worst(checks.check_gains(simulated, files, sim=True)) == OK

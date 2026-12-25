@@ -472,13 +472,7 @@ def check_gains(live: Mapping, files: Mapping[str, Mapping], sim: bool) -> list[
         return [Result(FAIL, "control", "sub_control does not tell its gains", LOGS)]
     name, changed = match
     results = [Result(OK, "control", name)]
-    if "sim" not in name:
-        if strays := sorted(files[name].keys() & files.get(VEHICLES, {}).keys()):
-            # A dead thruster would be well again with the next profile.
-            text = f"control/{name} has {_some(strays)}, which another profile would not"
-            fix = f"move that into config/control/{VEHICLES}"
-            results.append(Result(WARN, "control", text, fix))
-    elif not sim:
+    if "sim" in name and not sim:
         fix = f"take GAINS out of {RUN_ENV}: {RESTART}"
         results = [Result(FAIL, "control", f"the simulator's gains, {name}", fix)]
     for file in (VEHICLES, name):
