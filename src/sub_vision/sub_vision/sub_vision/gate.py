@@ -27,9 +27,6 @@ GOOD_FIT, GOOD_FIT_PX, GOOD_FIT_YAW = 0.017, 6.0, 0.6
 # from beyond this distance [m], to this power of it: the released gate_pose has a gate 2 % too near
 # from 9 m and 8 % from 11 m
 KEYPOINT_M, KEYPOINT_PX, KEYPOINT_FAR, KEYPOINT_POWER = 0.025, 4.0, 8.0, 6
-# How much worse than that they are in this water, up to so many times, is learned from every look at
-# so many of them while no gate is known, good enough for one or not: by this share of it
-WORST, LEARN_FROM, LEARNED = 4.0, 8, 0.1
 # This near the start [m] there is no octagon: pictures are a gate's, one on each panel is enough
 NEAR_THE_START = 9.0
 # How a gate may be turned from facing the camera [rad], if there is only its box
@@ -92,7 +89,6 @@ class Gates(PropTracker):
         self.panels = {
             side: np.array([points[f"{side}_panel_{c}"] for c in CORNERS]) for side in SIDES
         }
-        self._worse = 1.0  # by how much the keypoints' errors squared are larger than assumed
         # A lone picture may be on either panel until it is known where the gate is
         self.closest = math.dist(*(panel.mean(axis=0) for panel in self.panels.values()))
         # The gate has its keypoints' offsets, each picture its corners'
@@ -156,10 +152,6 @@ class Gates(PropTracker):
         return (in_line & (within > MOSTLY * (high - low))).any(axis=1)
 
     def keypoint_px(self, distance: float, focal: float) -> float:
-        return self._assumed_px(distance, focal) * math.sqrt(max(1.0, self._worse))
-
-    @staticmethod
-    def _assumed_px(distance: float, focal: float) -> float:
         near = max(KEYPOINT_PX, KEYPOINT_M * focal / distance)
         return near * max(1.0, distance / KEYPOINT_FAR) ** KEYPOINT_POWER
 
@@ -216,17 +208,11 @@ class Gates(PropTracker):
         off = rays - np.column_stack(
             [project(fitted.state, points, axes[:, i], frame.camera)[0] for i in (0, 1)]
         )
-        panels = np.unique(part[part >= 0])
-        for i in panels:
+        for i in np.unique(part[part >= 0]):
             off[part == i, 0] -= off[part == i, 0].mean()
-        squares = focal**2 * float((off**2).sum())
-        rms = math.sqrt(squares / len(points))
+        rms = focal * math.sqrt(float((off**2).sum()) / len(points))
         distance = self.view(fitted.state, frame.camera.position)[0]
         known = any(t.confirmed and apart(t.mean, fitted.state) < self.spacing for t in self.tracks)
-        if len(points) >= LEARN_FROM and not known:  # else only those come by that did not fit
-            free = 2 * len(points) - 4 - len(panels)
-            worse = squares / free / self._assumed_px(distance, focal) ** 2
-            self._worse += LEARNED * (min(worse, WORST**2) - self._worse)
         worst = self.worst(distance, focal) * (FOLLOWED if known else 1.0)
         return fitted.state if rms <= worst else None
 

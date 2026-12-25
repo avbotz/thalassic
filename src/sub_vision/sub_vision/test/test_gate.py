@@ -317,33 +317,6 @@ def test_whole_gates_speak_louder_than_a_picture_that_still_fits(gates):
     np.testing.assert_allclose(track.mean, GATE, atol=0.03)
 
 
-@pytest.mark.parametrize("times", [1.0, 2.5])
-def test_how_bad_the_keypoints_are_is_learned(times):
-    """In murky water, and from gates that are too bad to start from. A few keypoints seen while
-    passing it made a gate that was 0.7 m off for the rest of the run, and sure of it."""
-    gates, assumed = Gates(GAME, TEMPLATES), Gates(GAME, TEMPLATES).keypoint_px
-    rng, focal = np.random.default_rng(0), FOCAL["front"]
-    for i in range(40):
-        gates.tracks.clear()  # else what fits would be taken for that, and is not looked at
-        now = view(0.2 * i, (rng.uniform(-1.0, 1.0), rng.uniform(-1.0, 1.0), -1.0))
-        sigma = times * assumed(float(np.linalg.norm(GATE[:3] - now.position)), focal)
-        points = pixels(gates.keypoints, now) + rng.normal(0, sigma, (12, 2))
-        gates.process(Frame(now, [detection(points)], period=0.2))
-    learned = gates.keypoint_px(4.0, focal) / assumed(4.0, focal)
-    assert learned == pytest.approx(times, rel=0.2)
-    # Once there is a gate, only those come by that do not fit it
-    gates.tracks.clear()
-    look(gates, 8, lambda v: [detection(pixels(gates.keypoints, v))])
-    [track] = gates.tracks
-    assert track.confirmed
-    before = gates.keypoint_px(4.0, focal)
-    for i in range(10):
-        now = view(track.stamp + 0.2 * (i + 1), (1.0, 0.0, -1.0))
-        points = pixels(gates.keypoints, now) + rng.normal(0, 60.0, (12, 2))
-        gates.process(Frame(now, [detection(points)], period=0.2))
-    assert gates.keypoint_px(4.0, focal) == before
-
-
 def test_one_side_alone_does_not_say_which_way_it_is_turned(gates):
     """The true way was dropped where its errors were just over what is allowed and the mirrored
     one's just under it: the gate was up to 90 degrees off, and sure of it."""
