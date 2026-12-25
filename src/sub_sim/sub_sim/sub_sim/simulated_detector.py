@@ -15,7 +15,7 @@ from functools import cached_property, lru_cache
 
 import numpy as np
 
-from sub_description.game import Game, Role
+from sub_description.game import Game, Role, art_on, hanging, lying
 from sub_description.vehicle import Transform, Vehicle
 from sub_sim.truth import (
     BOARD_HEIGHT,
@@ -167,38 +167,6 @@ class Thing:
     mistake: bool = False  # it is not one, and only a perfect network knows
 
 
-# Geometry of flat things: corners in detection.CORNERS' order
-
-
-def hanging(
-    middle: tuple[float, float, float], width: float, height: float, facing: float = -1.0
-) -> np.ndarray:
-    """Across x, seen looking along x; along -x if it is `facing` ahead."""
-    x, y, z = middle
-    w, h = -facing * width / 2, height / 2
-    return np.array([(x, y + w, z + h), (x, y - w, z + h), (x, y - w, z - h), (x, y + w, z - h)])
-
-
-def lying(
-    middle: tuple[float, float, float], width: float, height: float, up: float = 0.0
-) -> np.ndarray:
-    """Face up, the way up of the picture being `up` from x [rad]."""
-    x, y, z = middle
-    c, s = math.cos(up), math.sin(up)
-    a, b = height / 2, width / 2  # up and to the left
-    corners = ((a, b), (a, -b), (-a, -b), (-a, b))
-    return np.array([(x + c * i - s * j, y + s * i + c * j, z) for i, j in corners])
-
-
-def art_on(square: np.ndarray, art: tuple[float, float, float, float]) -> np.ndarray:
-    """The outline of the art on the square it is printed on (Game.art)."""
-    x, y, width, height = art
-    right, up = square[1] - square[0], square[0] - square[3]
-    middle = square.mean(axis=0) + x * right + y * up
-    w, h = width / 2 * right, height / 2 * up
-    return drawn(np.array([middle - w + h, middle + w + h, middle + w - h, middle - w - h]))
-
-
 def drawn(corners: np.ndarray) -> np.ndarray:
     """The outline of a picture that reaches the sides of this rectangle: without its corners, as a
     network's box of a turned drop is much smaller than that of the rectangle around the drop."""
@@ -237,7 +205,9 @@ def _on_gate(prop: Placed, game: Game) -> list[Thing]:
     for side, role in zip(("left", "right"), GATE_ROLES[prop.args["visual"]], strict=True):
         panel = np.array([points[f"{side}_panel_{corner}"] for corner in CORNERS])
         for art in game.roles[role].images:
-            things.append(Thing(art, art, art_on(panel, game.art["gate"][art]), panel, FRONT))
+            things.append(
+                Thing(art, art, drawn(art_on(panel, game.art["gate"][art])), panel, FRONT)
+            )
     # Red and upright: ffc_rs_26 and slalom_redpoles_osu both take these for a slalom's poles
     divider = ((0.0, 0.0, 0.0), (0.0, 0.0, -game.props["gate"]["divider"]))
     legs = [(points[f"upper_{side}"], points[f"lower_{side}"]) for side in ("left", "right")]
@@ -275,7 +245,7 @@ def _on_bins(prop: Placed, game: Game) -> list[Thing]:
     for name, crate in crates_by_name(game).items():
         rim = lying((*crate.at, crate.rim), side, side)
         sheet = lying((*crate.at, crate.picture), bins["image"], bins["image"], crate.up)
-        art = art_on(sheet, game.art["bins"][crate.art])
+        art = drawn(art_on(sheet, game.art["bins"][crate.art]))
         window = Window(crate.at, (side / 2, side / 2), crate.rim)
         things.append(Thing(f"{name} rim", "crate", rim, rim, ABOVE))
         things.append(Thing(name, crate.art, art, sheet, ABOVE, window=window))
@@ -302,7 +272,7 @@ def _on_octagon(prop: Placed, game: Game) -> list[Thing]:
     size, things = game.props["octagon"]["picture"]["size"], []
     for art, pose in octagon_pictures(game).items():
         square = _moved(pose.M, hanging((0.0, 0.0, 0.0), size, size))
-        outline = art_on(square, game.art["octagon"][art])
+        outline = drawn(art_on(square, game.art["octagon"][art]))
         things.append(Thing(art, art, outline, square, pose.rotate(FRONT)))
     return things
 

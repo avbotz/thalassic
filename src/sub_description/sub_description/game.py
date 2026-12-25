@@ -7,6 +7,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import yaml
 from ament_index_python.packages import get_package_share_directory
 
@@ -228,3 +229,31 @@ def load_game(name: str = DEFAULT_GAME) -> Game:
     if not path.is_file():
         raise ValueError(f"no game {name!r} in sub_description")
     return Game.from_file(path)
+
+
+# Flat things, as four corners: upper left, upper right, lower right, lower left of what is on them
+
+
+def hanging(middle: Point, width: float, height: float) -> np.ndarray:
+    """Across x, seen looking along it."""
+    x, y, z = middle
+    w, h = width / 2, height / 2
+    return np.array([(x, y + w, z + h), (x, y - w, z + h), (x, y - w, z - h), (x, y + w, z - h)])
+
+
+def lying(middle: Point, width: float, height: float, up: float = 0.0) -> np.ndarray:
+    """Face up, the way up of the picture being `up` from x [rad]."""
+    x, y, z = middle
+    c, s = math.cos(up), math.sin(up)
+    a, b = height / 2, width / 2  # up and to the left
+    corners = ((a, b), (a, -b), (-a, -b), (-a, b))
+    return np.array([(x + c * i - s * j, y + s * i + c * j, z) for i, j in corners])
+
+
+def art_on(square: np.ndarray, art: tuple[float, float, float, float]) -> np.ndarray:
+    """The art on the square it is printed on (Game.art)."""
+    x, y, width, height = art
+    right, up = square[1] - square[0], square[0] - square[3]
+    middle = square.mean(axis=0) + x * right + y * up
+    w, h = width / 2 * right, height / 2 * up
+    return np.array([middle - w + h, middle + w + h, middle + w - h, middle - w - h])

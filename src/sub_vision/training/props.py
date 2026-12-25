@@ -15,7 +15,7 @@ import numpy as np
 from render import Texture
 from sources import SOURCE
 
-from sub_description.game import DEFAULT_GAME, Crate, Game
+from sub_description.game import DEFAULT_GAME, Crate, Game, art_on, hanging, lying
 from sub_vision.detection import CORNERS, KEYPOINTS
 
 TASKS = SOURCE / "sub_sim" / "sub_sim" / "data" / "tasks"
@@ -133,21 +133,6 @@ class Prop:
 # Rectangles, by their corners in detection.CORNERS' order
 
 
-def hanging(at, width: float, height: float) -> np.ndarray:
-    """Across x, as looked at along it."""
-    x, y, z = at
-    w, h = width / 2.0, height / 2.0
-    return np.array([(x, y + w, z + h), (x, y - w, z + h), (x, y - w, z - h), (x, y + w, z - h)])
-
-
-def lying(at, width: float, height: float, up: float = 0.0) -> np.ndarray:
-    """Seen from above, the way up being ``up`` from x [rad]."""
-    x, y, z = at
-    a = np.array([(height, width), (height, -width), (-height, -width), (-height, width)]) / 2.0
-    c, s = math.cos(up), math.sin(up)
-    return np.c_[x + c * a[:, 0] - s * a[:, 1], y + s * a[:, 0] + c * a[:, 1], np.full(4, z)]
-
-
 def sheet(corners: np.ndarray, look: str, tint=(1.0, 1.0, 1.0), back: str = "") -> Piece:
     return Piece(corners[0], corners[1] - corners[0], corners[3] - corners[0], look, tint, back)
 
@@ -163,15 +148,6 @@ def spread(corners: np.ndarray, count: int = 5) -> np.ndarray:
     steps = (np.arange(count) + 0.5) / count
     s, t = (v.ravel()[:, None] for v in np.meshgrid(steps, steps))
     return corners[0] + s * (corners[1] - corners[0]) + t * (corners[3] - corners[0])
-
-
-def art_on(square: np.ndarray, art) -> np.ndarray:
-    """The corners of the art on the square it is printed on (`Game.art`)."""
-    x, y, width, height = art
-    right, up = square[1] - square[0], square[0] - square[3]
-    middle = square.mean(axis=0) + x * right + y * up
-    w, h = width / 2.0 * right, height / 2.0 * up
-    return np.array([middle - w + h, middle + w + h, middle + w - h, middle - w - h])
 
 
 def picture(label: str, look: str, square: np.ndarray, art, corners: bool = True) -> Thing:
