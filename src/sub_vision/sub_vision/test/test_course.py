@@ -3,6 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 import yaml
+from bench import GAME
 
 from sub_vision.course import YAW_SIGMA, CourseMap
 from sub_vision.pose import rot_z, spread, wrap
@@ -252,6 +253,30 @@ def test_a_run_keeps_the_maps_yaw_of_what_it_did_not_see_turned(tmp_path):
     assert course.corrected({"bin_SURVEY_1": known}, 0.3).props["bin_SURVEY_1"][3] == 0.0
     yaw = course.corrected({"bin_SURVEY_1": guessed}, 0.3).props["bin_SURVEY_1"][3]
     assert abs(wrap(yaw - 0.4)) < 0.05
+
+
+@pytest.mark.parametrize("wrong", [0.0, 0.3, 1.4, -1.4])
+def test_crates_are_turned_as_they_stand(wrong):
+    """Whatever yaw is written beside them, but for which end is which."""
+    said = 0.7 + wrong
+    props = {
+        f"bin_{GAME.role_of[c.art]}_{1 + n % 2}": np.array(
+            [*(rot_z(0.7)[:2, :2] @ c.at + (9.0, 2.0)), -1.5, said]
+        )
+        for n, c in enumerate(sorted(GAME.crates, key=lambda c: c.art))
+    }
+    props |= {"octagon": np.array([12.0, 0.0, 0.0, 0.3])}
+    course, turned = CourseMap(dict(props), 0.5).with_crates_turned(GAME)
+    assert abs(wrap(turned + wrong)) < 1e-6
+    for name, pose in course.props.items():
+        yaw = 0.7 if name.startswith("bin_") else 0.3
+        np.testing.assert_allclose(pose, [*props[name][:3], yaw], atol=1e-6)
+    # Those that were all given one place, or that are alone, say nothing of it
+    for name in [name for name in props if name.startswith("bin_")]:
+        props[name][:2] = 9.0, 2.0
+    for some in (props, {"bin_SURVEY_1": props["bin_SURVEY_1"]}):
+        course, turned = CourseMap(dict(some), 0.5).with_crates_turned(GAME)
+        assert turned == 0.0 and course.props["bin_SURVEY_1"][3] == said
 
 
 def test_one_false_prop_does_not_make_a_map_doubtful(tmp_path):

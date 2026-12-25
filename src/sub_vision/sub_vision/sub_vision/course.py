@@ -11,7 +11,8 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from sub_vision.pose import rot_z, spread, wrap
+from sub_description.game import Game
+from sub_vision.pose import apart, rot_z, spread, wrap
 
 # How far off a map's yaws [rad] and heights [m] are; its positions by the map's own sigma
 YAW_SIGMA, HEIGHT_SIGMA = 0.15, 0.1
@@ -26,6 +27,9 @@ ON_ONE_FRAME = {"bin": (0.1, 0.03, 0.05)}
 MAX_YAW_SIGMA = 0.6
 # The sigma of a yaw that nobody has measured [rad]
 ANY_YAW = 2.0
+# The two crates of a role were not measured one by one if they are so much nearer to each other than
+# drawn, or farther apart [m]
+NOT_MEASURED = 0.5
 
 # [x, y, z, yaw] in odom, and its covariance
 Pose = tuple[np.ndarray, np.ndarray]
@@ -86,6 +90,34 @@ class CourseMap:
 
     def sigma_of(self, name: str) -> float:
         return self.sigmas.get(name, self.sigma)
+
+    def with_crates_turned(self, game: Game) -> tuple[CourseMap, float]:
+        """The map with its crates turned as the two of each role stand in it, and by how much that is
+        from the yaws that it gave them [rad]. Those may be a guess, or from the file that somebody
+        copied, and only say which end of the pipeline is which. It stays as it is if no two are
+        about as far apart as drawn."""
+        lies = []
+        for role in game.roles:
+            pair = [self.props.get(f"bin_{role}_{n}") for n in (1, 2)]
+            drawn = [crate.at for crate in game.crates if game.role_of[crate.art] == role]
+            if any(crate is None for crate in pair):
+                continue
+            if abs(apart(*pair) - apart(*drawn)) < NOT_MEASURED:
+                (a, b), (c, d) = pair, drawn
+                by_map, by_drawing = (math.atan2(y, x) for x, y in ((b - a)[:2], np.subtract(d, c)))
+                # Twice that is the same whichever of the two is called the first
+                lies.append(2.0 * (by_map - by_drawing))
+        if not lies:
+            return self, 0.0
+        yaw = _mean(lies) / 2.0
+        said = _mean([pose[3] for name, pose in self.props.items() if name.startswith("bin_")])
+        if math.cos(yaw - said) < 0.0:
+            yaw += math.pi
+        props = {
+            name: np.array([*pose[:3], wrap(yaw)]) if name.startswith("bin_") else pose
+            for name, pose in self.props.items()
+        }
+        return replace(self, props=props), float(wrap(yaw - said))
 
     def gate_at(self, start: np.ndarray, heading: float) -> Pose:
         """The gate in odom, for a release at ``start`` ``[x, y, yaw]`` with the gate at a bearing
@@ -268,6 +300,10 @@ def _by_the_others(
         z = pose[2] + up @ off[:, 2] / lifted
         placed[name] = np.array([*(middle + shift + (x, y)), z, wrap(pose[3] + turn)]), covariance
     return placed
+
+
+def _mean(angles: list[float]) -> float:
+    return math.atan2(sum(map(math.sin, angles)), sum(map(math.cos, angles)))
 
 
 def together(name: str) -> str:

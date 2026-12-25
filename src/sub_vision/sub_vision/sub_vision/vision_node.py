@@ -210,6 +210,8 @@ class VisionNode(Node):
         """Raises ValueError if the map has props that the game has not."""
         perception = Perception(self._game, course, self._gate_within)
         perception.set_start_heading(start_heading)
+        if perception.map_doubt:
+            self.get_logger().warn(perception.map_doubt)
         return perception
 
     def _begin(self, blank: Perception) -> None:
@@ -538,8 +540,8 @@ class VisionNode(Node):
     def _diagnose_props(self, stat: DiagnosticStatusWrapper) -> None:
         seen = [prop for prop in self._props if prop.times_seen]
         stat.summary(OK, f"{len(seen)} seen, {len(self._props) - len(seen)} from the course map")
-        if self._perception.map_refuted:
-            stat.summary(WARN, WRONG_MAP)
+        if doubt := self._perception.map_doubt:
+            stat.summary(WARN, doubt)
         for prop in seen:
             stat.add(prop.name, str(prop.times_seen))
         for reason, count in dict(self._perception.skipped).items():

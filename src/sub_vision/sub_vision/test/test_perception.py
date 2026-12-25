@@ -1655,7 +1655,7 @@ def test_a_crate_that_was_taken_for_its_twin_puts_the_map_right_once_there_is_a_
     assert off(both["octagon"], course) < 0.6
 
 
-@pytest.mark.parametrize("guessed", [0.0, np.pi / 2, -np.pi / 2])
+@pytest.mark.parametrize("guessed", [0.0, 1.4, -1.4])
 def test_where_a_map_has_the_crates_says_how_they_are_turned(guessed):
     """Their yaw may be from the file that somebody copied. The four stand nearly in a square: a quarter
     of a turn on, each would be the other role's."""
@@ -1673,6 +1673,9 @@ def test_where_a_map_has_the_crates_says_how_they_are_turned(guessed):
     for name in ("bin_SURVEY_1", "bin_SURVEY_2", "bin_SEARCH_1", "bin_SEARCH_2"):
         assert props[name].times_seen and props[name].labels["which"] == "known"
         assert np.hypot(*error(props[name].pose, course.props[name].pose)[:2]) < 0.15, name
+    # They are all that is seen so far, and their yaw does not turn the rest of the map
+    assert off(props["octagon"], course) < 1.0 and off(props["gate"], course) < 1.0
+    assert ("crates" in perception.map_doubt) == (guessed != 0.0)
 
 
 def test_in_a_deeper_pool_things_stand_deeper():

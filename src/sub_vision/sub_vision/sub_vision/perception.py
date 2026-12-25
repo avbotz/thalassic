@@ -96,6 +96,8 @@ Level = tuple[float, float, float]
 # The props that a course map holds; the others are on these
 MAPPED = ("path_", "slalom_", "bin_", "torpedo_board", "octagon", "table")
 WRONG_MAP = "the course map is another course's: little of what is seen is where it has it"
+# From here on [rad] the yaw that a map gives its crates is a mistake, and not how well somebody took it
+MISTAKEN = math.radians(45.0)
 # How far off a map that a run wrote may be [m], but for what odometry drifted
 SAVED_SIGMA = 0.3
 # A gate that was not seen for this long [s] is not where it was: odometry has drifted
@@ -126,14 +128,17 @@ class Perception:
     Before a gate was passed only one within ``gate_within`` [m] of the release point is ours, and
     roughly where the start heading says it is, or one near the course map's; after a while any that
     near and as far away as the map says, as whoever said which way may be wrong. So may the map be:
-    once what is seen speaks against it, it is not gone by any more for the rest of the run."""
+    once what is seen speaks against it, it is not gone by any more for the rest of the run.
+    ``crates_turned`` is by how much its crates' yaw contradicts their places [rad]."""
 
     def __init__(self, game: Game, course_map: CourseMap | None = None, gate_within: float = 7.0):
+        self.crates_turned = 0.0
         if course_map is not None:
             if unknown := set(course_map.props) - set(game.prop_names()):
                 raise ValueError(f"the course map has unknown props: {', '.join(sorted(unknown))}")
             if course_map.left_role not in (None, *game.roles):
                 raise ValueError(f"the course map's left_role is no role: {course_map.left_role}")
+            course_map, self.crates_turned = course_map.with_crates_turned(game)
         self.game = game
         self.floor: float | None = None
         self.skipped: Counter = Counter()
@@ -143,6 +148,18 @@ class Perception:
         self._dvl: tuple[float, float] | None = None
         self._templates = Path(get_package_share_directory("sub_vision")) / "templates"
         self.reset()
+
+    @property
+    def map_doubt(self) -> str:
+        """What the crew should know about its course map."""
+        if self.map_refuted:
+            return WRONG_MAP
+        if (turned := abs(self.crates_turned)) > MISTAKEN:
+            return (
+                f"the course map's crates stand turned by {math.degrees(turned):.0f} deg from the yaw "
+                "that it gives them: their places count"
+            )
+        return ""
 
     def set_start_heading(self, heading: float | None) -> None:
         """The gate's bearing from the vehicle's heading at the release [rad]; None: unknown."""
@@ -773,10 +790,10 @@ class Perception:
         mapped = [name for name in self._placed if name.startswith("bin_")]
         yaw = None
         if mapped:
-            name = next((n for n in mapped if n in self._behind), mapped[0])
-            pose, covariance = self._placed[name]
-            turned = wrap(float(pose[3]) + self._yaw_by_places(name))
-            yaw = round(turned, 1), round(math.sqrt(covariance[3, 3]), 1)
+            pose, covariance = self._placed[
+                next((n for n in mapped if n in self._behind), mapped[0])
+            ]
+            yaw = round(float(pose[3]), 1), round(math.sqrt(covariance[3, 3]), 1)
 
         def place() -> tuple:
             made = latest(t.moment for t in pictures)
@@ -808,23 +825,6 @@ class Perception:
             for name, (track, fix, number) in zip(names, some, strict=False):
                 self._crate_ids[name] = number
                 add(name, track, fix, number, **told)
-
-    def _yaw_by_places(self, name: str) -> float:
-        """How much the pipeline is turned from the yaw that the course map gives for the crate
-        ``name``, by where it has the two crates of each role. That yaw may be a guess, or from when a
-        crate was seen without telling which one it was: it only says which end is which."""
-        turns = []
-        for role in self.game.roles:
-            pair = [self._course.props.get(f"bin_{role}_{n}") for n in (1, 2)]
-            if any(crate is None for crate in pair):
-                continue
-            drawn = [c.at for c in self.game.crates if self.game.role_of[c.art] == role]
-            by_map, by_drawing = (math.atan2(b[1] - a[1], b[0] - a[0]) for a, b in (pair, drawn))
-            # Twice that is the same whichever of the two is called the first
-            turns.append(2.0 * (by_map - by_drawing - self._course.props[name][3]))
-        if not turns:
-            return 0.0
-        return math.atan2(sum(map(math.sin, turns)), sum(map(math.cos, turns))) / 2.0
 
     def _bin_names(
         self, role: str, some: list[tuple[Track, Fix, int]], known: bool
