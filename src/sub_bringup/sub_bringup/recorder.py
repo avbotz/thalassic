@@ -7,7 +7,7 @@ without a restart of the stack. A new bag needs 10 GB free, and recording ends a
 ends a bag without a word, and stops the next launch. Nothing is ever deleted.
 
 The bag is split at each release and each kill, so that one run can be copied by itself
-(scripts/bags.py), and every `split_minutes` in between. `runs.txt` in the bag says which files hold
+(scripts/bags.py), and every 5 minutes in between. `runs.txt` in the bag says which files hold
 which run. The latched topics that a file needs to be read alone, /tf_static and the robot's
 description, are published again after each split.
 """
@@ -40,6 +40,7 @@ from sub_bringup.run_config import NODES
 from sub_mission_interfaces.msg import MissionStatus
 
 GB = 1e9
+START_FREE, KEEP_FREE = 10.0 * GB, 5.0 * GB  # the disk's, to start a bag and to end one
 # The rate is measured over this long [s]
 RATE_WINDOW = 10.0
 # ros2 bag tells of a split within this [s]
@@ -94,12 +95,6 @@ class Recorder(Node):
         # Its bag is one run, stamped by /clock. This node itself needs no clock, which at 100 Hz would
         # be most of its work.
         self.sim = fixed("sim", False)
-        # 0: one file, whatever happens
-        self.split_minutes = fixed("split_minutes", 0.0 if self.sim else 5.0)
-        self.start_free = fixed("start_free_gb", 10.0) * GB
-        self.keep_free = fixed("keep_free_gb", 5.0) * GB
-        if self.keep_free >= self.start_free:
-            raise ValueError("start_free_gb must be more than keep_free_gb, or bags start and stop")
         self.declare_parameter("record", True)
         self.declare_parameter("problem", "")
 
@@ -120,7 +115,7 @@ class Recorder(Node):
         self.bag_node = f"{namespace or 'thalassic'}_bag"
         self.create_subscription(Bool, "kill_switch", self._on_kill_switch, LATCHED)
         self.create_subscription(MissionStatus, "mission/status", self._on_mission_status, LATCHED)
-        if self.split_minutes > 0.0:
+        if not self.sim:
             self.splitter = self.create_client(SplitBagfile, f"/{self.bag_node}/split_bagfile")
             self.create_subscription(WriteSplitEvent, "/events/write_split", self._on_split, 10)
             self.create_subscription(TFMessage, "/tf_static", self._on_static_transforms, LATCHED)
@@ -164,7 +159,7 @@ class Recorder(Node):
                 self.retry_at = now + 5.0
             elif not wanted:
                 self.get_logger().info(self.stop())
-            elif self._free() < self.keep_free:
+            elif self._free() < KEEP_FREE:
                 self.problem = f"stopped with {self._free() / GB:.1f} GB free: delete old bags"
                 self.get_logger().error(f"{self.problem}. {self.stop()}")
         elif wanted and now >= self.retry_at:
@@ -184,8 +179,10 @@ class Recorder(Node):
         except OSError as error:  # no disk at bag_dir
             self._cannot(f"no bag folder: {error}")
             return
-        if self._free() < self.start_free:
-            problem = f"not recording: {self._free() / GB:.1f} GB free, a bag needs {self.start_free / GB:.0f}"
+        if self._free() < START_FREE:
+            problem = (
+                f"not recording: {self._free() / GB:.1f} GB free, a bag needs {START_FREE / GB:.0f}"
+            )
             if problem != self.problem:
                 self.get_logger().error(
                     f"{problem}. Delete old ones: {workspace.task('bags prune')}"
@@ -227,7 +224,7 @@ class Recorder(Node):
             "--output", str(bag),
             "--storage", "mcap",
             "--node-name", self.bag_node,
-            "--max-bag-duration", str(round(self.split_minutes * 60)),
+            "--max-bag-duration", "0" if self.sim else "300",
             "--disable-keyboard-controls",
             "--log-level", "warn",
         ]
@@ -292,7 +289,7 @@ class Recorder(Node):
             self.mission, self.next_mission = name, ""
 
     def _split(self, mark: str) -> None:
-        if self.split_minutes <= 0.0:
+        if self.sim:
             return
         if self.process is None:
             if mark == "released":

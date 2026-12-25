@@ -148,8 +148,9 @@ def prune(folder: Path, names: Sequence[str], keep: int | None, yes: bool) -> in
     return 0
 
 
-def fetch(folder: Path, vehicle: str, remote: str, name: str | None, whole: bool) -> int:
-    """`remote`: the bags' folder there. The copy goes on where a broken one stopped."""
+def fetch(folder: Path, vehicle: str, name: str | None, whole: bool) -> int:
+    """The copy goes on where a broken one stopped."""
+    remote = "thalassic/bags"
     with tempfile.TemporaryDirectory() as control:
         # One connection, so one password
         ssh = ["ssh", "-o", "ControlMaster=auto", "-o", f"ControlPath={control}/ssh"]
@@ -220,9 +221,6 @@ def main(argv=None) -> int:
     fetching.add_argument("vehicle", nargs="?", default=VEHICLE, metavar="USER@HOST")
     fetching.add_argument("--bag", metavar="NAME", help="from this bag, not the newest")
     fetching.add_argument("--whole", action="store_true", help="the bag, not only its last run")
-    fetching.add_argument(
-        "--from", dest="remote", default="thalassic/bags", metavar="FOLDER", help="there"
-    )
     args = parser.parse_args(argv)
 
     if args.command == "prune":
@@ -230,7 +228,7 @@ def main(argv=None) -> int:
             parser.error("prune takes names, or --keep and a number of 0 or more")
         return prune(args.dir, args.names, args.keep, args.yes)
     if args.command == "fetch":
-        return fetch(args.dir, args.vehicle, args.remote, args.bag, args.whole)
+        return fetch(args.dir, args.vehicle, args.bag, args.whole)
     return show(args.dir)
 
 

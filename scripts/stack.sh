@@ -28,8 +28,8 @@ EOF
 ROOT="$(cd "${THALASSIC_ROOT:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd -P)"
 ENVIRONMENTS="$ROOT/.pixi/envs"
 UNFINISHED="$ROOT/install/deployed/unfinished" # deploy-vehicle.sh's
-RUN_ENV="${THALASSIC_RUN_ENV:-$HOME/.config/thalassic/run.env}"
-SHM="${THALASSIC_SHM:-/dev/shm}" # these are for the tests, but the root is also deploy.sh's
+RUN_ENV="$HOME/.config/thalassic/run.env"
+SHM="${THALASSIC_SHM:-/dev/shm}" # for the tests
 SERVICE=thalassic.service
 
 environment=default target=sim task="pixi run"

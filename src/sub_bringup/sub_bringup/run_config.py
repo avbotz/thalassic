@@ -665,20 +665,15 @@ def main(argv=None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("words", nargs="*", help="what to change, see below; none only shows it")
-    parser.add_argument("--mission", metavar="NAME", help="the same as mission=NAME")
-    parser.add_argument("--role", type=str.lower, choices=ROLES, help="the same as the word")
     parser.add_argument("--apply", action="store_true", help="set all that is saved in the stack")
     parser.add_argument("--robot", default="marlin_v3", help="robot_name (the namespace)")
     parser.add_argument("--file", type=Path, default=RUN_ENV, help=f"instead of {RUN_ENV}")
     args = parser.parse_args(argv)
 
-    words = [*args.words, *([args.role] if args.role else [])]
-    if args.mission is not None:
-        words.append(f"mission={args.mission}")
     path = args.file.expanduser()
     text = load(path)
     try:
-        asked = parse(words, missions(), course_maps())
+        asked = parse(args.words, missions(), course_maps())
         if asked.get("pinger_frequency") and not _has_hydrophones(args.robot):
             raise ValueError(
                 f"{args.robot} has no hydrophones, and its stack would not start with a pinger."
@@ -726,7 +721,7 @@ def main(argv=None) -> int:
     print("\n".join(lines))
     is_vehicles = stack.elsewhere and not stack.simulated
     if is_vehicles or not (stack.nodes or host.is_vehicle()):
-        command = shlex.join(["pixi", "run", "-e", "jetson", "run_config", *words])
+        command = shlex.join(["pixi", "run", "-e", "jetson", "run_config", *args.words])
         there = f"ssh {workspace.VEHICLE}, cd thalassic, {command}"
         print(f"THIS IS NOT THE VEHICLE. Say it there: {there}")
     if stack.elsewhere and asked:

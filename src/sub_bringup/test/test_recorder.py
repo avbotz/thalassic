@@ -47,13 +47,13 @@ def test_two_boots_at_the_same_time_make_two_bags(tmp_path):
 
 
 @pytest.fixture
-def make(tmp_path):
+def make(tmp_path, monkeypatch):
     """A recorder with parameters, whose bags are in tmp_path."""
     nodes = []
+    monkeypatch.setattr(Recorder, "_free", lambda _: 100e9)
 
     def make(**parameters):
-        given = {"bag_dir": tmp_path / "bags", "label": "marlin_v3"}
-        given |= {"start_free_gb": 0.002, "keep_free_gb": 0.001} | parameters
+        given = {"bag_dir": tmp_path / "bags", "label": "marlin_v3"} | parameters
         words = [w for name, value in given.items() for w in ("-p", f"{name}:={value}")]
         rclpy.init(args=["--ros-args", "-r", "__ns:=/marlin_v3", *words])
         nodes.append(Recorder())
@@ -79,10 +79,11 @@ def report(node) -> DiagnosticStatusWrapper:
     return node._diagnose(DiagnosticStatusWrapper())
 
 
-def test_it_does_not_start_on_a_nearly_full_disk(make, stand_in, tmp_path):
-    node = make(start_free_gb=1e6)
+def test_it_does_not_start_on_a_nearly_full_disk(make, stand_in, monkeypatch, tmp_path):
+    monkeypatch.setattr(Recorder, "_free", lambda _: 9.9e9)
+    node = make()
     assert node.process is None
-    assert report(node).level == b"\2" and "GB free, a bag needs 1000000" in report(node).message
+    assert report(node).level == b"\2" and "9.9 GB free, a bag needs 10" in report(node).message
     assert not list((tmp_path / "bags").iterdir())
 
 
@@ -90,9 +91,9 @@ def test_it_stops_before_the_disk_is_full(make, stand_in, monkeypatch):
     node = make()
     node.step()
     assert node.process is not None and report(node).level == b"\0"
-    monkeypatch.setattr(Recorder, "_free", lambda _: 0.0005e9)
+    monkeypatch.setattr(Recorder, "_free", lambda _: 4.9e9)
     node.step()
-    assert node.process is None and "stopped with 0.0 GB free" in report(node).message
+    assert node.process is None and "stopped with 4.9 GB free" in report(node).message
     node.step()
     assert node.process is None
     # There is room again: the next bag needs no restart of the stack.
@@ -117,7 +118,7 @@ def test_run_config_switches_it(make, stand_in, monkeypatch):
     assert node.process is not None and node.get_parameter("problem").value == ""
     node.set_parameters([rclpy.Parameter("record", value=False)])
     assert node.process is None
-    monkeypatch.setattr(Recorder, "_free", lambda _: 0.0005e9)
+    monkeypatch.setattr(Recorder, "_free", lambda _: 4.9e9)
     node.set_parameters([rclpy.Parameter("record", value=True)])
     assert node.process is None and "GB free" in node.get_parameter("problem").value
 
