@@ -269,7 +269,7 @@ def test_the_recorder_builds(sim, label):
 
 
 def test_a_bag_says_what_it_was_made_with():
-    """Else nobody can make the same course again from it, as training/from_sim.py does."""
+    """Else nobody can make the same course again from it."""
     description = get_launch_description_from_python_launch_file(str(LAUNCH_DIR / "sim_launch.py"))
     declared = {argument.name for argument in description.get_launch_arguments()}
     recorded = set(entities._RUN_ARGUMENTS)
@@ -279,9 +279,6 @@ def test_a_bag_says_what_it_was_made_with():
     others |= {"offscreen", "window_width", "window_height", "rendering_quality", "lock_step"}
     others |= {"realtime_factor", "segmentation_camera", "depth_camera"}
     assert declared == recorded | others and not recorded & others
-    script = PACKAGE.parent / "sub_vision" / "training" / "from_sim.py"
-    [needed] = re.findall(r"^ARGUMENTS = \((.*)\)$", script.read_text(), re.MULTILINE)
-    assert set(re.findall(r'"(\w+)"', needed)) <= recorded
 
 
 def test_course_maps_are_found_by_name_or_path(tmp_path):

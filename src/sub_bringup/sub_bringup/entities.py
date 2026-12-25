@@ -262,8 +262,7 @@ def only_stack() -> OpaqueFunction:
     return OpaqueFunction(function=lock)
 
 
-# Saved in the bag's metadata: all that says what was flown, and in what. training/from_sim.py makes
-# the same course again by them.
+# Saved in the bag's metadata: all that says what was flown, and in what.
 _RUN_ARGUMENTS = (
     "robot_name",
     "mission",

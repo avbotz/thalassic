@@ -19,7 +19,6 @@ or call it. No footage and no weights belong in here.
 | `train.py` | trains, on a computer with a GPU | `uv run` |
 | `export.py` | makes the vehicle's ONNX files, checks them, writes their `models.yaml` entry | `uv run` |
 | `evaluate.py` | compares networks on any of these sets | `pixi shell` |
-| `from_sim.py` | labels the pictures of a recorded simulator run | `pixi shell` |
 
 ## From a folder of footage to the vehicle
 

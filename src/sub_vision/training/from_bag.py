@@ -16,7 +16,7 @@ import math
 import sys
 from bisect import bisect
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,27 +53,19 @@ class Shot:
     floor: float | None  # the pool's z, as far as the DVL has seen it
 
 
-def shots(
-    bag: Path,
-    vehicle: Vehicle,
-    every: float,
-    odometry: str,
-    base_link: Callable[[Transform], Transform] = lambda pose: pose,
-    others: Mapping[str, Callable] | None = None,
-) -> Iterator[Shot]:
-    """One of each camera's every so many seconds. ``base_link`` makes that frame's pose of those in
-    ``odometry``. ``others`` take topic and message of the topics that start as they are called."""
+def shots(bag: Path, vehicle: Vehicle, every: float) -> Iterator[Shot]:
+    """One of each camera's every so many seconds."""
     types = {t.name: t.type for t in _open(bag).get_all_topics_and_types()}
-    start, others = f"/{vehicle.name}/", dict(others or {})
+    start = f"/{vehicle.name}/"
     # As JPEGs, or raw as the vehicle records the down camera's
     images = {}
     for camera in synth.SIZES:
         raw = f"{start}{camera}_camera/image_raw"
         if name := next((name for name in (f"{raw}/compressed", raw) if name in types), None):
             images[name] = camera
-    odometry, altitude, reset = (start + n for n in (odometry, "altitude", "control/pose_reset"))
-    wanted = {*images, odometry, altitude, reset}
-    topics = [name for name in types if name in wanted or name.startswith(tuple(others))]
+    own = "odometry/filtered", "altitude", "control/pose_reset"
+    odometry, altitude, reset = (start + name for name in own)
+    topics = [name for name in types if name in {*images, odometry, altitude, reset}]
     if odometry not in topics or not images:
         raise SystemExit(f"{bag} has no {odometry} or no pictures")
     kinds = {name: get_message(types[name]) for name in topics}
@@ -90,7 +82,7 @@ def shots(
         message = deserialize_message(data, kinds[topic])
         if topic == odometry:
             stamp = seconds(message.header.stamp)
-            poses.append((stamp, base_link(transform(message.pose.pose)).M))
+            poses.append((stamp, transform(message.pose.pose).M))
             while waiting and waiting[0][1] <= stamp:
                 camera, taken, jpeg = waiting.pop(0)
                 if (pose := between(poses, taken)) is not None:
@@ -106,14 +98,10 @@ def shots(
             if poses and message.min_range <= message.range <= message.max_range:
                 there = (Transform(poses[-1][1]) @ dvl).M
                 floor.measure(there[:3, 3], there[2, 2], message.range)
-        elif topic == reset:
+        else:  # the reset
             for some in (poses, waiting):
                 some.clear()
             run, floor = run + 1, Floor()
-        else:
-            for name, take in others.items():
-                if topic.startswith(name):
-                    take(topic, message)
 
 
 def finished(bag: Path) -> Path:
@@ -174,7 +162,7 @@ def main(argv=None) -> int:
 
     vehicle, lines, count, views, floors = load_vehicle(args.robot), [], Counter(), {}, {}
     last = dict.fromkeys(synth.SIZES, -math.inf)
-    for shot in shots(finished(args.bag), vehicle, 0.99 / args.rate, "odometry/filtered"):
+    for shot in shots(finished(args.bag), vehicle, 0.99 / args.rate):
         if shot.camera not in views:
             height, width = cv2.imdecode(np.frombuffer(shot.jpeg, np.uint8), 1).shape[:2]
             fov = math.radians(synth.SIZES[shot.camera][2])

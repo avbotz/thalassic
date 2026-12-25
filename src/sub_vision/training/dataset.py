@@ -1,5 +1,4 @@
-"""Labelled pictures, as synth.py, from_sim.py and people make them and train.py and evaluate.py
-read them:
+"""Labelled pictures, as synth.py and people make them and train.py and evaluate.py read them:
 
     <set>/images/<session>/<frame>.jpg   a session is a visit to a pool, or a made-up one
     <set>/labels/<session>/<frame>.txt   Ultralytics' pose labels: what a network learns
