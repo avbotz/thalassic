@@ -154,13 +154,13 @@ def test_course_map(course, tmp_path):
     assert ("torpedo_board" in data["props"]) == (course in FULL or course == "A2")
     assert data["gate"]["y"] == 0.0  # straight ahead of whoever faces it
 
-    x, y, _ = truth.start_frame.xyz
-    start = np.array([x, y, truth.start_frame.rpy[2]])
+    towards = truth.start_frame.rpy[2] + truth.start_heading
+    start = np.array([*truth.start_frame.xyz[:2], 0.0, towards]), np.zeros((4, 4))
     file = tmp_path / "map.yaml"
     file.write_text(yaml.safe_dump(data))
     maps = CourseMap.load(file)
     assert maps.to_dict() == data
-    gate, covariance = maps.gate_at(start, truth.start_heading)
+    gate, covariance = maps.place({}, start)[0]["gate"]
     assert (*gate[:2], gate[3]) == pytest.approx(
         (*props["gate"].xyz[:2], props["gate"].rpy[2]), abs=0.011
     )

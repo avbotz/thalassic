@@ -115,19 +115,6 @@ class CourseMap:
         }
         return replace(self, props={**self.props, **turned})
 
-    def gate_at(self, start: np.ndarray, heading: float) -> Pose:
-        """The gate in odom, for a release at ``start`` ``[x, y, yaw]`` with the gate at a bearing
-        of ``heading``."""
-        towards = start[2] + heading
-        ahead = rot_z(towards)[:2, :2] @ self.gate[:2]
-        covariance = np.diag([self.sigma**2, self.sigma**2, HEIGHT_SIGMA**2, YAW_SIGMA**2])
-        # The vehicle is pointed by hand: how all that turns around it
-        turning = np.array([-ahead[1], ahead[0], 0.0, 1.0]) * YAW_SIGMA
-        return (
-            np.array([*(start[:2] + ahead), -0.3, wrap(towards + self.gate[2])]),
-            covariance + np.outer(turning, turning),
-        )
-
     def from_start(self) -> np.ndarray:
         """Where the vehicle is released, from the gate, and which way the map has the gate there."""
         x, y = rot_z(-self.gate[2])[:2, :2] @ -self.gate[:2]

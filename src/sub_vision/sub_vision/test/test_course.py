@@ -5,7 +5,7 @@ import pytest
 import yaml
 from bench import GAME
 
-from sub_vision.course import YAW_SIGMA, CourseMap
+from sub_vision.course import CourseMap
 from sub_vision.pose import rot_z, spread, wrap
 
 TEXT = """
@@ -136,16 +136,6 @@ def test_crates_that_seem_to_be_the_other_way_round_do_not_turn_the_map(tmp_path
         there, _ = put(course, name, at)
         np.testing.assert_allclose(placed[name][0][:2], there[:2], atol=0.3)
     assert max(off.values()) < 2.5
-
-
-def test_the_gate_is_expected_where_the_start_heading_says(tmp_path):
-    course = load(tmp_path)
-    pose, covariance = course.gate_at(np.array([1.0, 2.0, 0.0]), np.pi / 2)
-    np.testing.assert_allclose(pose[[0, 1, 3]], [1.0 - 0.5, 2.0 + 4.0, np.pi / 2 + 0.1], atol=1e-12)
-    # The vehicle was pointed by hand: so the gate may be much further to the side than on
-    assert covariance[0, 0] == pytest.approx(course.sigma**2 + (4.0 * YAW_SIGMA) ** 2)
-    assert covariance[1, 1] == pytest.approx(course.sigma**2 + (0.5 * YAW_SIGMA) ** 2)
-    assert np.linalg.eigvalsh(covariance)[0] > 0.0
 
 
 def said(placed, name="octagon") -> float:
