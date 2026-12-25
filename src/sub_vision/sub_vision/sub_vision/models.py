@@ -197,9 +197,7 @@ class Network:
 
     def _start(self, device: str, reasons: list[str]) -> None:
         """Opens it and warms it up, adding to ``reasons`` why it does not run as it should."""
-        self._runner = detector.open_runner(
-            self._path, device, INPUT_SHAPE, reasons.append, self._options
-        )
+        self._runner = detector.open_runner(self._path, device, INPUT_SHAPE, self._options)
         if left := self._runner.on_cpu:
             names = ", ".join(f"{n} {op}" for op, n in left.most_common())
             reasons.append(f"{left.total()} operators are left to the CPU: {names}")

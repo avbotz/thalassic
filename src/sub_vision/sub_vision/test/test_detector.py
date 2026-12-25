@@ -70,84 +70,55 @@ def model(tmp_path):
     return str(path)
 
 
-def open_on(device, model):
-    logged = []
-    return detector.open_runner(model, device, SHAPE, logged.append), logged
-
-
-@pytest.mark.parametrize("device", ["auto", "gpu"])
-def test_the_first_gpu_provider_in_preference_order_runs_it(monkeypatch, model, device):
-    # conda-forge's x86 CUDA build lists TensorRT first, without TensorRT installed.
-    fake_onnxruntime(monkeypatch, ["TensorrtExecutionProvider", MIGRAPHX, CUDA, CPU])
-    runner, logged = open_on(device, model)
-    assert runner.name == "onnxruntime/cuda"
-    assert logged == []
+NO_START, NO_KERNELS = {"no_start": [CUDA]}, {"no_kernels": [CUDA]}
 
 
 @pytest.mark.parametrize(
-    "broken", [{"no_start": [CUDA]}, {"no_kernels": [CUDA]}], ids=["no_start", "no_kernels"]
-)
-def test_a_gpu_that_cannot_run_it_gives_way_to_the_next(monkeypatch, model, broken):
-    fake_onnxruntime(monkeypatch, [CUDA, MIGRAPHX, CPU], **broken)
-    runner, _ = open_on("gpu", model)
-    assert runner.name == "onnxruntime/migraphx"
-
-
-@pytest.mark.parametrize(
-    "broken", [{"no_start": [CUDA]}, {"no_kernels": [CUDA]}], ids=["no_start", "no_kernels"]
-)
-def test_auto_falls_back_to_the_cpu_and_says_why(monkeypatch, model, broken):
-    fake_onnxruntime(monkeypatch, [CUDA, CPU], **broken)
-    runner, logged = open_on("auto", model)
-    assert runner.name == "onnxruntime/cpu"
-    assert len(logged) == 1 and CUDA in logged[0]
-
-
-def test_auto_without_a_gpu_provider_uses_the_cpu_quietly(monkeypatch, model):
-    fake_onnxruntime(monkeypatch, [CPU])
-    runner, logged = open_on("auto", model)
-    assert runner.name == "onnxruntime/cpu"
-    assert logged == []
-
-
-@pytest.mark.parametrize(
-    ("available", "broken", "reason"),
+    ("device", "available", "broken", "runs_on"),
     [
-        ([CUDA, CPU], {"no_kernels": [CUDA]}, "no kernel image"),
-        ([CUDA, CPU], {"no_start": [CUDA]}, "did not start"),
-        ([CPU], {}, "only has"),
+        # conda-forge's x86 CUDA build lists TensorRT first, without TensorRT installed
+        ("auto", ["TensorrtExecutionProvider", MIGRAPHX, CUDA, CPU], {}, CUDA),
+        ("gpu", [CUDA, MIGRAPHX, CPU], NO_START, MIGRAPHX),
+        ("gpu", [CUDA, MIGRAPHX, CPU], NO_KERNELS, MIGRAPHX),
+        ("auto", [CPU], {}, CPU),
+        ("cpu", [CUDA, CPU], NO_KERNELS, CPU),
     ],
-    ids=["no_kernels", "no_start", "no_provider"],
 )
-def test_gpu_refuses_the_cpu_and_says_why(monkeypatch, model, available, broken, reason):
+def test_the_first_gpu_that_can_runs_it(monkeypatch, model, device, available, broken, runs_on):
+    fake_onnxruntime(monkeypatch, available, **broken)
+    assert detector.open_runner(model, device, SHAPE).provider == runs_on
+
+
+@pytest.mark.parametrize(
+    ("device", "available", "broken", "reason"),
+    [
+        ("auto", [CUDA, CPU], NO_KERNELS, "no kernel image"),
+        ("gpu", [CUDA, CPU], NO_START, "did not start"),
+        ("gpu", [CPU], {}, "only has"),
+    ],
+)
+def test_a_gpu_that_cannot_says_why(monkeypatch, model, device, available, broken, reason):
     fake_onnxruntime(monkeypatch, available, **broken)
     with pytest.raises(RuntimeError, match=reason):
-        open_on("gpu", model)
-
-
-def test_cpu_never_tries_a_gpu(monkeypatch, model):
-    fake_onnxruntime(monkeypatch, [CUDA, CPU], no_kernels=[CUDA])
-    runner, logged = open_on("cpu", model)
-    assert runner.name == "onnxruntime/cpu"
-    assert logged == []
+        detector.open_runner(model, device, SHAPE)
 
 
 def test_a_missing_model_is_an_error(monkeypatch, tmp_path):
     fake_onnxruntime(monkeypatch, [CPU])
     with pytest.raises(FileNotFoundError):
-        open_on("auto", str(tmp_path / "missing.onnx"))
+        detector.open_runner(str(tmp_path / "missing.onnx"), "auto", SHAPE)
 
 
 def test_each_provider_gets_its_own_options(monkeypatch, model):
-    opened = fake_onnxruntime(monkeypatch, [CUDA, CPU], no_kernels=[CUDA])
-    detector.open_runner(model, "auto", SHAPE, print, {CUDA: {"prefer_nhwc": "1"}})
-    assert opened == {CUDA: {"prefer_nhwc": "1"}, CPU: {}}
+    opened = fake_onnxruntime(monkeypatch, [CUDA, MIGRAPHX, CPU], no_kernels=[CUDA])
+    detector.open_runner(model, "auto", SHAPE, {CUDA: {"prefer_nhwc": "1"}})
+    assert opened == {CUDA: {"prefer_nhwc": "1"}, MIGRAPHX: {}}
 
 
 def test_operators_a_gpu_leaves_to_the_cpu_are_counted(monkeypatch, model):
     fake_onnxruntime(monkeypatch, [CUDA, CPU], left_to_cpu=["TopK", "Mod", "TopK"])
-    assert open_on("gpu", model)[0].on_cpu == {"TopK": 2, "Mod": 1}
-    assert not open_on("cpu", model)[0].on_cpu
+    assert detector.open_runner(model, "gpu", SHAPE).on_cpu == {"TopK": 2, "Mod": 1}
+    assert not detector.open_runner(model, "cpu", SHAPE).on_cpu
 
 
 @pytest.mark.parametrize(
@@ -160,7 +131,7 @@ def test_operators_a_gpu_leaves_to_the_cpu_are_counted(monkeypatch, model):
 )
 def test_dimensions_that_a_file_leaves_open_are_filled_in(monkeypatch, model, shape, taken):
     fake_onnxruntime(monkeypatch, [CPU], shape=shape)
-    assert open_on("cpu", model)[0].input_shape == taken
+    assert detector.open_runner(model, "cpu", SHAPE).input_shape == taken
 
 
 def test_fixed_buffers_give_what_a_plain_run_does(monkeypatch):

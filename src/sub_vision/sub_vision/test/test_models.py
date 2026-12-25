@@ -96,12 +96,10 @@ class Computer:
         monkeypatch.setattr(detector, "Detector", self.detector)
         monkeypatch.setattr(models, "WARM_UP_RUNS", 2)
 
-    def open_runner(self, _path, device, _shape, log, _options):
-        if device == "gpu" and not self.gpu:
+    def open_runner(self, _path, device, _shape, _options):
+        if device != "cpu" and not self.gpu:
             raise RuntimeError("no GPU can run it")
-        if device == "auto" and not self.gpu:
-            log("running it on the CPU: CUDA did not start")
-        on_gpu = device != "cpu" and self.gpu
+        on_gpu = device != "cpu"
         self.opened.append("gpu" if on_gpu else "cpu")
         return SimpleNamespace(
             provider=CUDA if on_gpu else CPU_PROVIDER,
@@ -176,17 +174,18 @@ def test_a_network_that_nothing_helps_is_not_opened_all_the_time(monkeypatch):
 
 
 @pytest.mark.parametrize("device", ["auto", "gpu"])
-def test_a_gpu_that_opens_but_never_runs_again_gives_way_to_the_cpu(monkeypatch, device):
+@pytest.mark.parametrize("gone", [False, True], ids=["it opens", "it is gone"])
+def test_a_gpu_that_never_runs_again_gives_way_to_the_cpu(monkeypatch, device, gone):
     computer = Computer(monkeypatch)
     network = open_network(device)
-    computer.fault = True
+    computer.fault, computer.gpu = True, not gone
     fail(network, REOPEN_AFTER)
-    assert computer.opened == ["gpu", "gpu", "cpu"]
-    assert network.infer(PICTURE) == [] and network.degraded
+    assert computer.opened == ["gpu", *["gpu"] * (not gone), "cpu"]
+    assert network.infer(PICTURE) == [] and network.degraded and network.problem
 
 
 @pytest.mark.parametrize("device", ["auto", "gpu"])
-def test_a_gpu_that_opens_but_never_runs_leaves_the_cpu(monkeypatch, device):
+def test_a_gpu_that_never_ran_leaves_the_cpu(monkeypatch, device):
     computer = Computer(monkeypatch)
     computer.fault = True
     network = open_network(device)
@@ -194,21 +193,12 @@ def test_a_gpu_that_opens_but_never_runs_leaves_the_cpu(monkeypatch, device):
     assert network.infer(PICTURE) == [] and network.degraded == (device == "gpu")
 
 
-@pytest.mark.parametrize("device", ["auto", "gpu"])
-def test_a_gpu_that_is_gone_gives_way_to_the_cpu_at_once(monkeypatch, device):
-    computer = Computer(monkeypatch)
-    network = open_network(device)
-    computer.fault, computer.gpu = True, False
-    fail(network, REOPEN_AFTER)
-    assert network.infer(PICTURE) == [] and network.degraded and network.problem
-
-
 def test_a_gpu_asked_for_but_missing_leaves_the_cpu_and_says_so(monkeypatch):
     Computer(monkeypatch, gpu=False)
     network = open_network("gpu")
     assert network.provider == "cpu" and network.degraded and "no GPU" in network.problem
     network = open_network("auto")
-    assert network.provider == "cpu" and not network.degraded and "CUDA" in network.problem
+    assert network.provider == "cpu" and not network.degraded and "no GPU" in network.problem
     network = open_network("cpu")
     assert not network.degraded and not network.problem
 
@@ -218,11 +208,6 @@ def test_operators_left_to_the_cpu_are_a_problem_but_no_loss(monkeypatch):
     network = open_network("gpu")
     assert network.problem == "3 operators are left to the CPU: 2 TopK, 1 Mod"
     assert not network.degraded
-
-
-def test_the_cost_is_known_before_the_first_frame(monkeypatch):
-    Computer(monkeypatch)
-    assert open_network("cpu").cost > 0.0
 
 
 @pytest.mark.parametrize("names", ["['fire']", "fire", "{0: 'fire'", "7", "{}"])

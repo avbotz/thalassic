@@ -14,7 +14,7 @@ import onnxruntime as ort
 
 from sub_vision.detection import KEYPOINTS, Detection
 
-# "auto": the first of GPU_PROVIDERS that runs the model, else the CPU; "gpu": fail instead of CPU
+# "auto": the first of GPU_PROVIDERS that runs the model, or the CPU if there is no GPU; "gpu": only that
 DEVICES = ("auto", "cpu", "gpu")
 
 GPU_PROVIDERS = ("CUDAExecutionProvider", "MIGraphXExecutionProvider", "WebGpuExecutionProvider")
@@ -279,23 +279,20 @@ def open_runner(
     onnx_path: str,
     device: str,
     fallback_input_shape: tuple[int, ...],
-    log: Callable[[str], None],
     options: Mapping[str, Mapping[str, str]] | None = None,
 ) -> Runner:
-    """``onnx_path`` on ``device`` (see :data:`DEVICES`), logging why when it falls back to the
-    CPU. ``fallback_input_shape`` stands in for an ONNX input's dynamic dimensions; ``options`` are
-    ONNX Runtime's by provider."""
+    """``onnx_path`` on ``device`` (see :data:`DEVICES`). Raises RuntimeError, saying why, if there is
+    a GPU and it cannot run it. ``fallback_input_shape`` stands in for an ONNX input's dynamic
+    dimensions; ``options`` are ONNX Runtime's by provider."""
     options = options or {}
     if not os.path.exists(onnx_path):
         raise FileNotFoundError(f"Missing ONNX model: {onnx_path}")
-    if device == "cpu":
+    available = [p for p in GPU_PROVIDERS if p in ort.get_available_providers()]
+    if device == "cpu" or (device == "auto" and not available):
         return Runner(onnx_path, CPU_PROVIDER, fallback_input_shape, options.get(CPU_PROVIDER))
 
-    available = ort.get_available_providers()
     failures = []
-    for provider in GPU_PROVIDERS:
-        if provider not in available:
-            continue
+    for provider in available:
         try:
             runner = Runner(onnx_path, provider, fallback_input_shape, options.get(provider))
             # A provider with no kernels for this GPU only fails on its first inference
@@ -303,10 +300,5 @@ def open_runner(
             return runner
         except Exception as error:  # the next provider may run it
             failures.append(f"{provider}: {error}")
-
-    if device == "gpu":
-        reason = "; ".join(failures) or f"ONNX Runtime only has {available}"
-        raise RuntimeError(f"no GPU can run '{onnx_path}': {reason}")
-    if failures:
-        log(f"running '{onnx_path}' on the CPU: {'; '.join(failures)}")
-    return Runner(onnx_path, CPU_PROVIDER, fallback_input_shape, options.get(CPU_PROVIDER))
+    reason = "; ".join(failures) or f"ONNX Runtime only has {ort.get_available_providers()}"
+    raise RuntimeError(f"no GPU can run '{onnx_path}': {reason}")
