@@ -256,6 +256,25 @@ TEST(ClosedLoop, SentBackFromWhatHeldItItKeepsWhatItLearntOfTheCurrent) {
     EXPECT_LT((loop.controller.integral() - turned).head<2>().norm(), 1e-9);
 }
 
+TEST(ClosedLoop, WhatItGathersInAGentlePressIsNoCurrent) {
+    // Something holds it 8 cm from where it should wait.
+    ClosedLoop loop;
+    Vector6d goal = Vector6d::Zero();
+    goal[Z] = -1.0;
+    loop.apply(position_command(goal));
+    loop.run(30.0);
+    goal[X] = 0.08;
+    loop.apply(position_command(goal));
+    for (int k = 0; k < 5 * 50; ++k) {
+        loop.run(loop.dt);
+        loop.plant.state.position.x() = std::min(loop.plant.state.position.x(), 0.0);
+        loop.plant.state.linear_velocity.x() = std::min(loop.plant.state.linear_velocity.x(), 0.0);
+    }
+    ASSERT_GT(loop.controller.integral()[X], 0.05);
+    loop.controller.restore_level_forces();
+    EXPECT_LT(loop.controller.integral()[X], 0.02);
+}
+
 TEST(ClosedLoop, LosesTheDvlInAFastStartWithoutBeingPushedBack) {
     // While the thrusters saturate: whatever the integrators then have is held until the DVL is back. It once was
     // enough to go 12 m the wrong way.

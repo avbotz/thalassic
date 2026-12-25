@@ -150,9 +150,10 @@ Vector6d MotionController::update(const VehicleState& state, const ControlRefere
         }
     }
 
-    constexpr double FOLLOWS = 0.1;  // m, and m/s
-    if (active[X] && active[Y] && position_error_.head<2>().norm() < FOLLOWS &&
-        velocity_error_.head<2>().norm() < FOLLOWS) {
+    // Any farther off it may be pressing against something, gently.
+    constexpr double CLOSE = 0.03, STEADY = 0.1;  // m, m/s
+    if (active[X] && active[Y] && position_error_.head<2>().norm() < CLOSE &&
+        velocity_error_.head<2>().norm() < STEADY) {
         following_ = integral_world_.head<2>();
     }
 
