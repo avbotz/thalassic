@@ -40,7 +40,7 @@ while read -r folder; do
 done < <(git ls-files --others --ignored --exclude-standard --directory 2>/dev/null |
   grep '^[^/]*/$' | grep -vxE '(build|install|weights)/')
 
-# As sub_bringup/workspace.py has it: what was deployed here, unless something else was checked out or pulled since
+# What was deployed here, unless something else was checked out or pulled since
 deployed() { [ -e $DEPLOYED/files ] && [ "$(cat $DEPLOYED/head)" = "$(git rev-parse HEAD 2>/dev/null)" ]; }
 
 version() {

@@ -746,6 +746,10 @@ def test_deploy_does_not_throw_away_what_was_tuned_on_the_vehicle(laptop):
     # What sync-mission copied from here is nothing to lose.
     fill(laptop.root, {"src/tree.xml": "<root/>"})
     fill(laptop.vehicle, {"src/tree.xml": "<root/>"})
+    version = laptop.there("install/deployed/version").strip()
+    assert workspace.describe(laptop.vehicle) == f"{version}+edited"
+    assert workspace.edited(laptop.vehicle) == ["src/a.cpp", "src/tree.xml"]
+    assert "+two" in workspace.changes(laptop.vehicle)
     refused = laptop.deploy()
     assert refused.returncode == 1, refused.stdout
     assert "src/a.cpp" in refused.stdout and "--overwrite" in refused.stdout
@@ -957,13 +961,6 @@ def test_sync_mission_loses_nothing(laptop):
     assert "+one" in changes and "+two" in changes.partition("sync-mission brought")[2]
     # What is here too is no work that a deploy would lose.
     assert laptop.deploy().returncode == 0
-
-    # Python's idea of what was edited is the script's.
-    fill(laptop.vehicle, {"src/a.cpp": "tuned", "deploy/new": "", "notes.txt": "", "pixi.toml": ""})
-    look = laptop.on_vehicle(laptop.vehicle / "scripts/deploy-vehicle.sh", "look").stdout
-    edited = [line.split()[-1] for line in look.splitlines() if line.startswith("edited ")]
-    assert sorted(edited) == ["deploy/new", "pixi.toml", "src/a.cpp"], look
-    assert sorted(workspace.edited(laptop.vehicle)) == sorted(edited)
 
 
 @needs_rsync

@@ -1,6 +1,5 @@
 """This workspace: where it is, how to run its tasks, and which code it holds."""
 
-import hashlib
 import os
 import re
 import subprocess
@@ -19,9 +18,6 @@ VEHICLE = os.environ.get("THALASSIC_VEHICLE", "avbotz@192.168.5.245")
 # `files`, the sources with their checksums, and until all of it is in place `unfinished`.
 DEPLOYED = Path("install", "deployed")
 UNFINISHED = DEPLOYED / "unfinished"
-# What a deploy brings, and people then edit on the vehicle
-SOURCES = ("src", "scripts", "deploy")
-SOURCES += ("pixi.toml", "pixi.lock", "colcon_defaults.yaml", "weights/manifest.toml")
 # What takes a build to have an effect
 COMPILED = re.compile(r"\.(cpp|hpp|h|msg|srv)$|_parameters\.yaml$|^CMakeLists\.txt$")
 
@@ -37,7 +33,7 @@ def task(name: str) -> str:
 
 def _output(root: Path, *command: str) -> str | None:
     try:
-        run = subprocess.run(command, cwd=root, capture_output=True, check=True, timeout=5)
+        run = subprocess.run(command, cwd=root, capture_output=True, check=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
         return None
     return run.stdout.decode(errors="replace").strip()
@@ -51,36 +47,19 @@ def _files(folder: Path, *skip: str) -> Iterator[Path]:
         yield from (Path(path, name) for name in sorted(names))
 
 
-def _deployed(root: Path) -> str | None:
-    """The version deploy.sh left, unless something else was checked out or pulled since."""
-    try:
-        version, head = (
-            (root / DEPLOYED / name).read_text().strip() for name in ("version", "head")
-        )
-    except OSError:
-        return None
-    return version if head == (_output(root, "git", "rev-parse", "HEAD") or "") else None
+def _deployed(root: Path) -> list[str]:
+    """What deploy-vehicle.sh has to say of this checkout: nothing unless it was deployed here, and
+    nothing else was checked out or pulled since."""
+    if not (root / DEPLOYED / "files").exists():
+        return []
+    said = (_output(root, f"{root}/scripts/deploy-vehicle.sh", "look") or "").splitlines()
+    return said if any(line.startswith("by ") for line in said) else []
 
 
 def edited(root: Path) -> list[str]:
-    """The files changed or made on this computer since the deploy. Not by their times: its clock
-    may go back."""
-    try:
-        deployed = set((root / DEPLOYED / "files").read_text().splitlines())
-    except OSError:
-        return []
-    found = []
-    for source in SOURCES:
-        path = root / source
-        for file in _files(path) if path.is_dir() else [path]:
-            if file.is_symlink() or not file.is_file():
-                continue
-            with file.open("rb") as content:
-                digest = hashlib.file_digest(content, "sha256").hexdigest()
-            name = str(file.relative_to(root))
-            if f"{digest}  {name}" not in deployed:
-                found.append(name)
-    return found
+    """The files changed or made on this computer since the deploy."""
+    lines = _deployed(root)
+    return sorted(line.partition("  ")[2] for line in lines if line.startswith("edited "))
 
 
 def last_build(root: Path) -> float:
@@ -155,8 +134,9 @@ def mission_error(mission: str) -> str:
 
 def describe(root: Path) -> str | None:
     """As `git describe --always --dirty` has it, here or where deploy.sh ran; or None."""
-    if version := _deployed(root):
-        return version + ("+edited" if edited(root) else "")
+    if said := _deployed(root):
+        version = said[0].removeprefix("version ")
+        return version + ("+edited" if said[-1].startswith("edited ") else "")
     return _output(root, "git", "describe", "--always", "--dirty")
 
 

@@ -550,24 +550,9 @@ def test_what_the_stack_runs_is_older(tmp_path):
     assert [r.level for r in results] == [FAIL, WARN] and "restart" in said(results)
 
 
-def test_the_code_that_runs(tmp_path, monkeypatch):
-    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
-    assert workspace.describe(tmp_path) is None
-    deployed = tmp_path / workspace.DEPLOYED
-    fill(tmp_path / "src", {"a.cpp": "", "b.py": ""})
-    nothing = hashlib.sha256(b"").hexdigest()
-    files = f"{nothing}  src/a.cpp\n{nothing}  src/b.py\n"
-    fill(deployed, {"version": "pool-1-gabc-dirty\n", "head": "", "changes.diff": "+fix\n"})
-    fill(deployed, {"files": files})
-    assert workspace.describe(tmp_path) == "pool-1-gabc-dirty"
-    assert workspace.changes(tmp_path) == "+fix\n"
-    fill(tmp_path / "src", {"b.py": "tuned", "new.yaml": ""})
-    os.utime(tmp_path / "src" / "b.py", (1e9, 1e9))  # by a clock that went back
-    assert workspace.edited(tmp_path) == ["src/b.py", "src/new.yaml"]
-    assert workspace.describe(tmp_path) == "pool-1-gabc-dirty+edited"
+def test_the_code_that_runs():
     results = checks.check_code("abc", ["src/b.py"], [])
     assert worst(results) == WARN and "src/b.py" in said(results)
-
     results = checks.check_code("abc", [], [], unfinished=True)
     assert worst(results) == FAIL and "rollback" in said(results)
 
