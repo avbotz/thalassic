@@ -186,8 +186,6 @@ class SubLow : public SerialNode {
     std::optional<std::chrono::duration<double>> missed_;
     // The board has reported a release without ESC_INIT.
     bool old_firmware_{false};
-    // For how many states in a row the board has held the thrusters at neutral without a kill.
-    int neutral_states_{0};
 
     // How deep the board's zero is below where the sensor is afloat [m].
     double zero_depth_{0.0};

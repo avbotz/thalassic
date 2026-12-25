@@ -27,7 +27,6 @@
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <nav_msgs/msg/odometry.hpp>
-#include <rcl_interfaces/msg/log.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <sub_control_interfaces/msg/thruster_command.hpp>
@@ -533,32 +532,6 @@ TEST_F(SubLowTest, OneThatTakesThePlaceOfACrashedOneKnowsHowLongNobodyListened) 
     ASSERT_NO_FATAL_FAILURE(crash());
     EXPECT_TRUE(state(0, 0.0f, 3000));
     std::filesystem::remove(memory() + ".new");
-}
-
-TEST_F(SubLowTest, AKillIsNotReportedAsAContactBounce) {
-    ASSERT_NO_FATAL_FAILURE(start());
-    Inbox<std::string> bounces;
-    const auto subscription = rig->peer->create_subscription<rcl_interfaces::msg::Log>(
-        "/rosout", rclcpp::RosoutQoS(), [&bounces](const rcl_interfaces::msg::Log& msg) {
-            if (msg.msg.starts_with("the kill switch opened for a moment")) {
-                bounces.add(msg.msg);
-            }
-        });
-    ASSERT_TRUE(eventually([&]() { return subscription->get_publisher_count() > 0; }));
-    state(0);
-    // The board needs a quarter of a second to tell one from the other.
-    for (const std::uint8_t flags : {ESC_INIT, ESC_INIT, ESC_INIT, ESC_INIT, KILLED, KILLED}) {
-        state(flags);
-    }
-    EXPECT_FALSE(state(0));
-    std::this_thread::sleep_for(100ms);
-    EXPECT_EQ(bounces.size(), 0u);
-    for (int i = 0; i < 30; ++i) {
-        state(ESC_INIT);
-    }
-    EXPECT_TRUE(eventually([&]() { return bounces.size() > 0; }));
-    EXPECT_FALSE(state(0));
-    EXPECT_EQ(bounces.size(), 1u);
 }
 
 TEST_F(SubLowTest, DepthIsFromTheSurface) {

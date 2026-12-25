@@ -171,8 +171,6 @@ constexpr double NEW_ZERO = 0.1;
 constexpr std::uint32_t DEPTH_LIFETIME_MS = 5000;
 // An attitude older than this is not the vehicle's any more [s].
 constexpr double ATTITUDE_LIFETIME = 0.5;
-// Every kill looks like contact bounce for a quarter of a second. After this many states it was that.
-constexpr int NEUTRAL_STATES = 5;
 // A hand takes about this long to engage the switch and release it again, and older firmware then to report it [ms].
 constexpr std::uint32_t OLD_KILL_AND_RELEASE_MS = 1250 + maritime::OLD_ESC_INIT_MS;
 
@@ -356,12 +354,6 @@ void SubLow::handle_state(const maritime::State& state) {
             RCLCPP_ERROR(get_logger(), "the board dropped %u frames from sub_low", state.rx_errors - state_->rx_errors);
         }
     }
-    neutral_states_ = state.esc_init && !state.killed ? neutral_states_ + 1 : 0;
-    if (neutral_states_ == NEUTRAL_STATES) {
-        RCLCPP_ERROR(get_logger(),
-                     "the kill switch opened for a moment, or the board reset: no thrust until the ESCs have started");
-    }
-
     // The ESCs get power at the release, which older firmware reports late.
     if (state.killed && !state.esc_init) {
         escs_powered_.reset();
@@ -621,7 +613,7 @@ void SubLow::diagnose_board(diagnostic_updater::DiagnosticStatusWrapper& status)
         status.summary(DiagnosticStatus::ERROR,
                        "no thrust: sub_control did not answer the last kill, and may not know of it: engage the kill "
                        "switch and release it");
-    } else if (neutral_states_ >= NEUTRAL_STATES) {
+    } else if (state_->esc_init && !state_->killed) {
         status.summary(DiagnosticStatus::WARN,
                        "no thrust: the kill switch opened for a moment, or the board reset, and the ESCs are starting");
     } else if (old_firmware_) {
