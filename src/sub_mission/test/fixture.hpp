@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -77,6 +78,47 @@ inline void registerTrees(BT::BehaviorTreeFactory &factory) {
 inline const std::vector<std::string> OBSTACLES = {
     "gate 1.475 0.09",      "gate 0.0 0.04",          "gate -1.475 0.09",   "slalom_* 1.524 0.02", "slalom_* 0.0 0.02",
     "slalom_* -1.524 0.02", "torpedo_board 0.0 0.46", "bin_* 0.0 0.24 0.0", "table 0.0 0.72 0.11",
+};
+
+// The drivers of the servos. `moves` says whether that of torpedo_0, marker_1 or the grabber does; `send` is given each
+// answer.
+class Drivers {
+   public:
+    using Moves = std::function<bool(const std::string &what, bool open)>;
+    using Send = std::function<void(const std::function<void()> &answer)>;
+
+    Drivers(const Moves &moves, const Send &send) : moves(moves), send(send) {
+        serve<MissionNode::LaunchTorpedo>(
+            "launch_torpedo", [](const auto &request) { return "torpedo_" + std::to_string(request.torpedo_id); });
+        serve<MissionNode::SetDropper>(
+            "set_dropper", [](const auto &request) { return "marker_" + std::to_string(request.dropper_id); });
+        serve<MissionNode::SetGrabber>("set_grabber", [](const auto &) { return std::string("grabber"); });
+    }
+
+    // Whether the mission has found them all.
+    static bool known(const MissionNode &mission) {
+        return mission.launch_torpedo->service_is_ready() && mission.set_dropper->service_is_ready() &&
+               mission.set_grabber->service_is_ready();
+    }
+
+    rclcpp::Node::SharedPtr node = rclcpp::Node::make_shared("drivers");
+    std::vector<rclcpp::ServiceBase::SharedPtr> services;
+
+   private:
+    template <class Service, class Name>
+    void serve(const char *topic, const Name &name) {
+        services.push_back(node->create_service<Service>(
+            topic, [this, name](const std::shared_ptr<rclcpp::Service<Service>> service,
+                                const std::shared_ptr<rmw_request_id_t> header,
+                                const std::shared_ptr<typename Service::Request> request) {
+                typename Service::Response response;
+                response.success = moves(name(*request), request->open);
+                send([service, header, response]() mutable { service->send_response(*header, response); });
+            }));
+    }
+
+    Moves moves;
+    Send send;
 };
 
 inline Prop makeProp(const std::string &name, const double x, const double y, const double z, const double yaw = 0.0,

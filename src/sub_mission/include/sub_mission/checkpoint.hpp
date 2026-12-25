@@ -26,6 +26,7 @@ struct TaskRecord {
     double duration = 0.0;  // s
     // Times the mission process died while this was the innermost task running.
     int crashes = 0;
+    bool operator==(const TaskRecord &) const = default;
 };
 
 // What a run has done, on disk, so that a mission process that dies can be replaced by one that carries on.
@@ -42,6 +43,7 @@ struct Checkpoint {
     std::vector<Point> bumps;            // where moves got stuck, in the run's first frame
     std::vector<Point> way;              // that the vehicle has come, in the same
     std::map<std::string, std::variant<double, std::string>> blackboard;
+    bool operator==(const Checkpoint &) const = default;
 
     // Throws std::runtime_error.
     void save(const std::string &path) const;

@@ -1656,44 +1656,11 @@ TEST_F(MissionTest, NestedTasksGiveTheFocusBack) {
 
 class ActuatorTest : public MissionTest {
    protected:
-    using LaunchTorpedo = MissionNode::LaunchTorpedo;
-    using SetDropper = MissionNode::SetDropper;
-    using SetGrabber = MissionNode::SetGrabber;
-
     void SetUp() override {
         MissionTest::SetUp();
-        drivers = rclcpp::Node::make_shared("drivers");
-        torpedo_service = drivers->create_service<LaunchTorpedo>(
-            "launch_torpedo", [this](const std::shared_ptr<rmw_request_id_t> header,
-                                     const std::shared_ptr<LaunchTorpedo::Request> request) {
-                calls.push_back((request->open ? "open torpedo " : "close torpedo ") +
-                                std::to_string(request->torpedo_id));
-                if (answers) {
-                    LaunchTorpedo::Response response;
-                    response.success = works;
-                    response.message = works ? "Launched." : "Jammed.";
-                    torpedo_service->send_response(*header, response);
-                }
-            });
-        dropper_service = drivers->create_service<SetDropper>(
-            "set_dropper", [this](const std::shared_ptr<SetDropper::Request> request,
-                                  const std::shared_ptr<SetDropper::Response> response) {
-                calls.push_back((request->open ? "open dropper " : "close dropper ") +
-                                std::to_string(request->dropper_id));
-                response->success = works;
-            });
-        grabber_service = drivers->create_service<SetGrabber>(
-            "set_grabber", [this](const std::shared_ptr<SetGrabber::Request> request,
-                                  const std::shared_ptr<SetGrabber::Response> response) {
-                calls.push_back(request->open ? "open grabber" : "close grabber");
-                response->success = works;
-            });
-        executor.add_node(drivers);
+        executor.add_node(drivers.node);
         executor.add_node(node);
-        spinUntil([this] {
-            return node->launch_torpedo->service_is_ready() && node->set_dropper->service_is_ready() &&
-                   node->set_grabber->service_is_ready();
-        });
+        spinUntil([this] { return Drivers::known(*node); });
     }
 
     void spinUntil(const std::function<bool()> &done, const std::chrono::milliseconds limit = 10s) {
@@ -1726,11 +1693,16 @@ class ActuatorTest : public MissionTest {
         EXPECT_EQ(calls, expected);
     }
 
-    std::shared_ptr<rclcpp::Node> drivers;
+    Drivers drivers{[this](const std::string &what, const bool open) {
+                        calls.push_back((open ? "open " : "close ") + what);
+                        return works;
+                    },
+                    [this](const std::function<void()> &answer) {
+                        if (answers) {
+                            answer();
+                        }
+                    }};
     rclcpp::executors::SingleThreadedExecutor executor;
-    rclcpp::Service<LaunchTorpedo>::SharedPtr torpedo_service;
-    rclcpp::Service<SetDropper>::SharedPtr dropper_service;
-    rclcpp::Service<SetGrabber>::SharedPtr grabber_service;
     std::vector<std::string> calls;
     bool answers = true;
     bool works = true;
@@ -1740,7 +1712,7 @@ TEST_F(ActuatorTest, FiresOnceAndCloses) {
     auto t = tree(R"(<Sequence><FireTorpedo id="0"/><FireTorpedo id="0"/>
                        <FireTorpedo id="1"/></Sequence>)");
     EXPECT_EQ(serve(t), Status::SUCCESS);
-    expectCalls({"open torpedo 0", "close torpedo 0", "open torpedo 1", "close torpedo 1"});
+    expectCalls({"open torpedo_0", "close torpedo_0", "open torpedo_1", "close torpedo_1"});
     EXPECT_EQ(node->progress.spent, (std::set<std::string>{"torpedo_0", "torpedo_1"}));
 }
 
@@ -1773,7 +1745,7 @@ TEST_F(ActuatorTest, WhatADriverSaysLateStillCounts) {
     });
     auto again = tree(R"(<DropMarker id="0"/>)");
     EXPECT_EQ(again.tickExactlyOnce(), Status::SUCCESS);
-    EXPECT_EQ(calls, std::vector<std::string>{"open dropper 0"});
+    EXPECT_EQ(calls, std::vector<std::string>{"open marker_0"});
     // A refusal says that it is still there.
     works = false;
     auto refused = tree(R"(<Task name="again" budget_sec="0.02"><DropMarker id="1"/></Task>)");
@@ -1790,7 +1762,7 @@ TEST_F(ActuatorTest, WhatADriverSaysLateStillCounts) {
 }
 
 TEST_F(ActuatorTest, NoDriverFailsAfterAWhile) {
-    dropper_service.reset();
+    drivers.services[1].reset();
     spinUntil([this] { return !node->set_dropper->service_is_ready(); });
     auto t = tree(R"(<DropMarker id="0"/>)");
     const double started = clock->seconds();
@@ -2368,26 +2340,8 @@ TEST(Checkpoints, SurviveTheDisk) {
     saved.way = {{0.0, 0.0}, {0.1, 0.02}, {0.2, 0.04}};
     saved.blackboard = {{"role", "SEARCH"}, {"side", -1.0}, {"start_heading", UNSET}};
     saved.save(file);
-    const auto loaded = Checkpoint::load(file);
-    ASSERT_TRUE(loaded);
-    EXPECT_EQ(loaded->run, saved.run);
-    EXPECT_EQ(loaded->started, saved.started);
-    EXPECT_TRUE(loaded->followed);
-    EXPECT_EQ(loaded->odom, saved.odom);
-    EXPECT_EQ(loaded->arguments, saved.arguments);
-    ASSERT_EQ(loaded->tasks.size(), 2u);
-    EXPECT_EQ(loaded->tasks[1].name, "slalom");
-    EXPECT_EQ(loaded->tasks[1].crashes, 1);
-    EXPECT_EQ(loaded->spent, saved.spent);
-    ASSERT_EQ(loaded->bumps.size(), 2u);
-    EXPECT_EQ(loaded->bumps[1].x, -1.0);
-    EXPECT_EQ(loaded->bumps[1].y, 3.25);
-    ASSERT_EQ(loaded->way.size(), 3u);
-    EXPECT_EQ(loaded->way[2].x, 0.2);
-    EXPECT_EQ(loaded->way[2].y, 0.04);
-    EXPECT_EQ(std::get<std::string>(loaded->blackboard.at("role")), "SEARCH");
-    EXPECT_EQ(std::get<double>(loaded->blackboard.at("side")), -1.0);
-    EXPECT_FALSE(loaded->blackboard.contains("start_heading"));  // nan is as good as unset
+    saved.blackboard.erase("start_heading");  // nan is as good as unset
+    EXPECT_TRUE(Checkpoint::load(file) == saved);
     std::ofstream(file) << "{\"run\": 1,";
     EXPECT_FALSE(Checkpoint::load(file));
     EXPECT_FALSE(Checkpoint::load(file + ".none"));
