@@ -1,9 +1,7 @@
 #include "sub_sim_sensors/sim_torpedo_launcher.hpp"
 
 #include <chrono>
-#include <cmath>
 #include <format>
-#include <stdexcept>
 
 #include "rclcpp_components/register_node_macro.hpp"
 
@@ -11,15 +9,12 @@ using namespace std::chrono_literals;
 
 namespace {
 constexpr auto OPENING_TIME = 200ms;  // for the servo to turn as far as the tube
+// [N], for the 0.1 s after which the actuator's watchdog in layout.scn.j2 ends it. Drag stops the 16 g torpedo after
+// about 1.7 m, and range grows only with the log of the impulse.
+constexpr double LAUNCH_FORCE = 2.5;
 }  // anonymous namespace
 
 SimTorpedoLauncher::SimTorpedoLauncher(const rclcpp::NodeOptions& options) : Node("sim_torpedo_launcher", options) {
-    // [N], for the 0.1 s after which the actuator's watchdog in layout.scn.j2 ends it. Drag stops the 16 g torpedo
-    // after about 1.7 m, and range grows only with the log of the impulse.
-    launch_force_ = this->declare_parameter("launch_force", 2.5);
-    if (!std::isfinite(launch_force_) || launch_force_ <= 0.0) {
-        throw std::invalid_argument("launch_force must be positive");
-    }
     for (size_t i = 0; i < tubes_.size(); ++i) {
         tubes_[i].force = this->create_publisher<std_msgs::msg::Float64>(std::format("sim/torpedo_{}/force", i), 10);
         tubes_[i].glue = this->create_client<SetBool>(std::format("sim/torpedo_{}/glue", i));
@@ -69,7 +64,7 @@ void SimTorpedoLauncher::release(size_t id, const rmw_request_id_t& header) {
             return;
         }
         std_msgs::msg::Float64 force;
-        force.data = launch_force_;
+        force.data = LAUNCH_FORCE;
         tubes_[id].force->publish(force);
         RCLCPP_INFO(this->get_logger(), "torpedo %zu launched", id);
         servo_.after(Servo::SERVO_TIME - OPENING_TIME, [this, id, header]() {

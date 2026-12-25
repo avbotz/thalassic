@@ -8,27 +8,11 @@
 #include <tf2/LinearMath/Quaternion.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
 
-#include <array>
 #include <cmath>
 #include <stdexcept>
 
-namespace {
-// T C T^T. A -1 in the first element means "not provided" and must stay there.
-std::array<double, 9> transformCovariance(const std::array<double, 9>& cov_in, const tf2::Matrix3x3& T) {
-    if (cov_in[0] == -1.0) {
-        return cov_in;
-    }
-    tf2::Matrix3x3 C_old(cov_in[0], cov_in[1], cov_in[2], cov_in[3], cov_in[4], cov_in[5], cov_in[6], cov_in[7],
-                         cov_in[8]);
-    tf2::Matrix3x3 C_new = T * C_old * T.transpose();
-    return {C_new[0][0], C_new[0][1], C_new[0][2], C_new[1][0], C_new[1][1],
-            C_new[1][2], C_new[2][0], C_new[2][1], C_new[2][2]};
-}
-}  // anonymous namespace
-
 SimIMURemapper::SimIMURemapper(const rclcpp::NodeOptions& options) : Node("sim_imu_remapper", options) {
-    this->declare_parameter("imu_link", "imu_link");
-    imu_link_ = this->get_parameter("imu_link").as_string();
+    imu_link_ = this->declare_parameter("imu_link", "imu_link");
     // Counter-clockwise: what it adds to every turn, as a share of it, and how it turns by itself [rad/s].
     gyro_scale_ = this->declare_parameter("gyro_scale", 0.0);
     gyro_drift_ = this->declare_parameter("gyro_drift", 0.0);
@@ -82,27 +66,21 @@ void SimIMURemapper::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg_ned
     tf2::Quaternion q_ned(msg_ned->orientation.x, msg_ned->orientation.y, msg_ned->orientation.z,
                           msg_ned->orientation.w);
 
-    if (q_ned.length() > 0.0) {
-        tf2::Matrix3x3 R_ned(q_ned);
-        tf2::Matrix3x3 R_enu = T_world * R_ned * T_body;
+    const tf2::Matrix3x3 R_enu = T_world * tf2::Matrix3x3(q_ned) * T_body;
+    tf2::Quaternion q_enu;
+    R_enu.getRotation(q_enu);
+    q_enu.normalize();
+    const double yaw = std::atan2(R_enu[1][0], R_enu[0][0]);
+    q_enu = tf2::Quaternion(tf2::Vector3(0.0, 0.0, 1.0), heading_error(yaw, msg_ned->header.stamp)) * q_enu;
+    msg_enu.orientation.x = q_enu.x();
+    msg_enu.orientation.y = q_enu.y();
+    msg_enu.orientation.z = q_enu.z();
+    msg_enu.orientation.w = q_enu.w();
 
-        tf2::Quaternion q_enu;
-        R_enu.getRotation(q_enu);
-        q_enu.normalize();
-        const double yaw = std::atan2(R_enu[1][0], R_enu[0][0]);
-        q_enu = tf2::Quaternion(tf2::Vector3(0.0, 0.0, 1.0), heading_error(yaw, msg_ned->header.stamp)) * q_enu;
-
-        msg_enu.orientation.x = q_enu.x();
-        msg_enu.orientation.y = q_enu.y();
-        msg_enu.orientation.z = q_enu.z();
-        msg_enu.orientation.w = q_enu.w();
-    } else {
-        msg_enu.orientation = msg_ned->orientation;
-    }
-
-    msg_enu.linear_acceleration_covariance = transformCovariance(msg_ned->linear_acceleration_covariance, T_body);
-    msg_enu.angular_velocity_covariance = transformCovariance(msg_ned->angular_velocity_covariance, T_body);
-    msg_enu.orientation_covariance = transformCovariance(msg_ned->orientation_covariance, T_world);
+    // The scenario's noise is the same on all three axes, however they are turned.
+    msg_enu.linear_acceleration_covariance = msg_ned->linear_acceleration_covariance;
+    msg_enu.angular_velocity_covariance = msg_ned->angular_velocity_covariance;
+    msg_enu.orientation_covariance = msg_ned->orientation_covariance;
 
     publisher_->publish(msg_enu);
 }

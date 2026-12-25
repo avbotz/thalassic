@@ -1,27 +1,24 @@
 #include "sub_sim_sensors/sim_dropper.hpp"
 
-#include <cmath>
+#include <chrono>
 #include <format>
 #include <memory>
-#include <stdexcept>
-#include <string>
 
 #include "rclcpp_components/register_node_macro.hpp"
 
+using namespace std::chrono_literals;
+
+namespace {
+constexpr double OPEN_ANGLE = 1.5;    // [rad]
+constexpr auto OPENING_TIME = 200ms;  // until the gate has turned past the ball
+}  // anonymous namespace
+
 SimDropper::SimDropper(const rclcpp::NodeOptions& options) : Node("sim_dropper", options) {
     joint_name_ = this->declare_parameter<std::string>("joint_name", "dropper_joint");
-    open_position_ = this->declare_parameter<double>("open_position", 1.5);
-    release_angle_ = this->declare_parameter<double>("release_angle", 1.0);
-    if (!(release_angle_ > 0.0) || !(std::abs(open_position_) > release_angle_)) {
-        throw std::invalid_argument("open_position must be further than release_angle, which must be positive");
-    }
-
     for (size_t i = 0; i < balls_.size(); ++i) {
         balls_[i].glue = this->create_client<SetBool>(std::format("sim/dropper_ball_{}/glue", i));
     }
     joint_setpoint_pub_ = this->create_publisher<sensor_msgs::msg::JointState>("sim/joint_setpoints", 10);
-    joint_state_sub_ = this->create_subscription<sensor_msgs::msg::JointState>(
-        "sim/joint_states", 10, [this](const sensor_msgs::msg::JointState& msg) { joint_state_callback(msg); });
     set_dropper_srv_ = this->create_service<SetDropper>(
         "set_dropper",
         [this](const std::shared_ptr<rmw_request_id_t> header, const std::shared_ptr<SetDropper::Request> request) {
@@ -35,35 +32,17 @@ void SimDropper::set_dropper_callback(const rmw_request_id_t& header, const SetD
         Servo::respond(set_dropper_srv_, header, false, std::format("no dropper {}", id));
         return;
     }
-    // Closing before the gate has turned far enough keeps the ball.
-    opening_.reset();
-    if (request.open) {
-        opening_ = id;
-    }
     sensor_msgs::msg::JointState setpoint;
     setpoint.header.stamp = this->now();
     setpoint.name = {joint_name_};
-    setpoint.position = {request.open ? open_position_ : 0.0};
+    setpoint.position = {request.open ? OPEN_ANGLE : 0.0};
     joint_setpoint_pub_->publish(setpoint);
+    if (request.open && balls_[id].held) {
+        servo_.after(OPENING_TIME, [this, id]() { release(id); });
+    }
     servo_.after(Servo::SERVO_TIME, [this, id, header, open = request.open]() {
         Servo::respond(set_dropper_srv_, header, true, std::format("dropper {} {}", id, open ? "opened" : "closed"));
     });
-}
-
-void SimDropper::joint_state_callback(const sensor_msgs::msg::JointState& msg) {
-    if (!opening_) {
-        return;
-    }
-    for (size_t i = 0; i < msg.name.size() && i < msg.position.size(); ++i) {
-        if (msg.name[i] == joint_name_ && std::abs(msg.position[i]) >= release_angle_) {
-            const size_t id = *opening_;
-            opening_.reset();
-            if (balls_[id].held) {
-                release(id);
-            }
-            return;
-        }
-    }
 }
 
 void SimDropper::release(size_t id) {

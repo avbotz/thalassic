@@ -32,7 +32,6 @@ class SimTorpedoLauncher : public rclcpp::Node {
 
     Servo servo_{*this};
     std::array<Tube, 2> tubes_;
-    double launch_force_{0.0};
     rclcpp::Service<LaunchTorpedo>::SharedPtr launch_srv_;
 };
 

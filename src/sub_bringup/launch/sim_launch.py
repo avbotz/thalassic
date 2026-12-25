@@ -240,7 +240,8 @@ def _ground_truth(context: LaunchContext):
 def _sim_sensors(context: LaunchContext):
     config = context.launch_configurations
     vehicle = load_vehicle(config["robot_name"])
-    errors = Truth.load(config["truth_file"]).errors
+    truth = Truth.load(config["truth_file"])
+    errors = truth.errors
     # By the course and the seed, as all errors are
     gaps = random.Random(f"conditions {config['course']} {config['seed']} dvl_gaps")
 
@@ -299,8 +300,9 @@ def _sim_sensors(context: LaunchContext):
                     left_joint=f"{vehicle.name}/left_grabber_joint",
                     right_joint=f"{vehicle.name}/right_grabber_joint",
                     grasp_point=list(vehicle.pose("grasp_link", "base_link_ned").xyz),
+                    objects=[prop.name for prop in truth.of("object")] or [""],
                 ),
-                bridge("sim_kill_switch", "SimKillSwitch", off_delay=6.0),
+                bridge("sim_kill_switch", "SimKillSwitch"),
             ],
             ros_arguments=["--disable-stdout-logs"],
         )

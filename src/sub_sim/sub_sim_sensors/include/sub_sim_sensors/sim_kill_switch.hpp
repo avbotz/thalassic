@@ -1,26 +1,25 @@
 #ifndef SIM_KILL_SWITCH_HPP_
 #define SIM_KILL_SWITCH_HPP_
 
+#include <chrono>
+
 #include "rclcpp/rclcpp.hpp"
 #include "std_msgs/msg/bool.hpp"
 
-// Kills for the first `off_delay` s (0 starts released), then releases. After that, sim/kill_switch is forwarded to
-// kill_switch, a release `esc_startup` s late as the ESCs take that long to start.
+// Kills for the first seconds, then releases. After that, sim/kill_switch is forwarded to kill_switch, a release late,
+// as the ESCs take a while to start.
 class SimKillSwitch : public rclcpp::Node {
    public:
     explicit SimKillSwitch(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
 
    private:
     void sim_callback(const std_msgs::msg::Bool& msg);
-    void release();
+    void release_after(std::chrono::seconds delay);
     void publish(bool killed);
 
     rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr sim_sub_;
     rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr pub_;
-    rclcpp::TimerBase::SharedPtr startup_timer_;
-    rclcpp::TimerBase::SharedPtr release_timer_;  // a release waiting for the ESCs
-    double esc_startup_{3.0};
-
+    rclcpp::TimerBase::SharedPtr release_timer_;
     bool startup_done_{false};
 };
 

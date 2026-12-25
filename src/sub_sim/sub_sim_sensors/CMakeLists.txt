@@ -47,22 +47,9 @@ ament_target_dependencies(${PROJECT_NAME}_components
   tf2
 )
 
-rclcpp_components_register_node(${PROJECT_NAME}_components
-  PLUGIN "SimDVLRemapper" EXECUTABLE sim_dvl_remapper)
-rclcpp_components_register_node(${PROJECT_NAME}_components
-  PLUGIN "SimIMURemapper" EXECUTABLE sim_imu_remapper)
-rclcpp_components_register_node(${PROJECT_NAME}_components
-  PLUGIN "SimPressureToDepth" EXECUTABLE sim_pressure_to_depth)
-rclcpp_components_register_node(${PROJECT_NAME}_components
-  PLUGIN "SimKillSwitch" EXECUTABLE sim_kill_switch)
-rclcpp_components_register_node(${PROJECT_NAME}_components
-  PLUGIN "SimTorpedoLauncher" EXECUTABLE sim_torpedo_launcher)
-rclcpp_components_register_node(${PROJECT_NAME}_components
-  PLUGIN "SimDropper" EXECUTABLE sim_dropper)
-rclcpp_components_register_node(${PROJECT_NAME}_components
-  PLUGIN "SimGrabber" EXECUTABLE sim_grabber)
-rclcpp_components_register_node(${PROJECT_NAME}_components
-  PLUGIN "SimThrusters" EXECUTABLE sim_thrusters)
+rclcpp_components_register_nodes(${PROJECT_NAME}_components
+  "SimDVLRemapper" "SimIMURemapper" "SimPressureToDepth" "SimKillSwitch"
+  "SimTorpedoLauncher" "SimDropper" "SimGrabber" "SimThrusters")
 
 install(TARGETS ${PROJECT_NAME}_components
   ARCHIVE DESTINATION lib

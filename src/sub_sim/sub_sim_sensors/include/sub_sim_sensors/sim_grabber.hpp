@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -42,7 +43,6 @@ class SimGrabber : public rclcpp::Node {
     void set_glue(const std::string& name, bool hold, const rmw_request_id_t& header, const std::string& message);
     // The graspable closest to the grasp point and its distance; no name if there is nothing to grab.
     std::pair<std::string, double> closest_graspable() const;
-    void discover();
     // Ends a request, once the servo has had time to move.
     void answer(const rmw_request_id_t& header, bool success, const std::string& message);
 
@@ -50,8 +50,9 @@ class SimGrabber : public rclcpp::Node {
     rclcpp::Service<SetGrabber>::SharedPtr set_grabber_srv_;
     rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr joint_setpoint_pub_;
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr vehicle_sub_;
-    rclcpp::TimerBase::SharedPtr discovery_timer_;
 
+    std::vector<std::string> joints_;  // of the left and the right jaw
+    tf2::Vector3 grasp_point_;         // in base_link_ned
     std::map<std::string, Graspable> graspables_;
     std::optional<tf2::Transform> vehicle_;  // base_link_ned in world_ned
     std::string held_;

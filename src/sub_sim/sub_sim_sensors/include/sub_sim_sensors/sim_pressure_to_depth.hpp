@@ -20,7 +20,6 @@ class SimPressureToDepth : public rclcpp::Node {
     // How far the sensor is above base_link [m]: level while there is no recent attitude.
     double sensor_height(const rclcpp::Time& stamp) const;
 
-    double water_density_kg_m3_;
     std::string frame_id_;
     std::string child_frame_id_;
     double z_variance_;

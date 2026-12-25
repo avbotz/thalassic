@@ -9,22 +9,16 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <functional>
 #include <stdexcept>
 
-using std::placeholders::_1;
+namespace {
+// Stonefish gives zero without configured noise, which would tell the EKF the DVL is perfect.
+constexpr double LEAST_VARIANCE = 1e-4;  // [(m/s)^2]
+constexpr float MAX_ALTITUDE = 50.0F;    // [m]
+}  // anonymous namespace
 
 SimDVLRemapper::SimDVLRemapper(const rclcpp::NodeOptions& options) : Node("sim_dvl_remapper", options) {
-    this->declare_parameter("dvl_link", "dvl_link");
-    // Variance floor: Stonefish gives zero without configured noise, which would tell the EKF the DVL is perfect.
-    this->declare_parameter("velocity_variance", 1e-4);
-    this->declare_parameter("max_altitude", 50.0);
-    dvl_link_ = this->get_parameter("dvl_link").as_string();
-    velocity_variance_ = this->get_parameter("velocity_variance").as_double();
-    max_altitude_ = this->get_parameter("max_altitude").as_double();
-    if (!(velocity_variance_ > 0.0) || !(max_altitude_ > 0.0)) {
-        throw std::invalid_argument("velocity_variance and max_altitude must be positive");
-    }
+    dvl_link_ = this->declare_parameter("dvl_link", "dvl_link");
     // What it adds to the velocity, as a share of it, and how far its mount is turned clockwise from dvl_link [rad].
     scale_ = this->declare_parameter("scale", 0.0);
     turn_ = this->declare_parameter("turn", 0.0);
@@ -42,7 +36,7 @@ SimDVLRemapper::SimDVLRemapper(const rclcpp::NodeOptions& options) : Node("sim_d
     }
 
     subscriber_ = this->create_subscription<stonefish_ros2::msg::DVL>(
-        "sim/dvl", 10, std::bind(&SimDVLRemapper::dvl_callback, this, _1));
+        "sim/dvl", 10, [this](stonefish_ros2::msg::DVL::SharedPtr msg) { dvl_callback(msg); });
 
     vel_publisher_ = this->create_publisher<geometry_msgs::msg::TwistWithCovarianceStamped>(
         "dvl/velocity", rclcpp::SystemDefaultsQoS());
@@ -58,9 +52,7 @@ bool SimDVLRemapper::in_gap(const double t) {
 
 void SimDVLRemapper::dvl_callback(const stonefish_ros2::msg::DVL::SharedPtr msg_stonefish) {
     // Without bottom lock Stonefish reports zero velocity and an altitude of -1.
-    if (msg_stonefish->altitude < 0.0 || !std::isfinite(msg_stonefish->velocity.x) ||
-        !std::isfinite(msg_stonefish->velocity.y) || !std::isfinite(msg_stonefish->velocity.z) ||
-        in_gap(rclcpp::Time(msg_stonefish->header.stamp).seconds())) {
+    if (msg_stonefish->altitude < 0.0 || in_gap(rclcpp::Time(msg_stonefish->header.stamp).seconds())) {
         return;
     }
 
@@ -79,20 +71,18 @@ void SimDVLRemapper::dvl_callback(const stonefish_ros2::msg::DVL::SharedPtr msg_
         for (int j = 0; j < 3; ++j) {
             velocity_msg.twist.covariance[i * 6 + j] = msg_stonefish->velocity_covariance[i * 3 + j];
         }
-        velocity_msg.twist.covariance[i * 7] = std::max(velocity_msg.twist.covariance[i * 7], velocity_variance_);
+        velocity_msg.twist.covariance[i * 7] = std::max(velocity_msg.twist.covariance[i * 7], LEAST_VARIANCE);
     }
 
     vel_publisher_->publish(velocity_msg);
 
-    if (std::isfinite(msg_stonefish->altitude)) {
-        sensor_msgs::msg::Range range;
-        range.header = velocity_msg.header;
-        range.radiation_type = sensor_msgs::msg::Range::ULTRASOUND;
-        range.min_range = 0.05F;
-        range.max_range = static_cast<float>(max_altitude_);
-        range.range = static_cast<float>(msg_stonefish->altitude);
-        altitude_publisher_->publish(range);
-    }
+    sensor_msgs::msg::Range range;
+    range.header = velocity_msg.header;
+    range.radiation_type = sensor_msgs::msg::Range::ULTRASOUND;
+    range.min_range = 0.05F;
+    range.max_range = MAX_ALTITUDE;
+    range.range = static_cast<float>(msg_stonefish->altitude);
+    altitude_publisher_->publish(range);
 }
 
 RCLCPP_COMPONENTS_REGISTER_NODE(SimDVLRemapper)

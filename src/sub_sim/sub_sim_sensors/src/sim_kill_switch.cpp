@@ -1,72 +1,53 @@
 #include "sub_sim_sensors/sim_kill_switch.hpp"
 
 #include <chrono>
-#include <cmath>
-#include <stdexcept>
 
-#include "rclcpp/rclcpp.hpp"
 #include "rclcpp_components/register_node_macro.hpp"
-#include "std_msgs/msg/bool.hpp"
+
+using namespace std::chrono_literals;
+
+namespace {
+constexpr auto STARTUP = 6s;      // killed at first, while the other nodes start
+constexpr auto ESC_STARTUP = 3s;  // from a release until the ESCs run
+}  // anonymous namespace
 
 SimKillSwitch::SimKillSwitch(const rclcpp::NodeOptions& options) : Node("sim_kill_switch", options) {
-    const double off_delay = this->declare_parameter("off_delay", 5.0);
-    esc_startup_ = this->declare_parameter("esc_startup", 3.0);
-    // Timer periods: NaN is undefined, and a negative esc_startup would throw from sim_callback and kill the container.
-    if (!std::isfinite(off_delay) || !std::isfinite(esc_startup_) || esc_startup_ < 0.0) {
-        throw std::invalid_argument("off_delay must be finite and esc_startup finite and non-negative");
-    }
-
     // Latched so sub_control gets the current state even if it subscribes late.
-    rclcpp::QoS qos(1);
-    qos.transient_local();
-
-    pub_ = this->create_publisher<std_msgs::msg::Bool>("kill_switch", qos);
+    pub_ = this->create_publisher<std_msgs::msg::Bool>("kill_switch", rclcpp::QoS(1).transient_local());
     // Volatile: a transient_local subscription never hears volatile publishers such as `ros2 topic pub` and Foxglove.
     sim_sub_ = this->create_subscription<std_msgs::msg::Bool>(
         "sim/kill_switch", 10, [this](const std_msgs::msg::Bool& msg) { sim_callback(msg); });
-
-    if (off_delay <= 0.0) {
-        release();
-        return;
-    }
     publish(true);
-    RCLCPP_INFO(this->get_logger(), "kill switch ON; releasing in %.1fs", off_delay);
-    startup_timer_ = this->create_timer(std::chrono::duration<double>(off_delay), [this]() { release(); });
+    release_after(STARTUP);
 }
 
-void SimKillSwitch::release() {
-    if (startup_timer_) {
-        startup_timer_->cancel();
-    }
-    startup_done_ = true;
-    publish(false);
-    RCLCPP_INFO(this->get_logger(), "kill switch OFF");
+void SimKillSwitch::release_after(std::chrono::seconds delay) {
+    // On the simulation clock, without holding up the executor.
+    release_timer_ = this->create_timer(delay, [this]() {
+        release_timer_->cancel();  // once
+        startup_done_ = true;
+        publish(false);
+    });
 }
 
 void SimKillSwitch::sim_callback(const std_msgs::msg::Bool& msg) {
     if (!startup_done_) {
         return;
     }
-    if (release_timer_) {
-        // A kill (or another release) supersedes a release still waiting.
-        release_timer_->cancel();
-        release_timer_.reset();
-    }
+    // A kill (or another release) supersedes a release still waiting.
+    release_timer_->cancel();
     if (msg.data) {
         publish(true);
-        return;
+    } else {
+        release_after(ESC_STARTUP);
     }
-    // On the simulation clock, without holding up the executor.
-    release_timer_ = this->create_timer(std::chrono::duration<double>(esc_startup_), [this]() {
-        release_timer_->cancel();  // once
-        publish(false);
-    });
 }
 
 void SimKillSwitch::publish(bool killed) {
-    std_msgs::msg::Bool m;
-    m.data = killed;
-    pub_->publish(m);
+    std_msgs::msg::Bool msg;
+    msg.data = killed;
+    pub_->publish(msg);
+    RCLCPP_INFO(this->get_logger(), "kill switch %s", killed ? "ON" : "OFF");
 }
 
 RCLCPP_COMPONENTS_REGISTER_NODE(SimKillSwitch)

@@ -21,8 +21,6 @@ class SimDVLRemapper : public rclcpp::Node {
     bool in_gap(double t);
 
     std::string dvl_link_;
-    double velocity_variance_;
-    double max_altitude_;
     double scale_, turn_, gap_;
     std::mt19937_64 random_;
     std::exponential_distribution<double> until_gap_;  // [s] from the end of one to the next

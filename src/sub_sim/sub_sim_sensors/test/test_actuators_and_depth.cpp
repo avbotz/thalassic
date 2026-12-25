@@ -133,36 +133,20 @@ TEST_F(SimSensors, ABallFallsOnceTheGateHasTurned) {
     std::optional<double> gate;
     auto setpoints = stonefish->create_subscription<sensor_msgs::msg::JointState>(
         "sim/joint_setpoints", 10, [&](const sensor_msgs::msg::JointState& msg) { gate = msg.position.at(0); });
-    auto states = stonefish->create_publisher<sensor_msgs::msg::JointState>("sim/joint_states", 10);
-    const auto turned_to = [&](double angle) {
-        sensor_msgs::msg::JointState state;
-        state.name = {"another_joint", "dropper_joint"};
-        state.position = {3.0, angle};
-        states->publish(state);
-        spin_for(100ms);
-    };
     start<SimDropper>();
     spin_for(300ms);
 
     SetDropper::Request open, close;
     open.dropper_id = close.dropper_id = 1;
     open.open = true;
-    turned_to(1.4);
-    EXPECT_TRUE(glued.empty());  // nothing was asked for
+    EXPECT_TRUE(call<SetDropper>("set_dropper", close).first.success);
+    EXPECT_EQ(gate, 0.0);
+    EXPECT_TRUE(glued.empty());
     const auto [opened, moving] = call<SetDropper>("set_dropper", open);
     EXPECT_TRUE(opened.success);
     EXPECT_GE(moving.count(), 0.95);
     EXPECT_EQ(gate, 1.5);
-    turned_to(0.5);
-    EXPECT_TRUE(glued.empty());
-    EXPECT_TRUE(call<SetDropper>("set_dropper", close).first.success);
-    EXPECT_EQ(gate, 0.0);
-    turned_to(1.4);
-    EXPECT_TRUE(glued.empty());  // closed again in time
-
-    EXPECT_TRUE(call<SetDropper>("set_dropper", open).first.success);
-    turned_to(1.1);
-    turned_to(1.5);
+    EXPECT_TRUE(call<SetDropper>("set_dropper", open).first.success);  // an empty one opens too
     EXPECT_EQ(glued["sim/dropper_ball_1/glue"], std::vector<bool>{false});
     EXPECT_FALSE(glued.contains("sim/dropper_ball_0/glue"));
 }
@@ -171,7 +155,8 @@ TEST_F(SimSensors, TheJawsHoldWhatIsBetweenThem) {
     glue("sim/grasp/pill/glue");
     auto vehicle = stonefish->create_publisher<nav_msgs::msg::Odometry>("sim/odometry", 10);
     auto pill = stonefish->create_publisher<nav_msgs::msg::Odometry>("/sim/objects/pill/odometry", 10);
-    start<SimGrabber>({{"grasp_point", std::vector<double>{0.0, 0.3, 0.2}}});
+    start<SimGrabber>(
+        {{"grasp_point", std::vector<double>{0.0, 0.3, 0.2}}, {"objects", std::vector<std::string>{"pill"}}});
     const auto pill_at = [&](double z) {
         nav_msgs::msg::Odometry msg;
         msg.pose.pose.orientation.w = 1.0;
@@ -181,7 +166,6 @@ TEST_F(SimSensors, TheJawsHoldWhatIsBetweenThem) {
         pill->publish(msg);
         spin_for(100ms);
     };
-    // It looks for glues every 2 s.
     ASSERT_TRUE(spin_until([&]() { return pill->get_subscription_count() > 0; }));
     SetGrabber::Request open, close;
     open.open = true;
