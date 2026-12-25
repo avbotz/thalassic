@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
 from diagnostic_msgs.msg import KeyValue
 from geometry_msgs.msg import PoseWithCovariance, Quaternion
-from rclpy.time import Time
 from std_msgs.msg import Header
 from vision_msgs.msg import ObjectHypothesisWithPose, Point2D
 
@@ -49,18 +49,16 @@ def rotation_matrix(q: Quaternion) -> np.ndarray:
     )
 
 
-def _pose(
-    position: np.ndarray, rotation: np.ndarray, covariance: np.ndarray, axes: Sequence[int]
-) -> PoseWithCovariance:
-    """``covariance`` is over ``axes`` of x, y, z, roll, pitch, yaw."""
-    msg = PoseWithCovariance()
+# Where the covariance of x, y, z and that of x, y, z and yaw are in a message's
+XYZ, XYZ_YAW = (
+    np.add.outer(6 * np.array(axes), axes).ravel() for axes in ((0, 1, 2), (0, 1, 2, 5))
+)
+
+
+def _place(msg: PoseWithCovariance, at: np.ndarray, covariance: np.ndarray, where) -> None:
     point = msg.pose.position
-    point.x, point.y, point.z = (float(v) for v in position)
-    msg.pose.orientation = quaternion(rotation)
-    full = np.zeros((6, 6))
-    full[np.ix_(axes, axes)] = covariance
-    msg.covariance = full.ravel()
-    return msg
+    point.x, point.y, point.z = at.tolist()
+    msg.covariance[where] = covariance.ravel()
 
 
 def detection_array(
@@ -86,12 +84,9 @@ def detection_array(
         if i in of:
             to_camera = view.rotation.T
             state = of[i].pose
-            msg.pose = _pose(
-                to_camera @ (state[:3] - view.position),
-                to_camera @ rot_z(state[3]),
-                to_camera @ of[i].covariance[:3, :3] @ view.rotation,
-                range(3),
-            )
+            covariance = to_camera @ of[i].covariance[:3, :3] @ view.rotation
+            _place(msg.pose, to_camera @ (state[:3] - view.position), covariance, XYZ)
+            msg.pose.pose.orientation = quaternion(to_camera @ rot_z(state[3]))
             msg.pose_valid = True
         out.detections.append(msg)
     return out
@@ -102,8 +97,10 @@ def prop_array(odom_frame: str, props: Iterable[PropEstimate]) -> PropArray:
     for prop in props:
         msg = Prop(name=prop.name, id=int(prop.id), times_seen=int(prop.times_seen))
         msg.header.frame_id = odom_frame
-        msg.header.stamp = Time(nanoseconds=int(prop.stamp * 1e9)).to_msg()
-        msg.pose = _pose(prop.pose[:3], rot_z(prop.pose[3]), prop.covariance, (0, 1, 2, 5))
+        stamp, turned = msg.header.stamp, msg.pose.pose.orientation
+        stamp.sec, stamp.nanosec = divmod(int(prop.stamp * 1e9), 1_000_000_000)
+        _place(msg.pose, prop.pose[:3], prop.covariance, XYZ_YAW)
+        turned.z, turned.w = math.sin(prop.pose[3] / 2.0), math.cos(prop.pose[3] / 2.0)
         msg.labels = [KeyValue(key=k, value=str(v)) for k, v in prop.labels.items()]
         out.props.append(msg)
     return out
