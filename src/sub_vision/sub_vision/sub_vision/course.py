@@ -166,6 +166,8 @@ class CourseMap:
             gradient[2] += agreed @ yaw_off
             step = np.linalg.solve(normal, gradient)
             shift, turn = shift + step[:2], turn + step[2]
+            if np.abs(step).max() < 1e-4:
+                break
         covariance = np.linalg.inv(normal)
         misses: dict[str, list[float]] = {}
         for name, miss in zip(names, size.tolist(), strict=True):

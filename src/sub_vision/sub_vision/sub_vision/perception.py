@@ -194,7 +194,7 @@ class Perception:
         self._objects = Objects(game, self._tables, numbers)
         self._bins = Bins(game.crates, numbers)
         # What tracks the props that a map has, by how their names start
-        self._mapped = {
+        mapped = {
             "gate": self._gates,
             "path_": self._paths,
             "slalom_": self._poles,
@@ -205,12 +205,19 @@ class Perception:
         # And what there is on each to be seen, up to how far from its middle [m]
         slalom, octagon = game.props["slalom"], game.props["octagon"]
         baskets = game.props["table"]["baskets"]
-        self._expects = (
-            *((start, tracker, 0.0) for start, tracker in self._mapped.items()),
+        expects = (
+            *((start, tracker, 0.0) for start, tracker in mapped.items()),
             ("slalom_", self._poles, slalom["spacing"]),
             ("octagon", self._images, octagon["radius"]),
             ("table", self._objects, baskets["x"] + baskets["size"][0] / 2.0),
         )
+        self._mapped = {
+            n: [mapped[s] for s in mapped if n.startswith(s)] for n in game.prop_names()
+        }
+        self._expects = {
+            n: [(tracker, around) for start, tracker, around in expects if n.startswith(start)]
+            for n in self._mapped
+        }
         # In the order in which they pick from the detections: what is the gate's is not a pole and
         # not the octagon's
         first = (self._gates, self._boards, self._poles, self._images)
@@ -443,16 +450,13 @@ class Perception:
             sigma = spread(covariance)
             most = ABOUT_THERE if name.startswith(("path_", "slalom_", "bin_")) else ONE_OF_A_KIND
             near, about = min(ON_THE_MAP, 2.0 * sigma), min(most, max(0.5, 2.0 * sigma))
-            for start, tracker in self._mapped.items():
-                if not name.startswith(start):
-                    continue
+            for tracker in self._mapped[name]:
                 for track in tracker.tracks:
                     if track.times_seen >= CONFIRM_SIGHTINGS and apart(track.mean, pose) < near:
                         track.confirmed = True
-            for start, tracker, around in self._expects:
-                if name.startswith(start):
-                    for track in tracker.tracks:
-                        track.expected |= apart(track.mean, pose) < around + about
+            for tracker, around in self._expects[name]:
+                for track in tracker.tracks:
+                    track.expected |= apart(track.mean, pose) < around + about
 
     def _mapped_start(self) -> Pose | None:
         """Where the vehicle was released, and which way the crew said that the gate is from there."""
