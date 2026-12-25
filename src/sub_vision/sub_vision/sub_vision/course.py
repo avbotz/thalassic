@@ -32,8 +32,8 @@ MEASURED = 0.5
 
 # [x, y, z, yaw] in odom, and its covariance
 Pose = tuple[np.ndarray, np.ndarray]
-# The gate in its own frame, which everything else in a map is measured from
-AT_THE_GATE = np.zeros(4), 1e-6 * np.eye(4)
+# The gate in its own frame, which everything else in a map is measured from, and at its height in odom
+AT_THE_GATE, GATE_BAR = (np.zeros(4), 1e-6 * np.eye(4)), np.array([0.0, 0.0, -0.3, 0.0])
 
 
 @dataclass(frozen=True)
@@ -148,19 +148,19 @@ class CourseMap:
         # Weighted least squares over the shift and the turn. All else is measured from the gate,
         # which has no error of its own
         own = np.array([0.0 if n == "gate" else self.sigma_of(n) ** 2 for n in names])
-        position_weights = np.linalg.inv(covariances[:, :2, :2] + own[:, None, None] * np.eye(2))
+        weights = np.linalg.inv(covariances[:, :2, :2] + own[:, None, None] * np.eye(2))
         yaw_weights = yaw_known / (covariances[:, 3, 3] + YAW_SIGMA**2)
+        jacobian = np.zeros((len(names), 2, 3))
+        jacobian[:, 0, 0] = jacobian[:, 1, 1] = 1.0
         for _ in range(5):
             arm = there[:, :2] @ rot_z(turn)[:2, :2].T
             off = here[:, :2] - shift - arm
             yaw_off = wrap(here[:, 3] - there[:, 3] - turn)
-            jacobian = np.zeros((len(names), 2, 3))
-            jacobian[:, 0, 0] = jacobian[:, 1, 1] = 1.0
             jacobian[:, 0, 2], jacobian[:, 1, 2] = -arm[:, 1], arm[:, 0]
-            size = np.sqrt(np.einsum("ni,nij,nj->n", off, position_weights, off))
+            size = np.sqrt((off * (weights @ off[:, :, None])[:, :, 0]).sum(axis=1))
             trust = np.minimum(1.0, OUTLIER / np.maximum(size, 1e-9))
-            normal = np.einsum("nki,n,nkl,nlj->ij", jacobian, trust, position_weights, jacobian)
-            gradient = np.einsum("nki,n,nkl,nl->i", jacobian, trust, position_weights, off)
+            weighted = (trust[:, None, None] * weights @ jacobian).reshape(-1, 3).T
+            normal, gradient = weighted @ jacobian.reshape(-1, 3), weighted @ off.ravel()
             agreed = yaw_weights * (np.abs(yaw_off) < MAX_YAW_SIGMA)
             normal[2, 2] += agreed.sum()
             gradient[2] += agreed @ yaw_off
@@ -177,19 +177,21 @@ class CourseMap:
         counted = sorted(off.values())[: max(2, len(off) - 1)]
         worse = max(1.0, math.sqrt(np.mean(np.square(counted)))) if counted else 1.0
 
-        placed = {}
-        gate = {} if start is None else {"gate": np.array([0.0, 0.0, -0.3, 0.0])}
-        for name, pose in {**self.props, **gate}.items():
-            x, y = rot_z(turn)[:2, :2] @ pose[:2]
-            jacobian = np.array([[1.0, 0.0, -y], [0.0, 1.0, x], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
-            sigma = 0.0 if name == "gate" else self.sigma_of(name)
-            doubt = jacobian @ covariance @ jacobian.T
-            doubt += np.diag([sigma**2, sigma**2, HEIGHT_SIGMA**2, YAW_SIGMA**2])
-            doubt[:2, :2] *= worse**2
-            placed[name] = (
-                np.array([shift[0] + x, shift[1] + y, pose[2], wrap(turn + pose[3])]),
-                doubt,
-            )
+        props = {**self.props} if start is None else {**self.props, "gate": GATE_BAR}
+        poses = np.array(list(props.values()))
+        poses[:, :2] = poses[:, :2] @ rot_z(turn)[:2, :2].T
+        jacobian = np.zeros((len(props), 4, 3))
+        jacobian[:, 0, 0] = jacobian[:, 1, 1] = jacobian[:, 3, 2] = 1.0
+        jacobian[:, 0, 2], jacobian[:, 1, 2] = -poses[:, 1], poses[:, 0]
+        doubts = jacobian @ covariance @ jacobian.transpose(0, 2, 1)
+        sigmas = [0.0 if name == "gate" else self.sigma_of(name) for name in props]
+        doubts[:, 0, 0] += np.square(sigmas)
+        doubts[:, 1, 1] += np.square(sigmas)
+        doubts[:, 2, 2], doubts[:, 3, 3] = HEIGHT_SIGMA**2, doubts[:, 3, 3] + YAW_SIGMA**2
+        doubts[:, :2, :2] *= worse**2
+        poses[:, :2] += shift
+        poses[:, 3] = wrap(turn + poses[:, 3])
+        placed = dict(zip(props, zip(poses, doubts, strict=True), strict=True))
         for what, sigmas in ON_ONE_FRAME.items():
             frame = {name: pose for name, pose in placed.items() if together(name) == what}
             placed |= _by_the_others(frame, seen, *sigmas)
