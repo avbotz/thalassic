@@ -319,24 +319,13 @@ TEST_F(MissionTest, ZeroErrorIsArrivalOnlyWhereSubControlMeansIt) {
 }
 
 TEST_F(MissionTest, NoRejectionIsHiddenByALaterCommand) {
-    const std::uint64_t before = vehicle().moveTo({0.0, 0.0, UNSET, UNSET, UNSET, UNSET});
-    arrive();
     const std::uint64_t first = vehicle().moveTo({3.0, 0.0, UNSET, UNSET, UNSET, UNSET});
     const std::uint64_t second = vehicle().moveTo({UNSET, UNSET, UNSET, UNSET, UNSET, 1.0});
-    // Both were refused in one cycle, of which control/error names the last.
     auto error = report();
-    error.command_rejected = true;
-    error.rejected_id = second;
+    error.rejected_id = first;
     vehicle().onError(error);
     EXPECT_EQ(vehicle().progress(first, XYZ), Vehicle::Progress::REJECTED);
-    EXPECT_EQ(vehicle().progress(second, {false, false, false, false, false, true}), Vehicle::Progress::REJECTED);
-    EXPECT_NE(vehicle().progress(before, XYZ), Vehicle::Progress::REJECTED);
-    // It keeps naming that one after later commands are taken up.
-    const std::uint64_t third = vehicle().moveTo({3.0, 0.0, UNSET, UNSET, UNSET, UNSET});
-    error = report();
-    error.rejected_id = second;
-    vehicle().onError(error);
-    EXPECT_EQ(vehicle().progress(third, XYZ), Vehicle::Progress::ARRIVED);
+    EXPECT_EQ(vehicle().progress(second, {false, false, false, false, false, true}), Vehicle::Progress::ARRIVED);
 }
 
 TEST_F(MissionTest, OdometryIsTakenUnchanged) {

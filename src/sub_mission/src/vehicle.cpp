@@ -14,7 +14,6 @@ constexpr double STILL_SPEED = 0.03;  // m/s
 constexpr double STILL_RATE = 0.03;   // rad/s
 constexpr auto ERROR_FRESH = 500ms;
 constexpr auto ANSWER_WAIT = 500ms;
-constexpr std::size_t MAX_REFUSALS = 16;
 // Half of what there is. Any less and the hull, let go from being pushed up with all of it, bobs until its top is wet.
 constexpr double PUSH_UP = 50.0;  // N
 
@@ -199,15 +198,11 @@ void Vehicle::resend() {
 
 bool Vehicle::unanswered() const { return error && !answered() && MissionClock::unpaused() - in_step > ANSWER_WAIT; }
 
-bool Vehicle::refused(const std::uint64_t id) const {
-    return std::ranges::any_of(refusals, [&](const Refusal &r) { return r.first <= id && id <= r.last; });
-}
-
 Vehicle::Progress Vehicle::progress(const std::uint64_t id, const Axes &axes, const double position,
                                     const double angle_tolerance, const bool dead_reckoned) const {
     // A resend stands for every command before it.
     const std::uint64_t standing = std::max(id, resent);
-    if (refused(standing)) {
+    if (error && error->rejected_id == standing) {
         return Progress::REJECTED;
     }
     // An error about an earlier command would read as arrival.
@@ -272,17 +267,6 @@ void Vehicle::onError(const ErrorMsg &msg) {
     heard = MissionClock::unpaused();
     if (msg.command_id >= last_sent.id) {
         in_step = heard;
-    }
-    // Every command since the last error up to the one rejected may be it. That errs on the safe side: a move that is
-    // called rejected holds, one that is not would take the old target's small error for arrival.
-    if (msg.command_id > judged) {
-        if (msg.rejected_id > judged) {
-            refusals.push_back({judged + 1, msg.rejected_id});
-            if (refusals.size() > MAX_REFUSALS) {
-                refusals.pop_front();
-            }
-        }
-        judged = msg.command_id;
     }
     error = msg;
 }

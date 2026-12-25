@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -151,7 +150,6 @@ class Vehicle {
    private:
     std::uint64_t send(SetpointMsg msg);
     SetpointMsg command() const;
-    bool refused(std::uint64_t id) const;
 
     rclcpp::Clock::SharedPtr clock;
     rclcpp::Logger logger;
@@ -162,13 +160,6 @@ class Vehicle {
     std::uint64_t resent = 0;
     // The speed of the last command with a target.
     double pace = 1.0;
-    // The ids from `first` to `last` include a rejected one: control/error only names the last of a batch.
-    struct Refusal {
-        std::uint64_t first, last;
-    };
-    std::deque<Refusal> refusals;
-    // The latest command_id of control/error, which itself falls back to 0 when sub_control lets go of the targets.
-    std::uint64_t judged = 0;
     MissionClock::time_point heard;
     // When control/error last had the last command, or that was sent.
     MissionClock::time_point in_step;
