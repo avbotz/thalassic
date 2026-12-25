@@ -32,8 +32,9 @@ __all__ = ["MAYBE_A_BIN", "Measurement", "Perception", "PropEstimate"]
 # The name of what may be a crate, seen too seldom to be believed: the mission stays over it
 MAYBE_A_BIN = "maybe_bin"
 
-# What several tracks make together is worked out again no sooner than this [s]
-REMAKE_AFTER = 0.2
+# What several tracks make together is worked out again no sooner than this [s], and where the map puts
+# its props no later than this if those seen stay where they are: odometry drifts by millimetres
+REMAKE_AFTER, LAID_FOR = 0.2, 0.5
 # A prop is not seen for this long at most [s] when one frame does not show it
 LONGEST_PERIOD = 0.5
 # Another track takes over a name once it was seen for this long [s] and fits this much better [m], or
@@ -153,6 +154,7 @@ class Perception:
         with the new origin's x, y and yaw in the old frame. Then everything is carried over."""
         self._last: dict[str, View] = {}
         self._placed: dict[str, Pose] = {}  # where the map puts its props
+        self._laid: dict[bool, tuple] = {}  # as it was laid last, by the start alone or not
         self._made: dict[str, tuple] = {}
         self._ahead: dict[str, float] = {}  # from each camera's yaw to what the vehicle has turned
         if new_origin is not None and np.isfinite(new_origin).all():
@@ -424,11 +426,22 @@ class Perception:
         start = None if "gate" in known else self._mapped_start()
         self._placed = {}
         if "gate" in known or start is not None:
-            self._placed, off = self._course.place(known, start)
+            self._placed, off = self._lay(known, start)
             against = sum(sigmas > REFUTED for sigmas in off.values())
             if against >= 2 and 2 * against >= len(off):
-                self._course = self._course.without_props()
+                self._course, self._laid = self._course.without_props(), {}
                 self._placed, _ = self._course.place({}, start)
+
+    def _lay(self, known: dict[str, Pose], start: Pose | None) -> tuple:
+        """:meth:`CourseMap.place`, or what that gave last."""
+        by = known if start is None else {**known, "start": start}
+        there = {name: pose.tolist() for name, (pose, _) in by.items()}
+        when, before, laid = self._laid.get(not known, (-math.inf, {}, ()))
+        same = there.keys() == before.keys() and all(_as_near(there[n], before[n]) for n in there)
+        if not same or self._now - when > LAID_FOR:
+            when, laid = self._now, self._course.place(known, start)
+            self._laid[not known] = when, there, laid
+        return laid
 
     def _confirm_mapped(self) -> None:
         """The course map is another witness: what is seen where it has such a prop need not be
@@ -463,7 +476,7 @@ class Perception:
     def _by_the_start(self) -> dict[str, Pose]:
         """The map's props by that alone."""
         start = self._mapped_start()
-        return {} if start is None else self._course.place({}, start)[0]
+        return {} if start is None else self._lay({}, start)[0]
 
     def _our_gate(self, expected: Pose | None) -> Track | None:
         """``expected`` is the map's by the start alone."""
