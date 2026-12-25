@@ -170,9 +170,7 @@ class PingerLocator(Node):
             return "not a direction"
         q = pose.rotation
         rotation = tft.quaternion_matrix([q.x, q.y, q.z, q.w])[:3, :3]
-        heard = bearing(
-            direction / length, covariance, position, rotation, self._floor_z + self._height
-        )
+        heard = bearing(direction / length, covariance, position, rotation)
         self._locator.hear(heard, message.frequency)
         self._last_ping, self._azimuth = ros.seconds(message.header.stamp), heard.azimuth
         return ""
@@ -189,14 +187,9 @@ class PingerLocator(Node):
 
     def _diagnose(self, stat: DiagnosticStatusWrapper) -> DiagnosticStatusWrapper:
         pinger, locator = self._pinger, self._locator
-        likely, peak = locator.probabilities(), locator.peak()
-        if pinger is None:
-            stat.summary(DiagnosticStatus.OK, f"not found yet, after {locator.times_heard} pings")
-        elif pinger.at is not None:
-            stat.summary(DiagnosticStatus.OK, f"at {pinger.at}")
-        else:
-            x, y = pinger.place.position
-            stat.summary(DiagnosticStatus.OK, f"at x {x:.1f}, y {y:.1f}, not known at which task")
+        likely = locator.probabilities()
+        found = f"at {pinger.at}" if pinger else f"not found yet, after {locator.times_heard} pings"
+        stat.summary(DiagnosticStatus.OK, found)
         if self._last_ping is None or self._now - self._last_ping > SILENCE:
             stat.mergeSummary(DiagnosticStatus.WARN, f"no ping for over {SILENCE:.0f} s")
 
@@ -207,9 +200,6 @@ class PingerLocator(Node):
         stat.add(
             "tasks", " ".join(f"{task} {p:.2f}" for task, p in likely.items()) or "places unknown"
         )
-        if peak is not None:
-            place, mass = peak
-            stat.add("grid", "x {:.1f}, y {:.1f}: {:.2f}".format(*place.position, mass))
         stat.add("floor_z", f"{self._floor_z:.2f}")
         stat.add("not_used", "; ".join(f"{n} {why}" for why, n in self._ignored.items()))
         return stat

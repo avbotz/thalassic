@@ -1,12 +1,9 @@
-"""Where the pinger is, from the bearings of its pings. No ROS here.
+"""Which task the pinger is at, from the bearings of its pings. No ROS here.
 
-There are two answers. Which task it is at is the one that scores: the tasks' places are known, from
-the course map or from vision, so a few bearings decide it (`task_probabilities`). Where it is, with
-no place known, takes a path past it. That is a grid over the pool (`Grid`): bearings from nearly
-one spot leave the distance open, which no single estimate with a covariance can say.
-
-Most of an array's error is the same at every ping: a hundred from one spot tell hardly more than
-one. So both try what that error may be, where averaging would make them sure of what is wrong.
+The tasks' places are known, from the course map or from vision, so a few bearings decide it. Most
+of an array's error is the same at every ping: a hundred from one spot tell hardly more than one. So
+`task_probabilities` tries what that error may be, where averaging would make it sure of what is
+wrong.
 """
 
 from __future__ import annotations
@@ -29,15 +26,7 @@ SWITCHED = 0.02  # chance at every ping that the pinger was switched to another 
 DECIDED, MIN_PINGS = 0.9, 3
 MEMORY = 60  # pings: SWITCHED leaves older ones hardly any weight
 
-SIZE, CELL = 50.0, 0.25  # [m] of the grid
-# The array's own error in the grid [standard deviations], and how likely each value is. Unnoticed,
-# it passes for parallax, which places a pinger far away at half the distance
-OWN_ERRORS, CHANCES = (-(3.0**0.5), 0.0, 3.0**0.5), (1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0)
-ACROSS_SIGMA = 0.08  # of the direction's horizontal part: reflections spoil the elevation
-POSITION_SIGMA = 0.2  # [m] of the array in odom
-FORGET = 0.01  # at every ping, for odometry's drift and a switched pinger
-NEAR = 2.5  # [m] around the grid's peak that counts as one place
-CONVERGED = 0.5  # of the probability in there
+NEAR = 2.5  # [m] from the last place found: the same pinger still
 FREEZE = 1.5  # [m] nearer than this the way to the pinger turns with every ping
 MOVED = 0.1  # [m] of a task's place, to think again before the next ping
 
@@ -62,16 +51,10 @@ class Bearing:
     position: np.ndarray
     azimuth: float  # [rad]
     sigma: float  # [rad] of the azimuth
-    across: float  # the length of the direction's horizontal part: 0 is right below
-    height: float  # [m] of the array above the pinger
 
 
 def bearing(
-    direction: np.ndarray,
-    covariance: np.ndarray,
-    position: np.ndarray,
-    rotation: np.ndarray,
-    pinger_z: float,
+    direction: np.ndarray, covariance: np.ndarray, position: np.ndarray, rotation: np.ndarray
 ) -> Bearing:
     """Of a ping's direction in the array's frame, from the array's pose in odom."""
     towards = rotation @ direction
@@ -80,7 +63,7 @@ def bearing(
     sideways = np.array([-np.sin(azimuth), np.cos(azimuth), 0.0])
     spread = float(sideways @ rotation @ covariance @ rotation.T @ sideways)
     sigma = np.clip(np.sqrt(max(spread, 0.0)) / max(across, 1e-3), LEAST_SIGMA, UNIFORM)
-    return Bearing(position[:2], azimuth, float(sigma), across, position[2] - pinger_z)
+    return Bearing(position[:2], azimuth, float(sigma))
 
 
 @dataclass(frozen=True)
@@ -121,55 +104,6 @@ def task_probabilities(bearings: Sequence[Bearing], places: Sequence[Place]) -> 
     return probability.sum(axis=1)
 
 
-class Grid:
-    """How likely the pinger is in each cell of a square around ``centre``, with each of the
-    `OWN_ERRORS`."""
-
-    def __init__(self, centre: np.ndarray):
-        steps = np.arange(-SIZE / 2.0, SIZE / 2.0 + CELL / 2.0, CELL)
-        self._x = (centre[0] + steps).astype(np.float32)[None, :]
-        self._y = (centre[1] + steps).astype(np.float32)[:, None]
-        self._unknown = np.array(CHANCES, dtype=np.float32)[:, None, None] / len(steps) ** 2
-        self._likely = np.tile(self._unknown, (1, len(steps), len(steps)))
-
-    def update(self, heard: Bearing) -> None:
-        # Python's floats keep the cells in single precision
-        at_x, at_y = map(float, heard.position)
-        x, y = self._x - at_x, self._y - at_y
-        squared = np.maximum(x**2 + y**2, CELL**2 / 4.0)
-        ahead_x, ahead_y = float(np.cos(heard.azimuth)), float(np.sin(heard.azimuth))
-        off = np.arctan2(ahead_x * y - ahead_y * x, ahead_x * x + ahead_y * y)
-        variance = np.minimum(float(heard.sigma) ** 2 + POSITION_SIGMA**2 / squared, UNIFORM**2)
-        across = float(heard.across) - np.sqrt(squared / (squared + float(heard.height) ** 2))
-        level = (1.0 - OUTLIERS) * np.exp(-0.5 * (across / ACROSS_SIGMA) ** 2)
-        level /= 2.0 * np.pi * ACROSS_SIGMA * np.sqrt(variance)
-        for likely, error in zip(self._likely, OWN_ERRORS, strict=True):
-            near = np.exp(-0.5 * (off + error * float(heard.sigma)) ** 2 / variance)
-            likely *= level * near + OUTLIERS / (2.0 * np.pi)
-        self._likely *= (1.0 - FORGET) / float(self._likely.sum())
-        self._likely += FORGET * self._unknown
-
-    def peak(self) -> tuple[Place, float]:
-        """The most likely place, and the probability of being within 2.5 m of it."""
-        likely = self._likely.sum(axis=0)
-        row, column = np.unravel_index(likely.argmax(), likely.shape)
-        # Only what is around it matters
-        reach = int(2.0 * NEAR / CELL)
-        rows = slice(max(row - reach, 0), row + reach + 1)
-        columns = slice(max(column - reach, 0), column + reach + 1)
-        likely = likely[rows, columns].astype(float)
-        cells_x, cells_y = self._x[:, columns].astype(float), self._y[rows].astype(float)
-        at = np.array([self._x[0, column], self._y[row, 0]], dtype=float)
-        for _ in range(3):
-            x, y = cells_x - at[0], cells_y - at[1]
-            here = np.where(x**2 + y**2 <= NEAR**2, likely, 0.0)
-            mass = float(here.sum())
-            shift = np.array([(here * x).sum(), (here * y).sum()]) / mass
-            at += shift
-        xx, xy, yy = (float((here * a * b).sum()) / mass for a, b in ((x, x), (x, y), (y, y)))
-        return Place(at, np.array([[xx, xy], [xy, yy]]) - np.outer(shift, shift)), mass
-
-
 @dataclass(frozen=True)
 class Estimate:
     """Of the pinger, in odom."""
@@ -177,7 +111,7 @@ class Estimate:
     place: Place
     yaw: float  # [rad] the way to it
     yaw_variance: float
-    at: str | None  # the task it is at, once decided
+    at: str  # the task
     times_heard: int
     id: int  # another one is another place, not a better estimate of the same
 
@@ -203,7 +137,6 @@ class Locator:
         self._heard: deque[Bearing] = deque(maxlen=MEMORY)
         self.times_heard = 0
         self._frequency = 0.0
-        self._grid: Grid | None = None
         self._at: str | None = None
         self._found: Estimate | None = None  # in the frame of its own
         self._last: np.ndarray | None = None  # place found
@@ -240,9 +173,6 @@ class Locator:
         heard = replace(heard, position=position, azimuth=float(wrap(heard.azimuth + self._yaw)))
         self._heard.append(heard)
         self.times_heard += 1
-        if self._grid is None:
-            self._grid = Grid(position)
-        self._grid.update(heard)
         self._conclude()
 
     def probabilities(self) -> dict[str, float]:
@@ -254,15 +184,8 @@ class Locator:
         found = task_probabilities(self._heard, places)
         return dict(zip(self.tasks, found.tolist(), strict=True))
 
-    def peak(self) -> tuple[Place, float] | None:
-        """The grid's best place, in odom, and the probability of it: over a half it is found."""
-        if self._grid is None:
-            return None
-        place, mass = self._grid.peak()
-        return self._in_odom(place), mass
-
     def estimate(self) -> Estimate | None:
-        """None until it is known which task the pinger is at, or the grid has found a place."""
+        """None until it is known which task the pinger is at."""
         found = self._found
         if found is None:
             return None
@@ -270,23 +193,17 @@ class Locator:
         return replace(found, place=self._in_odom(found.place), yaw=yaw)
 
     def _conclude(self) -> None:
-        if self._grid is None:
-            return
         if self.times_heard >= MIN_PINGS and (likely := self.probabilities()):
             likeliest = max(likely, key=likely.get)
             if likely[likeliest] >= DECIDED:
                 self._at = likeliest
             elif self._at != likeliest:  # in doubt it stays where it was, but not against the odds
                 self._at = None
-        if self._at is not None:
-            place, more = self._places[self._at], PLACE_SIGMA**2
-        else:
-            place, mass = self._grid.peak()
-            if mass < CONVERGED:
-                self._found = None
-                return
-            more = self._bias(place)
-        place = Place(place.position, place.covariance + more * np.eye(2))
+        if self._at is None:
+            self._found = None
+            return
+        place = self._places[self._at]
+        place = Place(place.position, place.covariance + PLACE_SIGMA**2 * np.eye(2))
 
         if self._last is None or np.linalg.norm(place.position - self._last) > NEAR:
             self._id += 1
@@ -308,10 +225,3 @@ class Locator:
     def _in_odom(self, place: Place) -> Place:
         back = _turn(-self._yaw)
         return Place(back @ (place.position - self._origin), back @ place.covariance @ back.T)
-
-    def _bias(self, place: Place) -> float:
-        """[m^2] The variance that neither more pings nor `OWN_ERRORS` account for: the array's error
-        changes as it turns, which matters least from nearest to ``place``, and odometry's."""
-        nearest = min(float(np.linalg.norm(place.position - b.position)) for b in self._heard)
-        sigma = float(np.median([b.sigma for b in self._heard]))
-        return (sigma * nearest) ** 2 + POSITION_SIGMA**2

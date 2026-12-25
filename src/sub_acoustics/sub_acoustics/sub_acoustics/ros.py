@@ -67,6 +67,5 @@ def prop_message(pinger: Estimate, z: float, stamp: float, frame: str) -> Prop:
     covariance[2, 2] = PINGER_HEIGHT_SIGMA**2
     covariance[5, 5] = pinger.yaw_variance
     message.pose.covariance = covariance.ravel().tolist()
-    if pinger.at is not None:
-        message.labels = [KeyValue(key="at", value=pinger.at)]
+    message.labels = [KeyValue(key="at", value=pinger.at)]
     return message

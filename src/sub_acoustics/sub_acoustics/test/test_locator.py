@@ -61,9 +61,7 @@ class Drive:
         rotation = heading(yaw)
         position = np.array([*self.at, -1.0])
         for ping in self.bearings.hear(self.time, ODOM @ position, ODOM @ rotation):
-            self.heard.append(
-                bearing(ping.direction, ping.covariance, position, rotation, -PINGER_Z)
-            )
+            self.heard.append(bearing(ping.direction, ping.covariance, position, rotation))
             self.locator.hear(self.heard[-1], ping.frequency)
 
     def wait(self, pings: int = 1) -> None:
@@ -106,17 +104,15 @@ def test_a_bearing_is_the_pings_direction_from_the_arrays_pose():
     below = np.radians(30.0)
     direction = np.array([np.cos(below), 0.0, np.sin(below)])
     covariance = np.diag([0.0, 0.1**2, 0.0])
-    heard = bearing(direction, covariance, np.array([1.0, 2.0, -1.0]), rotation, -1.9)
+    heard = bearing(direction, covariance, np.array([1.0, 2.0, -1.0]), rotation)
     assert heard.position == pytest.approx([1.0, 2.0])
     assert heard.azimuth == pytest.approx(np.pi / 2.0)
-    assert heard.across == pytest.approx(np.cos(below))
     assert heard.sigma == pytest.approx(0.1 / np.cos(below))
-    assert heard.height == pytest.approx(0.9)
     # Right above the pinger an azimuth means nothing
-    heard = bearing(np.array([0.0, 0.0, 1.0]), 0.01 * np.eye(3), np.zeros(3), rotation, -1.9)
+    heard = bearing(np.array([0.0, 0.0, 1.0]), 0.01 * np.eye(3), np.zeros(3), rotation)
     assert heard.sigma == pytest.approx(np.pi / np.sqrt(3.0))
     # And no array is perfect, even if its board says so
-    heard = bearing(direction, np.zeros((3, 3)), np.zeros(3), rotation, -1.9)
+    heard = bearing(direction, np.zeros((3, 3)), np.zeros(3), rotation)
     assert heard.sigma == pytest.approx(np.radians(3.0))
 
 
@@ -227,7 +223,7 @@ def test_a_decision_stands_in_doubt_but_not_against_the_odds():
     drive.wait(4)
     first = locator.estimate()
     assert first.at == "torpedo_board"
-    echo = Bearing(np.zeros(2), -0.25, 0.09, 1.0, 0.9)  # rather from the other one's side
+    echo = Bearing(np.zeros(2), -0.25, 0.09)  # rather from the other one's side
     locator.hear(echo, 35000.0)
     assert 0.5 < locator.probabilities()["torpedo_board"] < DECIDED
     assert locator.estimate().at == "torpedo_board" and locator.estimate().id == first.id
@@ -252,7 +248,7 @@ def test_a_corrected_map_moves_as_a_whole():
 
 
 def test_places_far_off_the_map_are_worth_less():
-    heard = [Bearing(np.zeros(2), 0.0, np.radians(3.0), 1.0, 1.0)] * 3
+    heard = [Bearing(np.zeros(2), 0.0, np.radians(3.0))] * 3
     at = [np.array([10.0, 0.0]), np.array([10.0, 4.0])]
     known, vague = (
         task_probabilities(heard, [Place(place, sigma**2 * np.eye(2)) for place in at])
@@ -260,81 +256,6 @@ def test_places_far_off_the_map_are_worth_less():
     )
     assert known[0] > 0.95 and vague[0] < 0.7
     assert task_probabilities([], [Place(place, np.eye(2)) for place in at]) == pytest.approx(0.5)
-
-
-def test_from_one_spot_the_distance_stays_open():
-    drive = Drive(Locator(()), (9.0, 2.0), (0.0, 0.0), seed=1)
-    for _ in range(25):
-        drive.wait()
-        assert drive.locator.estimate() is None
-    _, mass = drive.locator.peak()
-    assert mass < 0.5
-
-
-@pytest.mark.parametrize("area", AREAS)
-def test_a_pinger_far_away_is_placed_right_or_not_at_all(area):
-    """Without a map, past the slalom to the bins: there the array's own error looks like parallax."""
-    course, shown = AREAS[area], 0
-    for seed in range(4):
-        pinger, way = flipped(course["octagon"]), [flipped(at) for at in course["way"]]
-        drive = Drive(Locator(()), tuple(pinger), way[0], seed)
-
-        def look(drive=drive, pinger=pinger):
-            if (found := drive.locator.estimate()) is None:
-                return False
-            error = found.place.position - pinger
-            assert error @ np.linalg.solve(found.place.covariance, error) < 13.8  # chi2, 99.9 %
-            return np.linalg.norm(error) < 3.0
-
-        for to in way[1:]:
-            while np.linalg.norm(to - drive.at) > 1e-6:
-                drive.go(drive.at + (to - drive.at) * min(1.0, 0.8 / np.linalg.norm(to - drive.at)))
-                look()
-        drive.go(flipped(course["bins"]))
-        drive.wait(5)
-        shown += look()
-    assert shown >= 3
-
-
-def intersection(heard: list[Bearing]) -> np.ndarray:
-    """The point nearest to all the bearings' lines."""
-    across = np.array([[-np.sin(b.azimuth), np.cos(b.azimuth)] for b in heard])
-    positions = np.array([b.position for b in heard])
-    return np.linalg.lstsq(across, (across * positions).sum(axis=1), rcond=None)[0]
-
-
-def test_driving_past_places_it_better_than_the_bearings_lines_would():
-    pinger, off, lines = np.array([3.0, -1.0]), [], []
-    for seed in range(12):
-        start = pinger + np.array([-7.0, 2.0])
-        drive = Drive(Locator(()), tuple(pinger), start, seed)
-        drive.go(start + np.array([11.0, 0.0]))
-        found = drive.locator.estimate()
-        error = found.place.position - pinger
-        # As far off as it says: chi2 of two, 99.9 %
-        assert error @ np.linalg.solve(found.place.covariance, error) < 13.8
-        off.append(np.linalg.norm(error))
-        lines.append(np.linalg.norm(intersection(drive.heard) - pinger))
-    assert np.median(off) < 0.4 and np.percentile(off, 95) < 0.8
-    assert np.percentile(off, 95) < np.percentile(lines, 95) / 1.5
-
-
-def test_homing_on_the_estimate_ends_at_the_pinger():
-    pinger = np.array([6.0, 3.0])
-    for seed in range(4):
-        drive = Drive(Locator(()), tuple(pinger), (0.0, 0.0), seed)
-        drive.wait(3)
-        for _ in range(30):
-            found = drive.locator.estimate()
-            ahead = drive.heard[-1].azimuth
-            way = 3.0 * np.array([np.cos(ahead), np.sin(ahead)])
-            if found is not None:
-                way = found.place.position - drive.at
-            if (left := np.linalg.norm(way)) < 1.0:
-                break
-            drive.go(drive.at + way * min(1.0, 0.8 / left))
-        assert np.linalg.norm(drive.at - pinger) < 1.5
-        assert np.linalg.norm(drive.locator.estimate().place.position - pinger) < 0.5
 
 
 def test_odom_can_start_again_anywhere_on_the_way():
@@ -353,21 +274,19 @@ def test_odom_can_start_again_anywhere_on_the_way():
         if moved:
             locator.rezero(*origin, yaw)
         back = heading(-yaw)[:2, :2]
-        for heard in (Bearing(np.array([3.0, 0.5]), 1.0, 0.09, 0.95, 0.9),) * 3:
+        for heard in (Bearing(np.array([3.0, 0.5]), 1.0, 0.09),) * 3:
             if moved:
                 there = back @ (heard.position - origin)
-                heard = Bearing(there, heard.azimuth - yaw, 0.09, 0.95, 0.9)
+                heard = Bearing(there, heard.azimuth - yaw, 0.09)
             locator.hear(heard, 35000.0)
-        return locator.estimate(), locator.peak(), origin, yaw, back
+        return locator.estimate(), origin, yaw, back
 
-    here, (peak, mass), *_ = drive_past(moved=False)
-    there, (other, same), origin, yaw, back = drive_past(moved=True)
+    here, *_ = drive_past(moved=False)
+    there, origin, yaw, back = drive_past(moved=True)
     assert there.at == here.at == "torpedo_board" and there.id == here.id
     assert there.place.position == pytest.approx(back @ (here.place.position - origin))
     assert there.place.covariance == pytest.approx(back @ here.place.covariance @ back.T)
     assert np.exp(1j * there.yaw) == pytest.approx(np.exp(1j * (here.yaw - yaw)))
-    assert same == pytest.approx(mass, rel=1e-3)
-    assert other.position == pytest.approx(back @ (peak.position - origin), abs=1e-3)
 
 
 def test_another_frequency_or_a_new_run_starts_afresh():
@@ -383,16 +302,16 @@ def test_another_frequency_or_a_new_run_starts_afresh():
     assert locator.probabilities()  # the tasks did not move
     locator.reset()
     assert locator.times_heard == 0 and locator.probabilities() == {}
-    assert locator.estimate() is None and locator.peak() is None
+    assert locator.estimate() is None
 
 
 def test_its_x_is_the_way_to_it_until_nearly_there():
     locator = Locator(("octagon",))
     locator.see(placed(0.1, octagon=(5.0, 0.0)))
     for x in (0.0, 1.0, 2.0):
-        locator.hear(Bearing(np.array([x, 1.0]), 0.0, 0.05, 1.0, 1.0), 30000.0)
+        locator.hear(Bearing(np.array([x, 1.0]), 0.0, 0.05), 30000.0)
     far = locator.estimate()
     assert far.yaw == pytest.approx(np.arctan2(-1.0, 3.0))
-    locator.hear(Bearing(np.array([5.0, 1.0]), -1.6, 0.05, 0.7, 1.0), 30000.0)
+    locator.hear(Bearing(np.array([5.0, 1.0]), -1.6, 0.05), 30000.0)
     near = locator.estimate()
     assert near.yaw == far.yaw and near.yaw_variance > far.yaw_variance

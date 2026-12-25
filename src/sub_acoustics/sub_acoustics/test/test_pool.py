@@ -1,4 +1,4 @@
-"""How far off bearings and the pinger's place are in a pool 2.15 m deep, from samples with its
+"""How far off bearings are in a pool 2.15 m deep, from samples with its
 echoes, its reverberation and the other sections' pingers."""
 
 import numpy as np
@@ -6,7 +6,6 @@ import pytest
 
 from sub_acoustics.array import Array
 from sub_acoustics.detector import Detector
-from sub_acoustics.locator import Locator, bearing
 from sub_acoustics.simulate import SECTIONS, SQUARE, Hydrophones, Pinger, Pool
 from sub_description.game import load_game
 
@@ -70,32 +69,3 @@ def test_uncalibrated_channels_are_what_puts_it_off():
     azimuth, _ = errors(0.15, 1.0, 18.0, count=32, seed=4)
     assert 1.5 < np.median(azimuth) < 5.0
     assert np.percentile(azimuth, 95) < 12.0
-
-
-@pytest.mark.parametrize(("phase_error", "furthest_off"), [(0.05, 0.4), (0.15, 0.8)])
-def test_driving_past_finds_the_pinger(phase_error, furthest_off):
-    """9 m at 1 m/s with two pings a second, 2 m to the side of it at the nearest."""
-    pinger = np.array([3.0, 2.0, PINGER_Z])
-    pingers = [
-        Pinger(tuple(pinger), 35000.0, offset=0.2, period=0.5),
-        Pinger((-15.0, 5.0, PINGER_Z), 30000.0, offset=0.0, period=2.0),
-    ]
-    hydrophones = Hydrophones(SQUARE, pingers, phase_error=phase_error, seed=7)
-    detector = Detector(Array(SQUARE), 35000.0, 0.5, FREQUENCIES, calibrated=phase_error < 0.1)
-    locator = Locator(())
-    ahead = np.array([np.cos(0.3), np.sin(0.3), 0.0])
-    start = pinger + 2.0 * np.array([ahead[1], -ahead[0], 0.0]) - 6.0 * ahead
-    start[2] = 1.0
-    odom = np.diag([1.0, -1.0, -1.0])  # from the pool
-    for k in range(181):
-        block = hydrophones.record(0.05 * k, start + 0.05 * k * ahead, level(0.3))
-        for ping in detector.push(block) if block is not None else ():
-            there, rotation = odom @ (start + ping.stamp * ahead), odom @ level(0.3)
-            locator.hear(
-                bearing(ping.direction, ping.covariance, there, rotation, -PINGER_Z), ping.frequency
-            )
-    assert locator.times_heard >= 16
-    found = locator.estimate().place
-    off = found.position - (odom @ pinger)[:2]
-    assert np.linalg.norm(off) < furthest_off
-    assert off @ np.linalg.solve(found.covariance, off) < 9.2  # chi2, 99 %
