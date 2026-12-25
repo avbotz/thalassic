@@ -250,20 +250,6 @@ def check_calibration(camera: str, info, size: tuple[int, int], fov: float) -> l
     return [Result(OK, "cameras", f"{camera} calibrated")]
 
 
-def check_focus(focus: tuple[bool, int] | None) -> list[Result]:
-    if focus is None:
-        fix = "ls -l /dev/front_camera; is this user in the group video? (id)"
-        return [Result(WARN, "cameras", "cannot read the front camera's focus", fix)]
-    automatic, position = focus
-    if automatic:
-        fix = (
-            "measure the focus in the water, set it in deploy/udev/99-logitech-front-camera.rules, "
-            "and run deploy/udev/reload.sh"
-        )
-        return [Result(WARN, "cameras", "the front camera focuses by itself, and may hunt", fix)]
-    return [Result(OK, "cameras", f"front focus fixed at {position}")]
-
-
 def _leaf(name: str) -> str:
     return name.rpartition("/")[2]
 
@@ -445,16 +431,6 @@ def check_jetson(jetson: Jetson | None, removes_shared_memory: bool | None) -> l
     if jetson.gpu and not any(result.level == FAIL for result in results):
         results.insert(0, Result(OK, "Jetson", f"GPU up, {jetson.mode or 'mode unknown'}"))
     return results
-
-
-def check_adapters(ft232: int) -> list[Result]:
-    if ft232 < 2:
-        return []
-    fix = (
-        "unplug the others, or put the cable's serial number in deploy/udev/99-naviguider-imu.rules"
-    )
-    text = f"{ft232} FT232 adapters are plugged in: /dev/naviguider_imu may be another one's"
-    return [Result(WARN, "sensors", text, fix)]
 
 
 def check_launch(launches: Sequence[Launch]) -> list[Result]:

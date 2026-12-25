@@ -256,8 +256,6 @@ def host_checks(root: Path, sim: bool) -> list[Result]:
         results += checks.check_launch(launches)
         newer = workspace.newer(root, launches[0].started) if launches else []
         results += checks.check_running(host.replaced(root), newer)
-        results += checks.check_adapters(host.ft232_adapters())
-        results += checks.check_focus(host.focus())
     return results
 
 

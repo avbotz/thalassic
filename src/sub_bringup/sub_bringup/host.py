@@ -1,18 +1,12 @@
 """The computer the stack runs on, as preflight sees it: read from /sys, /proc and a few commands.
 Nothing here needs root, and what cannot be read is None."""
 
-import fcntl
 import os
-import struct
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path("/")
-# linux/v4l2-controls.h and videodev2.h. By number: Linux 6 renamed the controls that v4l2-ctl knows
-# by name.
-VIDIOC_G_CTRL = 0xC008561B
-FOCUS_AUTO, FOCUS_ABSOLUTE = 0x009A090C, 0x009A090A
 # What outlives the SSH session it was started from
 SURVIVORS = ("tmux", "screen", "mosh-server", "systemd")
 
@@ -111,29 +105,6 @@ def clock(tracking: str | None = None) -> Clock | None:
     if len(fields) != 14:
         return None
     return Clock(fields[1], abs(float(fields[4])), fields[13] != "Not synchronised")
-
-
-def focus(device: str = "/dev/front_camera") -> tuple[bool, int] | None:
-    """Whether the camera focuses by itself, and where it is focused. Also while usb_cam streams."""
-
-    def control(file, number: int) -> int:
-        answer = fcntl.ioctl(file, VIDIOC_G_CTRL, struct.pack("Ii", number, 0))
-        return struct.unpack("Ii", answer)[1]
-
-    try:
-        with open(device, "rb", buffering=0) as file:
-            return bool(control(file, FOCUS_AUTO)), control(file, FOCUS_ABSOLUTE)
-    except OSError:
-        return None
-
-
-def ft232_adapters(root: Path = ROOT) -> int:
-    """How many are plugged in: the NaviGuider's cable is one, and nothing else tells them apart."""
-    devices = (root / "sys/bus/usb/devices").glob("*/idProduct")
-    return sum(
-        read(product) == "6001" and read(product.with_name("idVendor")) == "0403"
-        for product in devices
-    )
 
 
 @dataclass(frozen=True)

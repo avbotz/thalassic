@@ -232,11 +232,6 @@ def test_calibration(info, level, words):
     assert worst(results) == level and words in said(results)
 
 
-@pytest.mark.parametrize("focus, level", [(None, WARN), ((True, 0), WARN), ((False, 60), OK)])
-def test_focus(focus, level):
-    assert worst(checks.check_focus(focus)) == level
-
-
 def status(name, level=DiagnosticStatus.OK, message="", **values):
     pairs = [KeyValue(key=key, value=str(value)) for key, value in values.items()]
     return {name: DiagnosticStatus(name=name, level=level, message=message, values=pairs)}
@@ -448,15 +443,6 @@ def test_logind_must_not_delete_the_stacks_shared_memory(tmp_path):
     fill(tmp_path, JETSON)
     results = checks.check_jetson(host.jetson(tmp_path), removes_shared_memory=True)
     assert worst(results) == FAIL and "last SSH session" in said(results)
-
-
-def test_a_second_ft232_may_have_the_imus_name(tmp_path):
-    ids = {"1-1": ("0403", "6001"), "1-2": ("0403", "6001"), "1-3": ("046d", "085c")}
-    for device, (vendor, product) in ids.items():
-        folder = f"sys/bus/usb/devices/{device}"
-        fill(tmp_path, {f"{folder}/idVendor": vendor, f"{folder}/idProduct": product})
-    assert host.ft232_adapters(tmp_path) == 2
-    assert worst(checks.check_adapters(2)) == WARN and checks.check_adapters(1) == []
 
 
 def process(root, pid, parent, name, *command):
