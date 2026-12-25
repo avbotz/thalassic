@@ -89,7 +89,7 @@ void SerialNode::connect() {
     const SteadyTime now = std::chrono::steady_clock::now();
     last_open_attempt_ = now;
     try {
-        port_ = std::make_unique<SerialPort>(serial_params_.device, static_cast<int>(serial_params_.baud));
+        port_ = std::make_unique<SerialPort>(serial_params_.device);
     } catch (const std::exception& e) {
         RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 10000, "%s; retrying", e.what());
         return;
@@ -98,10 +98,7 @@ void SerialNode::connect() {
     skip_record_ = true;
     connected_at_ = now;
     last_data_.reset();
-    const std::optional<int> latency_timer = port_->latency_timer();
-    const std::string latency = latency_timer ? std::format(", latency timer {} ms", *latency_timer) : "";
-    RCLCPP_INFO(get_logger(), "connected to %s at %ld baud%s", serial_params_.device.c_str(), serial_params_.baud,
-                latency.c_str());
+    RCLCPP_INFO(get_logger(), "connected to %s", serial_params_.device.c_str());
     on_connect();
 }
 
@@ -117,9 +114,6 @@ void SerialNode::disconnect(const std::string& reason) {
 void SerialNode::diagnose(diagnostic_updater::DiagnosticStatusWrapper& status) {
     status.add("device", serial_params_.device);
     status.add("connected", connected() ? "true" : "false");
-    // 1 ms is low-latency mode; "none" on CDC-ACM.
-    const std::optional<int> latency_timer = connected() ? port_->latency_timer() : std::nullopt;
-    status.add("latency timer [ms]", latency_timer ? std::to_string(*latency_timer) : "none");
     status.add("disconnects", disconnects_);
     status.add("last data", since(last_data_));
     if (connected()) {

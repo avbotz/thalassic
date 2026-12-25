@@ -10,10 +10,7 @@
 #include <unistd.h>
 
 #include <cerrno>
-#include <filesystem>
 #include <format>
-#include <fstream>
-#include <stdexcept>
 #include <system_error>
 #include <thread>
 
@@ -25,53 +22,13 @@ namespace {
 // The longest closing waits for what was last written to reach the device.
 constexpr auto DRAIN_TIMEOUT = 50ms;
 
-speed_t to_speed(int baud) {
-    switch (baud) {
-        case 9600:
-            return B9600;
-        case 19200:
-            return B19200;
-        case 38400:
-            return B38400;
-        case 57600:
-            return B57600;
-        case 115200:
-            return B115200;
-        case 230400:
-            return B230400;
-        case 460800:
-            return B460800;
-        case 921600:
-            return B921600;
-        default:
-            throw std::invalid_argument(std::format("unsupported baud rate {}", baud));
-    }
-}
-
 [[noreturn]] void fail(const char* what, const std::string& device) {
     throw std::system_error(errno, std::generic_category(), std::format("{} {}", what, device));
 }
 
-// The latency timer [ms] the USB adapter's driver reports in sysfs, if it has one (FTDI does).
-std::optional<int> read_latency_timer(const std::string& device) {
-    std::error_code error;
-    const std::filesystem::path tty = std::filesystem::canonical(device, error).filename();
-    if (error) {
-        return std::nullopt;
-    }
-    std::ifstream file(std::filesystem::path("/sys/class/tty") / tty / "device" / "latency_timer");
-    int milliseconds = 0;
-    if (file >> milliseconds) {
-        return milliseconds;
-    }
-    return std::nullopt;
-}
-
 }  // namespace
 
-SerialPort::SerialPort(const std::string& device, int baud) {
-    const speed_t speed = to_speed(baud);
-
+SerialPort::SerialPort(const std::string& device) {
     fd_ = ::open(device.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
     if (fd_ < 0) {
         fail("cannot open", device);
@@ -96,7 +53,7 @@ SerialPort::SerialPort(const std::string& device, int baud) {
         tio.c_cc[VMIN] = 1;
         tio.c_cc[VTIME] = 0;
 
-        if (::cfsetispeed(&tio, speed) != 0 || ::cfsetospeed(&tio, speed) != 0 ||
+        if (::cfsetispeed(&tio, B115200) != 0 || ::cfsetospeed(&tio, B115200) != 0 ||
             ::tcsetattr(fd_, TCSANOW, &tio) != 0) {
             fail("cannot configure", device);
         }
@@ -113,7 +70,6 @@ SerialPort::SerialPort(const std::string& device, int baud) {
         serial.flags |= ASYNC_LOW_LATENCY;
         ::ioctl(fd_, TIOCSSERIAL, &serial);
     }
-    latency_timer_ = read_latency_timer(device);
     // Nothing from before this open counts.
     ::tcflush(fd_, TCIOFLUSH);
 }

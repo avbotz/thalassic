@@ -39,6 +39,7 @@ constexpr int line_bytes(int sensor) {
 }
 // Share of the link the sensors may use, leaving room for the module's own timing and command replies.
 constexpr double LINK_BUDGET = 0.9;
+constexpr double BAUD = 115200.0;
 
 // Accel and gyro accuracy is the SENtral-A2 calibration status on Android's SENSOR_STATUS_* scale: 0 unreliable,
 // 1 low, 2 medium, 3 high. A still gyro reports 2 or 3. The game rotation vector's is undefined: diagnostics only.

@@ -61,11 +61,10 @@ NaviGuiderImu::NaviGuiderImu(const rclcpp::NodeOptions& options)
         bytes_per_second += s.rate * naviguider::line_bytes(s.id);
     }
     // At 8N1 a byte is 10 bits on the wire.
-    const auto baud = get_parameter("baud").as_int();
-    if (bytes_per_second * 10 > naviguider::LINK_BUDGET * static_cast<double>(baud)) {
+    if (bytes_per_second * 10 > naviguider::LINK_BUDGET * naviguider::BAUD) {
         RCLCPP_WARN(get_logger(),
-                    "these rates need up to %ld bytes/s, more than %g%% of %ld baud: the module would drop samples",
-                    bytes_per_second, naviguider::LINK_BUDGET * 100.0, baud);
+                    "these rates need up to %ld bytes/s, more than %g%% of %g baud: the module would drop samples",
+                    bytes_per_second, naviguider::LINK_BUDGET * 100.0, naviguider::BAUD);
     }
 
     msg_.header.frame_id = params_.frame_id;
