@@ -13,13 +13,10 @@
 #include <thread>
 #include <utility>
 
-#include "sub_mission/resources.hpp"
-
 using namespace std::chrono_literals;
 
 namespace {
 
-constexpr auto LOOK_EVERY = 2s;
 // A step comes every 50 ms. What it is late by is not counted as the mission's silence: this process stood still then,
 // as it does while it checks a mission, and as the whole computer may.
 constexpr std::chrono::nanoseconds LONGEST_STEP = 100ms;
@@ -80,7 +77,6 @@ Supervisor::Supervisor(std::string executable, const std::filesystem::path &dire
         throw std::invalid_argument("no mission executable at " + this->executable);
     }
     // In the water would be too late to find out.
-    checked = files();
     if (!loads(parameters)) {
         throw std::invalid_argument("mission '" + parameters.mission + "' does not load: its log above says why");
     }
@@ -220,7 +216,6 @@ rcl_interfaces::msg::SetParametersResult Supervisor::change(const std::vector<rc
             throw std::invalid_argument("mission '" + changed.mission + "' does not load: restart's log says why");
         }
         parameters = changed;
-        checked = files();
         announce();
         leave_behind([this] { replaceFile(chosen, parameters.yaml()); });
     } catch (const std::invalid_argument &error) {
@@ -239,10 +234,6 @@ void Supervisor::step() {
     }
     end_if_it_hangs();
     look_after();
-    if (child < 0 && !parameters.mission.empty() && std::chrono::steady_clock::now() >= next_look) {
-        watch_files();
-        next_look = std::chrono::steady_clock::now() + LOOK_EVERY;
-    }
 }
 
 void Supervisor::begin(const std::int64_t stamp) {
@@ -363,30 +354,4 @@ void Supervisor::forget() {
     std::error_code error;
     std::filesystem::remove(checkpoint, error);
     std::filesystem::remove(chosen, error);
-}
-
-Supervisor::Files Supervisor::files() const {
-    std::vector<std::string> paths = treeFiles();
-    paths.push_back(resolveMissionPath(parameters.mission));
-    Files found;
-    for (const std::string &path : paths) {
-        std::error_code error;
-        found[path] = std::filesystem::last_write_time(path, error);
-    }
-    return found;
-}
-
-// sync-mission and editors change the trees between runs, and the next release takes them as they are.
-void Supervisor::watch_files() {
-    Files now = files();
-    if (now == checked) {
-        return;
-    }
-    checked = std::move(now);
-    if (loads(parameters)) {
-        RCLCPP_INFO(get_logger(), "The trees have changed, and '%s' loads.", parameters.mission.c_str());
-    } else {
-        RCLCPP_ERROR(get_logger(), "The trees have changed, and '%s' does not load: the next release would do nothing.",
-                     parameters.mission.c_str());
-    }
 }

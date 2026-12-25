@@ -58,7 +58,7 @@ add_executable(mission src/main.cpp)
 target_link_libraries(mission PRIVATE mission_core)
 
 # Only follows the runs and keeps `mission` going in a child process.
-add_library(supervisor_core STATIC src/supervisor.cpp src/checkpoint.cpp src/parameters.cpp src/resources.cpp)
+add_library(supervisor_core STATIC src/supervisor.cpp src/checkpoint.cpp src/parameters.cpp)
 target_include_directories(supervisor_core PUBLIC include)
 target_link_libraries(supervisor_core PUBLIC nlohmann_json::nlohmann_json)
 ament_target_dependencies(supervisor_core PUBLIC

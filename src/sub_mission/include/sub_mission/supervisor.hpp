@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -63,7 +62,6 @@ class Supervisor : public rclcpp::Node {
     // Ends a mission process that hangs, for look_after() to replace.
     void end_if_it_hangs();
     void look_after();
-    void watch_files();
 
     std::string executable;
     std::filesystem::path checkpoint;
@@ -81,12 +79,6 @@ class Supervisor : public rclcpp::Node {
     std::chrono::nanoseconds silence{};
     std::chrono::steady_clock::time_point last_step;
     std::filesystem::file_time_type last_saved;  // its checkpoint
-
-    // Each file a mission may use, and when it was last written.
-    using Files = std::map<std::filesystem::path, std::filesystem::file_time_type>;
-    Files files() const;
-    Files checked;
-    std::chrono::steady_clock::time_point next_look;
 
     rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr kill_subscription;
     rclcpp::Subscription<sub_control_interfaces::msg::PoseReset>::SharedPtr reset_subscription;

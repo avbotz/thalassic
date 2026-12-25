@@ -233,17 +233,6 @@ TEST_F(RestartTest, AMissionThatDoesNotLoadIsToldBeforeTheRelease) {
     start();
 }
 
-TEST_F(RestartTest, EditedTreesAreTriedRightAway) {
-    const std::string edited = (directory / "edited.xml").string();
-    std::ofstream(edited) << "<root/>";
-    ASSERT_TRUE(supervisor->set_parameter(rclcpp::Parameter("mission", edited)).successful);
-    until([] { return false; }, 100ms);
-    const std::size_t before = lines("checks").size();
-    std::filesystem::last_write_time(edited, std::filesystem::file_time_type::clock::now() + 5s);
-    EXPECT_TRUE(until([&] { return lines("checks").size() > before; }));
-    EXPECT_FALSE(until([&] { return lines("checks").size() > before + 1; }, 3s)) << "once is enough";
-}
-
 TEST_F(RestartTest, AMissionThatDiesIsReplaced) {
     release(100);
     ASSERT_TRUE(started(1));
