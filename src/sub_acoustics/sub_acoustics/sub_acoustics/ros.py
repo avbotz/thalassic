@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import array
 import signal
-import traceback
 from collections.abc import Callable
 
 import numpy as np
@@ -78,21 +77,16 @@ def prop_message(pinger: Estimate, z: float, stamp: float, frame: str) -> Prop:
 
 
 def run(node_type: Callable[[], Node], args=None) -> None:
-    """A node's main(). Once it has started, no exception ends it before the shutdown."""
+    """A node's main(). An exception ends it, and launch starts it again."""
     # rclpy's handler ends spin(). Python's would raise KeyboardInterrupt wherever it is
     signal.signal(signal.SIGINT, lambda *_: None)
     rclpy.init(args=args)
     node = None
     try:
         node = node_type()
-        while rclpy.ok():
-            try:
-                rclpy.spin(node)
-            except Exception:
-                if rclpy.ok():
-                    node.get_logger().error(traceback.format_exc(), throttle_duration_sec=5.0)
+        rclpy.spin(node)
     except Exception:
-        if rclpy.ok():  # else it was told to end while it started, which stops it anywhere
+        if rclpy.ok():  # else it was told to end, which stops it anywhere
             raise
     finally:
         if node is not None:

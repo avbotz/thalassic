@@ -1,6 +1,5 @@
 """The two nodes, in this process, fed by the simulator."""
 
-import signal
 import time
 
 import numpy as np
@@ -14,7 +13,6 @@ from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile
-from rclpy.time import Time
 from sensor_msgs.msg import Range
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
@@ -406,53 +404,6 @@ def test_pings_that_cannot_be_used_are_left_out(bench):
     not_used = diagnose(stack.nodes[0], now)[2]["not_used"]
     assert not_used == "1 near the surface; 1 not a direction; 1 not one wave; 2 no pose"
     assert stack.nodes[0]._locator.times_heard == 0
-
-
-def test_no_exception_ends_a_node(monkeypatch, capfd, domain):
-    class Fragile(Node):
-        def __init__(self):
-            super().__init__("fragile")
-            self.ticks = 0
-            self.create_timer(0.01, self._tick)
-
-        def _tick(self):
-            self.ticks += 1
-            if self.ticks == 3:
-                rclpy.shutdown()
-            raise RuntimeError("broken")
-
-    nodes = []
-
-    def start():
-        nodes.append(Fragile())
-        return nodes[0]
-
-    monkeypatch.setenv("ROS_DOMAIN_ID", str(domain))
-    monkeypatch.setenv("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST")
-    interrupted = signal.getsignal(signal.SIGINT)
-    try:
-        ros.run(start)
-        assert nodes[0].ticks == 3 and "RuntimeError: broken" in capfd.readouterr().err
-        with pytest.raises(ZeroDivisionError):
-            ros.run(lambda: 1 / 0)
-        assert not rclpy.ok()
-    finally:
-        signal.signal(signal.SIGINT, interrupted)
-
-
-def test_a_ping_with_a_bad_stamp_does_not_block_the_others(bench):
-    stack = bench(PingerLocator)
-    now = time.time()
-    for k in range(20):
-        stack.pose(now - 1.0 + 0.1 * k)
-    good, bad = pings_from("octagon", now, 1) + pings_from("octagon", now, 1)
-    bad.header.stamp.sec = -5
-    node, at = stack.nodes[0], Time.from_msg(good.header.stamp)
-    assert stack.spin(5.0, lambda: node._tf.can_transform("auv/odom", "auv/base_link", at))
-    with pytest.raises(ValueError):  # `ros.run` logs it
-        node._on_ping(bad)
-    node._on_ping(good)
-    assert node._locator.times_heard == 1 and not node._pending
 
 
 def test_a_ping_waits_for_odometry_to_reach_it(bench):
