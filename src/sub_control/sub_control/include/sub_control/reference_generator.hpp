@@ -72,12 +72,9 @@ class ReferenceGenerator {
     AxisMode mode(int axis) const { return mode_[axis]; }
     bool altitude() const { return altitude_; }
     bool surfacing() const { return surfacing_; }
-    VelocityFrame velocity_frame() const { return velocity_frame_; }
 
     // POSITION target, within the limits, or else the reference.
     Vector6d target() const;
-    // In its command frame, or 0.
-    double velocity_target(int axis) const { return mode_[axis] == AxisMode::VELOCITY ? velocity_target_[axis] : 0.0; }
     // Body [N] or [N m], or 0.
     double effort(int axis) const { return mode_[axis] == AxisMode::EFFORT ? effort_[axis] : 0.0; }
     // Whether every axis is left to the water, by one command or by several.

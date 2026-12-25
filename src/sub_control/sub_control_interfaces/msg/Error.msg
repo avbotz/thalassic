@@ -1,14 +1,10 @@
 # Commanded target minus measured state each control cycle, except while awaiting the EKF pose
 # reset after a kill-switch release. Zero on arrival, not on catching the reference. Axes [x, y, z].
-#   pos_error    - odom ENU [m]; z is altitude when holding altitude. Zero on non-POSITION axes.
-#   vel_error    - body FLU [m/s]: VELOCITY target, else reference velocity, minus measured
-#   att_error    - body FLU rotation vector [rad], current to target. Zero on non-POSITION axes.
-#   angvel_error - body FLU [rad/s], as vel_error
+#   pos_error - odom ENU [m]; z is altitude when holding altitude. Zero on non-POSITION axes.
+#   att_error - body FLU rotation vector [rad], current to target. Zero on non-POSITION axes.
 std_msgs/Header header
 float64[3] pos_error
-float64[3] vel_error
 float64[3] att_error
-float64[3] angvel_error
 
 # How the errors are to be read: zero is arrival only on an axis in POSITION that is measured.
 uint8[6] mode      # MotionSetpoint mode of each axis; POSITION, right where it is, while let go (ControllerStatus)

@@ -1005,7 +1005,6 @@ void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
 void SubControl::publish_diagnostics(const rclcpp::Time& now, const ThrusterOutput& output, const Vector6d& wrench) {
     const Vector6d pose = tracked_pose();
     const Vector6d target = generator_.target();
-    const Eigen::Matrix3d R = state_.orientation.toRotationMatrix();
 
     // The mission's view: distance to the commanded target.
     sub_control_interfaces::msg::Error error;
@@ -1020,36 +1019,18 @@ void SubControl::publish_diagnostics(const rclcpp::Time& now, const ThrusterOutp
     for (int axis = 0; axis < NUM_DOF; ++axis) {
         error.mode[axis] = static_cast<uint8_t>(generator_.mode(axis));
     }
-    Eigen::Vector3d velocity_world = generator_.velocity().head<3>();
     Eigen::Vector3d rpy_target = pose.tail<3>();
-    Eigen::Vector3d rpy_rates = generator_.velocity().tail<3>();
-    if (generator_.mode(X) == AxisMode::VELOCITY) {
-        const Eigen::Vector2d v{generator_.velocity_target(X), generator_.velocity_target(Y)};
-        velocity_world.head<2>() = generator_.velocity_frame() == VelocityFrame::HEADING
-                                       ? Eigen::Rotation2Dd(generator_.position()[YAW]) * v
-                                       : v;
-    }
-    if (generator_.mode(Z) == AxisMode::VELOCITY) {
-        velocity_world.z() = generator_.velocity_target(Z);
-    }
     for (int i = 0; i < 3; ++i) {
         if (seeded_ && generator_.mode(i) == AxisMode::POSITION) {
             error.pos_error[i] = target[i] - pose[i];
         }
         if (generator_.mode(ROLL + i) == AxisMode::POSITION) {
             rpy_target[i] = target[ROLL + i];
-        } else if (generator_.mode(ROLL + i) == AxisMode::VELOCITY) {
-            rpy_rates[i] = generator_.velocity_target(ROLL + i);
         }
     }
-    const Eigen::Vector3d att_error =
-        seeded_ ? attitude_error(quaternion_from_rpy(rpy_target), state_.orientation) : Eigen::Vector3d::Zero();
-    const Eigen::Vector3d vel_error = R.transpose() * velocity_world - state_.linear_velocity;
-    const Eigen::Vector3d angvel_error = euler_rates_to_body(pose.tail<3>(), rpy_rates) - state_.angular_velocity;
-    for (int i = 0; i < 3; ++i) {
-        error.vel_error[i] = vel_error[i];
-        error.att_error[i] = att_error[i];
-        error.angvel_error[i] = angvel_error[i];
+    if (seeded_) {
+        const Eigen::Vector3d att_error = attitude_error(quaternion_from_rpy(rpy_target), state_.orientation);
+        std::ranges::copy(att_error, error.att_error.begin());
     }
     error_pub_->publish(error);
 
