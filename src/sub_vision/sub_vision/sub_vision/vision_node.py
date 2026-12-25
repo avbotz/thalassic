@@ -26,7 +26,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Range
+from sensor_msgs.msg import CameraInfo, Image, Range
 from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
@@ -82,11 +82,6 @@ class VisionNode(Node):
             name: Camera(name, math.radians(self._fixed(f"{name}_camera.horizontal_fov", 0.0)))
             for name in CAMERAS
         }
-        transports = {
-            name: self._fixed(f"{name}_camera.image_transport", "raw") for name in CAMERAS
-        }
-        if bad := set(transports.values()) - {"raw", "compressed"}:
-            raise ValueError(f"unsupported image_transport {bad} (raw|compressed)")
         self._gate_within = float(self._fixed("gate_within", 7.0))
         # What the next run begins with: the crew may choose another map for it, and says after the
         # coin flip where the gate is from the vehicle's heading at the release [rad], if it knows
@@ -141,11 +136,9 @@ class VisionNode(Node):
         }
         self._props_pub = self.create_publisher(PropArray, "vision/props", 10)
         for name, camera in self._cameras.items():
-            compressed = transports[name] == "compressed"
-            # rclpy has no image_transport
             self.create_subscription(
-                CompressedImage if compressed else Image,
-                f"{name}_camera/image_raw{'/compressed' if compressed else ''}",
+                Image,
+                f"{name}_camera/image_raw",
                 self._guarded(partial(self._on_frame, camera)),
                 FRAME_QOS,
             )
@@ -246,7 +239,7 @@ class VisionNode(Node):
 
     # Callbacks, in the executor's thread
 
-    def _on_frame(self, camera: Camera, message: Image | CompressedImage) -> None:
+    def _on_frame(self, camera: Camera, message: Image) -> None:
         with self._arrival:
             camera.receive(message, self._now(), time.monotonic())
             self._arrival.notify()
@@ -431,7 +424,7 @@ class VisionNode(Node):
         pose = self._tf.lookup_transform(
             self._odom_frame, header.frame_id, Time(nanoseconds=frame.time)
         ).transform
-        size = camera.size(frame)
+        size = frame.message.width, frame.message.height
         matrix, distortion = camera.intrinsics(size)
         if matrix is None:
             return "no calibration"
@@ -452,13 +445,9 @@ class VisionNode(Node):
             floor = self._perception.floor
         if not looks:
             return "not needed"
-        image, scale = camera.read(frame, look.reduction(looks, size))
-        if scale == 1 and (image.shape[1], image.shape[0]) != size:
-            return "size changed"
+        image = camera.read(frame)
         floor = -self._game.pool_depth if floor is None else floor
-        detections, looked_for, errors = look.detect(
-            view, image, scale, looks, labels, self._game, floor
-        )
+        detections, looked_for, errors = look.detect(view, image, looks, labels, self._game, floor)
         for error in errors:
             self.get_logger().error(f"a network failed: {error}", throttle_duration_sec=5.0)
         if len(errors) == len(looks):
@@ -467,9 +456,7 @@ class VisionNode(Node):
         with self._lock:
             if frame.time < self._valid_from:
                 return "before the pose reset"
-            measured = self._perception.process(
-                view, detections, image if scale == 1 else None, looked_for
-            )
+            measured = self._perception.process(view, detections, image, looked_for)
             self._props = self._perception.props(self._now() * 1e-9)
         message = detection_array(header, view, detections, measured)
         self._detections_pub[camera.name].publish(message)

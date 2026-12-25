@@ -23,7 +23,6 @@ MAX_SIDE = 320  # of the patch looked at [px]
 
 def corners(
     image_bgr: np.ndarray,
-    scale: float,
     box: np.ndarray,
     view: View,
     size: tuple[float, float],
@@ -31,12 +30,11 @@ def corners(
 ) -> np.ndarray | None:
     """``CORNERS`` rows of x, y and score (0: out of the image) in the camera's pixels, the upper
     end being the one higher in the image; None if the ``box`` holds no marker of ``size`` (length,
-    width). ``image_bgr`` is the camera's image shrunk ``scale`` times; ``top`` is the marker's z in
-    odom, if known."""
+    width). ``top`` is the marker's z in odom, if known."""
     height, width = image_bgr.shape[:2]
     margin = MARGIN * max(box[2] - box[0], box[3] - box[1])
-    x1, y1 = np.clip((box[:2] - margin) / scale, 0, (width, height)).astype(int)
-    x2, y2 = np.clip((box[2:] + margin) / scale, 0, (width, height)).astype(int)
+    x1, y1 = np.clip(box[:2] - margin, 0, (width, height)).astype(int)
+    x2, y2 = np.clip(box[2:] + margin, 0, (width, height)).astype(int)
     if min(x2 - x1, y2 - y1) < 8:
         return None
     shrink = max(1.0, max(x2 - x1, y2 - y1) / MAX_SIDE)
@@ -53,8 +51,8 @@ def corners(
     mask = (orange > (around + marker) / 2).astype(np.uint8)
     outlines, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     outline = max(outlines, key=cv2.contourArea)[:, 0].astype(np.float64)
-    outline = (outline + 0.5) * scale * np.array([x2 - x1, y2 - y1]) / small
-    outline += np.array([x1, y1]) * scale
+    outline = (outline + 0.5) * np.array([x2 - x1, y2 - y1]) / small
+    outline += np.array([x1, y1])
 
     # On a plane one metre below the camera a level marker is a rectangle, from wherever it is seen
     rays = cv2.undistortPoints(outline[:, None], view.matrix, view.distortion)[:, 0]
@@ -72,13 +70,12 @@ def corners(
     pixels = pixels[:, 0]
     # The outline runs through the middles of the patch's outermost pixels: half of one inside a
     # side along them, hardly inside one across them
-    pixel = shrink * scale
     for other in (np.roll(pixels, 1, axis=0), np.roll(pixels, -1, axis=0)):
         away = pixels - other
-        pixels = pixels + pixel / 4 * away / np.linalg.norm(away, axis=1, keepdims=True)
+        pixels = pixels + shrink / 4 * away / np.linalg.norm(away, axis=1, keepdims=True)
 
     ends = np.linalg.norm(pixels[[0, 2]] - pixels[[1, 3]], axis=1)
-    edge = EDGE_PX + pixel + EDGE_WIDTHS * ends.mean()
+    edge = EDGE_PX + shrink + EDGE_WIDTHS * ends.mean()
     seen = ((pixels > edge) & (pixels < np.array(view.size) - edge)).all(axis=1)
     # A side in view from corner to corner is all of it. If that is too short, it is the end of a
     # marker of which even less is in view

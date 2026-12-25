@@ -1,13 +1,12 @@
 import math
 
-import cv2
 import numpy as np
 import pytest
 from builtin_interfaces.msg import Time
-from sensor_msgs.msg import CameraInfo, CompressedImage, Image
+from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import Header
 
-from sub_vision.camera import WAITING, Camera, Clock, intrinsics
+from sub_vision.camera import WAITING, Camera, Clock, Frame, intrinsics
 
 S = 1_000_000_000
 SIZE = (320, 240)
@@ -29,13 +28,6 @@ def raw(time=0, encoding="rgb8", pixels=None) -> Image:
         encoding=encoding,
         step=len(data) // height,
         data=data,
-    )
-
-
-def jpeg(time=0, size=SIZE) -> CompressedImage:
-    image = np.full((size[1], size[0], 3), (20, 120, 220), np.uint8)
-    return CompressedImage(
-        header=header(time), format="jpeg", data=cv2.imencode(".jpg", image)[1].tobytes()
     )
 
 
@@ -199,47 +191,11 @@ def test_every_encoding_reads_as_bgr():
         raw(0, "bgr8", red[..., ::-1]),
         raw(0, "bayer_rggb8", mosaic),
     ):
-        c.receive(message, 0, 0.0)
-        frame = c.next(lambda _: True, 0)
-        assert c.size(frame) == SIZE
-        image, scale = c.read(frame, 8.0)
-        assert scale == 1 and image.shape == (SIZE[1], SIZE[0], 3)
+        image = c.read(Frame(message, 0))
+        assert image.shape == (SIZE[1], SIZE[0], 3)
         assert image[120, 160, 2] > 150 and image[120, 160, 0] < 20
-    c.receive(raw(0, "mono8", mosaic), 0, 0.0)
-    assert c.read(c.next(lambda _: True, 0), 1.0)[0].shape == (SIZE[1], SIZE[0], 3)
+    assert c.read(Frame(raw(0, "mono8", mosaic), 0)).shape == (SIZE[1], SIZE[0], 3)
     padded = raw(0, "rgb8", np.pad(red, ((0, 0), (0, 4), (0, 0))))  # rows longer than the image
     padded.width = SIZE[0]
-    c.receive(padded, 0, 0.0)
-    image, _ = c.read(c.next(lambda _: True, 0), 1.0)
+    image = c.read(Frame(padded, 0))
     assert image.shape == (SIZE[1], SIZE[0], 3) and (image[..., 2] == 200).all()
-
-
-def test_a_jpeg_is_read_no_larger_than_needed():
-    c = camera()
-    shapes = []
-    for shrink in (4.5, 3.0, 1.9):
-        c.receive(jpeg(size=(321, 241)), 0, 0.0)
-        frame = c.next(lambda _: True, 0)
-        assert c.size(frame) == (321, 241)
-        image, scale = c.read(frame, shrink)
-        assert abs(int(image[60, 40, 2]) - 220) < 5  # still BGR
-        shapes.append((scale, image.shape[:2]))
-    assert shapes == [(4, (61, 81)), (2, (121, 161)), (1, (241, 321))]
-
-
-def test_a_jpeg_of_another_size_is_read_whole():
-    c = camera()
-    for size in (SIZE, (640, 480)):
-        c.receive(jpeg(size=size), 0, 0.0)
-        frame = c.next(lambda _: True, 0)
-        before = c.size(frame)
-        image, scale = c.read(frame, 2.0)
-    assert before == SIZE and scale == 1 and image.shape[:2] == (480, 640)
-    assert c.size(frame) == (640, 480)
-
-
-def test_a_broken_jpeg_is_an_error():
-    c = camera()
-    c.receive(CompressedImage(header=header(0), format="jpeg", data=b"\xff\xd8 not really"), 0, 0.0)
-    with pytest.raises(ValueError, match="jpeg"):
-        c.size(c.next(lambda _: True, 0))

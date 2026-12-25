@@ -6,8 +6,3 @@
     # ten seconds it has to be about where the crew said, and then anywhere. With a course map that has the gate, one near where
     # that says, and then one as far from the release, 2 m more or less
     gate_within: 7.0
-    # "raw", or "compressed" for JPEGs: from a camera that makes them itself, or over the network
-    front_camera:
-      image_transport: "raw"
-    down_camera:
-      image_transport: "raw"  # its Bayer images lose their colour as JPEG

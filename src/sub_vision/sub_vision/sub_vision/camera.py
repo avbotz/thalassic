@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 from cv_bridge import CvBridge
-from sensor_msgs.msg import CameraInfo, CompressedImage, Image
+from sensor_msgs.msg import CameraInfo, Image
 
 # How long a frame may wait for odometry to reach its stamp, and a camera for its first
 # calibration [s]
@@ -18,8 +18,6 @@ MAX_WAIT, MAX_INFO_WAIT = 0.5, 2.0
 # Frames kept meanwhile, 6 MB each: more than a camera takes in that time at 30 Hz. If the queue
 # reached back less far than odometry lags, no frame would ever be placed
 WAITING = 16
-# Decoding a JPEG straight to a half or a quarter costs two thirds of all of it
-REDUCED = {2: cv2.IMREAD_REDUCED_COLOR_2, 4: cv2.IMREAD_REDUCED_COLOR_4}
 DISTORTIONS = ("", "plumb_bob", "rational_polynomial")
 
 
@@ -28,7 +26,7 @@ class Frame:
     """``time`` [ns] is when it was taken by this computer's clock, which its header's stamp may
     not be."""
 
-    message: Image | CompressedImage
+    message: Image
     time: int
 
 
@@ -102,7 +100,6 @@ class Camera:
         self._infos = 0
         self._counted = (0, 0)  # images and calibrations, when last asked what share arrives
         self._waiting: deque[Frame] = deque()
-        self._size: tuple[int, int] | None = None  # of its JPEGs
         self._bridge = CvBridge()
 
     @property
@@ -120,7 +117,7 @@ class Camera:
         images, infos = self.received - images, self._infos - infos
         return images / infos if infos >= 8 else 1.0
 
-    def receive(self, message: Image | CompressedImage, now: int, arrived: float) -> None:
+    def receive(self, message: Image, now: int, arrived: float) -> None:
         if self.last_received < arrived - self.clock.WINDOW:
             self.appeared = arrived
         self.last_received = arrived
@@ -151,38 +148,15 @@ class Camera:
         if reason != "newer came":
             self.why = reason
 
-    def size(self, frame: Frame) -> tuple[int, int]:
-        """The camera's image size: width, height."""
-        if isinstance(frame.message, Image):
-            return frame.message.width, frame.message.height
-        if self._size is None:
-            self.read(frame, 1.0)
-        return self._size
-
     def intrinsics(self, size: tuple[int, int]) -> tuple[np.ndarray | None, np.ndarray]:
         matrix, distortion, self.problem = intrinsics(self.info, size, self._horizontal_fov)
         return matrix, distortion
 
-    def read(self, frame: Frame, shrink: float) -> tuple[np.ndarray, int]:
-        """The image as BGR, and how many times smaller than the camera's it is: a JPEG may be up to
-        ``shrink`` times."""
+    def read(self, frame: Frame) -> np.ndarray:
+        """The image as BGR."""
         message = frame.message
-        if isinstance(message, Image):
-            if message.encoding == "rgb8" and message.step == 3 * message.width:
-                # The front camera's 6 MB, in a fifth of cv_bridge's time
-                pixels = np.frombuffer(message.data, np.uint8).reshape(message.height, -1, 3)
-                return cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR), 1
-            return self._bridge.imgmsg_to_cv2(message, "bgr8"), 1
-        data = np.frombuffer(message.data, np.uint8)
-        reduction = max((r for r in REDUCED if r <= shrink), default=1)
-        if self._size and reduction > 1:
-            image = cv2.imdecode(data, REDUCED[reduction])
-            width, height = self._size
-            expected = (-(-height // reduction), -(-width // reduction))
-            if image is not None and image.shape[:2] == expected:
-                return image, reduction
-        image = cv2.imdecode(data, cv2.IMREAD_COLOR)
-        if image is None:
-            raise ValueError(f"cannot decode a '{message.format}' image")
-        self._size = (image.shape[1], image.shape[0])
-        return image, 1
+        if message.encoding == "rgb8" and message.step == 3 * message.width:
+            # The front camera's 6 MB, in a fifth of cv_bridge's time
+            pixels = np.frombuffer(message.data, np.uint8).reshape(message.height, -1, 3)
+            return cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR)
+        return self._bridge.imgmsg_to_cv2(message, "bgr8")

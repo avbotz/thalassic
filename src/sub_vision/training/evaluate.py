@@ -94,7 +94,7 @@ def detect(
 ) -> tuple[list[Detection], frozenset[str]]:
     """As sub_vision's node does it."""
     labels = schedule.labels(view.camera)
-    found, looked_for, errors = look.detect(view, image, 1, looks, labels, game, floor)
+    found, looked_for, errors = look.detect(view, image, looks, labels, game, floor)
     if errors:
         raise errors[0]
     return found, looked_for

@@ -73,16 +73,11 @@ def letterbox(
 
 
 class Picture:
-    """A camera's image, or a part of it that starts at ``offset``, shrunk ``scale`` times. Networks
-    that take the same input share what is made of it."""
+    """A camera's image, or a part of it that starts at ``offset``. Networks that take the same input
+    share what is made of it."""
 
-    def __init__(
-        self,
-        image_bgr: cv2.typing.MatLike,
-        offset: tuple[int, int] = (0, 0),
-        scale: float = 1.0,
-    ):
-        self._image, self._offset, self._scale = image_bgr, offset, scale
+    def __init__(self, image_bgr: cv2.typing.MatLike, offset: tuple[int, int] = (0, 0)):
+        self._image, self._offset = image_bgr, offset
         self._inputs: dict[tuple, tuple[np.ndarray, float, tuple[int, int]]] = {}
 
     def input(
@@ -101,7 +96,7 @@ class Picture:
                 blob = blob.transpose(0, 2, 3, 1) if channels_last else blob
             self._inputs[key] = np.ascontiguousarray(blob, dtype=dtype), gain, padding
         blob, gain, padding = self._inputs[key]
-        return blob, lambda xy: (xy - padding) * (self._scale / gain) + self._offset
+        return blob, lambda xy: (xy - padding) / gain + self._offset
 
 
 class Detector:

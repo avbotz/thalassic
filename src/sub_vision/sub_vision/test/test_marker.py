@@ -61,11 +61,11 @@ def draw(view: View, outline: np.ndarray, colour=ORANGE, tint=CLEAR) -> np.ndarr
     return cv2.add(image, noise, dtype=cv2.CV_8U)
 
 
-def find(view, image, outline, scale=1, top=TOP, legs=0.0):
+def find(view, image, outline, top=TOP, legs=0.0):
     pixels = project(view, outline)
     box = np.r_[pixels.min(axis=0), pixels.max(axis=0)] + np.array([0.0, 0.0, 0.0, legs])
     box = np.clip(box, 0, (*view.size, *view.size))
-    return marker.corners(image, scale, box, view, (LENGTH, WIDTH), top)
+    return marker.corners(image, box, view, (LENGTH, WIDTH), top)
 
 
 def errors(corners, view, outline) -> np.ndarray:
@@ -92,13 +92,6 @@ def test_ahead_where_perspective_makes_it_a_trapezoid(distance):
     corners = find(view, draw(view, outline, tint=BLUE), outline, legs=60.0)
     assert corners[:, 2].all()
     assert errors(corners, view, outline).max() < 6.0
-
-
-def test_a_shrunk_image_gives_the_cameras_pixels():
-    view = camera("front", height=0.8)
-    outline = rectangle((3.0, -0.3), -0.2)
-    image = cv2.resize(draw(view, outline), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
-    assert errors(find(view, image, outline, scale=2), view, outline).max() < 6.0
 
 
 def test_corners_go_round_as_the_contract_says():
@@ -187,14 +180,12 @@ def test_a_box_around_nothing():
         (2000.0, 10.0, 2100.0, 60.0),
         (-50.0, -50.0, -10.0, -10.0),
     ):
-        assert marker.corners(empty, 1, np.array(box), view, size, TOP) is None
+        assert marker.corners(empty, np.array(box), view, size, TOP) is None
 
 
 def test_a_box_that_reaches_above_the_horizon():
     view = camera("front", height=0.8)
     image = np.full((1080, 1920, 3), 160, np.uint8)
     image[300:600, 900:950] = (20, 80, 200)
-    assert (
-        marker.corners(image, 1, np.array([880.0, 290.0, 970.0, 610.0]), view, (LENGTH, WIDTH))
-        is None
-    )
+    box = np.array([880.0, 290.0, 970.0, 610.0])
+    assert marker.corners(image, box, view, (LENGTH, WIDTH)) is None

@@ -8,7 +8,6 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-import cv2
 import numpy as np
 import pytest
 import rclpy
@@ -26,7 +25,7 @@ from rclpy.parameter import (
 )
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import CameraInfo, CompressedImage, Image, Range
+from sensor_msgs.msg import CameraInfo, Image, Range
 from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 from tf2_ros import TransformBroadcaster
@@ -434,39 +433,6 @@ def test_a_frame_from_nowhere_is_dropped(make):
     see(node)
 
 
-def test_a_broken_jpeg_costs_a_frame(make):
-    node = make(**{"front_camera.image_transport": "compressed"})
-    ready(node)
-    front, stamp = node._cameras["front"], now(node)
-    odometry(node, stamp)
-    broken = CompressedImage(format="jpeg", data=b"\xff\xd8 not really")
-    broken.header.stamp, broken.header.frame_id = stamp.to_msg(), OPTICAL["front"]
-    node._on_frame(front, broken)
-    until(lambda: front.dropped["failed"] == 1)
-
-
-@pytest.mark.parametrize("label, whole", [("opening", True), ("fire", False)])
-def test_perception_gets_the_image_where_there_is_something_to_read(make, label, whole):
-    """A JPEG is read at half its size only for what needs no more."""
-    node = make(**{"front_camera.image_transport": "compressed"})
-    ready(node)
-    [network] = node._networks
-    network.input_size = (32, 32)
-    network.spec = Spec("both.onnx", ("front",), (Class(label, label, 0.5),))
-    data = cv2.imencode(".jpg", np.full((SIZE[1], SIZE[0], 3), 80, np.uint8))[1].tobytes()
-    front = node._cameras["front"]
-    for i in range(2):  # the first tells the size
-        stamp = now(node)
-        odometry(node, stamp)
-        message = CompressedImage(format="jpeg", data=data)
-        message.header.stamp, message.header.frame_id = stamp.to_msg(), OPTICAL["front"]
-        node._on_frame(front, message)
-        until(lambda i=i: front.processed == i + 1)
-    seen = node._perception.frames[-1]
-    assert seen.view.size == SIZE
-    assert (seen.image.shape == (48, 64, 3)) if whole else (seen.image is None)
-
-
 def test_cameras_without_a_calibration(make, monkeypatch):
     """The front one has a nominal field of view, the down one has not."""
     monkeypatch.setattr("sub_vision.camera.MAX_INFO_WAIT", 0.0)
@@ -790,7 +756,6 @@ def test_a_camera_that_is_not_needed_is_not_blind(make):
     "name, value, says",
     [
         ("device", "tpu", "device 'tpu'"),
-        ("down_camera.image_transport", "theora", "theora"),
         ("game", "robosub_1999", "robosub_1999"),
         ("course_map", "/nowhere.yaml", "nowhere"),
     ],

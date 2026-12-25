@@ -341,7 +341,7 @@ def test_shrinking_keeps_places_and_thin_lines(size):
         assert (padded[:top] == 114).all() and (padded[top:320, 5] == 0).all()
 
 
-def test_parts_and_shrunk_images_give_the_cameras_pixels():
+def test_parts_of_images_give_the_cameras_pixels():
     rows = [[100, 200, 120, 210, 0.9, 0]]
     network = Detector(FakeRunner(rows, False, names={0: "fire"}), [FIRE])
     part = np.zeros((640, 640, 3), dtype=np.uint8)
@@ -352,8 +352,6 @@ def test_parts_and_shrunk_images_give_the_cameras_pixels():
     np.testing.assert_allclose(
         network.infer(Picture(magnified, (1000, 300)))[0].box, [1050, 400, 1060, 405]
     )
-    half = np.zeros((360, 640, 3), dtype=np.uint8)  # of 1280x720
-    np.testing.assert_allclose(network.infer(Picture(half, scale=2))[0].box, [200, 120, 240, 140])
 
 
 @pytest.mark.parametrize(

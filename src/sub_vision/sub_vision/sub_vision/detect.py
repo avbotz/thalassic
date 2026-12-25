@@ -118,7 +118,7 @@ def main(argv=None) -> int:
                 if network.spec.spans
                 for region in crops.sweep(view, network.input_size)
             ]
-        detections, _, errors = look.detect(view, image, 1, looks, labels, game, None)
+        detections, _, errors = look.detect(view, image, looks, labels, game, None)
         for error in errors:
             print(f"{file}: a network failed: {error}", file=sys.stderr)
             failed = True

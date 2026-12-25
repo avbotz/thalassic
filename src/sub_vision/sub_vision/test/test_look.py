@@ -1,6 +1,5 @@
 import cv2
 import numpy as np
-import pytest
 
 from sub_description.game import load_game
 from sub_vision import look
@@ -29,12 +28,12 @@ class FakeNetwork:
         self.input_size = (640, 640)
 
     def infer(self, picture):
-        image, offset, scale = picture._image, picture._offset, picture._scale
-        self.calls.append((image.shape[:2], offset, scale))
+        image, offset = picture._image, picture._offset
+        self.calls.append((image.shape[:2], offset))
         if self.error:
             raise self.error
         x, y = offset
-        height, width = (side * scale for side in image.shape[:2])
+        height, width = image.shape[:2]
         inside = [x, y, x + width, y + height]
         found = []
         for label, box in self.boxes:
@@ -45,9 +44,9 @@ class FakeNetwork:
         return found
 
 
-def detect(looks, image=None, scale=1, labels=LABELS, floor=FLOOR):
-    image = np.zeros((1024 // scale, 1280 // scale, 3), np.uint8) if image is None else image
-    return look.detect(VIEW, image, scale, looks, labels, GAME, floor)
+def detect(looks, image=None, floor=FLOOR):
+    image = np.zeros((1024, 1280, 3), np.uint8) if image is None else image
+    return look.detect(VIEW, image, looks, LABELS, GAME, floor)
 
 
 def test_what_several_networks_find_is_one_list():
@@ -63,7 +62,7 @@ def test_only_looks_at_the_whole_frame_count_as_looking_for_something():
     network = FakeNetwork([("fire", (700, 500, 760, 560))])
     region = Region(500, 300, 640, 640)
     detections, looked_for, _ = detect([Look(network, region, "bin_SURVEY_1")])
-    assert network.calls == [((640, 640), (500, 300), 1.0)]
+    assert network.calls == [((640, 640), (500, 300))]
     np.testing.assert_array_equal(detections[0].box, [700, 500, 760, 560])
     assert not looked_for
 
@@ -103,22 +102,19 @@ def test_a_network_that_sees_it_everywhere_does_not_drown_the_rest():
     assert looked_for == {"blood"}  # which fires are missing nobody can say
 
 
-def draw(length, width, colour, scale=1):
+def draw(length, width, colour):
     """A bar 0.4 m above the floor, across the down camera's image."""
     image = np.full((1024, 1280, 3), (190, 170, 110), np.uint8)
     pixels = np.array([length, width]) * 931 / (-0.4 - FLOOR - 0.44)
     middle, half = np.array([640, 512]), pixels / 2
     corners = np.array([middle - half, middle + half]).round().astype(int)
     cv2.rectangle(image, tuple(map(int, corners[0])), tuple(map(int, corners[1])), colour, -1)
-    if scale > 1:
-        image = cv2.resize(image, None, fx=1 / scale, fy=1 / scale, interpolation=cv2.INTER_AREA)
     return image, corners.ravel().astype(float)
 
 
-@pytest.mark.parametrize("scale", [1, 2])
-def test_a_path_gets_its_corners(scale):
-    image, box = draw(1.217, 0.175, (30, 100, 220), scale)
-    detections, *_ = detect([Look(FakeNetwork([("path", box)]))], image, scale)
+def test_a_path_gets_its_corners():
+    image, box = draw(1.217, 0.175, (30, 100, 220))
+    detections, *_ = detect([Look(FakeNetwork([("path", box)]))], image)
     [path] = detections
     assert path.keypoints.shape == (4, 3) and path.keypoints[:, 2].all()
     np.testing.assert_allclose(path.keypoints[:, :2].min(axis=0), box[:2], atol=3)
@@ -132,14 +128,3 @@ def test_what_is_not_shaped_like_the_path_is_not_one():
     assert detect([Look(network)], image)[0] == []
     # From a photograph nobody knows how high the camera was
     assert len(detect([Look(network)], image, floor=None)[0]) == 1
-
-
-def test_an_image_is_read_as_small_as_the_looks_allow():
-    small, large = FakeNetwork([], ["fire"]), FakeNetwork([], ["fire"])
-    large.input_size = (960, 544)
-    size = (1920, 1080)
-    assert look.reduction([Look(small)], size) == 3.0
-    assert look.reduction([Look(small), Look(large)], size) == 2.0
-    assert look.reduction([Look(small), Look(small, Region(0, 0, 640, 640), "gate")], size) == 1.0
-    for label in ("gate", "opening", "torpedo_board"):  # Perception reads what is printed there
-        assert look.reduction([Look(small), Look(FakeNetwork([], [label]))], size) == 1.0

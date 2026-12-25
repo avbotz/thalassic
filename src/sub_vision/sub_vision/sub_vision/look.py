@@ -14,34 +14,23 @@ from sub_vision.detection import Detection, View
 from sub_vision.detector import Picture
 from sub_vision.schedule import Look
 
-# Where one of these is, Perception reads what is printed there off the image: it needs all of it
-READ = {"gate", "torpedo_board", "opening"}
 # Of one label in a frame: all that three courses side by side show. A network that finds a hundred
 # openings in a wall would keep Perception busy for seconds
 MOST = 20
 
 
-def reduction(looks: Sequence[Look], size: tuple[int, int]) -> float:
-    """How many times smaller than the camera's an image may be read for these looks."""
-    if any(look.region or look.network.spec.labels & READ for look in looks):
-        return 1.0
-    return min(crops.shrink(size, look.network.input_size) for look in looks)
-
-
 def detect(
     view: View,
     image_bgr: np.ndarray,
-    scale: float,
     looks: Sequence[Look],
     labels: frozenset[str],
     game: Game,
     floor: float | None,
 ) -> tuple[list[Detection], frozenset[str], list[Exception]]:
-    """What ``looks`` find of ``labels`` in an image ``scale`` times smaller than the camera's, one
-    detection for each thing; the labels that were looked for in all of it; and what stopped any of
-    the networks. ``floor`` is the pool floor's z in odom, None if the view may be from anywhere."""
+    """What ``looks`` find of ``labels`` in an image, one detection for each thing; the labels that
+    were looked for in all of it; and what stopped any of the networks. ``floor`` is the pool floor's z in odom, None if the view may be from anywhere."""
     found, looked_for, errors = [], set(), []
-    whole = Picture(image_bgr, scale=scale)
+    whole = Picture(image_bgr)
     for look in looks:
         network, region = look.network, look.region
         size = (region.width, region.height) if region else view.size
@@ -67,9 +56,8 @@ def detect(
         if d.label == "path" and d.keypoints is None:
             path = game.props["path"]
             top = None if floor is None else floor + path["height"]
-            corners = marker.corners(
-                image_bgr, scale, d.box, view, (path["length"], path["width"]), top
-            )
+            size = path["length"], path["width"]
+            corners = marker.corners(image_bgr, d.box, view, size, top)
             if corners is None:  # path_marker also finds other things that are orange
                 continue
             d = replace(d, keypoints=corners)
