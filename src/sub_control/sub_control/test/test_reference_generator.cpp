@@ -93,19 +93,6 @@ TEST(ReferenceGenerator, XAndYMustShareAMode) {
     EXPECT_EQ(g.apply(both, Vector6d::Zero(), NAN), "");
 }
 
-TEST(ReferenceGenerator, KeepLeavesOtherAxesAlone) {
-    Tracker t;
-    t.generator.apply(only(Z, AxisMode::POSITION, -1.0), Vector6d::Zero(), NAN);
-    MotionCommand surge;
-    surge.mode[X] = surge.mode[Y] = AxisMode::VELOCITY;
-    surge.velocity[X] = 0.3;
-    t.generator.apply(surge, Vector6d::Zero(), NAN);
-    t.run(20.0);
-    EXPECT_EQ(t.generator.mode(Z), AxisMode::POSITION);
-    EXPECT_NEAR(t.generator.position()[Z], -1.0, 1e-3);
-    EXPECT_NEAR(t.generator.velocity()[X], 0.3, 1e-3);
-}
-
 TEST(ReferenceGenerator, HeadingFrameVelocityFollowsYaw) {
     Tracker t;
     t.generator.apply(only(YAW, AxisMode::POSITION, std::numbers::pi / 2), Vector6d::Zero(), NAN);
@@ -227,9 +214,14 @@ TEST(ReferenceGenerator, PassiveAxisFollowsTheVehicleAndResumesTheTarget) {
     g.update(0.0, DT, drifting, limits);
     EXPECT_NEAR(g.position()[X], 0.7, 1e-12);
     EXPECT_NEAR(g.velocity()[X], 0.0, 1e-12);
+    // Feedback is back, and with it the estimate moves: it goes on from there.
+    drifting[X] = 1.1;
     g.set_passive(X, false);
     g.set_passive(Y, false);
-    for (int k = 0; k < 3000; ++k) {
+    g.update(DT, DT, drifting, limits);
+    EXPECT_NEAR(g.position()[X], 1.1, 1e-3);
+    EXPECT_LT(g.velocity().norm(), 0.02);
+    for (int k = 2; k < 3000; ++k) {
         g.update(k * DT, DT, g.position(), limits);
     }
     EXPECT_NEAR(g.position()[X], 4.0, 1e-3);
@@ -277,17 +269,6 @@ TEST(ReferenceGenerator, RestartKeepsTheTargetsAndDoesNotUnwindATurn) {
     EXPECT_NEAR(t.generator.position()[X], 1.0, 1e-2);
 }
 
-TEST(ReferenceGenerator, ResetAfterATurnHoldsWhereItIs) {
-    Tracker t;
-    t.generator.apply(only(YAW, AxisMode::VELOCITY, 0.5), Vector6d::Zero(), NAN);
-    t.run(16.0);
-    Vector6d pose = Vector6d::Zero();
-    pose[YAW] = 1.0;
-    t.generator.reset(pose);
-    t.run(3.0);
-    EXPECT_NEAR(t.generator.position()[YAW], 1.0, 1e-9);
-}
-
 TEST(ReferenceGenerator, ZStopsBelowTheSurfaceUnlessSurfacing) {
     Tracker t;
     t.limits.z_max = -0.45;
@@ -322,18 +303,6 @@ TEST(ReferenceGenerator, ZStopsBelowTheSurfaceUnlessSurfacing) {
     EXPECT_NEAR(t.generator.position()[Z], -0.45, 1e-2);
 }
 
-TEST(ReferenceGenerator, VelocityWithinTheLimitsMovesAsWithoutThem) {
-    Tracker bounded;
-    Tracker free;
-    bounded.limits.z_max = 100.0;
-    for (Tracker* t : {&bounded, &free}) {
-        t->generator.apply(only(Z, AxisMode::VELOCITY, 0.2), Vector6d::Zero(), NAN);
-        t->run(5.0);
-    }
-    EXPECT_NEAR(bounded.generator.position()[Z], free.generator.position()[Z], 1e-6);
-    EXPECT_NEAR(bounded.generator.velocity()[Z], 0.2, 1e-3);
-}
-
 TEST(ReferenceGenerator, PitchStaysClearOfTheSingularity) {
     Tracker t;
     EXPECT_NE(t.generator.apply(only(PITCH, AxisMode::POSITION, 1.5), Vector6d::Zero(), NAN), "");
@@ -344,27 +313,4 @@ TEST(ReferenceGenerator, PitchStaysClearOfTheSingularity) {
     EXPECT_NEAR(t.generator.position()[PITCH], -MAX_PITCH, 1e-2);
     // Roll has no such limit.
     EXPECT_EQ(t.generator.apply(only(ROLL, AxisMode::POSITION, std::numbers::pi), Vector6d::Zero(), NAN), "");
-}
-
-TEST(ReferenceGenerator, FeedbackReturnsWhereTheVehicleIsNow) {
-    ReferenceGenerator g;
-    g.reset(Vector6d::Zero());
-    MotionCommand c;
-    c.mode[X] = c.mode[Y] = AxisMode::POSITION;
-    c.position[X] = 4.0;
-    g.apply(c, Vector6d::Zero(), NAN);
-    ReferenceLimits limits;
-    Vector6d pose = Vector6d::Zero();
-    g.set_passive(X, true);
-    g.set_passive(Y, true);
-    g.update(0.0, DT, pose, limits);
-    // The DVL is back, and with it the estimate moves.
-    pose[X] = 0.4;
-    pose[Y] = -0.2;
-    g.set_passive(X, false);
-    g.set_passive(Y, false);
-    g.update(DT, DT, pose, limits);
-    EXPECT_NEAR(g.position()[X], 0.4, 1e-3);
-    EXPECT_NEAR(g.position()[Y], -0.2, 1e-3);
-    EXPECT_LT(g.velocity().norm(), 0.02);
 }

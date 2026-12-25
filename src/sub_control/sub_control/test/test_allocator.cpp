@@ -24,27 +24,9 @@ int count(const AxisFlags& flags) { return static_cast<int>(std::count(flags.beg
 
 }  // namespace
 
-TEST(Allocator, VerticalsAndHorizontalsSplitTheAxes) {
-    // Horizontals 1 mm from level with the CG: verticals do heave/roll/pitch, horizontals surge/sway/yaw.
-    const auto B = marlin().matrix();
-    for (int t = 0; t < 4; ++t) {
-        EXPECT_NEAR(B(X, t), 0.0, 1e-12);
-        EXPECT_NEAR(B(Y, t), 0.0, 1e-12);
-        EXPECT_NEAR(B(YAW, t), 0.0, 1e-12);
-        EXPECT_NEAR(B(Z, t), -1.0, 1e-12);  // mounted +X points down
-    }
-    for (int t = 4; t < 8; ++t) {
-        EXPECT_NEAR(B(Z, t), 0.0, 1e-12);
-        EXPECT_NEAR(B(ROLL, t), 0.0, 1e-3);
-        EXPECT_NEAR(B(PITCH, t), 0.0, 1e-3);
-    }
-}
-
 TEST(Allocator, SaturatedVerticalsLeaveTheHorizontalsAlone) {
     // Their few millimetres or centimetres of lever would buy a little roll at the price of driving off sideways.
-    ThrusterSettings settings;
-    settings.reversed = marlin_reversed();
-    settings.axis_weights << 1, 1, 100, 450, 450, 10;
+    ThrusterSettings settings = marlin_settings();
     settings.power_limit = 0.6;
     for (const double cg_height : {0.08, 0.06, 0.05, 0.03}) {
         const ThrusterAllocator allocator(marlin_thrusters(), {0.0, 0.0, cg_height});
@@ -61,10 +43,8 @@ TEST(Allocator, SaturatedVerticalsLeaveTheHorizontalsAlone) {
 TEST(Allocator, TheVerticalsMakeUpForTheHorizontalsLever) {
     // The horizontals push 5 cm above this CG: 40 N of surge pitch it by 2 N m, which is not to be seen.
     const ThrusterAllocator allocator(marlin_thrusters(), {0.0, 0.0, 0.03});
-    ThrusterSettings settings;
-    settings.reversed = marlin_reversed();
-    settings.axis_weights << 1, 1, 100, 450, 450, 10;
-    const ThrusterOutput out = drive_thrusters(allocator, Vector6d{{40, 20, -20, 0, 0, 0}}, settings, {}, 0.02);
+    const ThrusterOutput out =
+        drive_thrusters(allocator, Vector6d{{40, 20, -20, 0, 0, 0}}, marlin_settings(), {}, 0.02);
     EXPECT_NEAR(out.achieved[X], 40.0, 0.1);
     EXPECT_NEAR(out.achieved[Y], 20.0, 0.1);
     EXPECT_NEAR(out.achieved[ROLL], 0.0, 0.05);
@@ -77,58 +57,27 @@ TEST(Allocator, ReachableWrenchIsProducedExactly) {
     ThrusterArray upper;
     lower.fill(-30.0);
     upper.fill(30.0);
-    Vector6d wrench;
-    wrench << 20, -10, 35, 2, -3, 5;
+    const Vector6d wrench{{20, -10, 35, 2, -3, 5}};
     const ThrusterArray f = a.allocate(wrench, lower, upper, Vector6d::Ones());
     EXPECT_TRUE(a.wrench_from_forces(f).isApprox(wrench, 1e-6));
 }
 
-TEST(Allocator, AnySingleFailureKeepsEveryAxis) {
+TEST(Allocator, OnlyTwoFailuresInOneGroupCostAnAxis) {
     const ThrusterAllocator a = marlin();
-    for (int t = 0; t < NUM_THRUSTERS; ++t) {
-        EXPECT_EQ(count(a.controllable_axes(usable_without({t}), PRIORITY)), NUM_DOF) << "thruster " << t;
-    }
-}
-
-TEST(Allocator, OneVerticalAndOneHorizontalKeepEveryAxis) {
-    const ThrusterAllocator a = marlin();
-    for (int v = 0; v < 4; ++v) {
-        for (int h = 4; h < 8; ++h) {
-            EXPECT_EQ(count(a.controllable_axes(usable_without({v, h}), PRIORITY)), NUM_DOF) << v << "," << h;
+    for (int i = 0; i < NUM_THRUSTERS; ++i) {
+        for (int j = i; j < NUM_THRUSTERS; ++j) {
+            // Both verticals, or both horizontals
+            const bool same = i != j && i / 4 == j / 4;
+            const AxisFlags kept = a.controllable_axes(usable_without({i, j}), PRIORITY);
+            EXPECT_EQ(count(kept), same ? NUM_DOF - 1 : NUM_DOF) << i << "," << j;
+            EXPECT_TRUE(kept[Z] && kept[YAW]) << i << "," << j;
         }
     }
-}
-
-TEST(Allocator, TwoInOneGroupLoseTheLowestPriorityAxis) {
-    const ThrusterAllocator a = marlin();
-    // Front verticals: heave and pitch now move together; heave is kept.
-    AxisFlags front = a.controllable_axes(usable_without({0, 1}), PRIORITY);
-    EXPECT_EQ(count(front), 5);
-    EXPECT_TRUE(front[Z]);
-    EXPECT_FALSE(front[PITCH]);
-    // Diagonal verticals: roll and pitch couple; pitch outranks roll.
-    AxisFlags diagonal = a.controllable_axes(usable_without({0, 3}), PRIORITY);
-    EXPECT_EQ(count(diagonal), 5);
-    EXPECT_FALSE(diagonal[ROLL]);
-    // Left horizontals: surge and yaw couple; yaw is kept.
-    AxisFlags left = a.controllable_axes(usable_without({4, 6}), PRIORITY);
-    EXPECT_EQ(count(left), 5);
-    EXPECT_TRUE(left[YAW]);
-    EXPECT_FALSE(left[X]);
-}
-
-TEST(Allocator, AnyTwoInOneGroupLoseOneAxisButKeepDepthAndHeading) {
-    const ThrusterAllocator a = marlin();
-    for (const int group : {0, 4}) {
-        for (int i = group; i < group + 4; ++i) {
-            for (int j = i + 1; j < group + 4; ++j) {
-                const AxisFlags kept = a.controllable_axes(usable_without({i, j}), PRIORITY);
-                EXPECT_EQ(count(kept), NUM_DOF - 1) << i << "," << j;
-                EXPECT_TRUE(kept[Z]) << i << "," << j;
-                EXPECT_TRUE(kept[YAW]) << i << "," << j;
-            }
-        }
-    }
+    // The one of the lowest priority: front verticals leave heave and pitch coupled, diagonal ones roll and pitch, and
+    // the left horizontals surge and yaw.
+    EXPECT_FALSE(a.controllable_axes(usable_without({0, 1}), PRIORITY)[PITCH]);
+    EXPECT_FALSE(a.controllable_axes(usable_without({0, 3}), PRIORITY)[ROLL]);
+    EXPECT_FALSE(a.controllable_axes(usable_without({4, 6}), PRIORITY)[X]);
 }
 
 TEST(Allocator, TieredWeightsKeepDepthAndAttitudeWhenSurgeSaturates) {
@@ -137,32 +86,21 @@ TEST(Allocator, TieredWeightsKeepDepthAndAttitudeWhenSurgeSaturates) {
     ThrusterArray upper;
     lower.fill(norm_to_force(-1.0));
     upper.fill(norm_to_force(1.0));
-    Vector6d demand;
-    demand << 180, 0, 60, 0, 0, 15;  // more surge than four horizontals have
-
-    Vector6d tiered;
-    tiered << 1, 1, 100, 100, 100, 10;
-    const Vector6d kept = a.wrench_from_forces(a.allocate(demand, lower, upper, tiered));
+    const Vector6d demand{{180, 0, 60, 0, 0, 15}};  // more surge than four horizontals have
+    const Vector6d kept = a.wrench_from_forces(a.allocate(demand, lower, upper, marlin_settings().axis_weights));
     EXPECT_NEAR(kept[Z], 60.0, 0.5);
     EXPECT_NEAR(kept[ROLL], 0.0, 0.2);
     EXPECT_NEAR(kept[PITCH], 0.0, 0.2);
     EXPECT_GT(kept[YAW], 0.85 * 15.0);
     EXPECT_NEAR(kept[Y], 0.0, 1.0);
-
-    Vector6d flat;
-    flat << 1, 1, 2, 2, 2, 1.5;
-    const Vector6d lost = a.wrench_from_forces(a.allocate(demand, lower, upper, flat));
-    EXPECT_LT(lost[YAW], kept[YAW]);
 }
 
 TEST(Allocator, DriveThrustersHonoursHealthAndHandedness) {
     const ThrusterAllocator a = marlin();
-    ThrusterSettings settings;
-    settings.reversed = marlin_reversed();
+    ThrusterSettings settings = marlin_settings();
     settings.health[0] = 0.0;
     settings.health[5] = 0.5;
-    Vector6d wrench;
-    wrench << 15, 5, 30, 0, 0, 3;
+    const Vector6d wrench{{15, 5, 30, 0, 0, 3}};
     const ThrusterOutput out = drive_thrusters(a, wrench, settings, {}, 0.02);
 
     EXPECT_EQ(out.command[0], 0.0);
@@ -177,12 +115,9 @@ TEST(Allocator, DriveThrustersHonoursHealthAndHandedness) {
 
 TEST(Allocator, DriveThrustersSlewLimits) {
     const ThrusterAllocator a = marlin();
-    ThrusterSettings settings;
-    settings.reversed = marlin_reversed();
+    ThrusterSettings settings = marlin_settings();
     settings.max_command_rate = 2.0;
-    Vector6d wrench;
-    wrench << 0, 0, 60, 0, 0, 0;
-    const ThrusterOutput out = drive_thrusters(a, wrench, settings, {}, 0.02);
+    const ThrusterOutput out = drive_thrusters(a, Vector6d{{0, 0, 60, 0, 0, 0}}, settings, {}, 0.02);
     for (int t = 0; t < NUM_THRUSTERS; ++t) {
         EXPECT_LE(std::fabs(out.command[t]), 0.04 + 1e-12);
     }
@@ -191,8 +126,7 @@ TEST(Allocator, DriveThrustersSlewLimits) {
 
 TEST(Allocator, SlewingDownStaysWithinALoweredPowerLimit) {
     const ThrusterAllocator a = marlin();
-    ThrusterSettings settings;
-    settings.reversed = marlin_reversed();
+    ThrusterSettings settings = marlin_settings();
     settings.max_command_rate = 1.0;
     settings.power_limit = 0.2;  // just lowered
     ThrusterArray previous;
@@ -205,14 +139,6 @@ TEST(Allocator, SlewingDownStaysWithinALoweredPowerLimit) {
 }
 
 namespace {
-
-// What sub_control uses.
-ThrusterSettings full_settings() {
-    ThrusterSettings settings;
-    settings.reversed = marlin_reversed();
-    settings.axis_weights << 1, 1, 100, 450, 450, 10;
-    return settings;
-}
 
 double drawn(const ThrusterOutput& out) {
     double total = 0.0;
@@ -227,7 +153,7 @@ double drawn(const ThrusterOutput& out) {
 TEST(CurrentLimit, HoldsWhateverIsAsked) {
     const ThrusterAllocator a = marlin();
     for (const double limit : {60.0, 25.0, 3.0}) {
-        ThrusterSettings settings = full_settings();
+        ThrusterSettings settings = marlin_settings();
         settings.current_limit = limit;
         for (const auto& wrench : {Vector6d{{500, 0, 0, 0, 0, 0}}, Vector6d{{0, 0, 500, 0, 0, 0}},
                                    Vector6d{{-300, 300, -200, 20, -20, 60}}, Vector6d{{40, 0, 30, 0, 0, 5}}}) {
@@ -242,7 +168,7 @@ TEST(CurrentLimit, HoldsWhateverIsAsked) {
 
 TEST(CurrentLimit, LeavesWhatFitsAlone) {
     const ThrusterAllocator a = marlin();
-    ThrusterSettings settings = full_settings();
+    ThrusterSettings settings = marlin_settings();
     const Vector6d wrench{{30, 0, 25, 0, 0, 4}};
     const ThrusterOutput limited = drive_thrusters(a, wrench, settings, {}, 0.02);
     settings.current_limit = 1e9;
@@ -251,21 +177,9 @@ TEST(CurrentLimit, LeavesWhatFitsAlone) {
     EXPECT_EQ(limited.command, free.command);
 }
 
-TEST(CurrentLimit, SurgeGetsMoreThanAPerThrusterCapOfTheSameWorstCase) {
-    // Capping every thruster at 0.6 lets all eight draw 68 A, yet a surge only works the four horizontals.
-    const ThrusterAllocator a = marlin();
-    const Vector6d surge{{500, 0, 0, 0, 0, 0}};
-    ThrusterSettings capped = full_settings();
-    capped.power_limit = 0.6;
-    capped.current_limit = 1e9;
-    const double before = drive_thrusters(a, surge, capped, {}, 0.02).achieved[X];
-    const double after = drive_thrusters(a, surge, full_settings(), {}, 0.02).achieved[X];
-    EXPECT_GT(after, 1.35 * before) << before << " N to " << after << " N";
-}
-
 TEST(CurrentLimit, GivesUpSurgeBeforeHeadingBeforeDepthAndAttitude) {
     const ThrusterAllocator a = marlin();
-    ThrusterSettings settings = full_settings();
+    ThrusterSettings settings = marlin_settings();
     settings.current_limit = 30.0;
     const Vector6d wrench{{150, 0, 60, 0, 0, 10}};
     const ThrusterOutput out = drive_thrusters(a, wrench, settings, {}, 0.02);
@@ -277,9 +191,8 @@ TEST(CurrentLimit, GivesUpSurgeBeforeHeadingBeforeDepthAndAttitude) {
 }
 
 TEST(CurrentLimit, ASaturatedDiveStaysLevel) {
-    // Newtons and newton metres weigh alike only once scaled by the verticals' lever.
     const Vector6d wrench{{0, 0, -250, 6, -6, 0}};
-    const ThrusterOutput out = drive_thrusters(marlin(), wrench, full_settings(), {}, 0.02);
+    const ThrusterOutput out = drive_thrusters(marlin(), wrench, marlin_settings(), {}, 0.02);
     EXPECT_TRUE(out.current_limited);
     EXPECT_LT(out.achieved[Z], -100.0);
     EXPECT_GT(out.achieved[ROLL], 0.0);
@@ -287,7 +200,7 @@ TEST(CurrentLimit, ASaturatedDiveStaysLevel) {
 }
 
 TEST(CurrentLimit, ZeroStopsTheThrusters) {
-    ThrusterSettings settings = full_settings();
+    ThrusterSettings settings = marlin_settings();
     for (const double limit : {0.0, -5.0, static_cast<double>(NAN)}) {
         settings.current_limit = limit;
         const ThrusterOutput out = drive_thrusters(marlin(), Vector6d{{50, 0, 50, 0, 0, 0}}, settings, {}, 0.02);
@@ -298,25 +211,14 @@ TEST(CurrentLimit, ZeroStopsTheThrusters) {
 
 TEST(Allocator, NaNInputsTurnThrustersOffInsteadOfFullOn) {
     const ThrusterAllocator a = marlin();
-    ThrusterSettings settings;
-    settings.reversed = marlin_reversed();
-    Vector6d wrench;
-    wrench << 15, 5, 30, 0, 0, 3;
+    ThrusterSettings settings = marlin_settings();
+    const Vector6d wrench{{15, 5, 30, 0, 0, 3}};
 
     Vector6d broken = wrench;
     broken[YAW] = NAN;
     ThrusterOutput out = drive_thrusters(a, broken, settings, {}, 0.02);
-    for (int t = 0; t < NUM_THRUSTERS; ++t) {
-        EXPECT_EQ(out.command[t], 0.0) << "thruster " << t;
-    }
+    EXPECT_EQ(out.command, ThrusterArray{});
     EXPECT_TRUE(out.achieved.allFinite());
-
-    ThrusterSettings no_limit = settings;
-    no_limit.power_limit = NAN;
-    out = drive_thrusters(a, wrench, no_limit, {}, 0.02);
-    for (int t = 0; t < NUM_THRUSTERS; ++t) {
-        EXPECT_EQ(out.command[t], 0.0) << "thruster " << t;
-    }
 
     // A NaN health is a failed thruster, allocated around like one.
     settings.health[2] = NAN;

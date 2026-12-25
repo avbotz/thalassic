@@ -9,8 +9,10 @@
 #include "sub_control/reference_generator.hpp"
 #include "sub_control/utils.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <initializer_list>
 #include <numbers>
 
 #include <Eigen/Dense>
@@ -38,6 +40,14 @@ inline std::array<bool, NUM_THRUSTERS> marlin_reversed() {
         reversed[i] = t[i].reversed;
     }
     return reversed;
+}
+
+// What sub_control uses.
+inline ThrusterSettings marlin_settings() {
+    ThrusterSettings settings;
+    settings.reversed = marlin_reversed();
+    settings.axis_weights << 1, 1, 100, 450, 450, 10;
+    return settings;
 }
 
 // The controller's idea of the vehicle.
@@ -133,7 +143,7 @@ struct ClosedLoop {
     ReferenceGenerator generator;
     MotionController controller;
     ThrusterAllocator allocator{marlin_thrusters(), nominal_model().center_of_gravity};
-    ThrusterSettings settings;
+    ThrusterSettings settings{marlin_settings()};
     ReferenceLimits limits;
     ThrusterArray command{};
     std::array<bool, NUM_DOF> active{true, true, true, true, true, true};
@@ -145,12 +155,30 @@ struct ClosedLoop {
     ClosedLoop() {
         controller.set_model(nominal_model());
         controller.set_gains(nominal_gains());
-        settings.reversed = marlin_reversed();
-        settings.axis_weights << 1, 1, 100, 450, 450, 10;
         generator.reset(plant.pose());
     }
 
     void apply(const MotionCommand& command_in) { generator.apply(command_in, plant.pose(), NAN); }
+    void go(double x, double y, double z, double yaw = 0.0) {
+        MotionCommand c;
+        c.mode.fill(AxisMode::POSITION);
+        c.position << x, y, z, 0.0, 0.0, yaw;
+        apply(c);
+    }
+
+    // These thrusters die, and are declared dead: as the node does it, an axis that they alone could move is given up.
+    void fail(std::initializer_list<int> thrusters) {
+        std::array<bool, NUM_THRUSTERS> usable;
+        usable.fill(true);
+        for (const int t : thrusters) {
+            plant.effectiveness[t] = settings.health[t] = 0.0;
+            usable[t] = false;
+        }
+        active = allocator.controllable_axes(usable, {Z, YAW, PITCH, X, Y, ROLL});
+        for (int axis = 0; axis < NUM_DOF; ++axis) {
+            settings.axis_weights[axis] = active[axis] ? settings.axis_weights[axis] : 1e-6;
+        }
+    }
 
     void run(double seconds) {
         const int steps = static_cast<int>(std::round(seconds / dt));
@@ -165,13 +193,15 @@ struct ClosedLoop {
             time += dt;
         }
     }
+    // The most that `what` comes to meanwhile.
+    double most(double seconds, auto what) {
+        double most = what();
+        for (const double end = time + seconds; time < end;) {
+            run(dt);
+            most = std::max(most, static_cast<double>(what()));
+        }
+        return most;
+    }
 };
-
-inline MotionCommand position_command(const Vector6d& pose) {
-    MotionCommand c;
-    c.mode.fill(AxisMode::POSITION);
-    c.position = pose;
-    return c;
-}
 
 #endif  // SUB_CONTROL_TEST_VEHICLE_FIXTURE_HPP_

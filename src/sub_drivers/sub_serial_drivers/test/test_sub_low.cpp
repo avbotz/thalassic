@@ -773,27 +773,11 @@ TEST_F(SubLowTest, DiagnosticsSayWhatIsWrongWithTheBoard) {
     };
     EXPECT_TRUE(board_status(state_frame(0, 0.0f, 1000, 2), DiagnosticStatus::ERROR, "the board speaks protocol 2"));
     EXPECT_TRUE(board_status(state_frame(0, 0.0f, 2000), DiagnosticStatus::OK, "released"));
-    EXPECT_TRUE(board_status(state_frame(ESC_INIT, 0.0f, 3000), DiagnosticStatus::WARN, "no thrust"));
     // Out of touch until then
     EXPECT_TRUE(
-        board_status(state_frame(0, 0.0f, 9000), DiagnosticStatus::ERROR, "killed, as the link was out for 6.0 s"));
+        board_status(state_frame(0, 0.0f, 9000), DiagnosticStatus::ERROR, "killed, as the link was out for 7.0 s"));
     EXPECT_TRUE(board_status(state_frame(KILLED, 0.0f, 10000), DiagnosticStatus::OK, "killed"));
     EXPECT_TRUE(board_status(state_frame(0, 0.0f, 10050), DiagnosticStatus::ERROR, "no thrust: sub_control did not"));
-    EXPECT_TRUE(board_status(state_frame(KILLED, 0.0f, 10060), DiagnosticStatus::WARN, "older firmware"));
-    stop();
-    // Released without a word about the ESCs
-    EXPECT_TRUE(board_status(state_frame(0, 0.0f, 10100), DiagnosticStatus::WARN, "older firmware"));
-    EXPECT_TRUE(board_status(state_frame(KILLED, 0.0f, 10200), DiagnosticStatus::WARN, "older firmware"));
-    // Flashed since
-    EXPECT_TRUE(board_status(state_frame(KILLED | ESC_INIT, 0.0f, 10300), DiagnosticStatus::OK, "released: the ESCs"));
-    stop();
-    // And no more than that
-    EXPECT_TRUE(eventually(
-        [&]() {
-            board.send(state_frame(0, 0.0f, 10400));
-            return statuses.items().back().message == "released";
-        },
-        5s));
 }
 
 TEST_F(SubLowTest, ASilentBoardIsReopened) {

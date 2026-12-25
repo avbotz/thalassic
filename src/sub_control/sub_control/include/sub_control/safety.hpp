@@ -80,6 +80,7 @@ struct RunState {
     PublisherId ekf{};                // whose frame it was in: another one's is a new frame
     double x{0.0}, y{0.0}, yaw{0.0};  // of the vehicle in it
     double heading_offset{0.0};       // [rad] yaw less the IMU's own; NaN if not known
+    bool operator==(const RunState&) const = default;
 };
 
 // Lets a sub_control that crashed during a run go on with it, instead of waiting for a kill cycle nobody can give it:

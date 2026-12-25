@@ -41,8 +41,6 @@ class ThrusterAllocator {
     AxisFlags controllable_axes(const std::array<bool, NUM_THRUSTERS>& usable,
                                 const std::array<int, NUM_DOF>& priority) const;
 
-    const Eigen::Matrix<double, NUM_DOF, NUM_THRUSTERS>& matrix() const { return b_; }
-
    private:
     using Forces = Eigen::Matrix<double, NUM_THRUSTERS, 1>;
 

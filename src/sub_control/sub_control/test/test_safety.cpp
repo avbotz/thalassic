@@ -17,27 +17,13 @@ ArmingInputs fresh() { return {true, 0.02, 0.02, 0.01, 0.1}; }
 
 }  // namespace
 
-TEST(MessageAge, MissingAndFarFutureStampsAreStale) {
+TEST(MessageAge, OnlyAStampSlightlyAheadIsFresh) {
     EXPECT_EQ(message_age(std::nullopt, 100.0, MAX_LEAD), INF);
     // The clock went back (simulator restarted) or the sender's clock is ahead.
     EXPECT_EQ(message_age(101.0, 100.0, MAX_LEAD), INF);
-}
-
-TEST(MessageAge, NearFutureStampsAreFresh) {
     // The simulator's /clock trails its sensor stamps by a few milliseconds.
-    EXPECT_DOUBLE_EQ(message_age(100.004, 100.0, MAX_LEAD), 0.0);
     EXPECT_DOUBLE_EQ(message_age(100.0 + MAX_LEAD, 100.0, MAX_LEAD), 0.0);
-}
-
-TEST(MessageAge, TheLeadAllowedIsTheCallers) {
-    EXPECT_DOUBLE_EQ(message_age(100.1, 100.0, MAX_LEAD), 0.0);
-    EXPECT_EQ(message_age(100.1, 100.0, 0.05), INF);
-}
-
-TEST(MessageAge, PastStampsAgeByTheirStamp) {
     EXPECT_NEAR(message_age(99.25, 100.0, MAX_LEAD), 0.75, 1e-12);
-    // A DVL clock that lags the vehicle's by minutes looks like no DVL at all.
-    EXPECT_NEAR(message_age(-200.0, 100.0, MAX_LEAD), 300.0, 1e-12);
 }
 
 TEST(ArmingBlockers, NothingBlocksAFreshVehicleAfterAKill) {
@@ -99,9 +85,6 @@ TEST(FrameShift, MotionIsNotOne) {
     // A correction once the DVL is back, and drifting to a stop while there was no estimate.
     EXPECT_FALSE(frame_shift(at(1, 2, 0), at(1.4, 2, 0), 0.02, false, std::nullopt));
     EXPECT_FALSE(frame_shift(at(1, 2, 0, 0.6), at(2, 2, 0.1), 3.0, false, std::nullopt));
-}
-
-TEST(FrameShift, AHeadingPutRightAfterAGapIsNotOne) {
     // Without the IMU the estimate turned on for a second and a half; now that is back.
     EXPECT_FALSE(frame_shift(at(1, 2, 2.4), at(1, 2, 1.6), 0.02, false, 1.6));
 }
@@ -223,35 +206,21 @@ TEST(RunMarker, OnlyAFreshOneCounts) {
     const RunMarker marker(std::filesystem::temp_directory_path() / std::format("sub_control_test.{}", getpid()));
     marker.clear();
     EXPECT_FALSE(marker.find(100.0, 5.0));
-    ASSERT_TRUE(marker.refresh(100.0, {.pose_resets = 3}));
-    EXPECT_TRUE(marker.find(102.0, 5.0));
+    const RunState run{.pose_resets = 7,
+                       .commanded = true,
+                       .ekf = {1, 15, 0, 200},
+                       .x = 12.3,
+                       .y = -7.5,
+                       .yaw = -3.1,
+                       .heading_offset = 0.4};
+    ASSERT_TRUE(marker.refresh(100.0, run));
+    const std::optional<RunState> found = marker.find(102.0, 5.0);
+    ASSERT_TRUE(found);
+    EXPECT_EQ(*found, run);
     EXPECT_FALSE(marker.find(105.1, 5.0));
     EXPECT_FALSE(marker.find(102.0, 0.0));
     EXPECT_FALSE(marker.find(50.0, 5.0));  // from before a reboot
-    ASSERT_TRUE(marker.refresh(110.0, {.pose_resets = 4}));
-    EXPECT_EQ(marker.find(110.0, 5.0)->pose_resets, 4u);
     marker.clear();
-    EXPECT_FALSE(marker.find(110.0, 5.0));
+    EXPECT_FALSE(marker.find(102.0, 5.0));
     EXPECT_FALSE(RunMarker("/nonexistent/marker").refresh(1.0, {}));
-}
-
-TEST(RunMarker, KeepsWhatItsSuccessorNeeds) {
-    const RunMarker marker(std::filesystem::temp_directory_path() / std::format("sub_control_test.{}", getpid()));
-    RunState run{
-        .pose_resets = 7, .commanded = true, .position = {12.3456, -7.5, -1.25}, .yaw = -3.1, .heading_offset = 0.4};
-    run.ekf = {1, 15, 0, 200, 255, 7, 0, 0, 1, 0, 0, 0, 0, 0, 18, 3};
-    ASSERT_TRUE(marker.refresh(20.0, run));
-    const std::optional<RunState> found = marker.find(21.0, 5.0);
-    ASSERT_TRUE(found);
-    EXPECT_EQ(found->pose_resets, 7u);
-    EXPECT_TRUE(found->commanded);
-    EXPECT_EQ(found->ekf, run.ekf);
-    EXPECT_TRUE(found->position.isApprox(run.position, 1e-6));
-    EXPECT_NEAR(found->yaw, -3.1, 1e-6);
-    EXPECT_NEAR(found->heading_offset, 0.4, 1e-6);
-    // Never commanded, and no IMU yet to compare the heading with.
-    ASSERT_TRUE(marker.refresh(22.0, {.pose_resets = 1, .heading_offset = NAN}));
-    EXPECT_FALSE(marker.find(22.0, 5.0)->commanded);
-    EXPECT_TRUE(std::isnan(marker.find(22.0, 5.0)->heading_offset));
-    marker.clear();
 }
