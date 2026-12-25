@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from bench import FOCAL, GAME, MATRIX, SIZE, TEMPLATES
+from bench import GAME, TEMPLATES, around, looking, pixels
 
 from sub_vision.detection import Detection, View
 from sub_vision.frame import Frame
@@ -12,7 +12,6 @@ from sub_vision.gate import Gates
 from sub_vision.octagon import Hangings, fit_octagon
 from sub_vision.pose import rot_z
 
-AHEAD = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
 SPEC = GAME.props["octagon"]
 RADIUS = SPEC["radius"]
 PICTURE = np.array([14.0, 0.0, SPEC["picture"]["z"]])
@@ -26,11 +25,9 @@ def look(turned: float, square: bool, towards=0.0, start=9.0) -> tuple[Hangings,
     outline = np.c_[0.0 * a, y * width / 2 - right, z * height / 2 + up]
     images, views = Hangings(GAME, Gates(GAME, TEMPLATES)), []
     for i in range(20):
-        at = np.array([start + 0.1 * i, towards * i / 20.0, -0.95])
-        view = View("front", 0.2 * i, AHEAD, at, MATRIX["front"], np.zeros(5), SIZE["front"])
-        points = (outline @ rot_z(turned).T + PICTURE - at) @ AHEAD
-        pixels = points[:, :2] / points[:, 2:] * FOCAL["front"] + np.array(SIZE["front"]) / 2
-        box = np.array([*pixels.min(axis=0), *pixels.max(axis=0)])
+        at = (start + 0.1 * i, towards * i / 20.0, -0.95)
+        view = looking("front", 0.2 * i, at)
+        box = around(pixels(outline @ rot_z(turned).T + PICTURE, view))
         images.process(Frame(view, [Detection("buoy", 0.9, box)], period=0.2))
         views.append(view)
     return images, views

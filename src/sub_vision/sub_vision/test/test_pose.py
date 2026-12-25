@@ -1,11 +1,11 @@
 import numpy as np
 import pytest
+from bench import AHEAD
 
 from sub_description.game import load_game
 from sub_vision import pose
 
 # Looking along odom +x from the origin: optical x right (-y), y down (-z), z ahead (+x)
-AHEAD = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
 CAMERA = pose.Camera(AHEAD, np.zeros(3), 1000.0)
 GATE = np.array(list(load_game().gate_keypoints.values()))
 TRUTH = np.array([4.0, 0.3, 0.6, 0.2])

@@ -2,14 +2,12 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from bench import AHEAD, DOWN
 from std_msgs.msg import Header
 
 from sub_vision.detection import Detection, View
 from sub_vision.messages import detection_array, prop_array, quaternion, rotation_matrix
 from sub_vision.pose import rot_z
-
-AHEAD = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
-DOWN = np.array([[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]])
 
 
 @pytest.mark.parametrize("mount", [np.eye(3), AHEAD, DOWN], ids=["level", "ahead", "down"])

@@ -5,6 +5,7 @@ from dataclasses import replace
 import cv2
 import numpy as np
 import pytest
+from bench import AHEAD, DOWN
 
 from sub_vision import marker
 from sub_vision.detection import View
@@ -12,8 +13,6 @@ from sub_vision.pose import rot_z
 
 LENGTH, WIDTH = 1.217, 0.175
 TOP = -1.7
-DOWN = np.array([[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]])
-AHEAD = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
 # Blue, green, red of the marker, the floor and its brightest caustics
 ORANGE, FLOOR, LIGHT = (30.0, 110.0, 230.0), (190.0, 170.0, 120.0), (235.0, 235.0, 215.0)
 CLEAR, BLUE, GREEN = (1.0, 1.0, 1.0), (1.0, 0.7, 0.25), (0.6, 1.0, 0.3)

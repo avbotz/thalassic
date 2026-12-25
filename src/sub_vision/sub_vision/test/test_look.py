@@ -1,18 +1,15 @@
 import cv2
 import numpy as np
+from bench import GAME, looking
 
-from sub_description.game import load_game
 from sub_vision import look
 from sub_vision.crops import Region
-from sub_vision.detection import Detection, View
+from sub_vision.detection import Detection
 from sub_vision.detector import Class
 from sub_vision.models import Spec
 from sub_vision.schedule import Look
 
-GAME = load_game()
-MATRIX = np.array([[931.0, 0.0, 640.0], [0.0, 931.0, 512.0], [0.0, 0.0, 1.0]])
-DOWN = np.array([[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]])
-VIEW = View("down", 0.0, DOWN, np.array([0.0, 0.0, -0.4]), MATRIX, np.zeros(5), (1280, 1024))
+VIEW = looking("down", at=(0.0, 0.0, -0.4))
 FLOOR = -2.15
 LABELS = frozenset({"fire", "blood", "path"})
 

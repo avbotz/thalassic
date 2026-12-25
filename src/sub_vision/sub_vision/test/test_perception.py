@@ -19,7 +19,9 @@ from bench import (
     Course,
     Noise,
     Odometry,
+    around,
     error,
+    looking,
     near,
     waypoints,
 )
@@ -30,7 +32,6 @@ from sub_vision.perception import Perception
 from sub_vision.pose import relative, rot_z, spread, wrap
 
 LENS = MATRIX["front"], np.zeros(5), SIZE["front"]
-AHEAD = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])  # the front camera's axes
 GATES = tuple(GAME.art["gate"])  # its pictures
 START = (0.0, 0.0, -1.1, 0.0)
 TO_THE_GATE = [START, near("gate", -2.6, 0.2, z=-1.1)]
@@ -55,8 +56,7 @@ def last(steps):
 def elsewhere(perception, start: float, seconds: int, at=(20.0, 0.0, -1.0), turns=4.0) -> float:
     """The vehicle stands there meanwhile and turns, and no network looks. Returns when that ends."""
     for i in range(seconds):
-        turned = rot_z(2.0 * np.pi * turns * i / seconds)
-        view = View("front", start + i, turned @ AHEAD, np.array(at), *LENS)
+        view = looking("front", start + i, at, 2.0 * np.pi * turns * i / seconds)
         perception.process(view, [], None, frozenset())
     return start + seconds
 
@@ -191,34 +191,21 @@ def test_the_released_models_own_detections(approach, start):
     Beyond 10 m it is up to 4 m and 49 degrees off."""
     recorded = np.load(Path(__file__).parent / "gate_pose_approaches.npz")
     perception, rng = Perception(GAME, gate_within=20.0), np.random.default_rng(0)
-    there, stamp, matrix = np.array([14.5, 0.0, -0.25]), 0.0, MATRIX["front"]
-    ahead = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
+    there, stamp = np.array([14.5, 0.0, -0.25]), 0.0
     published = []
     for name, gate, keypoints, score in zip(
         *(recorded[k] for k in ("approach", "gate", "keypoints", "score")), strict=True
     ):
         if name != approach or gate[0] > start:
             continue
-        turn = rot_z(-gate[3])
         for _ in range(8):
             stamp += 0.125
             found = []
             if score > 0.0:
                 points = keypoints.astype(float) + rng.normal(size=(12, 3)) * (1.0, 1.0, 0.0)
-                box = np.array([*points[:, :2].min(axis=0), *points[:, :2].max(axis=0)])
-                found = [Detection("gate", float(score), box, points)]
-            perception.process(
-                View(
-                    "front",
-                    stamp,
-                    turn @ ahead,
-                    there - turn @ gate[:3],
-                    matrix,
-                    np.zeros(5),
-                    (1920, 1080),
-                ),
-                found,
-            )
+                found = [Detection("gate", float(score), around(points[:, :2]), points)]
+            view = looking("front", stamp, there - rot_z(-gate[3]) @ gate[:3], -gate[3])
+            perception.process(view, found)
             published += [p for p in perception.props() if p.name == "gate"]
     truth = np.array([*there, 0.0])
     assert len({p.id for p in published}) == 1 and len(perception._gates.tracks) == 1
@@ -549,8 +536,7 @@ def test_while_the_dvl_is_silent_what_nobody_sees_becomes_unsure():
             if silent and not any(start <= stamp < end for start, end in silent):
                 perception.heard_dvl(stamp)
             if i % frames == 0:
-                view = View("front", stamp, AHEAD, np.array([0.0, 0.0, -1.0]), *LENS)
-                perception.process(view, [], None, frozenset())
+                perception.process(looking("front", stamp), [], None, frozenset())
         [gate] = perception.props()
         return np.sqrt(gate.covariance[1, 1])
 

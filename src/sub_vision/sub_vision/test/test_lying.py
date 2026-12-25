@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from bench import FOCAL, GAME, MATRIX, SIZE
+from bench import GAME, SIZE, around, looking, pixels
 
 from sub_vision.detection import Detection, View
 from sub_vision.frame import Frame
@@ -12,7 +12,6 @@ from sub_vision.pose import rot_z
 FLOOR = -2.15
 MARKER = np.array([3.0, 0.5, FLOOR + 0.463, 0.3])
 LENGTH, WIDTH = GAME.props["path"]["length"], GAME.props["path"]["width"]
-DOWN = np.array([[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]])  # up in the image is ahead
 
 
 def test_a_corner_that_is_not_in_the_image_says_nothing_of_where_it_is():
@@ -22,17 +21,14 @@ def test_a_corner_that_is_not_in_the_image_says_nothing_of_where_it_is():
 
     def ahead(stamp: float, x: float, y: float) -> tuple[Frame, int]:
         """From the front, with the marker lying across the way."""
-        at = MARKER[:3] + np.array([-x, y, 1.0])
-        turn = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
-        seen_from = View("front", stamp, turn, at, MATRIX["front"], np.zeros(5), SIZE["front"])
+        seen_from = looking("front", stamp, MARKER[:3] - (x, -y, -1.0))
         corners = np.array([(1, 1), (1, -1), (-1, -1), (-1, 1)]) * (LENGTH / 2, WIDTH / 2)
-        there = np.c_[corners, np.zeros(4)] @ rot_z(MARKER[3] + 1.0).T + MARKER[:3] - at
-        rays = there @ turn
-        pixels = rays[:, :2] / rays[:, 2:] * FOCAL["front"] + np.array(SIZE["front"]) / 2
-        inside = ((pixels > 0) & (pixels < SIZE["front"])).all(axis=1)
-        pixels = np.clip(pixels, 0, SIZE["front"])
-        box = np.array([*pixels.min(axis=0), *pixels.max(axis=0)])
-        found = Detection("path", 0.8, box, np.c_[pixels, np.where(inside, 0.9, 0.05)])
+        there = np.c_[corners, np.zeros(4)] @ rot_z(MARKER[3] + 1.0).T + MARKER[:3]
+        found = pixels(there, seen_from)
+        inside = ((found > 0) & (found < SIZE["front"])).all(axis=1)
+        found = np.clip(found, 0, SIZE["front"])
+        scored = np.c_[found, np.where(inside, 0.9, 0.05)]
+        found = Detection("path", 0.8, around(found), scored)
         return Frame(seen_from, [found], period=0.2, floor=FLOOR), int(inside.sum())
 
     for i in range(10):
@@ -61,9 +57,7 @@ def behind_its_wall(v: View, picture: float, rim: float) -> Detection:
     low = np.maximum(low, (middle - opening) * below / above)
     high = np.minimum(high, (middle + opening) * below / above)
     corners = np.array([(x, y, below) for x in (low[0], high[0]) for y in (low[1], high[1])])
-    ahead = corners @ v.rotation
-    pixels = ahead[:, :2] / ahead[:, 2:] * FOCAL["down"] + np.array(SIZE["down"]) / 2
-    return Detection("fire", 0.8, np.array([*pixels.min(axis=0), *pixels.max(axis=0)]))
+    return Detection("fire", 0.8, around(pixels(corners + v.position, v)))
 
 
 def test_a_crates_wall_does_not_seem_to_raise_the_pictures():
@@ -74,8 +68,7 @@ def test_a_crates_wall_does_not_seem_to_raise_the_pictures():
         for beside in (0.1, 0.3):
             crates = Crates(GAME)
             for i in range(14):
-                at = np.array([1.35 + 0.1 * i, beside, -0.7])
-                above = View("down", 0.25 * i, DOWN, at, MATRIX["down"], np.zeros(5), SIZE["down"])
+                above = looking("down", 0.25 * i, (1.35 + 0.1 * i, beside, -0.7))
                 found = behind_its_wall(above, crate.picture, crate.rim)
                 crates.process(Frame(above, [found], period=0.25, floor=FLOOR))
             [track] = crates.tracks
@@ -90,15 +83,12 @@ def picture(v: View, aside=0.0, size=1.0) -> Detection:
     """A crate's whole picture, ``aside`` [m] of its place and so many times as large."""
     half = 0.71 / 2.0 * GAME.props["bins"]["image"] * size
     middle = CRATE + np.array([0.0, aside, GAME.crates[0].picture])
-    ends = np.array([(-half, -half, 0.0), (half, half, 0.0)]) + middle - v.position
-    pixels = (ends @ v.rotation)[:, :2] / (ends @ v.rotation)[:, 2:] * FOCAL["down"]
-    pixels = np.sort(pixels, axis=0) + np.array(SIZE["down"]) / 2
-    return Detection("fire", 0.8, pixels.ravel())
+    ends = np.array([(-half, -half, 0.0), (half, half, 0.0)]) + middle
+    return Detection("fire", 0.8, around(pixels(ends, v)))
 
 
 def over_the_crate(stamp: float, beside: float, high: float) -> View:
-    at = CRATE + np.array([0.0, beside, GAME.crates[0].picture + high])
-    return View("down", stamp, DOWN, at, MATRIX["down"], np.zeros(5), SIZE["down"])
+    return looking("down", stamp, CRATE + np.array([0.0, beside, GAME.crates[0].picture + high]))
 
 
 @pytest.mark.parametrize("size", [0.2, 0.5, 1.0, 2.0, 4.0])

@@ -5,16 +5,14 @@ from dataclasses import replace
 import cv2
 import numpy as np
 import pytest
-from bench import FOCAL, GAME, MATRIX, SIZE, TEMPLATES
+from bench import AHEAD, FOCAL, GAME, MATRIX, SIZE, TEMPLATES, around, looking, pixels
 
 from sub_vision.detection import Detection, View
 from sub_vision.frame import Frame
 from sub_vision.gate import Gates
-from sub_vision.pose import rot_z
 from sub_vision.slalom import Poles
 from sub_vision.tracker import CONFIRM_SIGHTINGS, FORGET_AFTER, assign
 
-AHEAD = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
 POLE = np.array([3.0, 0.4, -1.2])
 
 
@@ -35,15 +33,7 @@ def box(at, camera=(0.0, 0.0, -1.1), label="red_pole", off=(0.0, 0.0, 0.0, 0.0))
 
 
 def see(poles, stamp, *found, camera=(0.0, 0.0, -1.1), yaw=0.0, period=0.1, **options):
-    view = View(
-        "front",
-        stamp,
-        rot_z(yaw) @ AHEAD,
-        np.array(camera),
-        MATRIX["front"],
-        np.zeros(5),
-        SIZE["front"],
-    )
+    view = looking("front", stamp, camera, yaw)
     return poles.process(Frame(view, found, period=period, **options))
 
 
@@ -235,13 +225,10 @@ def test_a_pole_that_passes_behind_a_gates_leg_is_still_there(seed):
     behind, numbers = np.array([6.5, 1.9, -1.2]), set()
     for i in range(40):
         camera = (0.02 * i, 1.6 - 0.07 * i, -1.1)
-        view = View(
-            "front", 0.1 * i, AHEAD, np.array(camera), MATRIX["front"], np.zeros(5), SIZE["front"]
-        )
-        seen = (gates.keypoints + gate[:3] - camera) @ AHEAD
-        points = seen[:, :2] / seen[:, 2:] * FOCAL["front"] + np.array(SIZE["front"]) / 2
-        ends = np.array([*points.min(axis=0), *points.max(axis=0)])
-        found = [Detection("gate", 0.9, ends, np.c_[points, np.ones(12)])] if i > 8 else []
+        view = looking("front", 0.1 * i, camera)
+        points = pixels(gates.keypoints + gate[:3], view)
+        whole = Detection("gate", 0.9, around(points), np.c_[points, np.ones(12)])
+        found = [whole] if i > 8 else []
         frame = Frame(
             view, [*found, *(box(p, camera, off=rng.normal(size=4) * 5.0) for p in (behind, leg))]
         )
@@ -265,8 +252,7 @@ def test_all_find_a_box_though_two_are_nearest_to_one():
 
     def at(*middles) -> Frame:
         boxes = [np.array([x - 10.0, 400.0, x + 10.0, 600.0]) for x in middles]
-        view = View("front", 0.0, AHEAD, np.zeros(3), MATRIX["front"], np.zeros(5), SIZE["front"])
-        return Frame(view, [Detection("red_pole", 0.8, box) for box in boxes])
+        return Frame(looking("front"), [Detection("red_pole", 0.8, box) for box in boxes])
 
     expected, seen = at(900.0, 1000.0, 1500.0), at(905.0, 890.0, 1385.0)
     possible = np.ones((3, 3), dtype=bool)

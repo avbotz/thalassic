@@ -2,25 +2,16 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from bench import GAME, looking
 
-from sub_description.game import load_game
-from sub_vision.detection import LABELS, View
+from sub_vision.detection import LABELS
 from sub_vision.detector import Class
 from sub_vision.models import CAMERAS, Spec
 from sub_vision.schedule import EXTRA, Schedule, shown_by
 
-GAME = load_game()
 FAST, SLOW = 0.011, 0.5  # [s] an inference takes on the Orin and on a CPU
 KNOWN = {"gate": (np.array([10.0, 0.0, -0.2]), np.eye(3) * 0.01)}
 PERIOD = {"front": 1 / 24, "down": 1 / 5}
-MATRIX = np.array([[1361.0, 0.0, 960.0], [0.0, 1361.0, 540.0], [0.0, 0.0, 1.0]])
-AHEAD = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
-DOWN = np.array([[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]])
-
-
-def view(camera: str) -> View:
-    size, rotation = ((1920, 1080), AHEAD) if camera == "front" else ((1280, 1024), DOWN)
-    return View(camera, 0.0, rotation, np.array([0.0, 0.0, -1.0]), MATRIX, np.zeros(5), size)
 
 
 def network(name, cameras, labels, cost=FAST, **more):
@@ -65,7 +56,7 @@ def drive(schedule: Schedule, seconds: float, known=None):
             continue
         camera = last = ready[0]
         due[camera] = (np.floor(now / PERIOD[camera]) + 1) * PERIOD[camera]
-        looks = schedule.plan(view(camera), known or {})
+        looks = schedule.plan(looking(camera), known or {})
         took = sum(look.network.cost for look in looks)
         now, busy = now + took, busy + took
         if looks:
@@ -139,7 +130,7 @@ def test_the_time_of_a_long_pause_is_not_saved_up():
     schedule.focus_on(["slalom_1", "slalom_2"])
     schedule.idle(60.0)
     known = {"slalom_1": (np.array([8.0, 0.0, -1.2]), np.eye(3) * 0.01)}
-    frames = [names(schedule.plan(view("front"), known)) for _ in range(10)]
+    frames = [names(schedule.plan(looking("front"), known)) for _ in range(10)]
     assert len(frames[0]) == 3
     assert sum(map(len, frames)) <= 10 + 2 + EXTRA * 10  # those needed, those saved, and the share
 
@@ -196,4 +187,4 @@ def test_a_span_for_a_prop_that_does_not_exist_is_refused():
 def test_no_networks_at_all():
     schedule = Schedule([], GAME)
     schedule.idle(1.0)
-    assert schedule.plan(view("front"), {}) == []
+    assert schedule.plan(looking("front"), {}) == []

@@ -14,6 +14,7 @@ import numpy as np
 
 from sub_description.game import load_game
 from sub_description.vehicle import load_vehicle
+from sub_vision.detect import LEVEL
 from sub_vision.detection import Detection, View
 from sub_vision.pose import rot_z, wrap
 
@@ -27,6 +28,7 @@ MATRIX = {
     c: np.array([[FOCAL[c], 0.0, SIZE[c][0] / 2], [0.0, FOCAL[c], SIZE[c][1] / 2], [0.0, 0.0, 1.0]])
     for c in SIZE
 }
+AHEAD, DOWN = LEVEL["front"], LEVEL["down"]
 FLOOR = -2.1  # where the props' feet are
 
 # The farthest each label is found from, where the released models and 1080p frames get to [m]
@@ -519,6 +521,23 @@ def error(pose, truth) -> np.ndarray:
     off = np.asarray(pose) - truth
     off[3] = wrap(off[3])
     return off
+
+
+def looking(camera: str, stamp=0.0, at=(0.0, 0.0, -1.0), yaw=0.0) -> View:
+    """The view of a level vehicle's camera that is turned by ``yaw``."""
+    lens = MATRIX[camera], np.zeros(5), SIZE[camera]
+    return View(camera, stamp, rot_z(yaw) @ LEVEL[camera], np.array(at, dtype=float), *lens)
+
+
+def pixels(points: np.ndarray, view: View) -> np.ndarray:
+    """Where ``points`` in odom are in its image."""
+    seen = (points - view.position) @ view.rotation
+    return seen[:, :2] / seen[:, 2:] * view.matrix[0, 0] + view.matrix[:2, 2]
+
+
+def around(points: np.ndarray) -> np.ndarray:
+    """The box of these."""
+    return np.array([*points.min(axis=0), *points.max(axis=0)])
 
 
 def near(place: str, x: float, y: float, yaw: float = 0.0, z: float = -1.2) -> tuple[float, ...]:

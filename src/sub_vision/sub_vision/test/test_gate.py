@@ -1,14 +1,14 @@
 import cv2
 import numpy as np
 import pytest
-from bench import FOCAL, GAME, MATRIX, SIZE, TEMPLATES
+from bench import GAME, SIZE, TEMPLATES, around, looking
+from bench import pixels as in_image
 
 from sub_vision.detection import CORNERS, KEYPOINTS, Detection, View
 from sub_vision.frame import Frame
 from sub_vision.gate import Gates
 from sub_vision.pose import rot_z
 
-AHEAD = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
 GATE = np.array([5.0, 0.3, -0.3, 0.2])
 
 
@@ -18,25 +18,16 @@ def gates():
 
 
 def view(stamp=0.0, at=(1.0, 0.0, -1.0), yaw=0.0) -> View:
-    return View(
-        "front",
-        stamp,
-        rot_z(yaw) @ AHEAD,
-        np.array(at),
-        MATRIX["front"],
-        np.zeros(5),
-        SIZE["front"],
-    )
+    return looking("front", stamp, at, yaw)
 
 
 def pixels(points, seen_from: View, gate=GATE) -> np.ndarray:
-    there = (points @ rot_z(gate[3]).T + gate[:3] - seen_from.position) @ seen_from.rotation
-    return there[:, :2] / there[:, 2:] * FOCAL["front"] + np.array(SIZE["front"]) / 2
+    return in_image(points @ rot_z(gate[3]).T + gate[:3], seen_from)
 
 
 def detection(keypoints, scores=1.0) -> Detection:
-    box = np.array([*keypoints.min(axis=0), *keypoints.max(axis=0)])
-    return Detection("gate", 0.9, box, np.column_stack([keypoints, np.broadcast_to(scores, 12)]))
+    scored = np.column_stack([keypoints, np.broadcast_to(scores, 12)])
+    return Detection("gate", 0.9, around(keypoints), scored)
 
 
 def look(gates, frames, found, image=None):
@@ -173,9 +164,7 @@ def test_the_labels_of_pictures_name_the_roles_too(gates):
 
     def found(seen_from: View) -> list[Detection]:
         boxes = [(t.label, pixels(t.outline, seen_from)) for t in survey_right]
-        return [
-            Detection(label, 0.9, np.array([*p.min(axis=0), *p.max(axis=0)])) for label, p in boxes
-        ]
+        return [Detection(label, 0.9, around(p)) for label, p in boxes]
 
     look(gates, 8, found)
     np.testing.assert_allclose(gates.tracks[0].mean, GATE, atol=0.02)
@@ -304,8 +293,7 @@ def test_whole_gates_speak_louder_than_a_picture_that_still_fits(gates):
         now = view(3.0 + 0.2 * i, (1.4 + 0.03 * i, 0.0, -1.0))
         found = [detection(pixels(gates.keypoints, now))]
         if i % 2:
-            box = pixels(compass.outline, now, wrong)
-            found = [Detection("compass", 0.9, np.array([*box.min(axis=0), *box.max(axis=0)]))]
+            found = [Detection("compass", 0.9, around(pixels(compass.outline, now, wrong)))]
         gates.process(Frame(now, found, period=0.2))
     assert gates.tracks == [track]
     np.testing.assert_allclose(track.mean, GATE, atol=0.03)
@@ -332,8 +320,7 @@ def test_one_side_alone_does_not_say_which_way_it_is_turned(gates):
 
 
 def seen_as(thing, seen_from: View) -> Detection:
-    box = pixels(thing.outline, seen_from)
-    return Detection(thing.label, 0.9, np.array([*box.min(axis=0), *box.max(axis=0)]))
+    return Detection(thing.label, 0.9, around(pixels(thing.outline, seen_from)))
 
 
 @pytest.mark.parametrize("seed", range(4))

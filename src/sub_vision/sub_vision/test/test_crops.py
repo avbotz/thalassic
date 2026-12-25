@@ -1,7 +1,9 @@
+from dataclasses import replace
 from itertools import pairwise
 
 import numpy as np
 import pytest
+from bench import looking
 
 from sub_vision.crops import Region, close_ups, merge, sweep, whole
 from sub_vision.detection import Detection, View
@@ -9,22 +11,14 @@ from sub_vision.pose import rot_z
 
 SIZE, INPUT = (1920, 1080), (640, 640)
 MATRIX = np.array([[1361.0, 0.0, 960.0], [0.0, 1361.0, 540.0], [0.0, 0.0, 1.0]])
-AHEAD = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])  # of a level camera
 SURE, UNSURE = np.eye(3) * 0.05**2, np.eye(3) * 2.5**2
 
 
 def camera(pitch=0.0, yaw=0.0) -> View:
     c, s = np.cos(pitch), np.sin(pitch)  # up is positive
     tilt = np.array([[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]])
-    return View(
-        "front",
-        0.0,
-        rot_z(yaw) @ tilt @ AHEAD,
-        np.array([0.0, 0.0, -1.0]),
-        MATRIX,
-        np.zeros(5),
-        SIZE,
-    )
+    level = looking("front")
+    return replace(level, rotation=rot_z(yaw) @ tilt @ level.rotation)
 
 
 def looks(position, covariance=SURE, span=1.6, zoom=1.0, view=None):
