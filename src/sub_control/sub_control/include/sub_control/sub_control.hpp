@@ -55,6 +55,9 @@ class SubControl : public rclcpp::Node {
     void altitude_callback(const sensor_msgs::msg::Range::SharedPtr msg);
     void kill_callback(const std_msgs::msg::Bool::SharedPtr msg);
 
+    // Acknowledges its id in control/error and control/status, but not while the pose is being re-zeroed: such a
+    // command is in a frame that is about to end, and its sender has to give it again. Letting go is taken up at any
+    // time.
     void motion_setpoint_callback(const sub_control_interfaces::msg::MotionSetpoint::SharedPtr msg);
 
     void run();
@@ -64,27 +67,22 @@ class SubControl : public rclcpp::Node {
     bool try_arm(const rclcpp::Time& now);
     void set_armed(bool armed);
 
-    // `id` is acknowledged in control/error and control/status, but not while the pose is being re-zeroed: such a
-    // command is in a frame that is about to end, and its sender has to give it again. Letting go is taken up at any
-    // time.
-    void apply_command(const MotionCommand& command, const std::string& source, std::uint64_t id);
     // No thrust from now on, whatever crashes or re-zeroes the pose, until a command asks for motion.
     void let_go();
-    void acknowledge(std::uint64_t id, const std::string& rejected);
+    void acknowledge(std::uint64_t id, bool rejected = false);
     // Asks the EKF to zero x, y and yaw. Stamped with run()'s cycle time so seconds_since() never sees it ahead.
     void request_pose_reset(const rclcpp::Time& now);
     void seed();
     void publish_pose_reset(bool new_run);
     void reset_pose_callback(const std::shared_ptr<std_srvs::srv::Trigger::Response>& response);
-    // Re-zeroes the pose during a run, then holds in the new frame.
-    void start_rebase(const rclcpp::Time& now);
+    // Holds in the new frame, once the pose has been re-zeroed during a run.
     void rebase();
     void update_health();
     void publish_thrusters(const rclcpp::Time& now, const ThrusterArray& command);
     void publish_zero_thrusters(const rclcpp::Time& now);
     // What the EKF should expect of x and y until the DVL says otherwise, and take for measured while it says nothing.
     void publish_expected_velocity(const rclcpp::Time& now);
-    void publish_diagnostics(const rclcpp::Time& now, const ThrusterOutput& output, const Vector6d& wrench);
+    void publish_diagnostics(const rclcpp::Time& now);
     void diagnose_arming(diagnostic_updater::DiagnosticStatusWrapper& status);
     void diagnose_sensors(diagnostic_updater::DiagnosticStatusWrapper& status);
     void diagnose_thrusters(diagnostic_updater::DiagnosticStatusWrapper& status);
@@ -134,7 +132,6 @@ class SubControl : public rclcpp::Node {
     MotionController controller_;
     ThrusterAllocator allocator_;
     AxisFlags controllable_{true, true, true, true, true, true};
-    ThrusterArray last_command_{};
     Vector6d last_wrench_{Vector6d::Zero()};
     ThrusterOutput last_output_;
 
@@ -193,9 +190,9 @@ class SubControl : public rclcpp::Node {
     Hindrance hindrance_;
     bool held_{false};
     std::optional<rclcpp::Time> last_update_time_;
-    // The last MotionSetpoint taken up, and why it was rejected ("" if applied).
+    // The last MotionSetpoint taken up.
     std::uint64_t command_id_{0};
-    std::string command_rejected_;
+    bool command_rejected_{false};
     std::uint64_t rejected_id_{0};
 
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;

@@ -60,18 +60,8 @@ Vector6d vector6(const std::vector<double>& v) { return Eigen::Map<const Vector6
 
 ShaperLimits shaper_limits(const std::vector<double>& v) { return {v[0], v[1], v[2]}; }
 
-bool finite(const nav_msgs::msg::Odometry& msg) {
-    const auto& p = msg.pose.pose;
-    const auto& t = msg.twist.twist;
-    for (const double v :
-         {p.position.x, p.position.y, p.position.z, p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w,
-          t.linear.x, t.linear.y, t.linear.z, t.angular.x, t.angular.y, t.angular.z}) {
-        if (!std::isfinite(v)) {
-            return false;
-        }
-    }
-    return true;
-}
+// normalized() leaves a zero quaternion zero, which would read as level at yaw 0.
+bool is_rotation(const Eigen::Quaterniond& q) { return std::isfinite(q.norm()) && q.norm() > 1e-6; }
 
 // [s] since boot, which no clock step changes and another process can compare with.
 double uptime() {
@@ -284,9 +274,11 @@ void SubControl::update_health() {
 void SubControl::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, const rclcpp::MessageInfo& info) {
     const auto& p = msg->pose.pose;
     const auto& t = msg->twist.twist;
+    const Eigen::Vector3d position(p.position.x, p.position.y, p.position.z);
     const Eigen::Quaterniond orientation(p.orientation.w, p.orientation.x, p.orientation.y, p.orientation.z);
-    // normalized() leaves a zero quaternion zero, which would read as level at yaw 0.
-    if (!finite(*msg) || orientation.norm() < 1e-6) {
+    const Eigen::Vector3d velocity(t.linear.x, t.linear.y, t.linear.z);
+    const Eigen::Vector3d rates(t.angular.x, t.angular.y, t.angular.z);
+    if (!position.allFinite() || !is_rotation(orientation) || !velocity.allFinite() || !rates.allFinite()) {
         RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
                              "ignoring odometry with NaN/inf or no orientation in it");
         return;
@@ -294,11 +286,11 @@ void SubControl::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, con
     odom_frame_ = msg->header.frame_id;
     base_frame_ = msg->child_frame_id;
     VehicleState state = state_;
-    state.position = {p.position.x, p.position.y, p.position.z};
+    state.position = position;
     state.orientation = orientation.normalized();
-    state.linear_velocity = {t.linear.x, t.linear.y, t.linear.z};
+    state.linear_velocity = velocity;
     if (age(imu_rate_time_, this->now()) > GYRO_FRESH) {
-        state.angular_velocity = {t.angular.x, t.angular.y, t.angular.z};
+        state.angular_velocity = rates;
     }
     // Whether the EKF corrects or only predicts x/y and z; unlike the sensor streams, this catches rejected inputs.
     const auto variance = [](double v) { return std::isfinite(v) ? v : std::numeric_limits<double>::infinity(); };
@@ -345,11 +337,10 @@ double SubControl::imu_heading(const rclcpp::Time& stamp) const {
 
 void SubControl::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg) {
     // The gyro is the freshest, least filtered rate, so rate feedback uses it rather than the EKF's copy.
-    const auto& w = msg->angular_velocity;
+    const Eigen::Vector3d rates(msg->angular_velocity.x, msg->angular_velocity.y, msg->angular_velocity.z);
     const auto& q = msg->orientation;
-    if (!std::isfinite(w.x) || !std::isfinite(w.y) || !std::isfinite(w.z) || !std::isfinite(q.x) ||
-        !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w) ||
-        q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w < 1e-6) {
+    const Eigen::Quaterniond orientation(q.w, q.x, q.y, q.z);
+    if (!rates.allFinite() || !is_rotation(orientation)) {
         RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
                              "ignoring IMU data with NaN/inf or no orientation in it");
         return;
@@ -371,8 +362,8 @@ void SubControl::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg) {
             return;
         }
     }
-    state_.angular_velocity = *imu_to_base_ * Eigen::Vector3d(w.x, w.y, w.z);
-    imu_yaw_ = rpy_from_quaternion(Eigen::Quaterniond(q.w, q.x, q.y, q.z).normalized() * imu_to_base_->conjugate()).z();
+    state_.angular_velocity = *imu_to_base_ * rates;
+    imu_yaw_ = rpy_from_quaternion(orientation.normalized() * imu_to_base_->conjugate()).z();
     imu_rate_time_ = imu_time_;
 }
 
@@ -445,7 +436,6 @@ bool SubControl::try_arm(const rclcpp::Time& now) {
             reset_done_.reset();
         }
         recovering_ = false;
-        last_command_.fill(0.0);
         RCLCPP_INFO(this->get_logger(), "armed");
         arming_logged_.reset();
         set_armed(true);
@@ -504,17 +494,13 @@ void SubControl::reset_pose_callback(const std::shared_ptr<std_srvs::srv::Trigge
     } else if (!set_pose_client_->service_is_ready()) {
         response->message = "EKF set_pose is not available";
     } else {
-        start_rebase(this->now());
+        rebasing_ = true;
+        request_pose_reset(this->now());
         response->success = true;
         response->message = commanded_ ? "zeroing x, y and yaw; holding here once the EKF confirms"
                                        : "zeroing x, y and yaw; let go, so the thrusters stay off";
         RCLCPP_INFO(this->get_logger(), "reset_pose: zeroing x, y and yaw");
     }
-}
-
-void SubControl::start_rebase(const rclcpp::Time& now) {
-    rebasing_ = true;
-    request_pose_reset(now);
 }
 
 void SubControl::rebase() {
@@ -546,7 +532,7 @@ void SubControl::rebase() {
     // Currents and buoyancy errors did not turn with the frame.
     controller_.rotate_world(-Eigen::Rotation2Dd(reset_origin_.rotation()).angle());
     // The command in force is not any more, and whoever gave it has to give it again in the new frame.
-    acknowledge(0, "");
+    acknowledge(0);
     rebasing_ = false;
     publish_pose_reset(false);
     RCLCPP_INFO(this->get_logger(), "pose re-zeroed: %s", commanded_ ? "holding here" : "still let go");
@@ -555,10 +541,9 @@ void SubControl::rebase() {
 void SubControl::seed() {
     generator_.reset(measured_pose());
     controller_.reset();
-    last_command_.fill(0.0);
     seeded_ = true;
     heading_offset_.reset();
-    acknowledge(0, "");
+    acknowledge(0);
     publish_pose_reset(true);
 }
 
@@ -643,38 +628,6 @@ bool SubControl::pose_reset_over(const rclcpp::Time& now) {
     return true;
 }
 
-void SubControl::apply_command(const MotionCommand& command, const std::string& source, std::uint64_t id) {
-    if (command.lets_go()) {
-        // At any time: it is in no frame, and whoever sent it may not be there to send it again.
-        let_go();
-        acknowledge(id, "");
-        return;
-    }
-    if (killed_ || !armed_) {
-        RCLCPP_DEBUG(this->get_logger(), "ignoring %s while %s", source.c_str(), killed_ ? "killed" : "not armed");
-        acknowledge(id, killed_ ? "killed" : "not armed");
-        return;
-    }
-    if (!seeded_ || rebasing_) {
-        RCLCPP_WARN(this->get_logger(), "ignoring %s while the pose is being re-zeroed", source.c_str());
-        return;
-    }
-    const std::string rejected = generator_.apply(command, measured_pose(), fresh_altitude(this->now()));
-    if (!rejected.empty()) {
-        RCLCPP_WARN(this->get_logger(), "%s rejected: %s", source.c_str(), rejected.c_str());
-    } else if (generator_.limp()) {
-        let_go();
-    } else {
-        // The last run's mission may still send its stop.
-        commanded_ = commanded_ || command.asks_for_motion();
-        if (held_ && hindrance_.silent(this->now().seconds())) {
-            // Its reference has run on ahead of the estimate, which stands still.
-            generator_.restart(tracked_pose());
-        }
-    }
-    acknowledge(id, rejected);
-}
-
 void SubControl::let_go() {
     if (commanded_) {
         RCLCPP_INFO(this->get_logger(), "let go: no thrust until a command asks for motion");
@@ -690,10 +643,10 @@ void SubControl::let_go() {
     }
 }
 
-void SubControl::acknowledge(std::uint64_t id, const std::string& rejected) {
+void SubControl::acknowledge(std::uint64_t id, bool rejected) {
     command_id_ = id;
     command_rejected_ = rejected;
-    if (!rejected.empty()) {
+    if (rejected) {
         rejected_id_ = id;
     }
 }
@@ -701,7 +654,7 @@ void SubControl::acknowledge(std::uint64_t id, const std::string& rejected) {
 void SubControl::motion_setpoint_callback(const MotionSetpoint::SharedPtr msg) {
     const auto reject = [&](const std::string& reason) {
         RCLCPP_WARN(this->get_logger(), "motion_setpoint rejected: %s", reason.c_str());
-        acknowledge(msg->id, reason);
+        acknowledge(msg->id, true);
     };
     MotionCommand command;
     for (int axis = 0; axis < NUM_DOF; ++axis) {
@@ -746,20 +699,48 @@ void SubControl::motion_setpoint_callback(const MotionSetpoint::SharedPtr msg) {
         // Positive: 0 means latched.
         command.expires = std::max(start + msg->timeout, std::numeric_limits<double>::min());
     }
-    apply_command(command, "motion_setpoint", msg->id);
+    if (command.lets_go()) {
+        // At any time: it is in no frame, and whoever sent it may not be there to send it again.
+        let_go();
+        acknowledge(msg->id);
+        return;
+    }
+    if (killed_ || !armed_) {
+        acknowledge(msg->id, true);
+        return;
+    }
+    if (!seeded_ || rebasing_) {
+        RCLCPP_WARN(this->get_logger(), "ignoring motion_setpoint while the pose is being re-zeroed");
+        return;
+    }
+    const std::string rejected = generator_.apply(command, measured_pose(), fresh_altitude(this->now()));
+    if (!rejected.empty()) {
+        reject(rejected);
+        return;
+    }
+    if (generator_.limp()) {
+        let_go();
+    } else {
+        // The last run's mission may still send its stop.
+        commanded_ = commanded_ || command.asks_for_motion();
+        if (held_ && hindrance_.silent(this->now().seconds())) {
+            // Its reference has run on ahead of the estimate, which stands still.
+            generator_.restart(tracked_pose());
+        }
+    }
+    acknowledge(msg->id);
 }
 
 void SubControl::publish_thrusters(const rclcpp::Time& now, const ThrusterArray& command) {
     sub_control_interfaces::msg::ThrusterCommand msg;
     msg.header.stamp = now;
-    std::ranges::copy(command, msg.command.begin());
+    msg.command = command;
     thruster_pub_->publish(msg);
 }
 
 void SubControl::publish_zero_thrusters(const rclcpp::Time& now) {
-    publish_thrusters(now, ThrusterArray{});
-    last_command_.fill(0.0);
     last_output_ = ThrusterOutput{};
+    publish_thrusters(now, last_output_.command);
     last_wrench_.setZero();
     // Without thrust it goes nowhere, and nothing need hold it.
     hindrance_ = {};
@@ -807,7 +788,7 @@ void SubControl::run() {
 
     if (killed_ || (!armed_ && !try_arm(now))) {
         publish_zero_thrusters(now);
-        publish_diagnostics(now, last_output_, Vector6d::Zero());
+        publish_diagnostics(now);
         return;
     }
     if (const double up = uptime(); up - marked_ >= MARK_EVERY && seeded_ && !rebasing_ && !frame_shift_ &&
@@ -839,7 +820,7 @@ void SubControl::run() {
         failsafe_ = true;
         failsafe_reason_ = failsafe;
         publish_zero_thrusters(now);
-        publish_diagnostics(now, last_output_, Vector6d::Zero());
+        publish_diagnostics(now);
         return;
     }
     if (failsafe_) {
@@ -855,13 +836,14 @@ void SubControl::run() {
         RCLCPP_ERROR(this->get_logger(), "the state estimate jumped: its origin is now where %.2f, %.2f (%.0f deg) was",
                      origin.x(), origin.y(),
                      Eigen::Rotation2Dd(frame_shift_->rotation()).smallestAngle() * 180.0 / std::numbers::pi);
-        start_rebase(now);
+        rebasing_ = true;
+        request_pose_reset(now);
     }
     if (rebasing_) {
         if (!pose_reset_over(now)) {
             // References are in the old frame until the EKF re-zeros: keep the thrust, don't chase or drop the hold.
-            publish_thrusters(now, last_command_);
-            publish_diagnostics(now, last_output_, last_wrench_);
+            publish_thrusters(now, last_output_.command);
+            publish_diagnostics(now);
             return;
         }
         rebase();
@@ -883,7 +865,7 @@ void SubControl::run() {
         // themselves.
         generator_.reset(measured_pose());
         publish_zero_thrusters(now);
-        publish_diagnostics(now, last_output_, Vector6d::Zero());
+        publish_diagnostics(now);
         return;
     }
 
@@ -949,17 +931,15 @@ void SubControl::run() {
                               "non-finite wrench: thrusters off, integrators reset");
         controller_.reset();
         publish_zero_thrusters(now);
-        publish_diagnostics(now, last_output_, Vector6d::Zero());
+        publish_diagnostics(now);
         return;
     }
 
-    const ThrusterOutput output = drive_thrusters(allocator_, wrench, thruster_settings_, last_command_, dt);
-    controller_.achieved(output.achieved, dt);
-    publish_thrusters(now, output.command);
-    last_command_ = output.command;
-    last_output_ = output;
     last_wrench_ = wrench;
-    publish_diagnostics(now, output, wrench);
+    last_output_ = drive_thrusters(allocator_, wrench, thruster_settings_, last_output_.command, dt);
+    controller_.achieved(last_output_.achieved, dt);
+    publish_thrusters(now, last_output_.command);
+    publish_diagnostics(now);
 }
 
 void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
@@ -1003,7 +983,7 @@ void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
     }
 }
 
-void SubControl::publish_diagnostics(const rclcpp::Time& now, const ThrusterOutput& output, const Vector6d& wrench) {
+void SubControl::publish_diagnostics(const rclcpp::Time& now) {
     const Vector6d pose = tracked_pose();
     const Vector6d target = generator_.target();
 
@@ -1011,7 +991,7 @@ void SubControl::publish_diagnostics(const rclcpp::Time& now, const ThrusterOutp
     sub_control_interfaces::msg::Error error;
     error.header.stamp = now;
     error.command_id = command_id_;
-    error.command_rejected = !command_rejected_.empty();
+    error.command_rejected = command_rejected_;
     error.rejected_id = rejected_id_;
     error.altitude = generator_.altitude();
     const bool fresh = odometry_fresh(now);
@@ -1037,32 +1017,32 @@ void SubControl::publish_diagnostics(const rclcpp::Time& now, const ThrusterOutp
 
     sub_control_interfaces::msg::ControllerStatus status;
     status.header.stamp = now;
-    const Vector6d reference_position = generator_.position();
-    const Vector6d reference_velocity = generator_.velocity();
-    const Vector6d reference_acceleration = generator_.acceleration();
-    const Vector6d integral = controller_.integral();
     status.let_go = armed_ && !commanded_;
+    const auto put = [](std::array<double, NUM_DOF>& field, const Vector6d& v) {
+        Eigen::Map<Vector6d>(field.data()) = v;
+    };
+    put(status.target, target);
+    put(status.reference_position, generator_.position());
+    put(status.reference_velocity, generator_.velocity());
+    put(status.reference_acceleration, generator_.acceleration());
+    put(status.wrench_command, last_wrench_);
+    put(status.wrench_achieved, last_output_.achieved);
+    put(status.integral, controller_.integral());
     for (int axis = 0; axis < NUM_DOF; ++axis) {
         // Whoever watches must not take it for held.
         status.mode[axis] = static_cast<uint8_t>(status.let_go ? AxisMode::EFFORT : generator_.mode(axis));
-        const bool angle = axis >= ROLL;
-        status.target[axis] = angle ? wrap_angle(target[axis]) : target[axis];
-        status.reference_position[axis] = angle ? wrap_angle(reference_position[axis]) : reference_position[axis];
-        status.reference_velocity[axis] = reference_velocity[axis];
-        status.reference_acceleration[axis] = reference_acceleration[axis];
-        status.wrench_command[axis] = wrench[axis];
-        status.wrench_achieved[axis] = output.achieved[axis];
-        status.integral[axis] = integral[axis];
-        status.axis_controllable[axis] = controllable_[axis];
+        if (axis >= ROLL) {
+            status.target[axis] = wrap_angle(status.target[axis]);
+            status.reference_position[axis] = wrap_angle(status.reference_position[axis]);
+        }
     }
-    for (int t = 0; t < NUM_THRUSTERS; ++t) {
-        status.thruster_force[t] = output.force[t];
-        status.thruster_command[t] = output.command[t];
-        status.thruster_saturated[t] = output.saturated[t];
-        status.thruster_health[t] = thruster_settings_.health[t];
-    }
-    status.thruster_current = output.current;
-    status.current_limited = output.current_limited;
+    status.axis_controllable = controllable_;
+    status.thruster_force = last_output_.force;
+    status.thruster_command = last_output_.command;
+    status.thruster_saturated = last_output_.saturated;
+    status.thruster_health = thruster_settings_.health;
+    status.thruster_current = last_output_.current;
+    status.current_limited = last_output_.current_limited;
     status.altitude = generator_.altitude();
     status.pose_resets = pose_resets_;
     status.killed = killed_;
@@ -1074,7 +1054,7 @@ void SubControl::publish_diagnostics(const rclcpp::Time& now, const ThrusterOutp
     status.altitude_ok = altitude_fresh(now);
     status.state_age = std::min(age(odom_time_, now), 1e9);
     status.command_id = command_id_;
-    status.command_rejected = !command_rejected_.empty();
+    status.command_rejected = command_rejected_;
     status_pub_->publish(status);
 }
 
@@ -1098,7 +1078,7 @@ void SubControl::diagnose_arming(diagnostic_updater::DiagnosticStatusWrapper& st
     status.add("armed", armed_);
     status.add("let go", armed_ && !commanded_);
     status.add("last command id", command_id_);
-    status.add("last command rejected", command_rejected_.empty() ? "no" : command_rejected_);
+    status.add("last command rejected", command_rejected_);
 }
 
 void SubControl::diagnose_sensors(diagnostic_updater::DiagnosticStatusWrapper& status) {
