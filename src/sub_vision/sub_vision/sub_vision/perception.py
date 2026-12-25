@@ -29,63 +29,54 @@ from sub_vision.tracker import CONFIRM_SIGHTINGS, Measurement, PropTracker, Trac
 
 __all__ = ["MAYBE_A_BIN", "Measurement", "Perception", "PropEstimate"]
 
-# The name of what may be a crate, as long as none is known: it was seen too seldom to be believed. With
-# networks that find one in 16 looks the mission stays over it, to give them some more
+# The name of what may be a crate, seen too seldom to be believed: the mission stays over it
 MAYBE_A_BIN = "maybe_bin"
 
-# What the poles, the pictures in the crates or the octagon's make together is worked out again when
-# they were seen again, but no sooner than this [s]
+# What several tracks make together is worked out again no sooner than this [s]
 REMAKE_AFTER = 0.2
 # A prop is not seen for this long at most [s] when one frame does not show it
 LONGEST_PERIOD = 0.5
-# Another prop takes over a name once it was seen for this long [s] and fits this much better [m];
-# or if the last one was not seen where it should be for a while [s]
+# Another track takes over a name once it was seen for this long [s] and fits this much better [m], or
+# if the last one was not seen where it should be for a while [s]
 TAKE_OVER_AFTER, TAKE_OVER, GIVE_UP_AFTER = 3.0, 1.0, 5.0
-# Our gate is within this of where the vehicle was pointed, less the start heading [rad], and while
-# nobody has seen it, it is taken to be this far ahead [m]
+# Our gate is within this of where the vehicle was pointed, less the start heading [rad]. Unseen, it
+# is taken to be this far ahead [m]
 GATE_BEARING, GATE_AHEAD = math.radians(60.0), 3.5
-# If it is not there after so long [s], one that is near the release is ours all the same: on every
-# course of 2026 the next one's gate was 11 m or more from ours and from where the vehicle starts. So
-# the gate that was passed is one that is seen again within half of that [m]
+# If it is not there after so long [s], one near the release is ours all the same. The next course's is
+# twice this far away [m] or more
 TRUST_THE_CREW, GATES_APART = 10.0, 5.5
-# How far away it is a course map then still says, to so many [m]: what networks take for a gate in the
-# slalom is farther. That is so near [m] to one of the rows, and no gate is
+# How far away it is the map then still says, to so many [m]. What is this near [m] to a row of the
+# slalom is no gate, though networks take the poles for one
 AS_FAR, A_ROW = 2.0, 1.5
-# The next course has the same props a lane to the side, about as far ahead: so a metre ahead of our
-# gate counts for so much of one to the side. On every course of 2026 ours are then better than the
-# next one's by 2.7 m or more; by the distance alone one's bins would be the next one's
+# The next course has the same props a lane to the side, about as far ahead: a metre ahead of our gate
+# counts for so much of one to the side
 AHEAD = 0.33
 # Every time that a track was seen twice as often makes up for a metre, up to so many
 EVIDENCE = 4.0
 # A track this far [m] from where the map puts a prop is another course's; one within two sigma of
 # that and this near [m] is ours
 OFF_THE_MAP, ON_THE_MAP = 6.0, 1.0
-# And what may be one of them hardly farther than this. What there is only one of may be: the next
-# course's is farther away than that still
+# How far [m] what may be a mapped prop is from its place at most, if there are several of its kind or
+# only one
 ABOUT_THERE, ONE_OF_A_KIND = 1.5, 3.0
-# What is this many sigma from where the map has it speaks against the map. In 77 simulated runs with
-# a right one, 0.5 m off all over, one thing was at times and never two. With another course's two or
-# more were in 42 of 42, after 50 to 180 s
+# What is this many sigma from where the map has it speaks against the map
 REFUTED = 2.5
-# The votes by which a picture must lead to be named, and those for which basket is which: more than
-# there are in the second or two that a network may take one picture for another
+# The votes by which a picture must lead to be named, and those for which basket is which
 CLEAR, SURE = 3.0, 6.0
 # The first row is farther beyond the gate than this [m], and the red poles of two rows are at least
 # and at most so far apart
 ROWS_BEYOND, ROWS_APART = 1.0, (1.0, 3.3)
-# How far away a leg is by how long it looks, as a share of that, one sigma; and so many sigmas from
-# where ours should be there is none
+# How far away a leg is by how long it looks, one sigma as a share of that. So many sigmas from where
+# ours should be there is none
 LEG_SIGMA, NO_LEG = 0.1, 3.0
 # The first marker is nearer the gate than this, the second farther [m]
 PATH_BREAK = 4.5
-# The bins' pictures are at most this far apart [m], and a crate's rim is as high as a map has it to
-# about this
-BINS_ACROSS = 1.3
-CRATE_HEIGHT = 0.08
-# That a crate is one that the map lacks takes this much against its being the one that it has [chi²]
+# The bins' pictures are at most this far apart [m]. How well a map has the height of a crate's rim [m]
+BINS_ACROSS, CRATE_HEIGHT = 1.3, 0.08
+# What speaks against a crate's being one that the map lacks, if it has the role's other one [chi²]
 UNMAPPED = 4.0
 # How far a camera's mount is off the drawings [rad], one sigma, and how many times that turns what is
-# seen with it: the keypoints of a gate then look like those of one that is turned
+# seen with it: a gate then looks like one that is turned
 MOUNT, MOUNT_TURNS = math.radians(1.0) / math.sqrt(3.0), math.sqrt(3.0)
 LEVEL = [0, 1, 3]  # x, y and yaw of a pose
 Level = tuple[float, float, float]
@@ -136,7 +127,7 @@ class Perception:
         self.skipped: Counter = Counter()
         self._map, self._gate_within = course_map, gate_within
         self._heading: float | None = None
-        # When the DVL last measured the vehicle's way, if anybody says, and for how long it had not
+        # When the DVL last measured the way, if anybody says, and for how long it had not
         self._dvl: tuple[float, float] | None = None
         self._templates = Path(get_package_share_directory("sub_vision")) / "templates"
         self.reset()
@@ -774,7 +765,7 @@ class Perception:
                     total += UNMAPPED
                     continue
                 pose, _ = self._placed[name]
-                # Not how sure the map's place is said to be, which gives their heights too much to say
+                # Not by how sure the map's place is: then their heights would say too much
                 total += (apart(fix.pose, pose) / self._course.sigma_of(name)) ** 2
                 higher = fix.pose[2] - pose[2]
                 total += higher**2 / (fix.covariance[2, 2] + CRATE_HEIGHT**2)

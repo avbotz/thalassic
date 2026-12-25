@@ -25,12 +25,10 @@ from sub_vision.pose import (
     wrap,
 )
 
-# Detections of one thing are off by much the same in every frame, which no number of frames
-# averages away: all its points by a shift [px] and a stretch along each image axis (the camera's
-# attitude and focal length, a detector's loose boxes), and each point by an offset of its own,
-# LASTING of its sigma. The filter does not estimate these but knows what they do to the pose (a
-# Schmidt-Kalman filter): estimated, they seemed known after a few frames, and made the yaw of a
-# flat prop surer than it was. They fade with time [s] and as the view turns [rad] or closes in.
+# Detections of one thing are off by much the same in every frame, which does not average away: all its
+# points by a shift [px] and a stretch along each image axis, and each by an offset of its own, LASTING
+# of its sigma. The filter knows what these do to the pose but does not estimate them (Schmidt-Kalman),
+# or a flat prop's yaw would seem surer than it is. They fade with time [s] and as the view turns [rad]
 SHIFT_PX, LASTING = 4.0, 0.8
 SHARED = 4
 SHARED_FADE, OWN_FADE, VIEW_FADE = 60.0, 15.0, 0.7
@@ -40,43 +38,33 @@ JITTER_PX = 2.0
 KEYPOINT_PX, KEYPOINT_FRACTION = 5.0, 0.01
 # What a confirmed track is found by may fit so much worse than what a new one starts from
 FOLLOWED = 1.7
-# An update has settled when the pose moves by less than this [m, rad], and is linearized at most so
-# often
+# An update has settled when the pose moves by less than this [m, rad], or was linearized so often
 SETTLED, LOOKS = 0.02, 8
 # A detection's edge belongs to a thing within this many sigma
 GATE = 4.0
-# So many sightings of one box, which has up to so many image coordinates, are of something else that
-# happens to be there. No single one makes a track much surer than it was: else a false one from close by,
-# where the true picture is larger than the image, settles where a prop is, and all that follow and are
-# right do not fit. Two things that are to each other as they should be are no accident
+# This share of the sightings of one box, which has up to so many image coordinates, are of something
+# else. So none makes a track much surer, or a false one from close by would settle where a prop is
 FALSE, ONE_BOX = 0.1, 4
-# What was called one name by so many votes more than another is that. A detection with another name
-# may be of it all the same, as networks take one for another now and then, but something else that is
-# up to 2.6 sigma aside, which two edges show, is the likelier one [chi²]
+# What was called one name by so many votes more than another is that. A detection of another name may
+# be of it all the same, but something else up to 2.6 sigma aside is likelier [chi²]
 CALLED, MISCALLED = 3.0, 14.0
 # Confirming takes this long [s], this many sightings, and either viewpoints this far apart [m, rad]
 # or longer still
 CONFIRM_AFTER, CONFIRM_SIGHTINGS, CONFIRM_STILL = 1.0, 5, 3.0
 CONFIRM_APART = (0.2, math.radians(3.0))
-# Not seen for this long where it should be [s]: it is not there. Being seen makes up for it this
-# much faster. Where a course map has such a prop as well it is rather the network that hardly
-# recognizes it: at 8 frames a second one that finds it once in 16 looks is silent for 2 s on average.
-# There each time that it was seen twice as often makes it as long again: a torpedo board that had been
-# seen 282 times was given up between two shots, and the second one went 60 cm beside it, by the map
+# Not seen for this long where it should be [s]: it is not there. Being seen makes up for it this much
+# faster. Where a course map has such a prop it is rather the network that hardly recognizes it: then
+# it takes this long [s], and as much more each time that it was seen twice as often
 LOST_AFTER, FOUND_FASTER = 1.0, 3.0
 PATIENCE = 10.0
-# And that is where the image would show all of it though it were so many sigma to any side. With
-# three nobody would find out any more, a few minutes on, that what looked like a prop is none
+# And that is where the image would show all of it though it were so many sigma to any side
 MISSED = 1.0
 # How many of the places that it was seen from a track remembers, and how far apart they are [m]
 VIEWS, VIEWS_APART = 8, 0.25
-# A track nobody confirmed is forgotten when it was not seen for this long [s]: longer than a turn
-# takes to bring the camera back to it. One that is missing where it should be is LOST_AFTER sooner
+# A track nobody confirmed is forgotten when it was not seen for this long [s]: longer than a turn takes
 FORGET_AFTER = 15.0
-# What a frame says of what a prop shows is one vote, in full only this long [s] after the last. After a
-# longer silence it is more, up to so many: a network takes one thing for another for a second or two at
-# a time, so one that finds a crate every other second is no worse a witness than one that finds it all
-# the time. Not so many that a single one could decide anything, which takes three
+# What a frame says of what a prop shows is one vote, in full only this long [s] after the last, and up
+# to so many after a longer silence: a network that seldom finds a prop is no worse a witness
 VOTE_EVERY, SELDOM = 0.25, 2.9
 # Sightings near a track that do not fit it are errors, until there are so many more than of those that
 # do, each counting by its image coordinates
@@ -255,8 +243,8 @@ class Estimate:
             fits = innovation**2 < GATE**2 * scatter * (spread + np.diag(best.noise))
             if n <= 8 or np.mean(fits) < 0.6:
                 return None
-        # Never to where the whole fits worse: how wide a flat prop looks says nearly nothing of its
-        # yaw while it faces the camera, and a full step from there may end anywhere
+        # Never to where the whole fits worse: from a flat prop that faces the camera a full step may
+        # end anywhere
         step = best.step
         for _ in range(LOOKS):
             small = np.abs(step).max() < SETTLED
@@ -437,8 +425,7 @@ class Track:
         self.passed_over = 0
         self.unseen = max(0.0, self.unseen - FOUND_FASTER * frame.period / LOST_AFTER)
         if votes:
-            # Not since it was last seen: a board's openings are in every frame, and hardly ever a
-            # picture that tells which are whose
+            # Not since it was last seen: a board's openings are in every frame, its pictures are not
             silent = max(frame.stamp - self.voted, frame.period)
             share = min(SELDOM, silent / VOTE_EVERY) / max(1.0, sum(votes.values()))
             for what, weight in votes.items():
@@ -561,9 +548,8 @@ class PropTracker:
     # It may be any of its labels, which is voted on: from afar red looks dark, and from close up a
     # model took one picture for the other
     votes_by_label = False
-    # Sigma of the stretch along each image axis. A width tells how far a prop is turned from facing
-    # the camera, but not which way, and nothing near zero. The filter would take it for more than
-    # it is: heights and perspective have to tell
+    # Sigma of the stretch along each image axis. Large across, as a width does not say which way a
+    # prop is turned: heights and perspective have to tell
     stretch = (0.06, 0.015)
     cut = 3.0  # how many times worse the edges of a box are that the image cuts off
     closest = np.inf  # [m] between two things of the same label on it
@@ -750,8 +736,7 @@ class PropTracker:
         far = (m[2] for m in others if math.dist(m[0][:3], state[:3]) > loose)
         if min(far, default=math.inf) < cost + GATE**2 / 2.0:
             return None
-        # That several fit better there than anywhere else is not enough: two lamps on a wall do so,
-        # too, and the wheels of the vehicles that are printed on the board
+        # That several fit better there than anywhere else is not enough: two lamps on a wall do, too
         if (things := len(found)) > 1:
             own = cost - GATE**2 * (len(among) - things)
             if own > things * (TWO_FIT if things == 2 else MORE_FIT):
@@ -1017,8 +1002,8 @@ class PropTracker:
                     min(states, key=lambda s: abs(wrap(s[3] - e.mean[3]))) for e in track.estimates
                 ]
                 made = self._measure(track, found, frame, starts)
-            # From farther away than its model works well it says nothing against a nearer look. Nor if
-            # the track explains as much of this frame
+            # From too far away it says nothing against a nearer look, nor if the track explains as much
+            # of this frame
             if made is None and distance < self.reach:
                 seen = len(self.sighting(frame, state, found).rays)
                 track.against += seen * (not taken or seen > track.explained)
