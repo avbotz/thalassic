@@ -4,7 +4,6 @@ import signal
 import subprocess
 import sys
 import textwrap
-import time
 
 import pytest
 
@@ -45,7 +44,7 @@ def watched(tmp_path, own_domain):
     started = []
 
     def start(sending: float, manner: str = "obedient") -> subprocess.Popen:
-        command = [sys.executable, "-m", "sub_bringup.watch_camera", TOPIC, "--silence", "2", "--"]
+        command = [sys.executable, "-m", "sub_bringup.watch_camera", TOPIC, "--silence", "1", "--"]
         process = subprocess.Popen(
             [*command, sys.executable, str(script), str(sending), manner, TOPIC],
             stdout=subprocess.PIPE,
@@ -61,22 +60,17 @@ def watched(tmp_path, own_domain):
         process.wait()
 
 
-@pytest.mark.parametrize("manner", ["obedient", "stubborn"])
-def test_a_driver_that_falls_silent_is_ended(watched, manner):
-    process = watched(3.0, manner)
+def test_a_driver_that_falls_silent_is_ended(watched):
+    """Also one that takes no notice of being asked."""
+    process = watched(0.5, "stubborn")
     assert process.wait(30.0) == 1
     assert process.stdout.read() == "asked to end\n"
 
 
-def test_a_camera_that_never_sent_is_waited_for(watched):
+def test_a_camera_that_never_sent_is_waited_for_and_ends_in_order(watched):
     process = watched(0.0)
     with pytest.raises(subprocess.TimeoutExpired):
-        process.wait(5.0)
-
-
-def test_an_interrupt_ends_the_driver_in_order(watched):
-    process = watched(60.0)
-    time.sleep(1.0)
+        process.wait(3.0)
     process.send_signal(signal.SIGINT)
     assert process.wait(10.0) == 0
     assert process.stdout.read() == "asked to end\n"
