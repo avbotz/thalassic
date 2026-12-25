@@ -19,7 +19,6 @@ or call it. No footage and no weights belong in here.
 | `train.py` | trains, on a computer with a GPU | `uv run` |
 | `export.py` | makes the vehicle's ONNX files, checks them, writes their `models.yaml` entry | `uv run` |
 | `evaluate.py` | compares networks on any of these sets | `pixi shell` |
-| `twins.py` | makes the synthetic twin of each real picture, to see how true synthetic ones are | `pixi shell` |
 | `from_sim.py` | labels the pictures of a recorded simulator run | `pixi shell` |
 
 ## From a folder of footage to the vehicle
@@ -257,8 +256,8 @@ than clean ones. The water, the light and the colours were matched to these very
 black, a white and a red thing look like at a known range, sunlit and shaded, and how bright each
 camera makes its pictures. For the front camera the networks' scores were looked at too, for the one
 below only the colours. The ink in the bins is varied on purpose, from that of the handbook's
-pictures to one paler than at the event. All this is one pool on one day: check it with `twins.py`
-on your own footage before you believe it elsewhere.
+pictures to one paler than at the event. All this is one pool on one day: before you believe it
+elsewhere, compare how a network does on your own footage and on a synthetic set.
 
 What still differs: the real pool's walls curve into the floor, its surface mirrors more smoothly,
 the octagon's pictures hang in clear plastic bags that wrinkle the light, the sheets let some of it
@@ -309,7 +308,7 @@ GPU, Windows, the settings above at their full length, a recording of the real v
   `sessions.json` what they were: `"facts": {"gate": {"left_panel": "SURVEY", "right_panel":
   "SEARCH"}, "torpedo_board": {"layout": "v2"}}`.
 - `synth.py --sheet look.jpg --worlds 6 --views 4` draws some pictures with their labels. Look at
-  them after every change, and at `twins.py --pairs` beside real ones.
+  them after every change.
 - Draw the synthetic pictures again when the game file's geometry changes; `train.py` says so.
 - `--backgrounds` puts the props into real pictures of an empty pool: film some without any prop.
 - The networks learn no thinner box than 16 pixels at a width of 960: a pole 8 m away is 3 pixels
