@@ -114,11 +114,13 @@ void Hindrance::measured(double time, const Eigen::Vector2d& velocity, double es
     }
     since_ = since_.value_or(time);
     way_ = pull;
+    away_ = false;
 }
 
 void Hindrance::turned(double now, double heading_error, double rate, const Eigen::Vector2d& pull) {
     if (!last_) {
-        return;
+        // Its silence begins here, if the DVL is never heard at all.
+        last_ = Reading{.time = now};
     }
     if (heading_at_ != last_->time) {
         heading_at_ = last_->time;
@@ -130,8 +132,8 @@ void Hindrance::turned(double now, double heading_error, double rate, const Eige
     fastest_ = std::max(TURN_KEPT * fastest_, std::abs(rate));
     const double limit = TURNED_BY + TURNING * fastest_;
     const double off = std::max(heading_error - left_, right_ - heading_error);
-    // On the way back its heading swings over as it comes free, and nothing new is in its way then.
-    const bool back = pull.dot(way_) < 0.0;
+    // On the way back its heading swings over as it comes free, and nothing new is in its way there.
+    const bool back = !away_ && pull.dot(way_) < 0.0;
     if (off < limit / 2.0) {
         pushed_ = false;
     } else if (off > limit && !pushed_ && !back && silent(now) && pull.norm() >= HELD_ABOVE) {
@@ -139,6 +141,7 @@ void Hindrance::turned(double now, double heading_error, double rate, const Eige
         since_ = last_->time - HELD_AFTER;
         way_ = pull;
         place_.reset();
+        away_ = false;
     }
     if (back && by_heading_) {
         since_.reset();
@@ -159,6 +162,7 @@ int Hindrance::stopped(double now) {
 }
 
 bool Hindrance::holds(double now, const Eigen::Vector2d& at, const Eigen::Vector2d& pull) {
+    away_ = away_ || (place_ && (at - *place_).norm() > BESIDE_IT);
     if (!since_ || last_->time - *since_ < HELD_AFTER || pull.dot(way_) <= 0.0) {
         return false;
     }

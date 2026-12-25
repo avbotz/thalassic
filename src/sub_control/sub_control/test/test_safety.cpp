@@ -271,8 +271,8 @@ class Collision : public ::testing::Test {
         return hindrance.stopped(time);
     }
 
-    bool holds(const Eigen::Vector2d& pull, double silent = 0.0) {
-        return hindrance.holds(time + silent, Eigen::Vector2d::Zero(), pull);
+    bool holds(const Eigen::Vector2d& pull, double silent = 0.0, const Eigen::Vector2d& at = Eigen::Vector2d::Zero()) {
+        return hindrance.holds(time + silent, at, pull);
     }
 
     const Eigen::Vector2d ahead{0.5, 0.1};  // [m/s] the pull on it
@@ -350,6 +350,34 @@ TEST_F(Collision, IsNoticedAnyWayThatItIsSentInASilence) {
     hindrance.turned(time, 0.0, 0.0, Eigen::Vector2d::Zero());
     hindrance.turned(time + 2.0, 0.2, 0.0, -ahead);
     EXPECT_TRUE(holds(-ahead, 2.0));
+}
+
+TEST_F(Collision, IsNoticedOnTheWayHomeFromAnEarlierOneToo) {
+    const auto held = [&](double silent, double heading, const Eigen::Vector2d& pull, const Eigen::Vector2d& at) {
+        hindrance.turned(time + silent, heading, 0.0, pull);
+        return holds(pull, silent, at);
+    };
+    reads(0.5, 0.0, 0.5);
+    EXPECT_FALSE(held(0.0, 0.0, ahead, {0.0, 0.0}));
+    ASSERT_TRUE(held(1.0, 0.2, ahead, {1.0, 0.0}));
+    // Sent back, it swings over; it gets past, and all is well for a while.
+    EXPECT_FALSE(held(1.1, -0.2, -ahead, {1.0, 0.0}));
+    EXPECT_FALSE(held(3.0, 0.0, -ahead, {0.6, 0.0}));
+    EXPECT_FALSE(held(5.0, 0.0, {0.0, 0.5}, {0.6, 0.6}));
+    EXPECT_FALSE(held(9.0, 0.0, ahead, {4.0, 0.6}));
+    // Home again it comes up against the same thing, from its other side.
+    EXPECT_FALSE(held(15.0, 0.0, -ahead, {2.0, 0.0}));
+    EXPECT_TRUE(held(17.0, 0.2, -ahead, {1.2, 0.0}));
+}
+
+TEST_F(Collision, IsNoticedIfTheDvlWasNeverHeard) {
+    EXPECT_FALSE(hindrance.silent(time));
+    hindrance.turned(time, 0.05, 0.0, ahead);
+    EXPECT_FALSE(holds(ahead));
+    hindrance.turned(time + 20.0, 0.08, 0.0, ahead);
+    EXPECT_FALSE(holds(ahead, 20.0));
+    hindrance.turned(time + 21.0, 0.25, 0.0, ahead);
+    EXPECT_TRUE(holds(ahead, 21.0));
 }
 
 TEST_F(Collision, IsNotWhatAVehicleThatSwingsTakesItselfFor) {

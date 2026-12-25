@@ -747,6 +747,8 @@ void SubControl::apply_command(const MotionCommand& command, const std::string& 
     } else {
         // The last run's mission may still send its stop.
         commanded_ = commanded_ || command.asks_for_motion();
+        // Held, its reference has run on ahead, and would have to come all the way back first.
+        let_go_ = let_go_ || (held_ && hindrance_.silent(this->now().seconds()));
     }
     acknowledge(id, rejected);
 }

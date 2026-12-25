@@ -96,6 +96,7 @@ class Hindrance {
     std::optional<double> since_;
     Eigen::Vector2d way_{Eigen::Vector2d::Zero()};
     std::optional<Eigen::Vector2d> place_;              // [m] where it was held without readings
+    bool away_{false};                                  // it has got away from there since
     Eigen::Vector2d against_{Eigen::Vector2d::Zero()};  // which way it was held last
 };
 

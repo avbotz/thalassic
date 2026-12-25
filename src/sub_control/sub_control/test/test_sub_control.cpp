@@ -457,9 +457,10 @@ TEST_F(SubControlTest, DeadReckoningStaysWhereSomethingHoldsTheVehicle) {
         ASSERT_TRUE(until([this] { return reckoned.has_value(); }));
         EXPECT_EQ(*reckoned == 0.0, held) << *reckoned;
     }
-    // Back is another way.
+    // Back is another way, and it goes there at once, though its reference had run on by half a metre.
+    until([] { return false; }, 500ms);
     ASSERT_TRUE(ahead(-10.0));
-    EXPECT_TRUE(until([this] { return *reckoned < -0.1; }));
+    EXPECT_TRUE(until([this] { return *reckoned < -0.1; }, 2s));
 }
 
 TEST_F(SubControlTest, DeadReckoningStaysWhereSomethingTurnedTheVehicle) {
@@ -481,6 +482,16 @@ TEST_F(SubControlTest, DeadReckoningStaysWhereSomethingTurnedTheVehicle) {
             EXPECT_GT(expected, 0.3);
         }
     }
+}
+
+TEST_F(SubControlTest, DeadReckoningStaysThereAlsoIfTheDvlWasSilentFromTheStart) {
+    bottom = false;
+    until([] { return false; }, 1s);
+    ASSERT_TRUE(at_full_speed());
+    ASSERT_TRUE(reckoned);
+    EXPECT_GT(*reckoned, 0.2);
+    heading = 0.2;
+    EXPECT_TRUE(until([this] { return std::abs(*reckoned) < 1e-3; }, 2s)) << *reckoned;
 }
 
 TEST_F(SubControlTest, AStopThatTheEkfDoesNotBelieveGoesPastItsGate) {
