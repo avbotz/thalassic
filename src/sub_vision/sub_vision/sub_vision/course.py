@@ -16,14 +16,13 @@ from sub_vision.pose import apart, rot_z, spread, wrap
 
 # How far off a map's yaws [rad] and heights [m] are; its positions by the map's own sigma
 YAW_SIGMA, HEIGHT_SIGMA = 0.15, 0.1
-# Props this many sigma from where the others put them count for less: one of them may be another
-# course's
+# Props this many sigma from where the others put them count for less
 OUTLIER = 2.0
-# What hangs on one frame a map has in its places to each other across the water [m], in height [m]
-# and in yaw [rad]
-ON_ONE_FRAME = {"bin": (0.1, 0.03, 0.05)}
-# Yaws known worse than this [rad] do not turn the map; nor do those farther off, which are the wrong
-# way round: the crates look much the same from the other side
+# The crates hang on one frame: how well a map has them to each other across the water [m], in height
+# [m] and in yaw [rad]
+CRATES_ASIDE, CRATES_UP, CRATES_TURNED = 0.1, 0.03, 0.05
+# Yaws known worse than this [rad] do not turn the map, nor do those farther off: the crates look much
+# the same from the other side
 MAX_YAW_SIGMA = 0.6
 # The sigma of the yaw of what was not seen turned [rad]
 ANY_YAW = 2.0
@@ -194,10 +193,8 @@ class CourseMap:
         poses[:, :2] += shift
         poses[:, 3] = wrap(turn + poses[:, 3])
         placed = dict(zip(props, zip(poses, doubts, strict=True), strict=True))
-        for what, sigmas in ON_ONE_FRAME.items():
-            frame = {name: pose for name, pose in placed.items() if together(name) == what}
-            placed |= _by_the_others(frame, seen, *sigmas)
-        return placed, off
+        crates = {name: pose for name, pose in placed.items() if name.startswith("bin_")}
+        return placed | _by_the_others(crates, seen), off
 
     def corrected(self, seen: Mapping[str, Pose], sigma: float) -> CourseMap:
         """The map as a run leaves it that has ``seen`` props from the gate, each of them off by
@@ -241,8 +238,7 @@ class CourseMap:
         if yaw_known.any():
             turns = (here - there)[yaw_known, 3]
             agree = np.abs(wrap(turns[:, None] - turns)) < MAX_YAW_SIGMA
-            # The crates look much the same from the other side: where it is their word against another's
-            # they are not believed
+            # Where it is the crates' word against another's they are not believed
             weights = [(0.9 if kind == "bin" else 1.0) / kinds.count(kind) for kind in kinds]
             weights = np.array(weights)[yaw_known]
             turns = turns[agree[int(np.argmax(agree @ weights))]]
@@ -255,12 +251,11 @@ class CourseMap:
         return math.atan2(v, u) - math.atan2(y, x)
 
 
-def _by_the_others(
-    frame: Mapping[str, Pose], seen: Mapping[str, Pose], aside: float, height: float, yaw: float
-) -> dict[str, Pose]:
-    """Those on one frame that nobody saw: they are off their places as those are that were
-    ``seen``, but for ``aside`` and ``height`` [m] and ``yaw`` [rad]. How far it is turned those tell
-    by where they are from each other, and by their own yaws."""
+def _by_the_others(frame: Mapping[str, Pose], seen: Mapping[str, Pose]) -> dict[str, Pose]:
+    """The crates of the ``frame`` that nobody saw: they are off their places as those are that were
+    ``seen``. How far it is turned those tell by where they are from each other, and by their own
+    yaws."""
+    aside, height, yaw = CRATES_ASIDE, CRATES_UP, CRATES_TURNED
     known = [name for name in frame if name in seen]
     if not known or len(known) == len(frame):
         return {}

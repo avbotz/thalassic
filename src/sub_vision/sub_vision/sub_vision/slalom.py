@@ -24,8 +24,8 @@ IN_LINE = 0.35
 # A pole is a gate's leg or divider if so much of its views are of that: what stands behind those
 # moves out of line as the vehicle moves
 MOSTLY = 0.6
-# Votes by which a pole must be called red to be believed, and to stay so: for a second or two a
-# network may take one colour for the other, and a row placed by a white pole is one to run into
+# Votes by which a pole must be called red to be believed, and to stay so: a row placed by a white pole
+# is one to run into
 SURE, STILL = 6.0, 2.0
 # By every so many votes that it leads by it is less likely, e times, that a red pole is a white one
 DOUBT = 2.6

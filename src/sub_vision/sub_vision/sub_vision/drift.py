@@ -14,14 +14,12 @@ from sub_vision.pose import relative, rot_z
 
 # What the vehicle's sensors are off by at most, the same all through a run: the gyro by a share of
 # every turn and by a drift [rad/s], the way that the DVL measures by a share along it (its scale) and
-# across (how it is mounted). The NaviGuider's data sheet has 0.3 % and 2 deg/min, the DVL-A50's 1 %
+# across (how it is mounted). By the data sheets of the NaviGuider and the DVL-A50
 GYRO_SCALE, GYRO_DRIFT = 0.003, math.radians(1.0) / 60.0
 WAY_SCALE, WAY_TURN = 0.01, math.radians(1.0)
 # And by what comes and goes: variance growth of x and y, of z [m²/s] and of yaw [rad²/s]
 WANDER = 0.015**2, 0.005**2, math.radians(0.06) ** 2
-# The same across the water while the DVL is silent: 0.25 m for 3 s of it. In 33 such times in four
-# runs of the simulator the way was off by 0.06 m mostly, and by 0.3 to 1.7 m if the vehicle touched
-# something, which is when it does not move as its thrusters say
+# The same across the water while the DVL is silent: 0.25 m for 3 s of it
 RECKONED = 0.2**2
 # The sigma of an error that is anything up to its limit
 _UNIFORM = 1.0 / math.sqrt(3.0)

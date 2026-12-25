@@ -17,9 +17,8 @@ from sub_vision.tracker import Track
 # How well the crates keep their places [m], and the most a picture may be off to be the crate's
 PLACE_SIGMA, MAX_OFF = 0.03, 0.10
 # What a picture was called speaks against another crate (chi²) by as many votes as it leads by, but
-# no more than this: for a second or two, and from close up, a model may take one for the other. And
-# a picture that no crate shows is an error, the less likely (chi²) the more often it was seen. That
-# a third or a fourth one is where a crate should be is no accident either
+# no more than this. A picture that no crate shows is an error, the less likely (chi²) the more often
+# it was seen. That a third or a fourth one is where a crate should be is no accident
 MISREAD, LEFT_OUT, NO_ACCIDENT = 8.0, 10.0, 6.0
 # Another way to place them must be this much worse (chi²) for crates nobody has seen to be believed,
 # and this much for what the pictures are to be
@@ -28,8 +27,7 @@ CLEARLY, SHOWN = 9.0, 6.0
 STAYED = 0.25
 # The pictures seen most are looked at, up to so many: there are four, and false ones
 MOST = 6
-# How much the pipeline's yaw by the course map speaks against another one at most (chi²): the map may
-# have it the other way round
+# How much the pipeline's yaw by the course map speaks against another one at most (chi²)
 BY_THE_MAP = 2.0 * CLEARLY
 
 
@@ -76,9 +74,8 @@ def _misread(track: Track, art: str) -> float:
 
 class Bins:
     """Two pictures can be placed several ways, which differ in the crates' heights, and by a quarter
-    of a turn or more in the pipeline's yaw. Once one way is clear every picture is there for sure, as
-    good a witness as time, and has its role for good: from close up a model took one for the
-    other."""
+    of a turn or more in the pipeline's yaw. Once one way is clear every picture is there for sure, and
+    has its role for good."""
 
     def __init__(self, crates: tuple[Crate, ...], numbers: Iterator[int]):
         self._crates, self._numbers = crates, numbers

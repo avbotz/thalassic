@@ -19,13 +19,10 @@ from sub_vision.tracker import FOLLOWED, Found, PropTracker, Track
 
 SIDES = ("left", "right")
 # A fit is good with an RMS error under this share of the gate's width in the image, or this [px],
-# but for how the panels hang, and if it says how the gate is turned [rad]: a leg alone does not, in
-# however many frames. The released gate_pose's fits were worse than that from 11 m on, where they
-# were metres off
+# but for how the panels hang, and if it says how the gate is turned [rad]: a leg alone does not
 GOOD_FIT, GOOD_FIT_PX, GOOD_FIT_YAW = 0.017, 6.0, 0.6
 # Keypoints are off by this much on the gate [m], but at least this in the image [px], and by more
-# from beyond this distance [m], to this power of it: the released gate_pose has a gate 2 % too near
-# from 9 m and 8 % from 11 m
+# from beyond this distance [m], to this power of it
 KEYPOINT_M, KEYPOINT_PX, KEYPOINT_FAR, KEYPOINT_POWER = 0.025, 4.0, 8.0, 6
 # This near the start [m] there is no octagon: pictures are a gate's, one on each panel is enough
 NEAR_THE_START = 9.0

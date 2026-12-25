@@ -19,8 +19,8 @@ from sub_vision.detector import Class, Picture
 CAMERAS = ("front", "down")
 # Stands in for a dynamic ONNX input
 INPUT_SHAPE = (1, 3, 640, 640)
-# Failures in a row after which a network is opened again. If neither that nor the CPU helped, twice
-# as many every time: it takes seconds, in which no other network looks
+# Failures in a row after which a network is opened again. If that did not help, twice as many every
+# time: it takes seconds, in which no other network looks
 REOPEN_AFTER = 5
 # A GPU's first inferences are slow, and some capture its graph: at most this many, this long [s]
 WARM_UP_RUNS, WARM_UP_TIME = 20, 1.0
