@@ -18,9 +18,6 @@ from sub_vision.tracker import VOTE_EVERY, Found, PropTracker, Track, expect
 FEET = (0.03, 0.04)
 # Above this sigma [rad] a table may be turned any way
 UNTURNED = 0.5
-# A marker's corner this near the image's border [px] is where that cuts it. That tells where the
-# marker is across if it runs along the image's rows or columns, but for this slope
-CUT_PX, ASKEW = 40.0, 0.35
 # What looks so many times larger or smaller than a thing would from there is something else
 OUT_OF_SIZE = 3.0
 # The baskets' pictures vote for the way round that a table is taken to be, and may save up so many
@@ -177,45 +174,8 @@ class Paths(Lying):
         seen = (corners - frame.camera.position) @ frame.camera.rotation
         expected, rays = seen[:, :2] / seen[:, 2:], frame.keypoints[d][0]
         off = [np.abs(expected - np.roll(rays, i, axis=0)).sum() for i in (0, 2)]
-        k = int(np.argmin(off))
-        whole = super().sighting(frame, state, [(d, self._ways[k], 0)], boxes)
-        sides = self._sides(frame, state, d, self._ways[k], np.roll(expected, 2 * k, axis=0))
-        rows = (whole.points, whole.axis, whole.rays, whole.sigma, whole.offsets, whole.parts)
-        joined = (np.concatenate(pair) for pair in zip(rows, sides, strict=True))
-        return Sighting(*joined, whole.things, whole.votes)
-
-    def _sides(self, frame: Frame, state: np.ndarray, d: int, way: Features, expected: np.ndarray):
-        """Where the image cuts both ends of the marker its long sides end, which from close above
-        is all there is of it: rows of a :class:`Sighting` that say where it is across but not along.
-        ``expected`` is where the corners are."""
-        rays, visible = frame.keypoints[d]
-        along = expected[0] - expected[3]
-        # Not in the image's corners: they may be of anything beyond
-        pixels = np.tile(frame.detections[d].keypoints[:, :2], 2)
-        borders = np.abs(pixels - (0.0, 0.0, *frame.view.size)) < CUT_PX
-        axis = int(abs(along[0]) > abs(along[1]))
-        points, cut = [], []
-        if not visible.any() and abs(along[axis]) < ASKEW * abs(along[1 - axis]):
-            for i in np.flatnonzero(borders.sum(axis=1) == 1):
-                if (at := self.meets(frame, rays[i], state[2])) is not None:
-                    u = (rot_z(-state[3]) @ (at - state[:3]))[0]
-                    u = min(self.size / 2.0, max(-self.size / 2.0, u))
-                    points.append((u, way.things[0].keypoints[i, 1], 0.0))
-                    cut.append(i)
-        cut, focal = np.array(cut, dtype=int), frame.camera.focal
-        distance = float(np.linalg.norm(state[:3] - frame.camera.position))
-        # A network may put the corner itself at the border instead, which is as far aside from there
-        # as the marker is askew
-        beyond = (expected[cut, 1 - axis] - rays[cut, 1 - axis]) * focal
-        sigma = np.hypot(self.keypoint_px(distance, focal), beyond * along[axis] / along[1 - axis])
-        return (
-            np.reshape(points, (-1, 3)),
-            np.full(len(cut), axis),
-            rays[cut, axis],
-            sigma,
-            2 * cut + axis,
-            np.full(len(cut), -1),
-        )
+        way = self._ways[int(np.argmin(off))]
+        return super().sighting(frame, state, [(d, way, 0)], boxes)
 
 
 class Tables(Lying):
