@@ -17,6 +17,7 @@ import numpy as np
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
 from rclpy.parameter import Parameter
+from rclpy.serialization import deserialize_message
 from std_msgs.msg import Bool, String
 
 from sub_control_interfaces.msg import PoseReset
@@ -162,7 +163,8 @@ class SimReferee(Node):
         # Only for Estimates
         self.create_subscription(PoseReset, "control/pose_reset", self._on_pose_reset, LATCHED)
         listen(self, "odometry/filtered", lambda own: self._estimates.estimate(own.t, own.pose), 10)
-        self.create_subscription(PropArray, "vision/props", self._on_props, 10)
+        self._props = b""  # the last vision/props, until somebody asks
+        self.create_subscription(PropArray, "vision/props", self._on_props, 10, raw=True)
 
     def _on_parameters(self, parameters: list[Parameter]) -> SetParametersResult:
         choices = "off", *PINGER_TASKS
@@ -180,6 +182,7 @@ class SimReferee(Node):
             self.set_parameters([Parameter("pinger", value=self._pinger)])
 
     def _on_pose_reset(self, msg: PoseReset) -> None:
+        self._props = b""
         origin = None if msg.new_run else at(msg.x, msg.y, 0.0, msg.yaw)
         self._estimates.reset(seconds(msg.header.stamp), origin)
 
@@ -221,8 +224,8 @@ class SimReferee(Node):
             self._status_at = None
             self._referee.mission_over(self._now, ENDS[msg.state])
 
-    def _on_props(self, msg: PropArray) -> None:
-        self._estimates.props = {prop.name: prop for prop in msg.props}
+    def _on_props(self, msg: bytes) -> None:
+        self._props = msg
 
     def _report(self) -> None:
         """Logs what happened, and keeps sim/score and score.json up to date."""
@@ -255,6 +258,9 @@ class SimReferee(Node):
         new.replace(self._file)
 
     def _explain(self, event: Event) -> dict:
+        if self._props:
+            props = deserialize_message(self._props, PropArray).props
+            self._estimates.props, self._props = {prop.name: prop for prop in props}, b""
         errors = self._estimates.errors(event.prop, self._places.get(event.prop))
         about = []
         if "position" in errors:
