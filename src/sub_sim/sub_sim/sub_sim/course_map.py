@@ -1,10 +1,9 @@
-"""Prints the course map of a simulated course: what a team that measured it would write.
+"""The course map of a simulated course: what a team that measured it would write.
 
-    ros2 run sub_sim course_map D1 > src/sub_bringup/config/courses/sim_D1.yaml
+    ros2 run sub_sim course_map M1 > src/sub_bringup/config/courses/sim_M1.yaml
 
 The positions are the scenario template's, before the launch moves the props at random: a map is as
-far off as the real ones are. The gate is as seen from the start, x being straight towards it, and
-the rest as seen from the gate.
+far off as the real ones are. sim_launch.py makes the one of its course; M1's is there as an example.
 """
 
 import argparse

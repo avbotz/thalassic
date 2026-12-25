@@ -2,6 +2,7 @@ import math
 import random
 from pathlib import Path
 
+import yaml
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
@@ -31,6 +32,7 @@ from sub_bringup.entities import (
 )
 from sub_description.vehicle import load_vehicle
 from sub_sim.conditions import FINDS, Conditions, pretended
+from sub_sim.course_map import course_map as measured
 from sub_sim.generate_robot import render_robot_scenario
 from sub_sim.randomize_locs import randomize_scenario_locations, truth_file, vary_limited
 from sub_sim.simulated_detector import QUALITIES
@@ -113,7 +115,7 @@ def _render_scn(context: LaunchContext):
         **jitter,
     )
     truth = truth_file(scenario)
-    rendered += [scenario, truth]
+    rendered += [scenario, truth, _course_map_file(truth)]
 
     def remove_rendered(*_):
         for path in rendered:
@@ -129,6 +131,10 @@ def _render_scn(context: LaunchContext):
     ]
 
 
+def _course_map_file(truth: Path | str) -> Path:
+    return Path(truth).with_suffix(".map.yaml")
+
+
 def _simulated(context: LaunchContext):
     """What depends on the other arguments, for common_launch.py."""
     config = context.launch_configurations
@@ -138,14 +144,11 @@ def _simulated(context: LaunchContext):
         vision = "simulated" if headless else "models"
     notes = []
     conditions = Conditions.load(config["conditions"], config)
-    wanted = conditions.course_map
-    try:
-        course_map = find_course_map(f"sim_{config['course']}" if wanted == "auto" else wanted)
-    except ValueError as e:
-        if wanted != "auto":
-            raise
-        course_map = ""
-        notes.append(LogInfo(msg=f"without a course map: {e}"))
+    if conditions.course_map == "auto":
+        course_map = _course_map_file(config["truth_file"])
+        course_map.write_text(yaml.safe_dump(measured(config["course"])))
+    else:
+        course_map = find_course_map(conditions.course_map)
     truth = Truth.load(config["truth_file"])
     if vision == "models" and truth.errors != EXACT:
         notes.append(
@@ -167,7 +170,7 @@ def _simulated(context: LaunchContext):
         *notes,
         SetLaunchConfiguration("vision", vision),
         # sim_perception and sub_vision alike take a path.
-        SetLaunchConfiguration("course_map", course_map),
+        SetLaunchConfiguration("course_map", str(course_map)),
         SetLaunchConfiguration("start_heading", heading),
         SetLaunchConfiguration("left_role", left_role),
         SetLaunchConfiguration("simulated_capabilities", " ".join(simulated)),

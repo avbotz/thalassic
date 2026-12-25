@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+import yaml
 from launch import LaunchContext
 from launch.actions import (
     DeclareLaunchArgument,
@@ -21,6 +22,7 @@ from launch_ros.utilities import evaluate_parameters
 
 from sub_description.vehicle import load_vehicle
 from sub_sim.conditions import Conditions
+from sub_sim.course_map import course_map
 from sub_sim.truth import Truth
 
 pytest.importorskip("sub_bringup.entities")
@@ -94,7 +96,7 @@ def test_every_error_reaches_what_it_is_an_error_of(launched):
     )
     told = parameters(context, perception._Node__parameters)
     assert (told["conditions"], told["quality"], told["networks"]) == ("pool", "", "")
-    assert told["course_map"].endswith("sim_M1.yaml")
+    assert yaml.safe_load(Path(told["course_map"]).read_text()) == course_map("M1")
 
 
 def test_the_dvls_gaps_are_the_courses_and_the_seeds(launched):
@@ -117,7 +119,7 @@ def test_what_is_given_wins_over_the_conditions(launched, tmp_path):
     assert (config["start_heading"], config["course_map"]) == ("1.25", "")
     assert truth.conditions == "ours"
     _, context, _ = launched(conditions="dark", course_map="auto")
-    assert context.launch_configurations["course_map"].endswith("sim_D1.yaml")
+    assert context.launch_configurations["course_map"] != ""
     _, context, _ = launched(course_map="none")
     assert context.launch_configurations["course_map"] == ""
 

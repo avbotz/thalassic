@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
 from conftest import render
 
 from sub_description.game import DEFAULT_GAME, load_game
@@ -21,7 +22,6 @@ MEASURED = ["M1", "M2", "M3", "M4"]
 FULL = ["A1", "semi_A", "C1", "D1", *MEASURED]
 PARTIAL = ["practice_B1", "practice_B2"]
 COURSES = [*FULL, *PARTIAL]  # those that start by their gate
-FILES = PACKAGE.parents[1] / "sub_bringup" / "config" / "courses"
 
 
 @pytest.mark.parametrize("course", [*COURSES, "A2", "B1", "D2"])
@@ -139,8 +139,13 @@ def test_the_file_is_plain_json():
     assert {"kind", "area", "file", "x", "y", "z", "yaw", "args"} == set(data["props"][0])
 
 
+def test_the_example_of_a_course_map_is_the_simulators():
+    file = PACKAGE.parents[1] / "sub_bringup" / "config" / "courses" / "sim_M1.yaml"
+    assert yaml.safe_load(file.read_text()) == course_map("M1"), "make it again: course_map.py"
+
+
 @pytest.mark.parametrize("course", [*COURSES, "A2"])
-def test_course_map(course):
+def test_course_map(course, tmp_path):
     """sub_vision puts the gate, and with the gate the props, where the template has them."""
     data = course_map(course)
     truth = nominal_truth(course)
@@ -151,8 +156,10 @@ def test_course_map(course):
 
     x, y, _ = truth.start_frame.xyz
     start = np.array([x, y, truth.start_frame.rpy[2]])
-    maps = CourseMap.load(FILES / f"sim_{course}.yaml")
-    assert maps.to_dict() == data, f"make sim_{course}.yaml again: ros2 run sub_sim course_map"
+    file = tmp_path / "map.yaml"
+    file.write_text(yaml.safe_dump(data))
+    maps = CourseMap.load(file)
+    assert maps.to_dict() == data
     gate, covariance = maps.gate_at(start, truth.start_heading)
     assert (*gate[:2], gate[3]) == pytest.approx(
         (*props["gate"].xyz[:2], props["gate"].rpy[2]), abs=0.011
