@@ -442,6 +442,7 @@ class Course {
     std::map<std::string, Award> awards;
     std::map<std::string, double> hits;     // what it ran into, and when first
     std::map<std::string, double> touched;  // for how long in all, s
+    bool caught = false;                    // in a rope, say
     // Where on the hull it is up against something, and how far that turns it from where it should be heading.
     mutable std::array<double, 2> contact{};
     double pushed = 0.0, pushed_until = 0.0;
@@ -651,6 +652,11 @@ class Course {
         const Pose before = pose;
         for (const std::size_t axis : {X, Y, Z, YAW}) {
             pose[axis] += v[axis] * DT;
+        }
+        if (caught) {
+            pose[X] = before[X];
+            pose[Y] = before[Y];
+            v[X] = v[Y] = 0.0;
         }
         pose[Z] = std::min(pose[Z], AFLOAT);
         pose[YAW] = normalizeAngle(pose[YAW]);

@@ -17,12 +17,15 @@
       </Fallback>
       <!-- The whole course is ahead: let every model have a look at it. -->
       <Wait name="look_down_the_course" msec="2000"/>
-      <!-- Or on the way home, as one of the second chances. -->
+      <!-- Or on the way home, as one of the second chances. A task is done once in a run: so if it was put off it stays put
+           off for the process that takes over from one that died, which begins here, but from wherever the vehicle is. -->
       <ForceSuccess>
-        <Sequence name="not_in_the_dark">
-          <SubTree ID="AsSureAsItGets" prop="slalom_1"/>
-          <SubTree ID="Slalom"/>
-        </Sequence>
+        <Task name="slalom_on_the_way">
+          <Sequence name="not_in_the_dark">
+            <SubTree ID="AsSureAsItGets" prop="slalom_1"/>
+            <SubTree ID="Slalom"/>
+          </Sequence>
+        </Task>
       </ForceSuccess>
       <ForceSuccess _skipIf="@marker &gt; 1">
         <Sequence name="with_markers">

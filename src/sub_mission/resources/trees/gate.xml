@@ -67,6 +67,14 @@
           <Sequence name="beside_that">
             <PropSeen prop="gate" min_seen="0"/>
             <SubTree ID="PassBeside" reach="{reach}" enough="0.85"/>
+            <!-- With the gate in sight that has passed nowhere, and nobody has noted that it may not have been through. -->
+            <ForceSuccess _skipIf="@passed_unseen &gt; 0">
+              <Sequence name="not_through">
+                <LaneTaken through="{through}"/>
+                <ScriptCondition code="through &lt; 0.6"/>
+                <Script code="@passed_unseen := 1"/>
+              </Sequence>
+            </ForceSuccess>
           </Sequence>
         </Fallback>
         <SubTree ID="TellTheLane"/>

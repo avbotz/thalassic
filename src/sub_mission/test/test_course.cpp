@@ -144,6 +144,7 @@ class CourseTest : public ::testing::Test {
         }
         launch();
         ASSERT_TRUE(node->restore());
+        node->progress.started = node->now().nanoseconds() - static_cast<std::int64_t>(course->time * 1e9);
         node->begin();
         for (int i = 0; i < 20; ++i) {
             tick();  // for the props
@@ -296,6 +297,38 @@ TEST_F(CourseTest, AGateThatItGotStuckAtIsStillInDoubt) {
         EXPECT_GE(flown.points("gate"), 100);
         EXPECT_GE(flown.score(), 3000.0);
     }
+}
+
+TEST_F(CourseTest, AGateInSightThatItWasKeptFromIsStillInDoubt) {
+    // Caught in front of it for minutes. As it was in sight no pass was unseen, and the vehicle went up in the octagon.
+    for (const double until : {180.0, 220.0, 260.0}) {
+        Scenario scenario;
+        scenario.layout = "M2";
+        scenario.meanwhile = [&](const double t) { course->caught = t > 15.0 && t < until; };
+        const Course &flown = fly(scenario);
+        SCOPED_TRACE(std::to_string(until) + " s\n" + flown.report());
+        EXPECT_GE(flown.points("gate"), 100);
+        EXPECT_GE(flown.score(), 3000.0);
+    }
+}
+
+TEST_F(CourseTest, ASlalomThatWasPutOffStaysPutOffAfterARestart) {
+    // Nobody saw it, so it waits until the board has put the map right, and is flown at the end, from the gate. The
+    // process dies after that, and the next one begins with the tree's first task: but beside the board.
+    Scenario scenario;
+    scenario.layout = ACROSS.name;
+    scenario.unseen = {"gate", "slalom_", "path_"};
+    scenario.map_error = 0.0;
+    bool died = false;
+    const Course &flown = fly(scenario, [&] {
+        const bool now = !died && task("torpedoes") == TaskMsg::SUCCEEDED;
+        died = died || now;
+        return now;
+    });
+    SCOPED_TRACE(flown.report());
+    ASSERT_TRUE(died);
+    EXPECT_EQ(task("slalom"), TaskMsg::PENDING);
+    EXPECT_NE(task("slalom_again"), TaskMsg::PENDING);
 }
 
 TEST_F(CourseTest, AGateSeenOnTheWayBackToItIsPassed) {
