@@ -169,44 +169,36 @@ second stage alone sees 100 000 pictures if 100 of them are real: 17 minutes at 
 ## What the released networks find
 
 Things found at a score of 0.5 or more, of those labelled, in whole pictures, in December 2026.
-(Where the vehicle expects a prop it also looks closer, which reaches farther.)
+(Where the vehicle expects a prop it also looks closer, which reaches farther.) **Real** are 312
+things in 73 small pictures from videos of the 2026 finals, 207 to 640 pixels wide, labelled by
+hand; most have another team's own boxes drawn on. The footage is other teams', so it is not in the
+repository. The others are in 96 synthetic pictures of the full size, by range, from
+`synth.py --worlds 24 --views 4 --seed 100`.
 
-- **real**: 312 things in 73 small pictures from videos of the 2026 finals, 207 to 640 pixels wide,
-  labelled by hand. Most have another team's own boxes drawn on, and the bins' prints had a mask,
-  which was taken off again. The footage is other teams', so it is not in the repository.
-- **clean**: the same things from the same places, as small and as compressed, but in clear water,
-  before a neutral camera and with nothing drawn on them. What is not found even there says nothing
-  about the water in the real ones: they are too small to tell.
-- **twins**: the same in `synth.py`'s water and light, with the same boxes drawn on.
-- **synthetic**: 96 pictures of the full size, from `synth.py --worlds 24 --views 4 --seed 100`, by
-  range.
-
-| network | label | real | clean | twins | under 3 m | 3 to 8 m | over 8 m |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `gate_pose` | `gate` | 0/7 | 2/7 | 0/7 | 2/2 | 6/10 | 1/8 |
-| `torp` | `opening` | 31/72 | 49/75 | 38/75 | 15/18 | 30/35 | - |
-| `torp` | `torpedo_board` | 3/19 | 11/19 | 4/19 | 2/5 | 9/10 | 1/13 |
-| `ffc_rs_26` | `opening` | 4/72 | 2/75 | 7/75 | 5/18 | 1/35 | - |
-| `ffc_rs_26` | `fire`, `blood` | 0/34 | 4/34 | 4/34 | 4/11 | 1/21 | - |
-| `ffc_rs_26` | `compass`, `sos`, `buoy`, `hammer_and_wrench` | 0/20 | 2/20 | 2/20 | 3/13 | 2/30 | 0/18 |
-| `ffc_rs_26` | `red_pole` | 0/26 | 2/24 | 0/24 | 1/2 | 4/20 | 0/29 |
-| `slalom_redpoles_osu` | `red_pole` | 0/26 | 11/24 | 1/24 | 2/2 | 5/20 | 0/29 |
-| `slalom` | `red_pole`, `white_pole` | 0/57 | 5/53 | 1/55 | 0/6 | 1/55 | 0/73 |
-| `torp_find` | `torpedo_board` | 1/19 | 9/19 | 6/19 | 2/5 | 7/10 | 0/13 |
-| `path_marker` | `path` | 0/10 | - | - | 0/8 | 0/7 | 0/1 |
-| `ffc_rs_26` | `fire`, `blood`, down | 1/16 | 14/16 | 3/16 | 3/29 | - | - |
-| `bins_fire` | `fire`, down | 0/7 | 4/7 | 3/7 | 4/17 | - | - |
-| `bins_blood` | `blood`, down | 0/9 | 0/9 | 0/9 | 3/12 | - | - |
-| `gate` | `gate` | 0/7 | 0/7 | 0/7 | 0/2 | 0/10 | 0/8 |
+| network | label | real | under 3 m | 3 to 8 m | over 8 m |
+| --- | --- | --- | --- | --- | --- |
+| `gate_pose` | `gate` | 0/7 | 2/2 | 6/10 | 1/8 |
+| `torp` | `opening` | 31/72 | 15/18 | 30/35 | - |
+| `torp` | `torpedo_board` | 3/19 | 2/5 | 9/10 | 1/13 |
+| `ffc_rs_26` | `opening` | 4/72 | 5/18 | 1/35 | - |
+| `ffc_rs_26` | `fire`, `blood` | 0/34 | 4/11 | 1/21 | - |
+| `ffc_rs_26` | `compass`, `sos`, `buoy`, `hammer_and_wrench` | 0/20 | 3/13 | 2/30 | 0/18 |
+| `ffc_rs_26` | `red_pole` | 0/26 | 1/2 | 4/20 | 0/29 |
+| `slalom_redpoles_osu` | `red_pole` | 0/26 | 2/2 | 5/20 | 0/29 |
+| `slalom` | `red_pole`, `white_pole` | 0/57 | 0/6 | 1/55 | 0/73 |
+| `torp_find` | `torpedo_board` | 1/19 | 2/5 | 7/10 | 0/13 |
+| `path_marker` | `path` | 0/10 | 0/8 | 0/7 | 0/1 |
+| `ffc_rs_26` | `fire`, `blood`, down | 1/16 | 3/29 | - | - |
+| `bins_fire` | `fire`, down | 0/7 | 4/17 | - | - |
+| `bins_blood` | `blood`, down | 0/9 | 3/12 | - | - |
+| `gate` | `gate` | 0/7 | 0/2 | 0/10 | 0/8 |
 
 `gate` also knows paths, torpedo boards and tables, and found none of them anywhere. No network
 knows `fire_truck`, `ambulance`, `crate`, the four objects or the two baskets' pictures. In 20 real
 front pictures without any prop, at 0.05 or more, `torp` still found 35 things and `gate` 31.
 
-What that means for a mission shows on the way to a prop, where every picture adds to the last. In
-21 synthetic drives at half a metre a second `models.yaml`'s networks looked as on the vehicle,
-closer too, and `Perception` made of it what it does there. Beside them is what a network would
-reach that finds just what is labelled:
+In 21 synthetic drives at half a metre a second, through sub_vision's own `Perception`, and beside
+them what a network would reach that finds just what is labelled:
 
 | confirmed by the released networks | from (median) | by the labels alone | from |
 | --- | --- | --- | --- |
@@ -218,52 +210,26 @@ reach that finds just what is labelled:
 | 1 of 8 bins, from above | 0.9 m | 10 of 11 | 1.0 m |
 | 0 of 12 objects and baskets, from above | | 12 of 12 | 1.2 m |
 
-A drive goes to one prop, from 9 m away at most, and all that it has in view count: so the labels do
-not reach every one either. Nothing was confirmed that is not there, in 3.6 minutes, and the 13
-roles and layouts that were read were right. In single pictures much is wrong all the same:
+Nothing was confirmed that is not there. In single pictures much is wrong all the same:
 `slalom_redpoles_osu` takes the red halves of the gate's legs for poles, and `torp` takes drains in
 the walls and the rings of the buoy and the compass for openings.
 
 What follows from all this:
 
 - **Only the openings of the torpedo board are proven in real water**: `torp` found 28 of 48 from
-  1.5 to 3 m, against 42 of 48 in clean copies. Nearer than that they are too large for it.
-- **The bins' pictures are not found from above.** In 16 real pictures, taken from 0.6 to 0.9 m
-  above and large, `bins_fire` and `bins_blood` found nothing and `ffc_rs_26` one. In clean copies,
-  painted over and cleaned in the same way, `ffc_rs_26` still found 7 to 14. The red print is a pale
-  lilac there, most of it in the sun and the rest in a strong blue shade: unlike the handbook's.
+  1.5 to 3 m. Nearer than that they are too large for it.
+- **The bins' pictures are not found from above**: 1 of 16 real ones, taken from 0.6 to 0.9 m above
+  and large.
 - For everything else the real pictures prove little either way: most are a sixth as wide as the
-  front camera's, and drawn on. Even clean ones that small would not show the networks much, and the
-  boxes alone cost `slalom_redpoles_osu` 6 of the 7 poles that it finds without them. **How well the
-  released networks do in clean footage of our own cameras is the first thing to measure**, on the
-  first day at the pool: `python evaluate.py sets/march`.
-- Until then a mission may count on nothing but the openings. In synthetic pictures of the full size
-  the gate is found to about 8 m, but hardly any red pole beyond 3 m, no white one at all, and few
-  of the pictures on the gate, the board and the octagon.
-
-### How true the synthetic pictures are
-
-The measure of `synth.py` is whether a network does as well in a picture's twin as in the picture.
-Over 17 pairs of a front network and a label (378 things to find), 10 % were found in the real
-pictures, 17 % in their twins with the same boxes drawn on, 24 % in those without and 26 % in the
-clean ones. Per network and label the twins with boxes are off by 7 points on average, the clean
-ones by 17. From above, over 32 such things, it is 3 % in the real ones, 18 % in the twins (under
-three different suns) and 56 % in the clean ones.
-
-So the synthetic pictures are still easier than those of the 2026 finals, but much nearer to them
-than clean ones. The water, the light and the colours were matched to these very pictures: what a
-black, a white and a red thing look like at a known range, sunlit and shaded, and how bright each
-camera makes its pictures. For the front camera the networks' scores were looked at too, for the one
-below only the colours. The ink in the bins is varied on purpose, from that of the handbook's
-pictures to one paler than at the event. All this is one pool on one day: before you believe it
-elsewhere, compare how a network does on your own footage and on a synthetic set.
-
-What still differs: the real pool's walls curve into the floor, its surface mirrors more smoothly,
-the octagon's pictures hang in clear plastic bags that wrinkle the light, the sheets let some of it
-through, and the flames on the board are greener.
-
-A network that does well on synthetic pictures has passed a test that the released ones fail. That
-does not prove that it works in water: only real sessions that were held out can.
+  front camera's, and drawn on. **How well the released networks do in footage of our own cameras is
+  the first thing to measure**, on the first day at the pool: `python evaluate.py sets/march`.
+- Until then a mission may count on nothing but the openings. In synthetic pictures the gate is
+  found to about 8 m, but hardly any red pole beyond 3 m, no white one at all, and few of the
+  pictures on the gate, the board and the octagon.
+- The synthetic pictures are still easier than the real ones, most of all the down camera's. Their
+  water, light and colours were matched to one pool on one day: compare how a network does on your
+  own footage and on a synthetic set before you believe them. Only real sessions that were held out
+  can prove a network.
 
 ## What a network should reach
 
@@ -272,27 +238,10 @@ A proposal to start from, for sessions that were held out, in the terms of `eval
 m; nothing confirmed in ten minutes without props; the gate's place within 0.10 m and 3 degrees in
 90 % of the estimates at 4 m; the roles read right in every run.
 
-## Does it work from end to end?
-
-On 23 December 2026 these very commands were run one after the other, as small as they get: YOLO26n
-instead of YOLO26s, at 320 pixels, for two epochs of a few dozen pictures in each stage, without a
-GPU, in 10 minutes. 200 synthetic pictures were made; the training on them and on 88 real ones was
-broken off and taken up again with a smaller batch; it did nothing when it was done, and refused to
-go on when a label had changed; a second stage alone, as at an event, learnt from all its real
-pictures; the vehicle's file in full precision was PyTorch's to 0.01 pixels; and `evaluate.py` ran
-it over the real pictures, in which it found next to nothing, as could be expected.
-
-Then the same small network learnt six pictures by heart, in 400 steps. Of the 24 things in them 14
-came back through `export.py` and sub_vision at 0.25 or more, the corners of the torpedo board 0.7 %
-of its size off. Ultralytics itself found 15 in the pictures that it had learnt from, so what is
-missing was not learnt. (Before that not one of the eight things from above had come back: that is
-how the size of the down camera's pictures was found out.)
-
-This shows that the parts fit together, and nothing about how good a network will be. Not tried: a
-GPU, Windows, the settings above at their full length, a recording of the real vehicle.
-
 ## Good to know
 
+- All these commands were run one after the other once, with a tiny network and a few dozen pictures.
+  Not tried: a GPU, Windows, the settings above at their full length, a recording of the vehicle.
 - `from_bag.py` puts one picture a second into `images`, to choose from for labelling, and the
   others of 5 a second into `between`. Nobody has to look at those: `evaluate.py` needs them to know
   when things would have been confirmed, and runs every network on each of them. Without a GPU that
