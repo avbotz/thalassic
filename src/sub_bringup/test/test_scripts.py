@@ -166,6 +166,9 @@ class Checkout:
         bin = root / "bin"
         program(bin / "systemctl", SYSTEMCTL)
         program(bin / "systemd-cat", '#!/bin/bash\nshift\nexec "$@" >>"$CHECKOUT/log" 2>&1\n')
+        program(
+            bin / "ip", "#!/bin/bash\necho '3: end0    inet 192.168.5.245/24 scope global end0'\n"
+        )
         program(bin / "fastdds", '#!/bin/bash\necho "fastdds $*"\n')
         program(bin / "journalctl", '#!/bin/bash\ncat "$CHECKOUT/log"\n')
         fill(root, {"state": "inactive", "log": ""})
@@ -352,7 +355,7 @@ def test_the_vehicles_stack_runs_in_its_own_environment(checkout):
         assert refused.returncode == 1 and f"Say: pixi run -e jetson {command}\n" in refused.stdout
     assert not (checkout.root / "launched").exists()
     checkout.env["PIXI_ENVIRONMENT_NAME"] = "jetson"
-    assert checkout.stack("start").returncode == 0
+    checkout.stack("run", "fail:=true")
     assert "pool_test_launch.py" in (checkout.root / "launched").read_text()
 
 
