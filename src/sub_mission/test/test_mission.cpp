@@ -294,14 +294,6 @@ TEST_F(MissionTest, VehicleCommandsOnlyTheAxesItNames) {
     EXPECT_DOUBLE_EQ(sent().position[Y], 2.0);
     EXPECT_DOUBLE_EQ(sent().speed, 0.5);
     EXPECT_EQ(sent().mode[YAW], SetpointMsg::KEEP);
-
-    vehicle().drive({UNSET, 0.5, UNSET, UNSET, UNSET, UNSET});
-    EXPECT_EQ(sent().mode[X], SetpointMsg::VELOCITY);
-    EXPECT_DOUBLE_EQ(sent().velocity[X], 0.0);
-    EXPECT_EQ(sent().mode[Z], SetpointMsg::KEEP);
-    EXPECT_DOUBLE_EQ(sent().timeout, Vehicle::STREAM_TIMEOUT);
-    EXPECT_TRUE(std::isnan(vehicle().targets[X]));
-    EXPECT_DOUBLE_EQ(vehicle().targets[Z], -1.0);
 }
 
 TEST_F(MissionTest, ProgressIgnoresErrorsAboutEarlierCommands) {
@@ -384,14 +376,6 @@ TEST_F(MissionTest, DepthStaysBetweenCeilingAndFloor) {
     EXPECT_DOUBLE_EQ(sent().position[Z], Vehicle::MIN_ALTITUDE);
     // Closing, the jaws reach 4 cm further down than where they grasp.
     EXPECT_GT(Vehicle::MIN_ALTITUDE + node->tool("grasp_link")->getOrigin().z() - 0.04, 0.05);
-
-    vehicle().pose[Z] = -0.5;
-    vehicle().drive({UNSET, UNSET, 0.2, UNSET, UNSET, UNSET});
-    EXPECT_EQ(sent().mode[Z], SetpointMsg::POSITION);
-    EXPECT_DOUBLE_EQ(sent().position[Z], -0.55);
-    vehicle().pose[Z] = -1.2;
-    vehicle().drive({UNSET, UNSET, 0.2, UNSET, UNSET, UNSET});
-    EXPECT_EQ(sent().mode[Z], SetpointMsg::VELOCITY);
 }
 
 TEST_F(MissionTest, NothingMovesSidewaysAtTheSurface) {
@@ -400,9 +384,6 @@ TEST_F(MissionTest, NothingMovesSidewaysAtTheSurface) {
     EXPECT_TRUE(sent().surfacing);
     vehicle().moveTo({UNSET, UNSET, UNSET, UNSET, UNSET, 1.0});  // turning on the spot is fine
     EXPECT_EQ(sent().mode[Z], SetpointMsg::KEEP);
-    vehicle().drive({0.2, UNSET, UNSET, UNSET, UNSET, UNSET});
-    EXPECT_DOUBLE_EQ(sent().position[Z], -0.55);
-    vehicle().rise(0.3, 0.5);
     vehicle().moveTo({1.0, 0.0, UNSET, UNSET, UNSET, UNSET});
     EXPECT_EQ(sent().mode[Z], SetpointMsg::POSITION);
     EXPECT_DOUBLE_EQ(sent().position[Z], -0.55);
@@ -650,7 +631,6 @@ TEST_F(MissionTest, BadPortsFailWithoutMoving) {
              R"(<Move frame="gate" x="1.0" tool="laser_link"/>)",
              R"(<Move frame="relative" x="1.0" tool="dropper_0_link"/>)",
              R"(<Move frame="gate" x="1.0" tool="dropper_0_link" around="true"/>)",
-             R"(<Velocity/>)",
              R"(<Spin rate="0.0"/>)",
              R"(<Spiral spacing="0.0"/>)",
              R"(<Surface/>)",
@@ -1167,26 +1147,6 @@ TEST_F(MissionTest, MoveLooksWhereItGoes) {
 }
 
 // The other motions
-
-TEST_F(MissionTest, VelocityStreamsUntilHaltedThenHolds) {
-    auto t = tree(R"(<Velocity x="0.25" z="-0.1"/>)");
-    EXPECT_EQ(stuck(t, 600ms), Status::RUNNING);
-    EXPECT_EQ(sent().mode[X], SetpointMsg::VELOCITY);
-    EXPECT_GT(sent().header.stamp.nanosec + sent().header.stamp.sec, 0u);
-    const std::uint64_t streamed = sent().id;
-    EXPECT_EQ(stuck(t, 400ms), Status::RUNNING);
-    EXPECT_GT(sent().id, streamed);  // resent before STREAM_TIMEOUT
-    t.haltTree();
-    EXPECT_EQ(sent().mode[X], SetpointMsg::HOLD);
-    EXPECT_EQ(sent().mode[Z], SetpointMsg::HOLD);
-    EXPECT_EQ(sent().mode[YAW], SetpointMsg::KEEP);
-}
-
-TEST_F(MissionTest, VelocityForADurationThenHolds) {
-    auto t = tree(R"(<Sequence><Script code="ms := 500"/><Velocity y="0.25" duration_msec="{ms}"/></Sequence>)");
-    EXPECT_EQ(stuck(t), Status::SUCCESS);
-    EXPECT_EQ(sent().mode[Y], SetpointMsg::HOLD);
-}
 
 TEST_F(MissionTest, SpinHandsOverToTheFinalHeading) {
     vehicle().targets[YAW] = 0.3;
@@ -1841,14 +1801,14 @@ TEST_F(MissionTest, WaitFollowsTheMissionsClock) {
 }
 
 TEST_F(MissionTest, TaskEndsWhenItsBudgetIsSpent) {
-    auto t = tree(R"(<Task name="slalom" budget_sec="20" props="slalom_*;path_1"><Velocity x="0.2"/></Task>)");
-    EXPECT_EQ(stuck(t, 19s), Status::RUNNING);
+    auto t = tree(R"(<Task name="slalom" budget_sec="20" props="slalom_*;path_1"><Spin yaw="100"/></Task>)");
+    EXPECT_EQ(simulate(t, 19s), Status::RUNNING);
     EXPECT_EQ(node->task("slalom").state, TaskMsg::RUNNING);
     EXPECT_EQ(node->focused, (std::vector<std::string>{"slalom_*", "path_1"}));
-    EXPECT_EQ(stuck(t, 2s), Status::FAILURE);
+    EXPECT_EQ(simulate(t, 2s), Status::FAILURE);
     EXPECT_EQ(node->task("slalom").state, TaskMsg::TIMED_OUT);
     EXPECT_NEAR(node->task("slalom").duration, 20.0, 0.1);
-    EXPECT_EQ(sent().mode[X], SetpointMsg::HOLD);
+    EXPECT_EQ(sent().mode[YAW], SetpointMsg::HOLD);
     EXPECT_TRUE(node->focused.empty());
 }
 
@@ -1873,7 +1833,7 @@ TEST_F(MissionTest, TaskNeedsAName) {
 }
 
 TEST_F(MissionTest, TaskSurvivesAnErrorInItsTree) {
-    auto t = tree(R"(<Fallback><Task name="torpedoes"><Sequence><Velocity x="0.2" duration_msec="500"/>
+    auto t = tree(R"(<Fallback><Task name="torpedoes"><Sequence><Wait msec="500"/>
                        <Script code="x := @not_set + 1"/></Sequence></Task><AlwaysSuccess/></Fallback>)");
     EXPECT_EQ(stuck(t), Status::SUCCESS);
     EXPECT_EQ(node->task("torpedoes").state, TaskMsg::FAILED);
@@ -1882,7 +1842,7 @@ TEST_F(MissionTest, TaskSurvivesAnErrorInItsTree) {
 TEST_F(MissionTest, TaskKeepsAReserveForTheOthers) {
     node->parameters.run_time = 200.0;
     node->state = StatusMsg::RUNNING;
-    auto t = tree(R"(<Task name="bins" budget_sec="180" reserve_sec="130"><Velocity x="0.2"/></Task>)");
+    auto t = tree(R"(<Task name="bins" budget_sec="180" reserve_sec="130"><Wait msec="999000"/></Task>)");
     ASSERT_TRUE(node->time_left() < 200.0);
     node->state = StatusMsg::WAITING;  // time stands still at the start of a run: 200 s left
     EXPECT_EQ(t.tickExactlyOnce(), Status::RUNNING);
@@ -1890,7 +1850,7 @@ TEST_F(MissionTest, TaskKeepsAReserveForTheOthers) {
     EXPECT_EQ(t.tickExactlyOnce(), Status::FAILURE);
     EXPECT_EQ(node->task("bins").state, TaskMsg::TIMED_OUT);
     node->parameters.run_time = 170.0;  // 40 s for a task of 180 is not worth starting
-    auto late = tree(R"(<Task name="torpedoes" budget_sec="180" reserve_sec="130"><Velocity x="0.2"/></Task>)");
+    auto late = tree(R"(<Task name="torpedoes" budget_sec="180" reserve_sec="130"><Wait msec="999000"/></Task>)");
     EXPECT_EQ(late.tickExactlyOnce(), Status::FAILURE);
     EXPECT_EQ(node->task("torpedoes").state, TaskMsg::SKIPPED);
 }
@@ -2608,7 +2568,7 @@ TEST_F(ExecuteTest, EndlessRetryLetsTheCallbacksIn) {
 }
 
 TEST_F(ExecuteTest, FailedRunHoldsStill) {
-    load(R"(<Sequence><Velocity x="0.25" duration_msec="100"/><AlwaysFailure/></Sequence>)");
+    load(R"(<Sequence><Move x="0.0" y="0.0"/><AlwaysFailure/></Sequence>)");
     node->begin();
     EXPECT_FALSE(go(5s));
     EXPECT_EQ(node->state, StatusMsg::FAILED);
@@ -2618,8 +2578,8 @@ TEST_F(ExecuteTest, FailedRunHoldsStill) {
 }
 
 TEST_F(ExecuteTest, InterruptedRunHoldsStill) {
-    // SIGINT or SIGTERM mid-run: the velocity the tree started must not carry on.
-    load(R"(<Task name="drive"><Velocity x="0.25"/></Task>)");
+    // SIGINT or SIGTERM mid-run: the turn that the tree started must not carry on.
+    load(R"(<Task name="drive"><Spin/></Task>)");
     std::atomic<bool> beating{true};
     std::thread heart([&] {
         while (beating) {

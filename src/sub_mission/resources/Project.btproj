@@ -260,15 +260,6 @@
         <SubTree ID="TellThemApart"/>
         <SubTree ID="ThatWasIt"/>
         <SubTree ID="Torpedoes"/>
-        <Action ID="Velocity">
-            <input_port name="x" default="nan">Forward, m/s</input_port>
-            <input_port name="y" default="nan">Left, m/s</input_port>
-            <input_port name="z" default="nan">Up, m/s</input_port>
-            <input_port name="roll" default="nan">rad/s</input_port>
-            <input_port name="pitch" default="nan">rad/s</input_port>
-            <input_port name="yaw" default="nan">rad/s; positive turns left</input_port>
-            <input_port name="duration_msec" default="0">SUCCESS after this long; 0 runs until halted</input_port>
-        </Action>
         <SubTree ID="VisitOctagon"/>
         <Action ID="Wait">
             <input_port name="msec">How long</input_port>

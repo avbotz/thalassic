@@ -74,9 +74,8 @@ class Vehicle {
     std::uint64_t stayUp();
     // All thrust off. At the surface the vehicle floats, and divers can come near.
     std::uint64_t goLimp();
-    // Velocities on the finite axes, held until STREAM_TIMEOUT: resend to keep going. x and y share a mode: giving
-    // one sets the other to zero.
-    std::uint64_t drive(const Pose &velocity);
+    // At `rate` [rad/s], to the left, until STREAM_TIMEOUT: resend to keep going.
+    std::uint64_t turn(double rate);
     // The axes brake and hold where they come to rest; roll and pitch come level.
     std::uint64_t hold(const Axes &axes);
     std::uint64_t stop();

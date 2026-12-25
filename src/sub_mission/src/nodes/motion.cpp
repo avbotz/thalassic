@@ -546,68 +546,6 @@ class Move : public MissionAction<BT::StatefulActionNode> {
     Pose counted_from{};
 };
 
-// Drives at a velocity along the heading while it runs: for duration_msec, or until halted. Then holds.
-class Velocity : public MissionAction<BT::StatefulActionNode> {
-   public:
-    using MissionAction::MissionAction;
-
-    static BT::PortsList providedPorts() {
-        return {
-            BT::InputPort<double>("x", UNSET, "Forward, m/s"),
-            BT::InputPort<double>("y", UNSET, "Left, m/s"),
-            BT::InputPort<double>("z", UNSET, "Up, m/s"),
-            BT::InputPort<double>("roll", UNSET, "rad/s"),
-            BT::InputPort<double>("pitch", UNSET, "rad/s"),
-            BT::InputPort<double>("yaw", UNSET, "rad/s; positive turns left"),
-            BT::InputPort<int>("duration_msec", 0, "SUCCESS after this long; 0 runs until halted"),
-        };
-    }
-
-    BT::NodeStatus onStart() override {
-        velocity = UNSET_POSE;
-        int duration_msec = 0;
-        if (!read("x", velocity[X]) || !read("y", velocity[Y]) || !read("z", velocity[Z]) ||
-            !read("roll", velocity[ROLL]) || !read("pitch", velocity[PITCH]) || !read("yaw", velocity[YAW]) ||
-            !read("duration_msec", duration_msec)) {
-            return BT::NodeStatus::FAILURE;
-        }
-        for (std::size_t axis = 0; axis < axes.size(); ++axis) {
-            axes[axis] = std::isfinite(velocity[axis]);
-        }
-        if (std::none_of(axes.begin(), axes.end(), [](const bool axis) { return axis; }) || duration_msec < 0) {
-            return refuse("needs a velocity and a duration_msec of 0 or more");
-        }
-        const auto now = MissionClock::now();
-        end = duration_msec > 0 ? now + std::chrono::milliseconds(duration_msec) : MissionClock::time_point::max();
-        RCLCPP_INFO(logger(), "%s: xyz=(%.2f, %.2f, %.2f) rpy=(%.2f, %.2f, %.2f) for %d ms", name().c_str(),
-                    velocity[X], velocity[Y], velocity[Z], velocity[ROLL], velocity[PITCH], velocity[YAW],
-                    duration_msec);
-        resend = now;
-        return onRunning();
-    }
-
-    BT::NodeStatus onRunning() override {
-        const auto now = MissionClock::now();
-        if (now >= end) {
-            vehicle.hold(axes);
-            return BT::NodeStatus::SUCCESS;
-        }
-        if (now >= resend) {
-            vehicle.drive(velocity);
-            resend = now + RESEND;
-        }
-        return BT::NodeStatus::RUNNING;
-    }
-
-    void onHalted() override { vehicle.hold(axes); }
-
-   private:
-    Pose velocity = UNSET_POSE;
-    Axes axes{};
-    MissionClock::time_point end;
-    MissionClock::time_point resend;
-};
-
 // Turns through `yaw` at `rate`, counting the measured turn. Within HANDOFF of the end it sets the final heading as a
 // target, which sub_control brakes into; stopping the velocity there would overshoot. Whole turns end where they began
 // whichever way they go: that is the way that undoes the turns so far. The gyro's scale error, 0.3 % by its data sheet,
@@ -681,7 +619,7 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
                 return fail("lost the final heading (sub_control's log says why)");
             }
         } else if (now >= resend) {
-            vehicle.drive({UNSET, UNSET, UNSET, UNSET, UNSET, std::copysign(std::fabs(rate), turn)});
+            vehicle.turn(std::copysign(std::fabs(rate), turn));
             resend = now + RESEND;
         }
         if (now - progressed > STUCK_AFTER) {
@@ -1003,7 +941,6 @@ class SavePose : public MissionAction<BT::SyncActionNode> {
 
 void registerMotionNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission) {
     factory.registerNodeType<Move>("Move", std::ref(mission));
-    factory.registerNodeType<Velocity>("Velocity", std::ref(mission));
     factory.registerNodeType<Spin>("Spin", std::ref(mission));
     factory.registerNodeType<Spiral>("Spiral", std::ref(mission));
     factory.registerNodeType<Surface>("Surface", std::ref(mission));

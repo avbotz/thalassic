@@ -17,8 +17,6 @@ constexpr auto ANSWER_WAIT = 500ms;
 constexpr std::size_t MAX_REFUSALS = 16;
 // Half of what there is. Any less and the hull, let go from being pushed up with all of it, bobs until its top is wet.
 constexpr double PUSH_UP = 50.0;  // N
-// Braking from sub_control's vertical speed limit covers about what the vehicle moves in this long.
-constexpr double BRAKING_S = 1.0;
 
 }  // namespace
 
@@ -163,36 +161,12 @@ std::uint64_t Vehicle::goLimp() {
     return id;
 }
 
-std::uint64_t Vehicle::drive(const Pose &velocities) {
+std::uint64_t Vehicle::turn(const double rate) {
     SetpointMsg msg = command();
-    msg.velocity_frame = SetpointMsg::HEADING;
     msg.timeout = STREAM_TIMEOUT;
-    Pose sent = velocities;
-    const bool xy = std::isfinite(sent[X]) || std::isfinite(sent[Y]);
-    if (xy) {
-        sent[X] = std::isfinite(sent[X]) ? sent[X] : 0.0;
-        sent[Y] = std::isfinite(sent[Y]) ? sent[Y] : 0.0;
-    }
-    for (std::size_t axis = 0; axis < sent.size(); ++axis) {
-        if (std::isfinite(sent[axis])) {
-            msg.mode[axis] = SetpointMsg::VELOCITY;
-            msg.velocity[axis] = sent[axis];
-            targets[axis] = UNSET;
-        }
-    }
-    if (std::isfinite(sent[Z])) {
-        altitude = false;
-    }
-    // About to pass a limit, or moving sideways at the surface: hold z at the limit instead.
-    const double ahead = pose[Z] + velocity[Z] * BRAKING_S;
-    const bool sinking = sent[Z] < 0.0 && ahead < floor;
-    const bool climbing = sent[Z] > 0.0 && ahead > ceiling;
-    const bool sideways = xy && !std::isfinite(sent[Z]) && !altitude && target(Z) > ceiling;
-    if (sinking || climbing || sideways) {
-        msg.mode[Z] = SetpointMsg::POSITION;
-        msg.position[Z] = targets[Z] = sinking ? floor : ceiling;
-        msg.velocity[Z] = 0.0;
-    }
+    msg.mode[YAW] = SetpointMsg::VELOCITY;
+    msg.velocity[YAW] = rate;
+    targets[YAW] = UNSET;
     return send(msg);
 }
 
