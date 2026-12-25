@@ -2,11 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <format>
 #include <fstream>
 #include <limits>
 #include <system_error>
+#include <type_traits>
 
 namespace {
 
@@ -19,6 +19,13 @@ constexpr double HELD_ABOVE = 0.2, HELD_AFTER = 1.0, HELD_SHARE = 0.25;
 constexpr double SILENT_AFTER = 0.6;  // [s]
 // What stops a vehicle also turns it [rad]. So does a turn [rad/s], or coming free, and for a while after [s].
 constexpr double PUSHED_BY = 0.12, TURNS = 0.05, UPSET_FOR = 2.0;
+
+// What a RunMarker's file holds.
+struct Mark {
+    double uptime{0.0};
+    RunState run;
+};
+static_assert(std::is_trivially_copyable_v<Mark>);
 
 Eigen::Isometry2d planar(const Eigen::Vector3d& position, double yaw) {
     return Eigen::Translation2d(position.head<2>()) * Eigen::Rotation2Dd(yaw);
@@ -111,19 +118,10 @@ std::optional<Eigen::Isometry2d> frame_shift(const VehicleState& last, const Veh
 
 bool RunMarker::refresh(double uptime, const RunState& run) const {
     // Renamed into place, so a crash cannot leave half of one.
-    std::filesystem::path next = path_;
-    next += ".new";
-    {
-        std::ofstream file(next, std::ios::trunc);
-        file << std::format("{:.3f} {} {:d} {:.4f} {:.4f} {:.4f} {:.5f} {:.5f}", uptime, run.pose_resets, run.commanded,
-                            run.position.x(), run.position.y(), run.position.z(), run.yaw, run.heading_offset);
-        for (const std::uint8_t byte : run.ekf) {
-            file << ' ' << static_cast<int>(byte);
-        }
-        file << '\n';
-        if (!file.flush()) {
-            return false;
-        }
+    const std::filesystem::path next = path_.string() + ".new";
+    const Mark mark{uptime, run};
+    if (!std::ofstream(next, std::ios::binary).write(reinterpret_cast<const char*>(&mark), sizeof mark).flush()) {
+        return false;
     }
     std::error_code error;
     std::filesystem::rename(next, path_, error);
@@ -136,21 +134,10 @@ void RunMarker::clear() const {
 }
 
 std::optional<RunState> RunMarker::find(double uptime, double max_age) const {
-    std::ifstream file(path_);
-    double refreshed = 0.0;
-    RunState run;
-    std::string offset;  // which streams do not read as a number if it is NaN
-    file >> refreshed >> run.pose_resets >> run.commanded >> run.position.x() >> run.position.y() >> run.position.z() >>
-        run.yaw >> offset;
-    for (std::uint8_t& byte : run.ekf) {
-        int value = 0;
-        file >> value;
-        byte = static_cast<std::uint8_t>(value);
-    }
-    const double age = uptime - refreshed;
-    if (!file || age < 0.0 || age >= max_age) {
+    Mark mark;
+    if (!std::ifstream(path_, std::ios::binary).read(reinterpret_cast<char*>(&mark), sizeof mark)) {
         return std::nullopt;
     }
-    run.heading_offset = std::strtod(offset.c_str(), nullptr);
-    return run;
+    const double age = uptime - mark.uptime;
+    return age >= 0.0 && age < max_age ? std::optional(mark.run) : std::nullopt;
 }

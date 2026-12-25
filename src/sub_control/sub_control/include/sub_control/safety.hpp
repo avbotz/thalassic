@@ -77,10 +77,9 @@ struct RunState {
     // The vehicle has been asked for motion, and not let go since; if not, no thrust. Nor if it was on its way up: it
     // floats, and nobody may have heard the mission let go of it there.
     bool commanded{false};
-    PublisherId ekf{};                                  // whose frame it was in: another one's is a new frame
-    Eigen::Vector3d position{Eigen::Vector3d::Zero()};  // of the vehicle in it
-    double yaw{0.0};
-    double heading_offset{0.0};  // [rad] yaw less the IMU's own; NaN if not known
+    PublisherId ekf{};                // whose frame it was in: another one's is a new frame
+    double x{0.0}, y{0.0}, yaw{0.0};  // of the vehicle in it
+    double heading_offset{0.0};       // [rad] yaw less the IMU's own; NaN if not known
 };
 
 // Lets a sub_control that crashed during a run go on with it, instead of waiting for a kill cycle nobody can give it:

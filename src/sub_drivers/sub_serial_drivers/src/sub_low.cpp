@@ -7,6 +7,7 @@
 #include <format>
 #include <fstream>
 #include <system_error>
+#include <type_traits>
 #include <vector>
 
 #include <unistd.h>
@@ -175,6 +176,16 @@ constexpr int NEUTRAL_STATES = 5;
 // A hand takes about this long to engage the switch and release it again, and older firmware then to report it [ms].
 constexpr std::uint32_t OLD_KILL_AND_RELEASE_MS = 1250 + maritime::OLD_ESC_INIT_MS;
 
+// What its file holds.
+struct Memory {
+    SteadyTime heard;
+    maritime::State state;
+    bool old_firmware, kill_answered;
+    std::optional<std::chrono::duration<double>> missed;
+    double zero_depth;
+};
+static_assert(std::is_trivially_copyable_v<Memory>);
+
 // One per device and user, in RAM.
 std::filesystem::path memory(std::string device) {
     std::ranges::replace(device, '/', '.');
@@ -270,39 +281,28 @@ bool SubLow::handle_record(std::string_view record) {
 }
 
 void SubLow::remember() const {
+    const Memory memory{*last_state_, *state_, old_firmware_, kill_answered_, missed_, zero_depth_};
     // Renamed into place once it is all there: a crash leaves the last one, and so does a full /dev/shm.
     const std::filesystem::path next = memory_.string() + ".new";
-    std::ofstream file(next);
-    file << last_state_->time_since_epoch().count() << ' ' << state_->uptime_ms << ' ' << state_->killed << ' '
-         << state_->esc_init << ' ' << state_->stops << ' ' << state_->rx_errors << ' ' << old_firmware_ << ' '
-         << kill_answered_ << ' ' << (missed_ ? missed_->count() : 0.0) << ' ' << zero_depth_ << '\n';
-    if (file.flush()) {
+    if (std::ofstream(next, std::ios::binary).write(reinterpret_cast<const char*>(&memory), sizeof memory).flush()) {
         std::error_code error;
         std::filesystem::rename(next, memory_, error);
     }
 }
 
 void SubLow::recall() {
-    std::ifstream file(memory_);
-    SteadyTime::rep heard = 0;
-    maritime::State state{};
-    state.protocol = maritime::PROTOCOL;
-    bool old_firmware = false;
-    bool kill_answered = false;
-    double missed = 0.0;
-    file >> heard >> state.uptime_ms >> state.killed >> state.esc_init >> state.stops >> state.rx_errors >>
-        old_firmware >> kill_answered >> missed >> zero_depth_;
-    if (!file) {
+    Memory last;
+    if (!std::ifstream(memory_, std::ios::binary).read(reinterpret_cast<char*>(&last), sizeof last)) {
         return;
     }
-    last_state_ = SteadyTime(SteadyTime::duration(heard));
-    state_ = state;
-    old_firmware_ = old_firmware;
-    kill_answered_ = kill_answered;
-    if (missed > 0.0) {
-        missed_ = std::chrono::duration<double>(missed);
-    }
-    killed_ = state.killed || missed_;
+    last_state_ = last.heard;
+    state_ = last.state;
+    state_->depth.reset();
+    old_firmware_ = last.old_firmware;
+    kill_answered_ = last.kill_answered;
+    missed_ = last.missed;
+    zero_depth_ = last.zero_depth;
+    killed_ = state_->killed || missed_;
     RCLCPP_WARN(get_logger(), "started in place of one that crashed, which last heard the board %s",
                 since(last_state_).c_str());
 }

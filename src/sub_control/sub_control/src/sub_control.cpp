@@ -121,7 +121,7 @@ SubControl::SubControl(const rclcpp::NodeOptions& options) : Node("sub_control",
         pose_resets_ = run->pose_resets;
         // For odom_callback() to tell whether the EKF is still the same.
         ekf_ = run->ekf;
-        state_.position = run->position;
+        state_.position = {run->x, run->y, 0.0};
         state_.orientation = quaternion_from_rpy({0.0, 0.0, run->yaw});
         if (std::isfinite(run->heading_offset)) {
             heading_offset_ = run->heading_offset;
@@ -816,7 +816,8 @@ void SubControl::run() {
         const RunState run{.pose_resets = pose_resets_,
                            .commanded = commanded_ && !generator_.surfacing(),
                            .ekf = ekf_,
-                           .position = state_.position,
+                           .x = state_.position.x(),
+                           .y = state_.position.y(),
                            .yaw = rpy_from_quaternion(state_.orientation).z(),
                            .heading_offset = heading_offset_.value_or(NAN)};
         if (!marker_->refresh(up, run)) {
