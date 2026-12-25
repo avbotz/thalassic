@@ -1781,25 +1781,6 @@ def test_an_object_is_never_dropped_into_the_wrong_basket(wrong):
     assert max(seen.values()) < 0.1 and min(seen) < 6.0
 
 
-def test_a_board_taken_to_be_turned_the_other_way_comes_round():
-    """From afar and aside it looks much the same, and once that is believed each sighting is bent
-    to it."""
-    course, perception = Course(seed=20), Perception(GAME)
-    aside = waypoints("torpedo_board", (-2.6, 2.0, -0.65), (-2.4, 1.8, -0.65), (-2.0, 1.6, -0.65))
-    bench = Bench([course])
-    props, view = last(drive(perception, bench, aside[:2], speed=0.2))
-    [track] = perception._boards.tracks
-    best = track.estimates[0]
-    x, y = best.mean[:2] - view.position[:2]
-    best.mean[3] = 2.0 * np.arctan2(y, x) - best.mean[3]
-    turned = error(best.mean, course.props["torpedo_board"].pose)[3]
-    assert abs(turned) > 1.0
-    after, _ = last(drive(perception, bench, aside[1:], speed=0.1, start=view.stamp + 0.1))
-    assert after["torpedo_board"].id == props["torpedo_board"].id
-    now = error(after["torpedo_board"].pose, course.props["torpedo_board"].pose)
-    assert abs(now[3]) < 0.15 and after["torpedo_board"].labels["layout"] == course.layout
-
-
 def test_what_looks_like_a_sheet_is_no_board():
     """Last season's networks take pool walls for one, but find no openings on them."""
     perception, bench = Perception(GAME), Bench([Course({"gate": COURSE["gate"]})])

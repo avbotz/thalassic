@@ -82,10 +82,6 @@ VOTE_EVERY, SELDOM = 0.25, 2.9
 # Sightings near a track that do not fit it are errors, until for this long [s] so many of them, none
 # longer apart than so long [s], are at one place and show more than those that fit meanwhile
 DISPUTE_AFTER, DISPUTES, DISPUTE_GAP = 0.5, 4, 5.0
-# Frames that show so many things of a flat prop say by themselves how it is turned, or one of two
-# ways. A look at that every so many seconds, and it starts again once so many more were against it
-# than for it, off by more than so much [rad]
-CHECK_THINGS, CHECK_EVERY, CONTRADICTIONS, CONTRADICTED = 3, 0.25, 3.0, 0.35
 # Of a prop put together from single things, at most so many other places are looked into. On average
 # its things are off by less than this [chi²] if they are two, or more, each in its worst edge
 RIVALS, TWO_FIT, MORE_FIT = 6, 4.0, 6.0
@@ -340,7 +336,6 @@ class Track:
         self.explained = 0  # image coordinates in the last frame that it was seen in
         self.labels: set[str] = set()  # by which it was found
         self.passed_over = 0  # sightings of another track in the same place since it was seen
-        self.checked, self.contradicted = -math.inf, 0.0  # when last, and how much
         self.scatter = 1.0  # by how much the errors squared are larger than their sigmas say
         self.votes: Counter = Counter()
         self.voted = frame.stamp  # when the last ones were, or it was first seen
@@ -482,7 +477,7 @@ class Track:
 
     def _forget(self) -> None:
         """What was read off it at the wrong place."""
-        self.scatter, self.contradicted, self.settled = 1.0, 0.0, None
+        self.scatter, self.settled = 1.0, None
         self.votes.clear()
         self.disputes.clear()
 
@@ -947,12 +942,7 @@ class PropTracker:
             found = [(d, sets[t], m - first[t]) for d, m in its]
             things = [m for _, m in its]
             boxes = edges[things], points[things]
-            states = self._contradiction(track, found, frame, boxes) if self.sides else None
-            if states is None:
-                made = self._measure(track, found, frame, boxes=boxes)
-            else:
-                made = self._measure(track, found, frame, states, afresh=True)
-            if made is not None:
+            if (made := self._measure(track, found, frame, boxes=boxes)) is not None:
                 measurements.append(made)
                 updated.add(t)
 
@@ -991,28 +981,6 @@ class PropTracker:
             return 0
         middles = (frame.edges[among][:, :2] + frame.edges[among][:, 2:]) / 2.0
         return int(((middles > whole[:2]) & (middles < whole[2:])).all(axis=1).sum())
-
-    def _contradiction(
-        self, track: Track, found: Found, frame: Frame, boxes
-    ) -> list[np.ndarray] | None:
-        """How a flat prop is turned after all, if frames kept saying so by themselves: once it was
-        taken to be turned the other way it bends every sighting to that."""
-        late = frame.stamp - track.checked > CHECK_EVERY
-        if track.kept or not late or len(found) < CHECK_THINGS:
-            return None
-        track.checked = frame.stamp
-        seen = self.sighting(frame, track.mean, found, boxes)
-        fit = solve(seen.points, seen.axis, seen.rays, seen.sigma, frame.camera)
-        if fit is None:
-            return None
-        states = [fit.state] if fit.other is None else [fit.state, fit.other]
-        sigma = math.sqrt(fit.covariance[3, 3] + track.covariance(frame.moment)[3, 3])
-        most = CONTRADICTED + 2.0 * sigma
-        against = [abs(wrap(state[3] - track.mean[3])) > most for state in states]
-        # Half a one if it is the less likely of the two ways
-        track.contradicted += -1.0 if not against[0] else 1.0 if all(against) else 0.5
-        track.contradicted = max(0.0, track.contradicted)
-        return self._both_ways(fit.state, frame) if track.contradicted >= CONTRADICTIONS else None
 
     def _both_ways(self, state: np.ndarray, frame: Frame) -> list[np.ndarray]:
         """``state`` and, if the prop is flat, the way it looks nearly the same: turned as far to the

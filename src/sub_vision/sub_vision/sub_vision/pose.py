@@ -10,9 +10,6 @@ import numpy as np
 
 # Residuals beyond this many sigma pull no harder than one there (Huber): about 6 px on a keypoint
 HUBER = 1.5
-# A second yaw whose cost is this near the best one's cannot be told from it (chi², 1 degree of
-# freedom, 99%)
-AMBIGUOUS = 6.6
 _YAWS = np.radians(np.arange(-180.0, 180.0, 5.0))
 _YAW_BASIS = np.column_stack([np.ones(len(_YAWS)), np.cos(_YAWS), np.sin(_YAWS)])
 
@@ -53,13 +50,11 @@ class Camera:
 
 @dataclass(frozen=True)
 class Fit:
-    """``state`` is ``[x, y, z, yaw]`` of the prop in odom. ``other`` is a second one that explains
-    the points about as well: a flat thing seen from afar may be turned either way."""
+    """``state`` is ``[x, y, z, yaw]`` of the prop in odom."""
 
     state: np.ndarray
     covariance: np.ndarray
     rms_px: float
-    other: np.ndarray | None = None
 
 
 def project(
@@ -158,10 +153,10 @@ def solve(
             _refine(seed, points, rays, across, weights, camera)
             for seed in _seeds(points, rays, across, weights, camera)
         ]
-        fits = sorted((f for f in fits if f is not None), key=lambda f: f[1])
+        fits = [f for f in fits if f is not None]
         if not fits:
             return None
-        state, cost, normal, residuals = fits[0]
+        state, _, normal, residuals = min(fits, key=lambda f: f[1])
         covariance = np.linalg.inv(normal)
     except np.linalg.LinAlgError:
         return None
@@ -169,5 +164,4 @@ def solve(
         return None
     state[3] = wrap(state[3])
     pixels = residuals * camera.focal / weights
-    other = next((s for s, c, *_ in fits[1:] if c - cost < AMBIGUOUS), None)
-    return Fit(state, covariance, float(np.sqrt(2.0 * np.mean(pixels**2))), other)
+    return Fit(state, covariance, float(np.sqrt(2.0 * np.mean(pixels**2))))

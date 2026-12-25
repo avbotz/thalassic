@@ -40,18 +40,6 @@ def test_the_flipped_solution_is_not_taken():
     np.testing.assert_allclose(pose.fit(GATE, rays(truth), CAMERA, 10.0).state, truth, atol=1e-6)
 
 
-def test_a_small_thing_far_away_may_be_turned_either_way():
-    corners = np.array(
-        [(0.0, y, z) for y, z in ((0.3, 0.3), (-0.3, 0.3), (-0.3, -0.3), (0.3, -0.3))]
-    )
-    truth = np.array([6.0, 0.0, 0.1, 0.4])
-    fit = pose.fit(corners, rays(truth, corners), CAMERA, 4.0)
-    assert sorted((abs(fit.state[3]), abs(fit.other[3]))) == pytest.approx([0.4, 0.4], abs=0.06)
-    assert fit.state[3] * fit.other[3] < 0.0
-    near = pose.fit(corners, rays(truth - (4.8, 0.0, 0.0, 0.0), corners), CAMERA, 1.0)
-    assert near.other is None and near.state[3] == pytest.approx(0.4, abs=1e-6)
-
-
 @pytest.mark.parametrize("some", [[4, 5, 8, 9], [6, 7, 10, 11]], ids=["upper", "lower"])
 def test_corners_in_one_line_fix_the_pose_too(some):
     """All that is in view close in front of the gate. The camera is level, so there is no way round
