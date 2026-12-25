@@ -1,5 +1,4 @@
-"""What lies below the camera and is not seen whole: a path marker from close above, where the image
-cuts its ends, and the picture in a crate, behind its wall."""
+"""What lies below the camera and is not seen whole."""
 
 import numpy as np
 import pytest

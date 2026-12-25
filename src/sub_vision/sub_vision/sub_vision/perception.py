@@ -22,7 +22,7 @@ from sub_vision.drift import Fix, Moment, latest
 from sub_vision.frame import Frame, heading, usable
 from sub_vision.gate import NEAR_THE_START, Gates
 from sub_vision.lying import FEET, Crates, Objects, Paths, Tables
-from sub_vision.octagon import SIDE_SIGMA, Hangings, fit_octagon, last_picture, octagon_yaw
+from sub_vision.octagon import Hangings, fit_octagon, octagon_yaw
 from sub_vision.pose import apart, relative, rot_z, spread, wrap
 from sub_vision.slalom import Poles, Row, red_ones, row
 from sub_vision.tracker import CONFIRM_SIGHTINGS, Measurement, PropTracker, Track
@@ -864,12 +864,6 @@ class Perception:
             fix.pose[3] = math.atan2(y, x)
             fix.covariance[3, 3] = np.trace(covariance) / 2.0 / max(0.5, x * x + y * y)
             add(self._image(art), track, fix)
-        last = last_picture(at, {a: t.mean[:2] for a, t in pictures.items()}, spec)
-        if last is not None:
-            art, pose = last
-            full = np.diag([SIDE_SIGMA**2, SIDE_SIGMA**2, self._images.height[1] ** 2, 0.1**2])
-            full[:2, :2] += covariance
-            add(self._image(art), newest, Fix(pose, full, made), self._octagon[0])
         return table
 
     def _image(self, art: str) -> str:
