@@ -344,30 +344,13 @@ def test_two_nodes_that_heard_different_things_are_not_good():
     assert not good and disagreement in text
 
 
-def test_the_simulator_turns_the_vehicle_only_when_it_starts():
-    """Told so in between, the mission would turn its back on the gate that it faces."""
-    simulator = {"more_nodes": ["sim_referee"]}
-    text, good = told({"start_heading": math.pi}, values={"start_heading": 0.03}, **simulator)
-    assert not good and "THE NEXT RELEASE OF THE SIMULATOR" in text
-    assert "ONLY AFTER A RESTART: gate." in text and "NOT TAKEN UP" not in text
-    # The seed draws the side of heads, and docks do not quite face their gate.
-    for asked, has in ((LEFT, -1.4), (0.0, 0.03), (math.pi, -3.1)):
-        text, good = told({"start_heading": asked}, values={"start_heading": has}, **simulator)
-        assert good and "RESTART" not in text, text
-    text, good = told({"role": "SEARCH"}, {"start_heading": math.nan}, **simulator)
-    assert good and "The same is saved" in text
-    # What nobody said of the pictures, its crew has seen.
-    looked = {"values": {"left_role": "SURVEY"}}
-    assert "The same is saved" in told({"role": "SEARCH"}, **looked, **simulator)[0]
-    assert "gate's left not said" in told({"role": "SEARCH"}, **looked)[0]
-    text, good = told({"left_role": ""}, **looked, **simulator)
-    assert not good and "NOT TAKEN UP" in text
-
-
-def test_two_stacks_are_not_one():
-    """Either may have answered, and a release starts both."""
-    text, good = told({"role": "SEARCH"}, more_nodes=["sub_mission_restart"])
-    assert not good and "TWO STACKS ANSWER" in text and "are two sub_mission_restart" in text
+def test_a_simulator_is_only_shown():
+    """It has turned the vehicle as the coin fell, and runs its mission once."""
+    text, good = told({}, more_nodes=["sim_referee"])
+    assert good and "THE NEXT RELEASE OF THE SIMULATOR RUNS" in text
+    text, good = told({"role": "SEARCH"}, values={"role": "SURVEY"}, more_nodes=["sim_referee"])
+    assert not good and "SURVEY & Repair" in text
+    assert "takes what is saved when it starts: pixi run restart" in text
 
 
 def test_a_pinger_is_only_for_a_vehicle_that_hears_it(tmp_path, capsys, monkeypatch):

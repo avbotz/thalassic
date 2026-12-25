@@ -765,20 +765,6 @@ def test_run_config_sets_the_running_stack(tmp_path, capsys):
     assert run_config.load(path)["role"] == "SEARCH"
 
 
-def test_run_config_leaves_the_simulators_vehicle_as_it_lies(tmp_path, capsys):
-    path = tmp_path / "run.env"
-    stack = FakeStack(sim=True)
-    try:
-        code = run_config.main(["search", "tails", "--file", str(path)])
-        supervisor = stack.nodes["sub_mission_restart"]
-        assert code == 1 and supervisor.get_parameter("role").value == "SEARCH"
-        assert supervisor.get_parameter("start_heading").value == 0.0
-        assert "ONLY AFTER A RESTART: gate" in capsys.readouterr().out
-    finally:
-        stack.close()
-    assert run_config.load(path)["start_heading"] == "3.14159"  # which stack.sh makes a coin of
-
-
 @pytest.mark.parametrize("launches", [[], [host.Launch(13, over_ssh=False)]])
 def test_run_config_on_a_laptop_does_not_change_the_vehicles_next_run(
     tmp_path, capsys, monkeypatch, launches
@@ -796,19 +782,6 @@ def test_run_config_on_a_laptop_does_not_change_the_vehicles_next_run(
         assert "runs on another computer" in out and "SURVEY & Repair" in out
         assert "ssh avbotz@" in out and "run -e jetson run_config search tails" in out
         assert "nothing was changed" in err and not path.exists()
-    finally:
-        stack.close()
-
-
-def test_run_config_sends_nobody_to_the_vehicle_for_a_simulator(tmp_path, capsys, monkeypatch):
-    """Found from a shell that is open to the vehicle's network."""
-    monkeypatch.setattr(host, "hears_others", lambda: True)
-    stack = FakeStack(sim=True)
-    try:
-        assert run_config.main(["search", "--file", str(tmp_path / "run.env")]) == 2
-        assert stack.nodes["sub_mission_restart"].get_parameter("role").value == "SURVEY"
-        out = capsys.readouterr().out
-        assert "a shell without THALASSIC_DISCOVERY" in out and "ssh" not in out
     finally:
         stack.close()
 

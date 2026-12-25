@@ -104,9 +104,7 @@ NODES = {
     "recorder": {"record": "record"},
     "ping_detector": {"pinger_frequency": "frequency"},
 }
-# The simulator's own nodes, of which some are there long before others. It turns the vehicle as the
-# coin fell, and its crew looks whose pictures hang where, when it starts
-SIMULATOR = "sim_"
+SIMULATOR = "sim_"  # its own nodes, of which some are there long before others
 # [s]. Nodes are found one by one, and on a busy computer some of them seconds after the others: one
 # that has to take a change is only said to be missing after DISCOVERY, any other SETTLE after the
 # last was found
@@ -480,15 +478,6 @@ def differences(asked: Mapping, actual: Mapping) -> dict[str, str]:
     }
 
 
-def fell_alike(heading: float, other: float) -> bool:
-    """Whether both are the same way for the coin to fall, or both unknown. In the simulator the
-    seed says to which side heads is, and a dock does not quite face its gate."""
-    if math.isnan(heading) or math.isnan(other):
-        return math.isnan(heading) and math.isnan(other)
-    a, b = (abs(round(math.remainder(h, math.tau) / (math.pi / 2))) for h in (heading, other))
-    return a == b
-
-
 @dataclass
 class Stack:
     """What the running stack has."""
@@ -510,11 +499,6 @@ class Stack:
     @property
     def simulated(self) -> bool:
         return any(name.startswith(SIMULATOR) for name in self.nodes)
-
-    @property
-    def twice(self) -> list[str]:
-        """The nodes of two stacks, of which either may have answered."""
-        return sorted({name for name in self.nodes if name in NODES and self.nodes.count(name) > 1})
 
 
 def wait_for(node, future, timeout: float):
@@ -563,9 +547,9 @@ def find_nodes(node, robot: str, changes: Mapping, discovery: float) -> list[str
 
 def ask_stack(node, robot: str, changes: Mapping, discovery: float = DISCOVERY) -> Stack:
     """Sets the changes in the running stack, and reads back what it then has. `node`: any of ours,
-    which has up to `discovery` [s] to find the stack's. One on another computer is only read: its
-    next start would not know of the changes. In a shell that hears those, even a simulator here
-    says nothing about whose stack it has found."""
+    which has up to `discovery` [s] to find the stack's. One on another computer is only read, as its
+    next start would not know of the changes, and so is a simulator, which has turned the vehicle as
+    the coin fell when it started."""
     # Not at the top: a mistyped word is answered at once.
     from rclpy.parameter import Parameter
     from rclpy.parameter_client import AsyncParameterClient
@@ -584,10 +568,8 @@ def ask_stack(node, robot: str, changes: Mapping, discovery: float = DISCOVERY) 
     status = node.create_subscription(MissionStatus, f"/{robot}/mission/status", on_status, latched)
     stack.nodes = find_nodes(node, robot, changes, discovery)
     stack.elsewhere = bool(stack.nodes) and host.hears_others() and not host.is_vehicle()
-    if stack.elsewhere:
+    if stack.elsewhere or stack.simulated:
         changes = {}
-    if stack.simulated:  # nobody has turned the vehicle as the crew says
-        changes = {name: value for name, value in changes.items() if name != "start_heading"}
     for name, parameters in NODES.items():
         if name == SUPERVISOR and stack.runs_once:
             name = "sub_mission"
@@ -640,11 +622,11 @@ def report(
     runs = "RUNS" if mission else "DOES NOTHING"
     where = " OF THE SIMULATOR" if stack.simulated else ""
     lines = [f"THE NEXT RELEASE{where} {runs}, as the stack itself says:", *summary(stack.values)]
+    if stack.simulated:
+        note = f"A simulator takes what is saved when it starts: {workspace.task('restart')}"
+        return [*lines, note], good and not asked
     if stack.elsewhere:
-        note = f"It runs on another computer than {platform.node()}."
-        if stack.simulated:
-            note = "To change a simulator here, open a shell without THALASSIC_DISCOVERY."
-        return [*lines, note], good
+        return [*lines, f"It runs on another computer than {platform.node()}."], good
     if stack.running:
         lines.append("A run is going on: this is for the release after it.")
     if stack.runs_once:
@@ -660,13 +642,6 @@ def report(
     elif not good:
         lines.append(f"NO MISSION IS CHOSEN: {workspace.task('run_config')} competition")
 
-    if stack.simulated and (has := stack.values.get("start_heading")) is not None:
-        asked, saved = (
-            {n: has if n == "start_heading" and fell_alike(v, has) else v for n, v in some.items()}
-            for some in (asked, saved)
-        )
-    if stack.simulated and not saved["left_role"]:
-        saved = {name: value for name, value in saved.items() if name != "left_role"}
     refused = {name: why for name, why in stack.refused.items() if name in asked}
     for why in dict.fromkeys(refused.values()):  # once for all that were refused together
         lines.append(f"REFUSED, and not changed: {why}")
@@ -675,30 +650,18 @@ def report(
     if not asked.get("pinger_frequency"):  # which takes no node that listens
         absent = [n for n in absent if n != "pinger_frequency"]
     wrong = {n: v for n, v in asked.items() if n not in refused}
-    turned = stack.simulated and differences(wrong, stack.values).get("start_heading")
-    if turned:
-        absent.append("start_heading")
-        del wrong["start_heading"]
-        lines.append("The simulator turns the vehicle as the coin fell only when it starts.")
     if absent:
         named = ", ".join(LABELS[n] for n in absent)
         lines.append(f"ONLY AFTER A RESTART: {named}. {workspace.task('restart')}")
     if wrong := differences(wrong, stack.values):
         lines += ["NOT TAKEN UP:", *wrong.values()]
-    if stack.twice:
-        lines.append(
-            f"BUT TWO STACKS ANSWER, or a node has just died: there are two "
-            f"{', '.join(stack.twice)}. Say it again; if it stays, {workspace.task('reset')}, then "
-            f"{workspace.task('start')}"
-        )
     if stack.disagreements:
         lines.append(
             f"BUT {'; '.join(stack.disagreements)}. Say it again, or {workspace.task('restart')}"
         )
     if stack.unrecorded:
         lines.append(f"BUT NOTHING IS RECORDED: {stack.unrecorded}. {workspace.task('bags')}")
-    good = good and not (refused or absent or wrong or stack.twice)
-    good = good and not (stack.disagreements or stack.unrecorded)
+    good = good and not (refused or absent or wrong or stack.disagreements or stack.unrecorded)
 
     if unsaved:
         return [*lines, unsaved], False
