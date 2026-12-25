@@ -91,8 +91,7 @@ class Camera:
 
     gains: np.ndarray  # white balance
     saturation: float = 1.3
-    # The mean of the picture's light, to the power 1/2.2; None leaves the light as it is
-    brightness: float | None = 0.48
+    brightness: float = 0.48  # the mean of the picture's light, to the power 1/2.2
     contrast: float = 1.0
     blur: float = 0.6  # sigma
     motion: tuple[float, float] = (0.0, 0.0)  # x, y while the shutter is open
@@ -107,13 +106,12 @@ class Camera:
         weights = np.array([0.1, 0.6, 0.3])
         colours = self.saturation * np.eye(3) + (1.0 - self.saturation) * weights
         colours = colours * self.gains
-        if self.brightness is not None:
-            # As automatic exposure does it: the mean of what there is, up to white
-            sample = np.maximum(light[::9, ::9].reshape(-1, 3) @ colours.T, 0.0)
-            for _ in range(5):
-                mean = float((np.minimum(sample, 1.0) @ weights).mean()) + 1e-6
-                more = self.brightness**2.2 / mean
-                sample, colours = sample * more, colours * more
+        # As automatic exposure does it: the mean of what there is, up to white
+        sample = np.maximum(light[::9, ::9].reshape(-1, 3) @ colours.T, 0.0)
+        for _ in range(5):
+            mean = float((np.minimum(sample, 1.0) @ weights).mean()) + 1e-6
+            more = self.brightness**2.2 / mean
+            sample, colours = sample * more, colours * more
         light = cv2.transform(light, colours.astype(np.float32))
         # A square root makes the noise of light even, and is near the curve that pictures have
         root = cv2.sqrt(np.maximum(light, 0.0, out=light))

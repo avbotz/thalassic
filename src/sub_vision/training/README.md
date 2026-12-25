@@ -309,7 +309,6 @@ GPU, Windows, the settings above at their full length, a recording of the real v
 - `synth.py --sheet look.jpg --worlds 6 --views 4` draws some pictures with their labels. Look at
   them after every change.
 - Draw the synthetic pictures again when the game file's geometry changes; `train.py` says so.
-- `--backgrounds` puts the props into real pictures of an empty pool: film some without any prop.
 - The networks learn no thinner box than 16 pixels at a width of 960: a pole 8 m away is 3 pixels
   wide there. `train.py` and `check.py` widen labels that are thinner.
 - The simulator's water is too clear: it is good for finding mistakes, not for judging a network.

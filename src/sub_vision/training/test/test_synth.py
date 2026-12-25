@@ -274,19 +274,6 @@ def test_a_drive_ends_at_its_prop():
     assert last.box[1] - 1 < v < last.box[3] + 1
 
 
-def test_the_props_go_into_real_pictures(tmp_path):
-    real = np.full((720, 1280, 3), (150, 110, 20), np.uint8)
-    real[400:] = (210, 190, 60)
-    cv2.imwrite(str(tmp_path / "empty.png"), real)
-    _, _, pictures = synth.make(synth.Task(None, 6, 0, 4, backgrounds=(tmp_path / "empty.png",)))
-    front = [(image, frame) for image, frame in pictures if frame.camera == "front"]
-    assert front
-    # Its water is still the picture's
-    usual = [np.median(image.reshape(-1, 3), axis=0) for image, _ in front]
-    colours = (150, 110, 20), (210, 190, 60)
-    assert any(np.abs(median - colour).max() < 40 for median in usual for colour in colours)
-
-
 def test_the_textures_are_the_games_art():
     """The art's middle and size on its square are what the game file says, so the boxes are
     right."""

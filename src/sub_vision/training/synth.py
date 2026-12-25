@@ -6,8 +6,7 @@ simulator:
     python synth.py --sheet look.jpg --worlds 6 --views 4                # to look at
 
 Every world is another pool, course, water, light and camera; every picture in it another place. The
-same seed gives the same pictures, whatever the number of jobs. `--backgrounds` puts the props into
-real pictures of a pool without any.
+same seed gives the same pictures, whatever the number of jobs.
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ import sources
 from dataset import Frame, Label, Pose, Session
 from pool import STYLES, World
 from props import SYMMETRY, Prop, Thing
-from render import LINEAR, Camera, Canvas, Water, ahead
+from render import Camera, Canvas, Water, ahead
 
 from sub_description.game import Game
 from sub_description.vehicle import Vehicle
@@ -486,7 +485,6 @@ class Task:
     index: int  # of the world
     views: int
     quality: tuple[int, int] = (45, 92)
-    backgrounds: tuple[Path, ...] = ()
     approach: str = ""
     rate: float = 5.0
 
@@ -497,9 +495,6 @@ def make(task: Task) -> tuple[list[str], dict[str, Session], list]:
     cv2.setNumThreads(1)
     game = Game.from_file(props.GAME)
     rng = np.random.default_rng((task.seed, task.index))
-    real = None
-    if task.backgrounds:
-        real = cv2.imread(str(task.backgrounds[rng.integers(len(task.backgrounds))]))
     made, there = world(rng, game)
     session = f"s{task.seed}w{task.index:04d}"
     styles = {
@@ -525,16 +520,13 @@ def make(task: Task) -> tuple[list[str], dict[str, Session], list]:
             if view is None:
                 continue
         here = np.random.default_rng((task.seed, task.index, n, 1))
-        if real is not None and view.camera == "front":
-            canvas, eye = _into(real, here, made, view)
-        else:
-            canvas = made.see(view, here if view.camera == "down" else None)
-            # On a drive it is the same camera all the way
-            settings = here if views is None else np.random.default_rng((task.seed, task.index))
-            eye = camera(settings, styles[view.camera], here, made.reddest(view.position[2]))
-            larger = view.size[0] / PICTURES[view.camera][0]
-            motion = larger * eye.motion[0], larger * eye.motion[1]
-            eye = replace(eye, blur=larger * eye.blur, motion=motion)
+        canvas = made.see(view, here if view.camera == "down" else None)
+        # On a drive it is the same camera all the way
+        settings = here if views is None else np.random.default_rng((task.seed, task.index))
+        eye = camera(settings, styles[view.camera], here, made.reddest(view.position[2]))
+        larger = view.size[0] / PICTURES[view.camera][0]
+        motion = larger * eye.motion[0], larger * eye.motion[1]
+        eye = replace(eye, blur=larger * eye.blur, motion=motion)
         if (canvas.near > 1.0 / 0.25).mean() > 0.4:  # inside something
             continue
         if made.murky:
@@ -559,12 +551,6 @@ def make(task: Task) -> tuple[list[str], dict[str, Session], list]:
     return lines, {session: there}, pictures
 
 
-def origin_of(view: View) -> tuple[float, float, float]:
-    """x, y and yaw of an odom that starts where the view is."""
-    forward = view.rotation @ ((0.0, 0.0, 1.0) if view.camera == "front" else (0.0, -1.0, 0.0))
-    return float(view.position[0]), float(view.position[1]), math.atan2(forward[1], forward[0])
-
-
 def pose_from(pose: Pose, x: float, y: float, yaw: float) -> Pose:
     c, s = math.cos(yaw), math.sin(yaw)
     u, v = pose[0] - x, pose[1] - y
@@ -575,32 +561,6 @@ def from_origin(view: View, x: float, y: float, yaw: float) -> View:
     turn = attitude(-yaw, 0.0, 0.0)
     position = turn @ (view.position - (x, y, 0.0))
     return replace(view, rotation=turn @ view.rotation, position=position)
-
-
-def _into(
-    real: np.ndarray, rng: np.random.Generator, made: World, view: View
-) -> tuple[Canvas, Camera]:
-    """The props in a real picture: its water has the colour that is behind the horizon there, and
-    its light makes a floor as bright as its brightest parts."""
-    width, height = view.size
-    scale = rng.uniform(1.0, 1.4) * max(width / real.shape[1], height / real.shape[0])
-    how = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
-    large = cv2.resize(real, None, fx=scale, fy=scale, interpolation=how)
-    y = int(rng.integers(0, large.shape[0] - height + 1))
-    x = int(rng.integers(0, large.shape[1] - width + 1))
-    light = LINEAR[large[y : y + height, x : x + width]]
-    veil = np.median(light[int(0.42 * height) : int(0.55 * height)].reshape(-1, 3), axis=0)
-    floor = sum(made.daylight(-made.size[2]))
-    white = np.percentile(light.reshape(-1, 3), 95, axis=0) * rng.uniform(0.7, 1.1) / floor
-    there = replace(made, picture=light, water=replace(made.water, veil=veil))
-    # The same light as in the world, in the picture's colours
-    there.lights, there.rod_lights = (
-        [replace(x, around=x.around * white, sun=x.sun * white) for x in lights]
-        for lights in (made.lights, made.rod_lights)
-    )
-    blur, noise = rng.uniform(0.3, 1.2), rng.uniform(1.0, 4.0)
-    eye = Camera(np.ones(3), 1.0, None, blur=blur, noise=noise, grain=rng)
-    return there.see(view), eye
 
 
 def drive(rng: np.random.Generator, made: World, task: Task) -> Iterator[View]:
@@ -666,7 +626,6 @@ def main(argv=None) -> int:
     add("--seed", type=int, default=0)
     add("--first", type=int, default=0, help="number of the first world, to add to a set")
     add("--jobs", type=int, default=1, help="processes, each of which takes about 250 MB")
-    add("--backgrounds", type=Path, help="folder of real pictures of a pool without props")
     several = {"nargs": "+", "choices": APPROACHES, "metavar": "PROP"}
     add("--approach", **several, help=f"drives to some of {', '.join(APPROACHES)}")
     add("--rate", type=float, default=5.0, help="pictures a second on a drive")
@@ -674,12 +633,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if (args.out is None) == (args.sheet is None):
         parser.error("either a folder or --sheet")
-    real = sorted(args.backgrounds.rglob("*")) if args.backgrounds else []
-    real = tuple(p for p in real if p.suffix.lower() in dataset.SUFFIXES)
-    if args.backgrounds and not real:
-        parser.error(f"no pictures in {args.backgrounds}")
 
-    task = Task(args.out, args.seed, 0, args.views, backgrounds=real, rate=args.rate)
+    task = Task(args.out, args.seed, 0, args.views, rate=args.rate)
     kinds = args.approach or [""]
     numbers = range(args.first, args.first + args.worlds)
     tasks = [replace(task, index=i, approach=kinds[i % len(kinds)]) for i in numbers]

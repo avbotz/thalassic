@@ -65,7 +65,6 @@ class World:
     glow: float = 0.08  # of red ones
     murky: bool = False  # particles drift in it
     pale: float = 3.5  # how many times the other prints' gloss that of the bins' is
-    picture: np.ndarray | None = None  # the light in one of a real pool, instead of this one
 
     def __post_init__(self):
         self.pieces: list[Piece] = [p for prop in self.props for p in prop.pieces]
@@ -149,8 +148,7 @@ class World:
         self.waves = 0.015 * 8.0 ** rng.random()
         self.lights = [self._light_of(i) for i in range(len(self.pieces))]
         self.rod_lights = [self._light_of_rod(rod) for rod in self.rods]
-        if self.picture is None:
-            self._build_room(rng)
+        self._build_room(rng)
         return self
 
     def _light_of_rod(self, rod: Rod) -> Light:
@@ -355,12 +353,9 @@ class World:
     def see(self, view: View, rng: np.random.Generator | None = None) -> Canvas:
         """With ``rng``, by a vehicle that casts a shadow."""
         canvas = Canvas(view, self.water)
-        if self.picture is None:
-            self._mirror(canvas)
-            pieces, skins = self.room
-            canvas.draw(self._seen(pieces, view), skins, room=True)
-        else:
-            canvas.light[:] = self.picture
+        self._mirror(canvas)
+        pieces, skins = self.room
+        canvas.draw(self._seen(pieces, view), skins, room=True)
         canvas.draw(*self._visible(canvas))
         if rng is not None:
             self._overshadow(canvas, rng)
