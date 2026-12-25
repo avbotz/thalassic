@@ -1037,6 +1037,32 @@ def test_the_octagon_is_no_surer_for_all_its_pictures_having_drifted_together(si
     assert away < 0.8 and sigma < 0.3 if table else away > 1.0 and sigma < 0.5
 
 
+@pytest.mark.parametrize("unseen", GAME.props["octagon"]["pictures"])
+@pytest.mark.parametrize("swapped", [False, True])
+def test_the_last_picture_hangs_where_the_others_do_not(unseen, swapped):
+    """In whatever order: the handbook leaves that open. The mission turned around for the one that
+    it could have faced."""
+    course, perception = Course(seed=8), Perception(GAME)
+    list(drive(perception, [course], TO_THE_GATE))
+    other = {"compass": "sos", "sos": "compass"} if swapped else {}
+    inside = [near("octagon", 0.0, 0.0, yaw, z=-0.5) for yaw in (-0.8, 2.3, 5.4, 7.0)]
+    for view, detections, _ in Bench([course]).drive(inside, rate=8.0, start=100.0, turn=0.7):
+        found = [replace(d, label=other.get(d.label, d.label)) for d in detections]
+        perception.process(view, [d for d in found if d.label != unseen])
+    props = {p.name: p for p in perception.props()}
+
+    def named(art):
+        role = GAME.role_of[art]
+        return f"image_{role}_{GAME.roles[role].images.index(art) + 1}"
+
+    last_one, there = props[named(unseen)], course.props[named(other.get(unseen, unseen))].pose
+    away = error(last_one.pose, there)
+    assert np.hypot(*away[:2]) < 0.15 and abs(away[2]) < 0.05 and abs(away[3]) < np.radians(6.0)
+    assert last_one.times_seen >= 5
+    sigma = np.sqrt(np.diag(last_one.covariance))
+    assert (np.abs(away) < 3.0 * sigma).all() and sigma[0] < 0.2
+
+
 def test_a_lost_picture_does_not_take_the_octagons_others_with_it():
     course, perception = Course(seed=8), Perception(GAME)
     list(drive(perception, [course], TO_THE_GATE))
@@ -1044,7 +1070,7 @@ def test_a_lost_picture_does_not_take_the_octagons_others_with_it():
     _, view = last(drive(perception, [course], inside, start=100.0))
     for lost in range(5):
         images = [p.name for p in perception.props() if p.name.startswith("image_")]
-        assert len(images) == 4 - lost
+        assert len(images) == (4, 4, 2, 1, 0)[lost]  # by three of them it is known where one hangs
         facing = near("octagon", 0.0, 0.0, lost * np.pi / 2.0, z=-0.5)
         still = Bench([course]).drive([facing, (*facing, 1.6)], rate=8.0, start=view.stamp + 0.1)
         for view, _, _ in still:

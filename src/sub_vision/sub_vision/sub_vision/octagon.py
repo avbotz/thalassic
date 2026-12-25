@@ -24,6 +24,8 @@ TABLE_SIGMA = 0.25
 # By what share more a picture's width is off than its box's edges say, and the cosine of the most
 # oblique view that it is found in
 NARROW_SIGMA, MIN_FACING = 0.05, 0.2
+# How far the sum of the ways to three pictures is off one, if they hang at three of its sides
+FREE_OFF = 0.35
 # Places for the octagon's middle that are weighed, from the middle of all to each side
 STEPS = np.arange(-12, 13)
 GRID = np.stack(np.meshgrid(STEPS, STEPS), axis=2).reshape(-1, 2) / STEPS[-1]
@@ -185,6 +187,25 @@ def _unlike(
         # What a detector is off by is much the same in every view
         cost += off.mean(axis=1) * min(2, len(picture.views))
     return cost
+
+
+def last_picture(
+    middle: np.ndarray, pictures: dict[str, np.ndarray], octagon: dict
+) -> tuple[str, np.ndarray] | None:
+    """Which picture of the ``octagon`` is not among those seen, and its ``[x, y, z, yaw]``, if there
+    is only one: it hangs at the side that those leave free, in whatever order they do."""
+    missing = set(octagon["pictures"]) - pictures.keys()
+    if len(missing) != 1:
+        return None
+    towards = np.array([at - middle for at in pictures.values()])
+    towards /= np.linalg.norm(towards, axis=1, keepdims=True)
+    free = -towards.sum(axis=0)
+    # Two of them opposite each other and one between, or they are not all where they seem to be
+    if not 1.0 - FREE_OFF < np.hypot(*free) < 1.0 + FREE_OFF:
+        return None
+    yaw = math.atan2(free[1], free[0])
+    at = middle + octagon["radius"] * np.array([math.cos(yaw), math.sin(yaw)])
+    return missing.pop(), np.array([*at, octagon["picture"]["z"], yaw])
 
 
 def octagon_yaw(middle: np.ndarray, pictures: dict[str, np.ndarray], order: list[str]) -> float:
