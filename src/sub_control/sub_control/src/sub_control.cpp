@@ -18,7 +18,6 @@
 #include <format>
 #include <limits>
 #include <numbers>
-#include <stdexcept>
 #include <string_view>
 
 using sub_control_interfaces::msg::MotionSetpoint;
@@ -91,16 +90,8 @@ std::string join(const std::vector<std::string>& items, std::string_view separat
 }  // namespace
 
 SubControl::SubControl(const rclcpp::NodeOptions& options) : Node("sub_control", options) {
-    try {
-        param_listener_ =
-            std::make_unique<sub_control::ParamListener>(this->get_node_parameters_interface(), this->get_logger());
-    } catch (const rclcpp::exceptions::ParameterUninitializedException& e) {
-        // Only the gains and the thrusters have no defaults.
-        throw std::invalid_argument(std::string(e.what()) +
-                                    ". The gains come from a profile in config/control, which may be of an older "
-                                    "format, the thruster layout from the vehicle description, and the thrusters' "
-                                    "health from config/control/vehicle.yaml; launch sub_control through sub_bringup.");
-    }
+    param_listener_ =
+        std::make_unique<sub_control::ParamListener>(this->get_node_parameters_interface(), this->get_logger());
     apply_parameters(param_listener_->get_params());
 
     marker_ = std::make_unique<RunMarker>(marker_path(this->get_effective_namespace()));
@@ -1073,12 +1064,7 @@ void SubControl::diagnose_arming(diagnostic_updater::DiagnosticStatusWrapper& st
     } else {
         status.summary(DiagnosticStatus::OK, "armed");
     }
-    status.add("killed", killed_);
     status.add("kill switch engaged since startup", kill_seen_);
-    status.add("armed", armed_);
-    status.add("let go", armed_ && !commanded_);
-    status.add("last command id", command_id_);
-    status.add("last command rejected", command_rejected_);
 }
 
 void SubControl::diagnose_sensors(diagnostic_updater::DiagnosticStatusWrapper& status) {
@@ -1122,8 +1108,6 @@ void SubControl::diagnose_thrusters(diagnostic_updater::DiagnosticStatusWrapper&
     std::vector<std::string> saturated;
     for (int t = 0; t < NUM_THRUSTERS; ++t) {
         const std::string& name = params_.thruster_names[t];
-        status.add(std::format("thruster {} command", name), std::format("{:.3f}", last_output_.command[t]));
-        status.add(std::format("thruster {} health", name), std::format("{:.2f}", thruster_settings_.health[t]));
         if (thruster_settings_.health[t] <= 0.0) {
             failed.push_back(name);
         }
@@ -1131,7 +1115,6 @@ void SubControl::diagnose_thrusters(diagnostic_updater::DiagnosticStatusWrapper&
             saturated.push_back(name);
         }
     }
-    status.add("current [A]", std::format("{:.1f}", last_output_.current));
     std::vector<std::string> lost;
     for (int axis = 0; axis < NUM_DOF; ++axis) {
         if (!controllable_[axis]) {
