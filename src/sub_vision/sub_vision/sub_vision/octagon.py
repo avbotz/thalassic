@@ -37,7 +37,7 @@ class Hangings(PropTracker):
     limits = (-0.6, 0.0)
     reach = 3.0
     turns = False
-    votes_by_label = one_of_each = True
+    votes_by_label = True
     # Which way they face is not in the state, only how much narrower it makes them
     stretch = (0.25, 0.04)
     views = True

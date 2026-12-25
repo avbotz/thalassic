@@ -1690,34 +1690,6 @@ def test_an_object_picked_up_is_gone_from_the_table():
     assert "object_SURVEY_2" not in props and objects - {"object_SURVEY_2"} <= set(props)
 
 
-@pytest.mark.parametrize("silent", [1.2, 3.0])
-def test_objects_are_where_they_are_seen_now(silent):
-    """The DVL was silent, and odometry moved by half of what they are apart. Each that is seen again
-    before anybody takes that for possible is a new track at first, but the old one, which could still
-    be anywhere there, is not what the mission goes by."""
-    course, perception, stamp = Course(seed=13), Perception(GAME), 0.0
-    hover = waypoints("octagon", (0.1, 0.0), (0.0, 0.1), (0.1, -0.1), z=-0.6)
-    bench, shift = Bench([course], Noise(false=0.0)), np.array([0.12, -0.1, 0.0, 0.0])
-
-    def look(seconds, moved, measured=0.0):
-        """The DVL is back when it has gone on for so long."""
-        nonlocal stamp
-        way = [*hover, (*hover[-1], seconds)]
-        for view, detections, _ in bench.drive(way, cameras=("down",), rate=5.0, start=stamp):
-            if view.stamp >= stamp + measured:
-                perception.heard_dvl(view.stamp)
-            perception.process(replace(view, position=view.position + moved[:3]), detections)
-            props = {p.name: p for p in perception.props()}
-        stamp = view.stamp + silent  # out of sight, as it surfaces and comes back
-        return {name: prop for name, prop in props.items() if name.startswith("object_")}
-
-    before, after = look(4.0, 0.0 * shift), look(4.0, shift, 3.0 - silent)
-    assert len(before) == len(after) == 4
-    for name, prop in after.items():
-        away = error(prop.pose, course.props[name].pose + shift)
-        assert np.hypot(*away[:2]) < 0.04 and prop.id == before[name].id
-
-
 def test_an_object_that_is_misread_for_a_while_is_not_the_other():
     """A plug that is called a bandage for two seconds, with the bandage in view."""
     course, perception = Course(seed=13), Perception(GAME)

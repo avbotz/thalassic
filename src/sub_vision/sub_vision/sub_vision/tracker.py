@@ -22,7 +22,6 @@ from sub_vision.pose import (
     relative,
     rot_z,
     solve,
-    spread,
     wrap,
 )
 
@@ -562,7 +561,6 @@ class PropTracker:
     # It may be any of its labels, which is voted on: from afar red looks dark, and from close up a
     # model took one picture for the other
     votes_by_label = False
-    one_of_each = False  # no two of them that are near each other show the same
     # Sigma of the stretch along each image axis. A width tells how far a prop is turned from facing
     # the camera, but not which way, and nothing near zero. The filter would take it for more than
     # it is: heights and perspective have to tell
@@ -808,7 +806,7 @@ class PropTracker:
         older keeps its number."""
         for seen in [t for t in self.tracks if t.stamp == frame.stamp]:
             for other in self.tracks:
-                if other.stamp == frame.stamp or not self._same(other, seen, frame):
+                if other.stamp == frame.stamp or apart(other.mean, seen.mean) >= self.spacing:
                     continue
                 other.passed_over += 1
                 if other.passed_over >= PASSED_OVER:
@@ -817,24 +815,6 @@ class PropTracker:
                         stays.become(seen)
                     self.tracks.remove(goes)
                     break
-
-    def _same(self, other: Track, seen: Track, frame: Frame) -> bool:
-        """Whether two tracks are of one prop. No two props are nearer than ``spacing``, but where
-        odometry may have drifted farther since ``other`` was seen it is their names that tell."""
-        away = apart(other.mean, seen.mean)
-        near = away < self.spacing
-        if not self.votes_by_label:
-            return near
-        turned_up = self.one_of_each and seen.begun.stamp > other.stamp
-        if not near and not turned_up:
-            return False
-        name, before = seen.reading(CALLED), other.reading(CALLED)
-        if near and (name is None or before in (None, name)):
-            return True
-        if not near and (name is None or name != before):
-            return False
-        drifted = 3.0 * spread(other.covariance(frame.moment))
-        return drifted < 2.0 * self.spacing if near else away < drifted
 
     def can_be(self, state: np.ndarray, frame: Frame) -> bool:
         """Whether one may be at that height, and be seen from there."""
