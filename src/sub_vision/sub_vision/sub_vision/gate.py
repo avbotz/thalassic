@@ -33,9 +33,6 @@ NEAR_THE_START = 9.0
 BOX_TURNS = (-0.9, -0.45, 0.0, 0.45, 0.9)
 # The panels hang where the crew hung them, so far across from the drawing [m]
 PANELS = 0.07
-# The four pictures are in the four corners of a panel, so far apart across and up [m]. Until the
-# roles are read one alone may be any of them, whatever its label
-PICTURES_APART = 0.13
 # Votes by which one role must lead to be named
 ROLE_EVIDENCE = 3.0
 # What is in line with a gate's leg or divider, but for so many metres and radians, and with so much
@@ -240,10 +237,6 @@ class Gates(PropTracker):
 
     def sighting(self, frame, state, found, boxes=None) -> Sighting:
         seen = super().sighting(frame, state, found, boxes)
-        [(_, features, k), *others] = found
-        if k > 0 and not others and features is self._front[None]:
-            distance = self.view(state, frame.camera.position)[0]
-            seen.sigma[:] = np.hypot(seen.sigma, PICTURES_APART * frame.camera.focal / distance)
         if frame.image is not None:
             for d, features, k in found:
                 if k == 0 and features is not self._behind and frame.keypoints[d] is not None:
