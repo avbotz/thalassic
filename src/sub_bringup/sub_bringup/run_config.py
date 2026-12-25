@@ -33,7 +33,7 @@ import re
 import shlex
 import sys
 import time
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -80,14 +80,6 @@ KEYS = {
     "gate": "gate=90, in degrees to the left",
     "left-role": "left-role=survey or left-role=search",
     "pinger": "pinger=35k or pinger=off",
-}
-# Launch arguments that have other names here
-ELSEWISE = {
-    "course-map": "map=NAME",
-    "start-heading": "tails, heads left, heads right, ahead or gate=DEGREES",
-    "pinger-frequency": "pinger=35k",
-    "record": "record or no-record",
-    "run-time": "the time alone, such as 8:30",
 }
 LABELS = {
     "mission": "mission",
@@ -274,76 +266,16 @@ def _pinger(text: str) -> float:
     return frequency
 
 
-def _control_parameters(name: str) -> tuple[list[str], str] | None:
-    """sub_control's parameter of this name, or those of the vehicle's that have it as a part, and
-    which file they are in."""
-
-    def flat(values: dict, above: str = "") -> Iterator[str]:
-        for key, value in values.items():
-            if isinstance(value, dict):
-                yield from flat(value, f"{above}{key}.")
-            else:
-                yield f"{above}{key}"
-
-    folder = Path(get_package_share_directory("sub_bringup")) / "config" / "control"
-    for file in ("vehicle.yaml", "gains.yaml"):
-        values = yaml.safe_load((folder / file).read_text())["/**"]["ros__parameters"]
-        found = [
-            parameter
-            for parameter in flat(values)
-            if parameter == name or (file == "vehicle.yaml" and name in parameter.split("."))
-        ]
-        if found:
-            return found, f"config/control/{file}"
-    return None
-
-
-def _instead(word: str, missions: Mapping[str, str], maps: Mapping[str, Path]) -> str:
+def _instead(word: str, missions: Mapping[str, str]) -> str:
     """What to type instead of a word that is none."""
-    key, given, value = word.partition("=")
-    key = key.lower().replace("_", "-").removesuffix(":")
-    if given:
-        if key in ELSEWISE:
-            return f"{word}: here that is {ELSEWISE[key]}."
-        if "left" in key or "right" in key:  # and not the role that the run takes
-            return f"{word}: whose pictures hang on the gate's left is {KEYS['left-role']}."
-        # Not at the top, as it takes a moment
-        from sub_bringup.entities import common_launch_arguments
-
-        argument = key.replace("-", "_")
-        if argument in {a.name for a in common_launch_arguments()} - DEFAULTS.keys():
-            return (
-                f"{word}: that goes into {RUN_ENV} by hand, as {argument.upper()}={value}, and "
-                f"counts after {workspace.task('restart')}"
-            )
-        if found := _control_parameters(argument):
-            return (
-                f"{word}: that is sub_control's {' or '.join(found[0])}, in {found[1]}, and counts "
-                f"after {workspace.task('restart')}"
-            )
-        try:
-            parse([value], missions.values(), maps)
-            return f"{word}: say only {value}."
-        except ValueError as error:
-            if value.lower() in {*GATE, "heads"}:
-                return str(error)
-        return f"what is {word}? With a = there is {', '.join(f'{k}=' for k in KEYS)}."
-    if key in KEYS:
-        return f"what is {word}? It takes a value: {KEYS[key]}."
-    if re.fullmatch(r"[\d.]+k(hz)?", key):
-        return f"what is {word}? A pinger is pinger={word}."
-    if re.fullmatch(r"-?[\d.:,]+(m|min|minutes|s|sec|seconds)?", key):
-        return f"what is {word}? A time is minutes:seconds, such as 8:00; a bearing is gate=90."
-    if re.fullmatch(r"last|off|none|no(-?(map|mission|pinger))?", key):
-        return f"what is {word}? Say map=last, map=none, mission=none, pinger=off or no-record."
-    if key in ("start", "stop", "restart", "status", "logs", "reset", "preflight", "bags"):
-        return f"{word} is a command of its own: {workspace.task(key)}"
+    key, given, _ = word.lower().partition("=")
+    if takes := KEYS.get(key.replace("_", "-").removesuffix(":")):
+        return f"what is {word}? It takes a value: {takes}."
     known = (*ROLES, "heads", "tails", *GATE, "record", "no-record", *missions.values())
-    if close := _did_you_mean(word, known):
-        return f"what is {word}?{close}"
-    return (
-        f"what is {word}? There is survey, search; tails, heads left, heads right, ahead, unknown; "
-        f"a time such as 8:00; record, no-record; and {', '.join(f'{k}=' for k in KEYS)}."
+    return f"what is {word}?" + (
+        ("" if given else _did_you_mean(word, known))
+        or " There is survey, search; tails, heads left, heads right, ahead, unknown; a time such as "
+        f"8:00; record, no-record; and {', '.join(f'{key}=' for key in KEYS)}."
     )
 
 
@@ -384,22 +316,20 @@ def parse(words: Iterable[str], missions: Iterable[str], maps: Mapping[str, Path
     for word in words:
         key, given, value = word.partition("=")
         key = key.lower()
-        if given or key == "no_record":
+        if given:
             key = key.replace("_", "-").removesuffix(":")
-        if given and not value and key in KEYS:
-            raise ValueError(f"{word} and then? {KEYS[key]}.")
-        if key == "map" and given:
+        if key == "map" and value:
             ask("course_map", _course_map(value, maps))
-        elif key == "mission" and given:
+        elif key == "mission" and value:
             ask("mission", _mission(value, missions))
-        elif key == "gate" and given:
+        elif key == "gate" and value:
             ask("start_heading", _bearing(value))
-        elif key == "left-role" and given:
+        elif key == "left-role" and value:
             ask("left_role", _left_role(value))
-        elif key == "pinger" and given:
+        elif key == "pinger" and value:
             ask("pinger_frequency", _pinger(value))
         elif given:
-            raise ValueError(_instead(word, missions, maps))
+            raise ValueError(_instead(word, missions))
         elif key in ROLES:
             ask("role", ROLES[key])
         elif key == "tails":
@@ -411,12 +341,12 @@ def parse(words: Iterable[str], missions: Iterable[str], maps: Mapping[str, Path
             if not seconds:
                 raise ValueError("a run of 0:00 is none.")
             ask("run_time", float(seconds))
-        elif key in ("record", "no-record"):
+        elif key in ("record", "no-record", "no_record"):
             ask("record", key == "record")
         elif key in missions or key.endswith(".xml"):
             ask("mission", _mission(word, missions))
         elif key != "heads":
-            raise ValueError(_instead(word, missions, maps))
+            raise ValueError(_instead(word, missions))
     # "Approximately parallel to the gate" (handbook 3.2.1)
     parallel = 45.0 < math.degrees(abs(asked.get("start_heading", 0.0))) < 135.0
     if "heads" in said and not parallel:
@@ -829,10 +759,9 @@ def main(argv=None) -> int:
         except ValueError as error:
             if name in asked:  # which takes its place
                 continue
-            say_here = ELSEWISE | {"role": "survey or search", "left-role": KEYS["left-role"]}
             print(
-                f"run_config: in {path}, {error} To mend it, say here "
-                f"{say_here[name.replace('_', '-')]}.\nNothing was changed.",
+                f"run_config: in {path}, {error} Say the right one here, or delete the line.\n"
+                "Nothing was changed.",
                 file=sys.stderr,
             )
             return 2
