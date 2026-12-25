@@ -1626,9 +1626,8 @@ def test_a_lone_crate_is_told_from_its_twin_by_its_height_and_places_the_others(
     assert all(p.labels["which"] == "known" for n, p in props.items() if n.startswith("bin_"))
 
 
-def test_a_crate_that_was_taken_for_its_twin_puts_the_map_right_once_there_is_a_second_one():
-    """The map is off by as much as the two are apart. The mission may have put a marker into the first
-    by then, so it keeps its name."""
+def test_a_crate_that_was_taken_for_its_twin_gets_its_name_once_there_is_a_second_one():
+    """The map is off by as much as the two are apart."""
     course = Course(seed=12)
     mapped, gate = a_map(course), course.props["gate"].pose
     one, two = (course.props[f"bin_SURVEY_{n}"].pose for n in (1, 2))
@@ -1651,7 +1650,7 @@ def test_a_crate_that_was_taken_for_its_twin_puts_the_map_right_once_there_is_a_
     assert off(alone["octagon"], course) > 0.8
     both, _ = over(course.props["bins"].pose, now)
     assert both["bin_SURVEY_2"].labels["which"] == "known"
-    for name, there in (("bin_SURVEY_2", one), ("bin_SURVEY_1", two)):
+    for name, there in (("bin_SURVEY_1", one), ("bin_SURVEY_2", two)):
         assert np.hypot(*error(both[name].pose, there)[:2]) < 0.15, name
     assert off(both["octagon"], course) < 0.6
 

@@ -236,7 +236,6 @@ class Perception:
         self._held: dict[str, Track] = {}  # the tracks last chosen, by what for
         self._behind: dict[str, Track] = {}  # the tracks behind the names
         self._crate_ids: dict[str, int] = {}
-        self._swapped: set[str] = set()  # roles whose two crates the map calls the other way round
         self._red: set[int] = set()  # the poles that rows were made of last
         self._named: dict[Track, str] = {}  # the red ones, by what their rows were called in order
         self._numbers = numbers
@@ -377,9 +376,9 @@ class Perception:
             self._add_table(add, table)
 
         if self._course is not None:
-            self._place({self._as_mapped(n): (p.pose, p.covariance) for n, p in seen.items()})
-            for mapped, (pose, covariance) in self._placed.items():
-                if (name := self._as_mapped(mapped)) not in seen:
+            self._place({name: (p.pose, p.covariance) for name, p in seen.items()})
+            for name, (pose, covariance) in self._placed.items():
+                if name not in seen:
                     labels = told if name == "gate" else {}
                     seen[name] = PropEstimate(name, pose, covariance, 0, now, 0, labels)
         found = list(seen.values())
@@ -406,7 +405,7 @@ class Perception:
         for name, fix in self._fixes.items():
             if name.startswith(MAPPED):
                 ways = [fix.seen_from(g) for g in gates]
-                there[self._as_mapped(name)] = min(ways, key=lambda way: spread(way[1]))
+                there[name] = min(ways, key=lambda way: spread(way[1]))
         before = self._course or CourseMap({}, SAVED_SIGMA)
         left = gate.labels.get("left_panel", gate.labels.get("left_role"))
         course = replace(before.corrected(there, SAVED_SIGMA), left_role=left)
@@ -809,9 +808,9 @@ class Perception:
     def _bin_names(
         self, role: str, some: list[tuple[Track, Fix, int]], known: bool
     ) -> tuple[str, ...]:
-        """A name stays with its crate, and else goes to the one that the map means: two that show
-        the same are a metre apart, and one stands higher. Once it is ``known`` how the four lie, it
-        is noted if the map calls these two the other way round."""
+        """A name goes to the crate that the map means: two that show the same are a metre apart, and one
+        stands higher. Of one alone that is a guess, which it keeps until it is ``known`` how the four
+        lie. The mission waits for that, or it would drop its second marker on the first."""
 
         def unlike(names: tuple[str, ...]) -> float:
             """By the map's names."""
@@ -830,8 +829,7 @@ class Perception:
         called = {number: name for name, number in self._crate_ids.items()}
 
         def renamed(names: tuple[str, ...]) -> int:
-            """How many are called otherwise than before. The mission would drop its second marker
-            into the crate that has the first."""
+            """How many are called otherwise than before."""
             pairs = zip(names, some, strict=False)
             return sum(called.get(number, name) != name for name, (*_, number) in pairs)
 
@@ -841,23 +839,11 @@ class Perception:
             return sum(self._crate_ids.get(name, number) != number for name, (*_, number) in pairs)
 
         either = tuple(itertools.permutations((f"bin_{role}_1", f"bin_{role}_2")))
-        if known and len(some) == 2:
-            self._swapped.discard(role)
-            names = min(either, key=lambda names: (renamed(names), taken(names), unlike(names)))
-            if names != min(either, key=unlike):
-                self._swapped.add(role)
-            return names
-        as_mapped = {names: tuple(map(self._as_mapped, names)) for names in either}
+        sure = known and len(some) == 2
         return min(
-            either, key=lambda names: (renamed(names), taken(names), unlike(as_mapped[names]))
+            either,
+            key=lambda names: (sure and unlike(names), renamed(names), taken(names), unlike(names)),
         )
-
-    def _as_mapped(self, name: str) -> str:
-        """What the map calls the crate of this ``name``, and the other way round. The first one to be
-        seen may have had its twin's name, and a marker by now: so the names stay as they are."""
-        kind = name.rpartition("_")[0]
-        swapped = kind.startswith("bin_") and kind.removeprefix("bin_") in self._swapped
-        return _twin(name) if swapped else name
 
     def _add_octagon(self, add, entrance: Level) -> Track | None:
         """Returns the table that stands under it, if that was seen."""
@@ -929,12 +915,6 @@ class Perception:
             role = self.game.role_of[art]
             number = self.game.roles[role].objects.index(art) + 1
             add(f"object_{role}_{number}", track, fix)
-
-
-def _twin(name: str) -> str:
-    """The crate that shows the same."""
-    kind, _, number = name.rpartition("_")
-    return f"{kind}_{3 - int(number)}"
 
 
 def _as_near(a: list[float], b: list[float]) -> bool:
