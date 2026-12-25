@@ -329,8 +329,6 @@ class Track:
         self.views: deque[tuple[np.ndarray, np.ndarray]] = deque(maxlen=VIEWS)
         self.times_seen = 0
         self.apart = self.confirmed = self.lost = False
-        # Where it was once it had been seen often enough, and the sigma of that [m]
-        self.fixed: tuple[np.ndarray, float] | None = None
         self.kept = False  # it is there whether it is seen or not
         self.expected = False  # the course map has one here
         self.unseen = 0.0  # for how much of the time that it takes to lose it, it was not found
@@ -375,11 +373,6 @@ class Track:
             return self.settled
         ranked = [*self.votes.most_common(2), (None, 0.0), (None, 0.0)]
         return ranked[0][0] if ranked[0][1] - max(0.0, ranked[1][1]) >= margin else None
-
-    def strayed(self) -> float:
-        """How far it is from where it first seemed to be, in sigmas of then. What is longer or
-        shorter than the prop it is taken for does not stay where it was."""
-        return 0.0 if self.fixed is None else apart(self.mean, self.fixed[0]) / self.fixed[1]
 
     def update(
         self,
@@ -460,9 +453,6 @@ class Track:
             for what, weight in votes.items():
                 self.votes[what] += share * weight
             self.voted = max(self.voted, frame.stamp)
-        if self.times_seen == CONFIRM_SIGHTINGS:
-            spread = float(np.trace(self.covariance()[:2, :2]))
-            self.fixed = self.mean.copy(), math.sqrt(spread)
         long_enough = self.stamp - stamp >= (CONFIRM_AFTER if self.apart else CONFIRM_STILL)
         # Where the course map has one it takes one witness less
         enough = self.times_seen >= CONFIRM_SIGHTINGS and len(self.shown) >= needs - self.expected
@@ -498,8 +488,7 @@ class Track:
 
     def become(self, other: Track) -> None:
         """The same prop as ``other``, which is where it is seen."""
-        self.estimates, self.stamp, self.fixed = other.estimates, other.stamp, other.fixed
-        self.moment = other.moment
+        self.estimates, self.stamp, self.moment = other.estimates, other.stamp, other.moment
         self.camera, self.seen_from = other.camera, other.seen_from
         self.times_seen += other.times_seen
         self.views.extend(other.views)
@@ -521,8 +510,6 @@ class Track:
             e.covariance[:3] = turn @ e.covariance[:3]
             e.covariance[:, :3] = e.covariance[:, :3] @ turn.T
             e.along[:3] = turn @ e.along[:3]
-        if self.fixed is not None:
-            self.fixed = relative(self.fixed[0], origin), self.fixed[1]
         self.seen_from = turn @ (self.seen_from - shift)
         self.disputes.clear()
         for i, (position, sides) in enumerate(self.views):

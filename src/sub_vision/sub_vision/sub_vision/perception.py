@@ -73,8 +73,6 @@ CLEAR, SURE = 3.0, 6.0
 # The first row is farther beyond the gate than this [m], and the red poles of two rows are at least
 # and at most so far apart
 ROWS_BEYOND, ROWS_APART = 1.0, (1.0, 3.3)
-# A pole whose estimate has moved by more sigmas than this is something else, a gate's leg perhaps
-STRAYED = 2.0
 # How far away a leg is by how long it looks, as a share of that, one sigma; and so many sigmas from
 # where ours should be there is none
 LEG_SIGMA, NO_LEG = 0.1, 3.0
@@ -621,9 +619,6 @@ class Perception:
         if not gate_known:
             legs = self._legs(poles)
             poles = [t for t in poles if t not in legs]
-            steady = [t for t in poles if t.strayed() < STRAYED]
-            if any(t.reading(0.5) == "red_pole" for t in steady):
-                poles = steady  # legs may be among the others all the same
         around = tuple(round(number, 2) for number in entrance)
         return self._until_moved(
             "rows", poles, lambda: self._make_rows(poles, names, entrance), there, around
