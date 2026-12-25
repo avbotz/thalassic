@@ -58,6 +58,8 @@ class CourseMap:
                 raise ValueError(f"unknown {', '.join(sorted(map(str, unknown)))}")
             gate, props = data.get("gate"), data["props"] or {}
             own = {name: values["sigma"] for name, values in props.items() if "sigma" in values}
+            # A crew may leave out the crates' yaw: with_crates_turned() finds it
+            props = {k: {"yaw": 0.0, **v} if k.startswith("bin_") else v for k, v in props.items()}
             return cls(
                 props={
                     k: _numbers(k, v, ("x", "y", "z", "yaw"), "sigma") for k, v in props.items()

@@ -43,6 +43,13 @@ def test_a_map_survives_being_written(tmp_path):
         np.testing.assert_allclose(again.props[name], pose)
 
 
+def test_only_crates_may_be_without_a_yaw(tmp_path):
+    text = "sigma: 1\nprops: {bin_SURVEY_1: {x: 1, y: 2, z: -1.5}, octagon: {x: 9, y: 2, z: 0}}"
+    with pytest.raises(ValueError, match="octagon has no yaw"):
+        load(tmp_path, text)
+    assert "bin_SURVEY_1" in load(tmp_path, text.replace("z: 0}", "z: 0, yaw: 1}")).props
+
+
 @pytest.mark.parametrize(
     "text, message",
     [
