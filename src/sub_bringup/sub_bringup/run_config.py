@@ -671,10 +671,6 @@ def main(argv=None) -> int:
     parser.add_argument("--robot", default="marlin_v3", help="robot_name (the namespace)")
     parser.add_argument("--file", type=Path, default=RUN_ENV, help=f"instead of {RUN_ENV}")
     args = parser.parse_args(argv)
-    typed = sys.argv[1:] if argv is None else argv
-    if instead := workspace.wrong_environment("run_config", typed):
-        print(f"run_config: {instead}", file=sys.stderr)
-        return 2
 
     words = [*args.words, *([args.role] if args.role else [])]
     if args.mission is not None:

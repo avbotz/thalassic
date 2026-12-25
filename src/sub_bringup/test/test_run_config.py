@@ -10,7 +10,7 @@ from launch.launch_description_sources import get_launch_description_from_python
 from launch_ros.actions import Node
 from launch_ros.utilities import evaluate_parameters
 
-from sub_bringup import entities, host, preflight, run_config
+from sub_bringup import entities, run_config
 from sub_bringup.run_config import DEFAULTS, Stack, parse, report
 
 VEHICLE_LAUNCH = Path(__file__).resolve().parents[1] / "launch" / "pool_test_launch.py"
@@ -385,20 +385,6 @@ def test_a_shortened_run_is_not_overlooked():
     assert run_config.say("run_time", 900.0) == "15:00"
     assert run_config.say("run_time", 510.0) == "8:30 (NOT THE WHOLE 15:00)"
     assert run_config.say("run_time", 1200.0) == "20:00 (MORE THAN A RUN'S 15:00)"
-
-
-@pytest.mark.parametrize("program", [run_config, preflight])
-def test_on_the_vehicle_only_its_own_environment_hears_the_stack(
-    program, tmp_path, capsys, monkeypatch
-):
-    """`pixi run` without -e jetson: it would save the choice, and not tell the stack."""
-    monkeypatch.setattr(run_config, "ask_stack", lambda *_: pytest.fail("the stack was asked"))
-    monkeypatch.setattr(host, "is_vehicle", lambda: True)
-    monkeypatch.setenv("PIXI_ENVIRONMENT_NAME", "default")
-    path = tmp_path / "run.env"
-    assert program.main(["--file", str(path)]) == 2 and not path.exists()
-    name = program.__name__.rpartition(".")[2]
-    assert f"Say: pixi run -e jetson {name} --file {path}\n" in capsys.readouterr().err
 
 
 def test_a_typo_changes_nothing(tmp_path, capsys, monkeypatch):
