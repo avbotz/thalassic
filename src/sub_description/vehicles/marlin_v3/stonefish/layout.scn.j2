@@ -407,6 +407,7 @@
 
     <ros_base_link_transform publish="false" />
 
+    <ros_publisher contacts="/{{ vehicle.name }}/sim/contacts" />
     <ros_subscriber servos="/{{ vehicle.name }}/sim/joint_setpoints" thrusters="/{{ vehicle.name }}/sim/thruster_setpoints" supply_voltage="/{{ vehicle.name }}/sim/battery_voltage" />
 
     <world_transform xyz="{{ x }} {{ y }} {{ z }}" rpy="{{ roll }} {{ pitch }} {{ yaw }}" />

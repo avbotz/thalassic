@@ -24,10 +24,9 @@ from sub_control_interfaces.msg import PoseReset
 from sub_description.game import load_game
 from sub_description.vehicle import Transform, load_vehicle
 from sub_mission_interfaces.msg import MissionStatus
-from sub_sim.contacts import Contacts
 from sub_sim.referee import Event, Referee
 from sub_sim.ros import LATCHED, Sample, listen, seconds, spin, transform
-from sub_sim.truth import FLIP, PINGER_TASKS, Truth, at
+from sub_sim.truth import FLIP, PINGER_TASKS, Truth, at, bodies
 from sub_vision_interfaces.msg import Prop, PropArray
 
 LAUNCH_AXIS = at(0.0, 0.0, yaw=-math.pi / 2)  # a torpedo's mesh points along -y
@@ -118,8 +117,8 @@ class SimReferee(Node):
         if role not in game.roles:
             raise ValueError(f"role must be one of {', '.join(game.roles)}, not {role!r}")
         gate_passed = self.declare_parameter("gate_passed", False).value
-        contacts = Contacts(truth, self._vehicle)
-        self._referee = Referee(truth, game, self._vehicle, role, gate_passed, contacts)
+        self._referee = Referee(truth, game, self._vehicle, role, gate_passed)
+        self._bodies = bodies(truth)
         output = self.declare_parameter("output_dir", "").value  # empty: no score.json
         self._file = Path(output).expanduser() / "score.json" if output else None
         # Which one is on: the team lead may have it switched at any time
@@ -158,6 +157,7 @@ class SimReferee(Node):
                 lambda thing, name=prop.name: self._referee.object(name, *_position(thing)),
                 20,
             )
+        self.create_subscription(String, "sim/contacts", self._on_contacts, LATCHED)
         self.create_subscription(Bool, "kill_switch", self._on_kill, LATCHED)
         self.create_subscription(MissionStatus, "mission/status", self._on_status, LATCHED)
         # Only for Estimates
@@ -205,6 +205,10 @@ class SimReferee(Node):
     def _on_torpedo(self, i: int, torpedo: Sample) -> None:
         pose = Transform(FLIP @ (torpedo.pose @ LAUNCH_AXIS).M @ FLIP)
         self._referee.torpedo(i, torpedo.t, pose)
+
+    def _on_contacts(self, msg: String) -> None:
+        names = msg.data.splitlines()
+        self._referee.touches({self._bodies[name] for name in names if name in self._bodies})
 
     def _on_kill(self, msg: Bool) -> None:
         """Counts with the vehicle's next sample, whose time it gets: a release may come before the

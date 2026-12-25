@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
@@ -257,8 +256,7 @@ class Referee:
     markers and objects, each in the order of its own time. A run lasts from a release to its end,
     and any kill is one; the next release starts another. Whoever feeds it logs and clears
     `events`. With `gate_passed` every run counts as through the gate on the role's side from its
-    start, to score one task alone: nothing scores before the gate (4.2.1). `contacts` tells what the
-    vehicle touches from its pose (contacts.Contacts); without it nobody looks."""
+    start, to score one task alone: nothing scores before the gate (4.2.1)."""
 
     def __init__(
         self,
@@ -267,10 +265,10 @@ class Referee:
         vehicle: Vehicle,
         role: str,
         gate_passed: bool = False,
-        contacts: Callable[[np.ndarray], list[str]] = lambda _: [],
     ):
         self.truth, self.game = truth, game
-        self._contacts = contacts
+        self._touches: set[str] = set()  # what the vehicle touches,
+        self._touched: set[str] = set()  # and what it has since that was last looked at
         self.role = role
         self.gate_passed = gate_passed
         self.pinger = truth.pinger  # the one that is on
@@ -319,6 +317,11 @@ class Referee:
         if (run := self._running()) and run.mission_over is None:
             run.mission_over = t, how
 
+    def touches(self, names: set[str]) -> None:
+        """All that the vehicle touches from now on."""
+        self._touches = names
+        self._touched |= names
+
     def switch_pinger(self, t: float, pinger: str) -> None:
         """As the team lead may ask at any time. Before the first task has scored, that gives up the
         random pinger's points (4.2.1)."""
@@ -341,7 +344,7 @@ class Referee:
         if run.mission_over is not None and t - run.mission_over[0] >= SETTLE_TIME:
             self._finish(*run.mission_over)
             return
-        self._feel(run, t, pose.M)
+        self._feel(run, t)
 
         relative = {name: self._inverse[name] @ pose.M for name in ("gate", *self._rows)}
         top = (pose.M @ CORNERS)[2].max()
@@ -704,11 +707,12 @@ class Referee:
 
     # What it runs into
 
-    def _feel(self, run: Run, t: float, pose: np.ndarray) -> None:
+    def _feel(self, run: Run, t: float) -> None:
         if t < run.felt + FEEL:
             return
         run.felt = t
-        for name in self._contacts(pose):
+        touched, self._touched = self._touched, set(self._touches)
+        for name in touched:
             touch = run.touching.setdefault(name, Touch(t, t))
             touch.last = t
             if not touch.holds and t - touch.since >= HELD:

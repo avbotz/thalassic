@@ -2,16 +2,12 @@
 
 import math
 from dataclasses import replace
-from pathlib import Path
 
 import numpy as np
 import pytest
 
-import sub_sim.contacts
-import sub_sim.randomize_locs
 from sub_description.game import load_game
 from sub_description.vehicle import Transform, load_vehicle
-from sub_sim.contacts import Contacts
 from sub_sim.randomize_locs import nominal_truth
 from sub_sim.referee import BLEW_UP, FullTurns, QuarterTurns, Referee
 from sub_sim.truth import Errors, at
@@ -31,8 +27,7 @@ class Pilot:
     def __init__(self, course="D1", role="SURVEY", gate_passed=False, **truth):
         self.truth = replace(nominal_truth(course), **truth)
         self.props = self.truth.named(GAME)
-        self.touches: list[str] = []  # what it does
-        self.referee = Referee(self.truth, GAME, VEHICLE, role, gate_passed, lambda _: self.touches)
+        self.referee = Referee(self.truth, GAME, VEHICLE, role, gate_passed)
         self.step = 0
         self.pose = self.truth.start_frame @ at(0.0, 0.0, -0.25)
         self.torpedoes = [None, None]  # where they are once launched
@@ -976,7 +971,7 @@ def test_what_comes_after_the_mission_does_not_change_how_it_ended():
 
 def test_what_holds_the_vehicle_is_said_while_it_does():
     pilot = Pilot()
-    pilot.touches = ["slalom_2"]
+    pilot.referee.touches({"slalom_2"})
     pilot.wait(9.5)
     assert "slalom_2" not in pilot.log
     pilot.wait(1)
@@ -987,7 +982,7 @@ def test_what_holds_the_vehicle_is_said_while_it_does():
         True,
     )
     pilot.wait(9.5)
-    pilot.touches = []
+    pilot.referee.touches(set())
     pilot.wait(0.9)
     assert pilot.score["held"] == {}  # it may still have come back
     pilot.wait(0.5)
@@ -999,33 +994,17 @@ def test_what_holds_the_vehicle_is_said_while_it_does():
 def test_what_it_brushes_is_noted_once_it_is_past():
     pilot = Pilot()
     for touches, seconds in ((["bins"], 0.5), ([], 0.8), (["bins", "floor"], 0.7), ([], 1.5)):
-        pilot.touches = touches
+        pilot.referee.touches(set(touches))
         pilot.wait(seconds)
     assert [e.text[:-6] for e in pilot.referee.events] == ["touched bins for", "touched floor for"]
     assert not any(event.loud for event in pilot.referee.events)
-    pilot.touches = ["floor"]
+    pilot.referee.touches({"floor"})
     pilot.wait(1)
     pilot.referee.kill_switch(pilot.t, True)  # still there when the run ends
     touched = {"bins": pytest.approx(2.0, abs=0.2), "floor": pytest.approx(1.7, abs=0.2)}
     assert (pilot.score["touched"], pilot.score["held"]) == (touched, {})
     pilot.referee.kill_switch(pilot.t, False)
     assert pilot.score["touched"] == {}
-
-
-def test_a_vehicle_kept_at_a_pole(monkeypatch):
-    monkeypatch.setattr(
-        sub_sim.contacts, "get_package_share_directory", lambda _: Path(__file__).parents[1]
-    )
-    pilot = Pilot()
-    pilot.through_gate(lane=0.74)
-    assert pilot.score["touched"] == {}
-    pilot.referee._contacts = Contacts(pilot.truth, VEHICLE)
-    row = pilot.props["slalom_2"]
-    pilot.go(row @ at(-1.5, 0.35), row @ at(-0.51, 0.35))  # its left side plate at the red pole
-    pilot.wait(20)
-    pilot.go(row @ at(-1.5, 0.35))
-    pilot.wait(1.5)
-    assert "was HELD by slalom_2 for 20 s" in pilot.log
 
 
 # Telling

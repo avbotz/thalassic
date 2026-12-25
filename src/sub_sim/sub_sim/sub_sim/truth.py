@@ -11,20 +11,22 @@ from __future__ import annotations
 
 import json
 import math
+import xml.etree.ElementTree as ET
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from functools import cached_property
 from pathlib import Path
 
 import numpy as np
+from ament_index_python.packages import get_package_share_directory
 
 from sub_description.game import Crate, Game
 from sub_description.vehicle import Transform
 
 # Inside of the walls and floor of pools/woollett [m]: half the length, half the width, the depth
 POOL = (24.95, 11.37, 2.146)
-# What floats across the pool between the courses: at which x, and how thick it is [m]. The first is
-# only there before the finals, when A and B are two
-LANE_LINES, LANE_LINE = (-12.351, 0.0, 12.351), 0.127
+# What the pool's own bodies are parts of, by what is in their names
+POOL_PARTS = {"side": "wall", "bottom": "floor", "trim": "floor", "separator": "lane line"}
 
 # How far the torpedo board's middle, its origin in the game file, is above its mesh's [m]
 BOARD_HEIGHT = 0.777
@@ -226,6 +228,32 @@ class Truth:
                     top = at(0.0, 0.0, object_height(game, art) / 2)
                     props[f"object_{role.name}_{i + 1}"] = objects[art] @ top
         return props
+
+
+def bodies(truth: Truth) -> dict[str, str]:
+    """What the simulator's bodies are of, by its names for them: props as missions call them, those of
+    other courses too. It numbers bodies of the same name in the order of the scenario. Objects are
+    left out, as they are there to be touched."""
+    data = Path(get_package_share_directory("sub_sim")) / "data"
+    found, props, named = {}, Counter(), Counter()
+    for prop in truth.props:
+        if not prop.file or prop.kind == "object":
+            continue
+        props[prop.area, prop.kind] += 1
+        name = {"bin": "bins", "torpedo": "torpedo_board"}.get(prop.kind, prop.kind)
+        if prop.kind in ("path", "slalom"):
+            name += f"_{props[prop.area, prop.kind]}"
+        if prop.area != truth.area:
+            name = f"course {prop.area}'s {name}"
+        for body in ET.parse(data / prop.file).getroot().iter("static"):
+            before = named[body.get("name")]
+            named[body.get("name")] += 1
+            found[body.get("name") + (str(before) if before else "")] = name
+    for file in sorted((data / "pools" / "woollett").glob("*.scn")):
+        for body in ET.parse(file).getroot().iter("static"):
+            [part] = [part for key, part in POOL_PARTS.items() if key in body.get("name")]
+            found[body.get("name")] = part
+    return found
 
 
 def crates_by_name(game: Game) -> dict[str, Crate]:

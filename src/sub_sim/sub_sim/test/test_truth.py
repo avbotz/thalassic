@@ -3,6 +3,7 @@
 import json
 import math
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -13,7 +14,7 @@ from conftest import render
 from sub_description.game import DEFAULT_GAME, load_game
 from sub_sim.course_map import course_map
 from sub_sim.randomize_locs import nominal_truth, truth_file
-from sub_sim.truth import POOL
+from sub_sim.truth import POOL, bodies
 from sub_vision.course import CourseMap
 
 PACKAGE = Path(__file__).parents[1]
@@ -96,6 +97,24 @@ def test_only_the_measured_courses_have_a_post_in_the_way():
         for task, near in (("torpedo_board", "torpedo_board"), ("octagon", "table")):
             assert 0.4 < math.dist(pingers[task].xyz[:2], props[near].xyz[:2]) < 0.8
     assert render("practice_B1")[1].pinger_poses() == {}
+
+
+@pytest.mark.parametrize("course", ["semi_A", "M2"])
+def test_every_body_that_the_vehicle_may_touch_has_a_name(course):
+    """The simulator's names: the first `slalom`, then `slalom1`, ... as the scenario includes them."""
+    scenario, truth = render(course)
+    names, seen = bodies(truth), Counter()
+    for include in ET.parse(scenario).getroot().iter("include"):
+        file = PACKAGE / "data" / include.get("file")
+        for body in ET.parse(file).getroot().iter("static") if file.is_file() else ():
+            name = body.get("name")
+            assert name + (str(seen[name]) if seen[name] else "") in names
+            seen[name] += 1
+    first = next(p.area for p in truth.props if p.kind == "slalom")
+    assert names["slalom_left1"].removeprefix(f"course {first}'s ") == "slalom_2"
+    assert names["woollett_bottom"] == "floor"
+    assert {"gate", "bins", "path_1", "torpedo_board", "wall", "lane line"} < set(names.values())
+    assert any(name.endswith("'s slalom_1") for name in names.values())  # a neighbour's
 
 
 def test_a_random_pinger_moves_no_prop():

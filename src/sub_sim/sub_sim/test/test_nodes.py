@@ -28,7 +28,6 @@ from std_msgs.msg import Bool, Header, String
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
 import sub_sim.conditions
-import sub_sim.contacts
 import sub_sim.hydrophones_node
 import sub_sim.randomize_locs
 from sub_acoustics.array import Array
@@ -46,7 +45,7 @@ from sub_sim.perception_node import SimPerception
 from sub_sim.randomize_locs import nominal_truth
 from sub_sim.referee_node import Estimates, SimReferee
 from sub_sim.ros import LATCHED, sample
-from sub_sim.truth import FLIP, Errors, at
+from sub_sim.truth import FLIP, Errors, at, bodies
 from sub_vision_interfaces.msg import DetectionArray, Prop, PropArray
 
 GAME = load_game()
@@ -547,12 +546,13 @@ def test_it_says_in_which_task_a_run_was_cut_short(world):
 def test_what_holds_the_vehicle_is_said_loudly(world, capfd):
     """While it does, for whoever watches, and once more below the score."""
     sim, status, score = running(world, conditions="pool", errors=Errors(bearing=7.5))
-    row = sim.places["slalom_2"]
-    sim.go(row @ at(-0.51, 0.35), speed=2.0)  # a side of its frame at the red pole
+    touch = sim.publisher(String, "sim/contacts")
+    row = next(body for body, prop in bodies(sim.truth).items() if prop == "slalom_2")
+    touch(String(data=f"nut_bolt\n{row}"))  # an object does not count
     sim.wait(11.0)
     said = capfd.readouterr().err
     assert re.search(r"\[WARN\].*HELD by slalom_2 for 10 s now", said)
-    sim.go(row @ at(-1.5, 0.35))
+    touch(String(data=""))
     sim.wait(1.5)
     status(MissionStatus(state=MissionStatus.SUCCEEDED))
     sim.wait(6.0)
