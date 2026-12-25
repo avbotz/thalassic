@@ -9,8 +9,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from sub_description.game import hanging
 from sub_vision.drift import Fix, latest
-from sub_vision.frame import Features, Frame, Thing, rectangle
+from sub_vision.frame import Features, Frame, Thing
 from sub_vision.gate import Gates
 from sub_vision.pose import apart, spread, wrap
 from sub_vision.tracker import Measurement, PropTracker, Track
@@ -51,7 +52,7 @@ class Poles(PropTracker):
         super().__init__(numbers)
         self._gates = gates
         height = slalom["pole_height"]
-        outline = rectangle((0.0, 0.0, 0.0), slalom["pole_diameter"], height)
+        outline = hanging((0.0, 0.0, 0.0), slalom["pole_diameter"], height)
         ends = np.array([(0.0, 0.0, height / 2.0), (0.0, 0.0, -height / 2.0)])
         self._features = Features([Thing("red_pole", outline, ends)], [0])
 

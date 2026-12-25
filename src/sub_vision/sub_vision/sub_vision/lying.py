@@ -9,8 +9,8 @@ from dataclasses import replace
 
 import numpy as np
 
-from sub_description.game import Game
-from sub_vision.frame import Features, Frame, Sighting, Thing, codes, disc, lying
+from sub_description.game import Game, lying
+from sub_vision.frame import Features, Frame, Sighting, Thing, codes, disc
 from sub_vision.pose import apart, rot_z, wrap
 from sub_vision.tracker import VOTE_EVERY, Found, PropTracker, Track, expect
 
@@ -127,7 +127,7 @@ class Paths(Lying):
         super().__init__(numbers)
         path = game.props["path"]
         self.size, self.above = path["length"], path["height"]
-        corners = lying((0.0, 0.0, 0.0), path["length"], path["width"])
+        corners = lying((0.0, 0.0, 0.0), path["width"], path["length"])
         # As its corners are given, and the other way round
         self._ways = [
             Features([Thing("path", corners, np.roll(corners, i, axis=0), middle=np.zeros(3))], [0])

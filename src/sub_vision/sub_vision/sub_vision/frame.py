@@ -182,22 +182,7 @@ def diamond(at, width: float, height: float) -> np.ndarray:
     return np.array([(x, y + w, z), (x, y, z + h), (x, y - w, z), (x, y, z - h)])
 
 
-def lying(at, length: float, width: float) -> np.ndarray:
-    """Corners of a level rectangle, ``length`` along the prop's x: upper left first and clockwise
-    as seen from above."""
-    x, y, z = at
-    u, w = length / 2.0, width / 2.0
-    return np.array([(x + u, y + w, z), (x + u, y - w, z), (x - u, y - w, z), (x - u, y + w, z)])
-
-
 def disc(at, diameter: float) -> np.ndarray:
     """The outline of a level round thing."""
     a = np.arange(8) * np.pi / 4.0
     return np.asarray(at) + np.column_stack([np.cos(a), np.sin(a), 0.0 * a]) * diameter / 2.0
-
-
-def rectangle(at, width: float, height: float) -> np.ndarray:
-    """Corners, upper left first and clockwise as looked at along the prop's x."""
-    x, y, z = at
-    w, h = width / 2.0, height / 2.0
-    return np.array([(x, y + w, z + h), (x, y - w, z + h), (x, y - w, z - h), (x, y + w, z - h)])

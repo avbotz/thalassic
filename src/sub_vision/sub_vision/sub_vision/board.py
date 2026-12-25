@@ -10,9 +10,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from sub_description.game import Game
+from sub_description.game import Game, hanging
 from sub_vision import prints
-from sub_vision.frame import Features, Frame, Sighting, Thing, diamond, rectangle
+from sub_vision.frame import Features, Frame, Sighting, Thing, diamond
 from sub_vision.pose import project, rot_z
 from sub_vision.tracker import Found, PropTracker, Track
 
@@ -53,7 +53,7 @@ class Boards(PropTracker):
         spec = game.props["torpedo_board"]
         arts = sorted({art for layout in game.layouts for art in game.pictures(layout)})
         self.labels, self.size = frozenset(("torpedo_board", "opening", *arts)), spec["size"]
-        sheet = rectangle((0.0, 0.0, 0.0), spec["size"], spec["size"])
+        sheet = hanging((0.0, 0.0, 0.0), spec["size"], spec["size"])
         whole = Thing("torpedo_board", sheet, sheet)
         # Offsets: the sheet's corners', then four for each picture's box and each opening's
         of_art = {art: 8 + 4 * i for i, art in enumerate(arts)}

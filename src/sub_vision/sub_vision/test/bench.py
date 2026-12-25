@@ -12,7 +12,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from sub_description.game import load_game
+from sub_description.game import hanging, load_game, lying
 from sub_description.vehicle import load_vehicle
 from sub_vision.detect import LEVEL
 from sub_vision.detection import Detection, View
@@ -86,18 +86,6 @@ class Thing:
 def _circle(diameter: float) -> np.ndarray:
     a = np.arange(16) * np.pi / 8
     return np.c_[0.0 * a, np.cos(a), np.sin(a)] * diameter / 2
-
-
-def _upright(y: float, z: float, width: float, height: float, x: float = 0.0) -> np.ndarray:
-    """A picture's corners as looked at along the prop's x: UL, UR, LR, LL."""
-    w, h = width / 2, height / 2
-    return np.array([(x, y + w, z + h), (x, y - w, z + h), (x, y - w, z - h), (x, y + w, z - h)])
-
-
-def _flat(x: float, y: float, z: float, side: float) -> np.ndarray:
-    """A level square's corners, the upper left first as seen from above."""
-    s = side / 2
-    return np.array([(x + s, y + s, z), (x + s, y - s, z), (x - s, y - s, z), (x - s, y + s, z)])
 
 
 def _area(box: np.ndarray) -> float:
@@ -197,10 +185,7 @@ class Course:
             self._add("red_pole", gate, np.array([(0.0, y, top), (0.0, y, bottom)]), pole=True)
 
     def _path(self, path: Prop) -> None:
-        length, width = GAME.props["path"]["length"] / 2, GAME.props["path"]["width"] / 2
-        corners = np.array(
-            [(length, width, 0), (length, -width, 0), (-length, -width, 0), (-length, width, 0)]
-        )
+        corners = lying((0, 0, 0), GAME.props["path"]["width"], GAME.props["path"]["length"])
         self._add("path", path, corners, keypoints=corners)
 
     def _row(self, row: Prop) -> None:
@@ -217,12 +202,11 @@ class Course:
     def _board(self, board: Prop) -> None:
         towards = np.array([-1.0, 0.0, 0.0])
         size = GAME.props["torpedo_board"]["size"]
-        sheet = _upright(0, 0, size, size)
+        sheet = hanging((0, 0, 0), size, size)
         self._add("torpedo_board", board, sheet, keypoints=sheet, normal=towards)
         for art, picture in GAME.pictures(self.layout).items():
-            self._add(
-                art, board, _art(_upright(*picture.at, *picture.size), (0, 0, 1, 1)), normal=towards
-            )
+            square = hanging((0, *picture.at), *picture.size)
+            self._add(art, board, _art(square, (0, 0, 1, 1)), normal=towards)
         for opening in GAME.openings(self.layout):
             ring = _circle(opening.ring) + np.array([0.0, *opening.at])
             self._add("opening", board, ring, normal=towards)
@@ -233,13 +217,8 @@ class Course:
 
     def _bins(self, bins: Prop) -> None:
         for i, crate in enumerate(GAME.crates):
-            c, s = np.cos(crate.up), np.sin(crate.up)
-            half = GAME.props["bins"]["image"] / 2
-            up, right = np.array([c, s, 0.0]) * half, np.array([s, -c, 0.0]) * half
-            middle = np.array([*crate.at, crate.picture])
-            square = np.array(
-                [middle + up - right, middle + up + right, middle - up + right, middle - up - right]
-            )
+            size = GAME.props["bins"]["image"]
+            square = lying((*crate.at, crate.picture), size, size, crate.up)
             # Seen from above, through the rim
             above = {"normal": np.array([0.0, 0.0, 1.0]), "down_only": True}
             outline = _art(square, GAME.art["bins"][crate.art])
@@ -254,7 +233,7 @@ class Course:
         size, z = spec["picture"]["size"], spec["picture"]["z"]
         for i, art in enumerate(spec["pictures"]):
             turn = rot_z(i * np.pi / 2)
-            square = _upright(0, z, size, size, spec["radius"]) @ turn.T
+            square = hanging((spec["radius"], 0, z), size, size) @ turn.T
             role, outline = GAME.role_of[art], _art(square, GAME.art["octagon"][art])
             inwards = turn @ (-1.0, 0.0, 0.0)
             self._add(art, octagon, outline, keypoints=square, normal=inwards)
@@ -265,11 +244,12 @@ class Course:
     def _table(self, table: Prop) -> None:
         spec = GAME.props["table"]
         above = {"normal": np.array([0.0, 0.0, 1.0]), "down_only": True}
-        top = _flat(0, 0, 0, spec["size"])
+        top = lying((0, 0, 0), spec["size"], spec["size"])
         self._add("table", table, top, keypoints=top)
         baskets = spec["baskets"]
         for sign, art in zip((1, -1), spec["basket_order"], strict=True):
-            bottom = _flat(sign * baskets["x"], 0.0, baskets["rim"] - baskets["depth"], 0.16)
+            at = sign * baskets["x"], 0.0, baskets["rim"] - baskets["depth"]
+            bottom = lying(at, 0.16, 0.16)
             self._add(art, table, _art(bottom, (0, 0, 1, 1)), **above)
             role = GAME.role_of[art]
             at = table.world((sign * baskets["x"], 0.0, baskets["rim"]))[0]
@@ -277,7 +257,8 @@ class Course:
         places = [(0.15, 0.12), (-0.14, 0.10), (0.12, -0.16), (-0.15, -0.13)]
         for (art, shape), (x, y) in zip(spec["object_shapes"].items(), places, strict=True):
             size = spec["objects"][shape]
-            printed = _flat(x, y, size["height"], size.get("diameter", size.get("side")))
+            side = size.get("diameter", size.get("side"))
+            printed = lying((x, y, size["height"]), side, side)
             self._add(art, table, _art(printed, (0, 0, 1, 1)), **above)
             role = GAME.role_of[art]
             name = f"object_{role}_{GAME.roles[role].objects.index(art) + 1}"
@@ -325,7 +306,7 @@ class Bench:
     ) -> None:
         """Something at ``at`` in odom that is taken for ``label`` meanwhile, its ``corners`` for the
         keypoints."""
-        outline = np.asarray(at, float) + _upright(0, 0, *size)
+        outline = hanging(np.ravel(at), *size)
         self.false.append((label, outline, since, until, corners))
 
     def drive(
