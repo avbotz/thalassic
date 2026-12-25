@@ -166,16 +166,14 @@ class Checkout:
         bin = root / "bin"
         program(bin / "systemctl", SYSTEMCTL)
         program(bin / "systemd-cat", '#!/bin/bash\nshift\nexec "$@" >>"$CHECKOUT/log" 2>&1\n')
+        program(bin / "fastdds", '#!/bin/bash\necho "fastdds $*"\n')
         program(bin / "journalctl", '#!/bin/bash\ncat "$CHECKOUT/log"\n')
-        self.shm = root / "shm"
-        self.shm.mkdir()
         fill(root, {"state": "inactive", "log": ""})
         self.env = os.environ | {
             "PATH": f"{bin}:{environment / 'bin'}:{os.environ['PATH']}",
             "HOME": str(root),
             "CHECKOUT": str(root),
             "UNIT_FOLDER": "",
-            "THALASSIC_SHM": str(self.shm),
             # As in a pixi task
             "PIXI_PROJECT_ROOT": str(root),
             "CONDA_PREFIX": str(environment),
@@ -458,6 +456,7 @@ def test_reset_ends_this_checkouts_stack_and_nothing_else(checkout, tmp_path):
         reset = checkout.stack("reset")
         assert reset.returncode == 0, reset.stdout
         assert "SIGKILL to:" in reset.stdout and "sub_vision" in reset.stdout
+        assert "fastdds shm clean" in reset.stdout
         for process in ours:
             process.wait(timeout=5)
         assert all(alive(process) for process in others)
@@ -465,36 +464,6 @@ def test_reset_ends_this_checkouts_stack_and_nothing_else(checkout, tmp_path):
         assert checkout.stack("reset").returncode == 0  # with nothing to do
     finally:
         other.close()
-
-
-def test_reset_keeps_shared_memory_that_is_in_use(checkout):
-    names = (
-        "fastrtps_dead",
-        "sem.fastrtps_dead",
-        "fastrtps_mapped",
-        "fastrtps_open_el",
-        "marlin_v3-stack.1000.0",
-    )
-    for name in names:
-        (checkout.shm / name).write_bytes(b"\0" * 4096)
-    user = checkout.start(
-        "python3",
-        "-c",
-        "import mmap, sys, time\n"
-        "mapped = open(sys.argv[1], 'r+b'); view = mmap.mmap(mapped.fileno(), 4096); mapped.close()\n"
-        "opened = open(sys.argv[2]); open(sys.argv[3], 'w').close(); time.sleep(60)",
-        checkout.shm / "fastrtps_mapped",
-        checkout.shm / "fastrtps_open_el",
-        checkout.root / "ready",
-    )
-    wait_until((checkout.root / "ready").exists)
-    reset = checkout.stack("reset")
-    assert "2 files removed, 2 in use and kept" in reset.stdout
-    left = sorted(path.name for path in checkout.shm.iterdir())
-    assert left == ["fastrtps_mapped", "fastrtps_open_el", "marlin_v3-stack.1000.0"]
-    user.kill()
-    user.wait()
-    assert "2 files removed, 0 in use" in checkout.stack("reset").stdout
 
 
 # scripts/deploy.sh and bags.py fetch: an ssh that runs the command in another home

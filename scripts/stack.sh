@@ -29,7 +29,6 @@ ROOT="$(cd "${THALASSIC_ROOT:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd -P)"
 ENVIRONMENTS="$ROOT/.pixi/envs"
 UNFINISHED="$ROOT/install/deployed/unfinished" # deploy-vehicle.sh's
 RUN_ENV="$HOME/.config/thalassic/run.env"
-SHM="${THALASSIC_SHM:-/dev/shm}" # for the tests
 SERVICE=thalassic.service
 
 environment=default target=sim task="pixi run"
@@ -137,29 +136,11 @@ reset() {
     until_none 4 pids || true
   done
   left=$(processes)
-  clear_shared_memory
+  # What dead nodes left in shared memory: the segments that nobody has locked
+  activate
+  fastdds shm clean || true
   [ -z "$left" ] || die "these do not end (another user's?):"$'\n'"$left"
   echo "nothing of this checkout's stacks runs"
-}
-
-# Fast DDS leaves these behind when a node dies. Deleted under a running node, that node goes deaf.
-clear_shared_memory() {
-  local file used removed=0 kept=0
-  # Mapped, or only open: its lock files
-  used=$(
-    cat /proc/[0-9]*/maps 2>/dev/null | grep -oE "$SHM/(sem\.)?fastrtps_[^ ]+" || true
-    find /proc/[0-9]*/fd -lname "$SHM/*fastrtps_*" -printf '%l\n' 2>/dev/null || true
-  )
-  for file in "$SHM"/fastrtps_* "$SHM"/sem.fastrtps_*; do
-    [ -O "$file" ] || continue
-    if grep -qxF "$file" <<<"$used"; then
-      kept=$((kept + 1))
-    else
-      rm -f "$file"
-      removed=$((removed + 1))
-    fi
-  done
-  echo "shared memory: $removed files removed, $kept in use and kept"
 }
 
 saved() { # run.env as launch arguments, one per line; an empty value leaves the launch file's default
