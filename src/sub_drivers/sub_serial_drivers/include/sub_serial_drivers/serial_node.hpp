@@ -24,14 +24,12 @@ namespace sub_serial_drivers {
 
 using SteadyTime = std::chrono::steady_clock::time_point;
 
-// Everything received this long after opening is dropped: a CDC-ACM board delivers what it buffered while the port
-// was closed (seconds of maritime state frames) right after the open; an FTDI adapter keeps a few hundred bytes.
+// What arrives this soon after opening is dropped: a CDC-ACM board first delivers seconds of states from before.
 constexpr std::chrono::milliseconds SETTLE_TIME{100};
 
 // A node for one serial device sending delimited records: text lines ('\n') or binary frames ('\0'). When the device
-// goes away (unplugged, reset), stops taking writes, or sends nothing handle_record() accepts for `data_timeout`, the
-// port is closed and retried every `reconnect_period`; on_connect() runs once it is back. Everything runs on the
-// executor's thread without blocking for long, so there are no threads or locks.
+// goes away, stops taking writes, or sends nothing handle_record() accepts for `data_timeout`, the port is closed and
+// retried every `reconnect_period`. Everything runs on the executor's thread.
 class SerialNode : public rclcpp::Node {
    protected:
     SerialNode(const std::string& name, const rclcpp::NodeOptions& options, char delimiter = '\n');

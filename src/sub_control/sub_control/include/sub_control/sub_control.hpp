@@ -55,22 +55,18 @@ class SubControl : public rclcpp::Node {
     void altitude_callback(const sensor_msgs::msg::Range::SharedPtr msg);
     void kill_callback(const std_msgs::msg::Bool::SharedPtr msg);
 
-    // Acknowledges its id in control/error and control/status, but not while the pose is being re-zeroed: such a
-    // command is in a frame that is about to end, and its sender has to give it again. Letting go is taken up at any
-    // time.
+    // Not acknowledged while the pose is being re-zeroed: its frame is about to end, and it has to be given again.
     void motion_setpoint_callback(const sub_control_interfaces::msg::MotionSetpoint::SharedPtr msg);
 
     void run();
-    // Whether x/y and z are measured, logging changes.
     void update_measured(const rclcpp::Time& now);
-    // Arms once released after a kill with nothing blocking it; returns whether armed.
     bool try_arm(const rclcpp::Time& now);
     void set_armed(bool armed);
 
-    // No thrust from now on, whatever crashes or re-zeroes the pose, until a command asks for motion.
+    // No thrust, whatever crashes or re-zeroes the pose, until a command asks for motion.
     void let_go();
     void acknowledge(std::uint64_t id, bool rejected = false);
-    // Asks the EKF to zero x, y and yaw. Stamped with run()'s cycle time so seconds_since() never sees it ahead.
+    // Asks the EKF to zero x, y and yaw.
     void request_pose_reset(const rclcpp::Time& now);
     void seed();
     void publish_pose_reset(bool new_run);
@@ -80,39 +76,36 @@ class SubControl : public rclcpp::Node {
     void update_health();
     void publish_thrusters(const rclcpp::Time& now, const ThrusterArray& command);
     void publish_zero_thrusters(const rclcpp::Time& now);
-    // What the EKF should expect of x and y until the DVL says otherwise, and take for measured while it says nothing.
+    // What the EKF expects between the DVL's readings, and takes for measured without them.
     void publish_expected_velocity(const rclcpp::Time& now);
     void publish_diagnostics(const rclcpp::Time& now);
     void diagnose_arming(diagnostic_updater::DiagnosticStatusWrapper& status);
     void diagnose_sensors(diagnostic_updater::DiagnosticStatusWrapper& status);
     void diagnose_thrusters(diagnostic_updater::DiagnosticStatusWrapper& status);
 
-    // [x, y, z, roll, pitch, yaw], z in odom (depth) coordinates even while the z target is an altitude.
     Vector6d measured_pose() const;
     // measured_pose() with z the altitude while z tracks it.
     Vector6d tracked_pose() const;
     // What Hindrance goes by.
     Eigen::Vector2d pull() const;
-    // Since an event this node timed itself (infinite if none, or if the clock went back).
+    // Since an event this node timed itself: infinite if none, or if the clock went back.
     double seconds_since(const std::optional<rclcpp::Time>& stamp, const rclcpp::Time& now) const;
-    // The vehicle's heading at `stamp` by the IMU's own reference [rad]; NaN without a reading from about then.
+    // By the IMU's own reference [rad]; NaN without a reading from about then.
     double imu_heading(const rclcpp::Time& stamp) const;
     // By message stamp (see message_age()).
     double age(const std::optional<rclcpp::Time>& stamp, const rclcpp::Time& now) const;
-    // The time a message describes: its stamp, or its arrival if it has none.
+    // Its arrival if it has none.
     rclcpp::Time stamp_of(const std_msgs::msg::Header& header) const;
-    // The DVL altitude, or NaN if it is stale.
     double fresh_altitude(const rclcpp::Time& now) const;
     bool altitude_fresh(const rclcpp::Time& now) const;
     bool odometry_fresh(const rclcpp::Time& now) const;
-    // Whether x/y velocity and z are measured. By the EKF's covariance, which catches inputs that arrive but are
-    // rejected, and for x/y by the DVL's messages too, whose place expected velocities take. Without depth the DVL's
-    // vertical velocity carries z for minutes, so whether that is heard is a question of its own.
+    // Heard: its messages come. Measured: by the EKF's covariance, it takes them up. x/y needs both, as expected
+    // velocities take the DVL's place; z does not, as the DVL's vertical velocity carries it for minutes.
     bool dvl_heard(const rclcpp::Time& now) const;
     bool dvl_measured(const rclcpp::Time& now) const;
     bool depth_heard(const rclcpp::Time& now) const;
     bool depth_measured() const;
-    // Whether the EKF confirmed the pose reset, or has had long enough to (warns; reset_origin_ says which).
+    // The EKF has confirmed the pose reset, or has had long enough to.
     bool pose_reset_over(const rclcpp::Time& now);
     ArmingInputs arming_inputs(const rclcpp::Time& now) const;
     ArmingLimits arming_limits() const;
@@ -144,17 +137,15 @@ class SubControl : public rclcpp::Node {
     std::optional<rclcpp::Time> depth_time_;
     double altitude_{NAN};
     std::optional<rclcpp::Time> altitude_time_;
-    // odometry/filtered variances (x/y: the larger, body axes); they grow while the DVL or depth sensor is not
-    // fused. Infinite until known.
+    // odometry/filtered's, which grow while the DVL or depth is not fused.
     double xy_velocity_variance_{std::numeric_limits<double>::infinity()};
     double z_variance_{std::numeric_limits<double>::infinity()};
     double x_variance_{0.0};
-    // odometry/filtered's frames, for the IMU mount and the pose reset, and who publishes it.
+    // odometry/filtered's frames, and who publishes it.
     std::string odom_frame_;
     std::string base_frame_;
     PublisherId ekf_{};
-    // base_link's by the IMU's own reference [rad], and odometry's yaw less that: whatever the vehicle does, only a new
-    // odom frame changes it.
+    // [rad] base_link's by the IMU's own reference, and odometry's less that: only a new odom frame changes it.
     double imu_yaw_{NAN};
     std::optional<double> heading_offset_;
 
@@ -167,19 +158,16 @@ class SubControl : public rclcpp::Node {
     bool seeded_{false};
     std::optional<rclcpp::Time> reset_requested_;
     std::optional<rclcpp::Time> reset_done_;
-    // The origin of the frame odometry is in now, in the one the run's targets were given in, if it jumped.
+    // The origin of odometry's frame in the one that the run's targets were given in, if it jumped.
     std::optional<Eigen::Isometry2d> frame_shift_;
     // The origin after the last reset, in the frame before it.
     Eigen::Isometry2d reset_origin_{Eigen::Isometry2d::Identity()};
     std::uint32_t pose_resets_{0};
-    // A reset during a run is waiting for the EKF.
-    bool rebasing_{false};
-    // This process replaces one that died while armed.
+    bool rebasing_{false};  // a reset during a run is waiting for the EKF
     std::unique_ptr<RunMarker> marker_;
-    double marked_{0.0};  // [s] since boot
-    bool recovering_{false};
-    // The vehicle has been asked for motion since the run's release, and since it was last let go; until then the
-    // thrusters stay neutral.
+    double marked_{0.0};      // [s] since boot
+    bool recovering_{false};  // the run of a process that died while armed
+    // Asked for motion since the release, and since it was last let go. No thrust before that.
     bool commanded_{false};
     bool failsafe_{false};
     std::string failsafe_reason_;

@@ -63,8 +63,7 @@ class Hindrance {
 // Where the origin of a new odom frame lies in the old one, if `next` cannot be where the vehicle got to in `elapsed`
 // seconds from `last`: the EKF restarted from zero (`restarted`), or it is more than `distance` [m] further than the
 // way it was going, as after a step of the clock. `heading` is the vehicle's in the old frame at `next`, if the IMU can
-// tell; its turning rate is only a guess. A heading that jumps alone is no new frame: after a gap in the IMU's data the
-// estimate is what was off, and is being put right.
+// tell; its turning rate is only a guess. A heading that jumps alone is no new frame: a gap in the IMU's data is over.
 std::optional<Eigen::Isometry2d> frame_shift(const VehicleState& last, const VehicleState& next, double elapsed,
                                              bool restarted, std::optional<double> heading, double distance = 0.5);
 

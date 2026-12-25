@@ -156,16 +156,14 @@ constexpr int NUM_DROPPERS = 2;
 const std::string STOP = maritime::thruster_frame({});
 // For a servo to reach its new position, and what it holds to leave.
 constexpr auto SERVO_TIME = 1s;
-// Older firmware's zero is less than this much older than the first state to report the release [ms]: that state waits
-// for the next period, and the board's loop takes a few ms.
+// Older firmware's zero is less than this much older than the first state to report the release [ms].
 constexpr std::uint32_t OLD_ZERO_MS =
     maritime::OLD_ESC_INIT_MS + static_cast<std::uint32_t>(1e3 / maritime::STATE_RATE) + 10;
 // Between two readings this close, a jump of SURFACE_BAND is not motion [ms, by the board's clock]. It is the board's
 // zero moving if the next reading is within NEW_ZERO of it [m].
 constexpr std::uint32_t CONSECUTIVE_MS = 300;
 constexpr double NEW_ZERO = 0.1;
-// Where the vehicle was longer ago than this says nothing about where it is [ms]: without the board there is no thrust,
-// and from 1 m deep the hull floats up in about 5 s.
+// Where the vehicle was longer ago than this says nothing about where it is [ms]: without the board it floats up.
 constexpr std::uint32_t DEPTH_LIFETIME_MS = 5000;
 // An attitude older than this is not the vehicle's any more [s].
 constexpr double ATTITUDE_LIFETIME = 0.5;
@@ -316,8 +314,7 @@ void SubLow::handle_state(const maritime::State& state) {
     board_protocol_ = state.protocol;
     const SteadyTime now = std::chrono::steady_clock::now();
     if (state_) {
-        // A reset drops the link too. The uptime alone would miss one out of touch for longer than the board had been
-        // up.
+        // The uptime alone would miss a board out of touch for longer than it had been up.
         const std::chrono::milliseconds uptime(state.uptime_ms);
         const std::chrono::milliseconds uptime_before(state_->uptime_ms);
         const auto expected = uptime_before + (now - *last_state_) - 1s;
@@ -331,8 +328,8 @@ void SubLow::handle_state(const maritime::State& state) {
                 depths_.clear();
             }
         }
-        // By the board's clock, as its states may have waited here. A restart does not end a kill, so a kill and its
-        // release would both have come before it or both after it.
+        // By the board's clock, as its states may have waited here. A kill and its release are both before a restart or
+        // both after it, as that does not end a kill.
         const std::chrono::nanoseconds silence =
             restarted ? std::max<std::chrono::nanoseconds>(now - *last_state_ - uptime, uptime)
                       : uptime - uptime_before;
@@ -488,7 +485,7 @@ void SubLow::thrusters_callback(const sub_control_interfaces::msg::ThrusterComma
         RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 1000, "ignoring a thruster command %.2f s old", age);
         return;
     }
-    // Not later: one that has just woken up also stops, for want of a pose, before it goes on.
+    // Not after it: one that has just woken up also stops, for want of a pose, before it goes on.
     if (killed_ && std::ranges::all_of(msg.command, [](double c) { return c == 0.0; })) {
         kill_answered_ = true;
     }

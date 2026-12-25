@@ -32,22 +32,20 @@ constexpr std::array<int, NUM_DOF> AXIS_PRIORITY{Z, YAW, PITCH, X, Y, ROLL};
 constexpr double DROPPED_AXIS_WEIGHT = 1e-6;
 // [1/s] of each normalized command: reversing at once would draw a spike.
 constexpr double MAX_COMMAND_RATE = 4.0;
-// [s] Older than this, the EKF's rates replace the gyro's, depth counts as missing, and altitude hold becomes depth
-// hold.
+// [s] Older than this, the EKF's rates replace the gyro's, depth is missing, and altitude hold becomes depth hold.
 constexpr double GYRO_FRESH = 0.2, DEPTH_FRESH = 2.0, ALTITUDE_FRESH = 1.0;
 // [s] for the EKF to confirm the pose reset at unkill.
 constexpr double POSE_RESET_TIMEOUT = 1.0;
 // [1/s] As ekf.yaml's acceleration_gains: between DVL velocities the EKF expects v' = gain (control - v).
 constexpr double EKF_ACCELERATION_GAIN = 1.0;
-// [m^2/s^2] How well the expected velocity stands in for the DVL's: loosely, but enough to keep the EKF sure of x and
-// y. Left to grow for half a minute, its doubt let depth noise in through a degree of pitch, and x wandered off by
-// metres.
+// [m^2/s^2] Of the velocity that stands in for the DVL's: keeps the EKF sure of x and y, or depth noise gets into them
+// through a degree of pitch.
 constexpr double RECKONED_VARIANCE = 0.01;
 // [s] between refreshes of the run marker.
 constexpr double MARK_EVERY = 0.1;
-// [s] An IMU reading this far from an odometry message still says what the heading was then.
+// [s] between an IMU reading and odometry for a comparison of headings.
 constexpr double IMU_FRESH = 0.1;
-// Of a new reading in heading_offset_, at the EKF's rate: 2 s of them.
+// Of a new reading in heading_offset_: 2 s at the EKF's rate.
 constexpr double OFFSET_SHARE = 0.01;
 static_assert(sizeof(PublisherId) == RMW_GID_STORAGE_SIZE);
 
@@ -283,7 +281,6 @@ void SubControl::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, con
     if (age(imu_rate_time_, this->now()) > GYRO_FRESH) {
         state.angular_velocity = rates;
     }
-    // Whether the EKF corrects or only predicts x/y and z; unlike the sensor streams, this catches rejected inputs.
     const auto variance = [](double v) { return std::isfinite(v) ? v : std::numeric_limits<double>::infinity(); };
     xy_velocity_variance_ = std::max(variance(msg->twist.covariance[0]), variance(msg->twist.covariance[7]));
     z_variance_ = variance(msg->pose.covariance[14]);
@@ -297,8 +294,8 @@ void SubControl::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, con
         if (heading_offset_ && std::isfinite(imu)) {
             heading = imu + *heading_offset_;
         }
-        // The first DVL velocity after a gap rightly corrects where the vehicle got to in it, by as much as it was
-        // unsure of. How far it drifted since a sub_control that crashed is anybody's guess.
+        // The first DVL velocity after a gap rightly corrects it by as much as it was unsure of. How far it drifted
+        // since a sub_control that crashed is anybody's guess.
         constexpr double UNKNOWN = std::numeric_limits<double>::infinity();
         const double elapsed = odom_time_ ? (stamp - *odom_time_).seconds() : UNKNOWN;
         const double distance = odom_time_ ? 0.5 + 3.0 * std::sqrt(x_variance_) : UNKNOWN;
@@ -308,7 +305,7 @@ void SubControl::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, con
     }
     if (const double offset = wrap_angle(rpy_from_quaternion(state.orientation).z() - imu);
         std::isfinite(offset) && !frame_shift_ && !rebasing_) {
-        // Slowly: an odometry message from just before the EKF took up an IMU that was gone does not count for much.
+        // Slowly: odometry from before the EKF took up an IMU that was gone does not count for much.
         heading_offset_ =
             heading_offset_ ? *heading_offset_ + OFFSET_SHARE * wrap_angle(offset - *heading_offset_) : offset;
     }
@@ -458,8 +455,8 @@ void SubControl::request_pose_reset(const rclcpp::Time& now) {
     request->pose.header.frame_id = odom_frame_;
     request->pose.header.stamp = now;
     request->pose.pose.pose.position.z = state_.position.z();
-    // The EKF adopts the reset's covariance: keep z's, which says whether depth is measured (NaN: unknown). Less sure
-    // of it at a release, where the board takes a new reference for its depth and the next one may differ.
+    // Keep z's variance, which says whether depth is measured (NaN: unknown). At a release the board may take a new
+    // reference for its depth.
     const double least = seeded_ ? 0.0 : 0.5 * params_.safety.depth.z_feedback_off_above;
     request->pose.pose.covariance[14] = std::isfinite(z_variance_) ? std::max(z_variance_, least) : 1e6;
     request->pose.pose.pose.orientation.w = level_heading.w();
@@ -852,8 +849,7 @@ void SubControl::run() {
     }
 
     if (!commanded_) {
-        // Nothing has been asked of it since the release, or since it was let go, and the propellers must not start by
-        // themselves.
+        // The propellers must not start by themselves.
         generator_.reset(measured_pose());
         publish_zero_thrusters(now);
         publish_diagnostics(now);
@@ -896,8 +892,7 @@ void SubControl::run() {
     publish_expected_velocity(now);
     ControlReference reference{generator_.position(), generator_.velocity(), generator_.acceleration()};
     if (held_ && hindrance_.silent(now.seconds())) {
-        // Then the estimate stands still, and so must the vehicle, whether or not it has got free since: pushed on, by
-        // the reference or by all that has built up while it was held, it swam away from it.
+        // The estimate stands still, and so must the vehicle, as it may have got free since.
         reference.velocity.head<2>().setZero();
         reference.acceleration.head<2>().setZero();
         active[X] = active[Y] = held[X] = held[Y] = false;
@@ -934,8 +929,7 @@ void SubControl::run() {
 }
 
 void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
-    // The reference's motion, as the control that makes the EKF's model follow it. An EFFORT says nothing about where
-    // the vehicle goes, so there it stays at the speed it has.
+    // The reference's motion, as the control that makes the EKF's model follow it; under an EFFORT the speed it has.
     Eigen::Vector3d velocity = state_.orientation * state_.linear_velocity;
     const Eigen::Vector3d asked = (generator_.velocity() + generator_.acceleration() / EKF_ACCELERATION_GAIN).head<3>();
     if (held_) {
@@ -947,8 +941,7 @@ void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
         velocity.z() = asked.z();
     }
     velocity = state_.orientation.conjugate() * velocity;
-    // The EKF keeps velocity in body axes and does not know that a turn moves them: 0.2 s, the DVL's delay, of a spin
-    // at 1.5 rad/s are 17 degrees.
+    // The EKF keeps velocity in body axes and does not know that a turn moves them.
     velocity -= state_.angular_velocity.cross(state_.linear_velocity) / EKF_ACCELERATION_GAIN;
     geometry_msgs::msg::TwistStamped msg;
     msg.header.stamp = now;
