@@ -79,7 +79,6 @@ class FakePerception:
     def __init__(self, _game, course_map=None, gate_within=0.0):
         self.map, self.floor, self.fail, self.skipped = course_map, None, None, {"view": 2}
         self.gate_within, self.heading, self.map_refuted = gate_within, None, False
-        self.map_doubt = ""
         self.frames, self.resets = [], []
 
     def heard_dvl(self, stamp):
@@ -731,9 +730,8 @@ def test_diagnostics_name_what_is_wrong(make):
     network.seconds = None  # a report that fails is one, too
     assert level() == DiagnosticStatus.ERROR and "no report" in report(node, "both").message
     assert "1 seen" in report(node, "props").message
-    node._perception.map_doubt = "another course's"
-    status = report(node, "props")
-    assert status.level == DiagnosticStatus.WARN and status.message == "another course's"
+    node._perception.map_refuted = True
+    assert report(node, "props").level == DiagnosticStatus.WARN
 
 
 def test_a_camera_that_is_not_needed_is_not_blind(make):

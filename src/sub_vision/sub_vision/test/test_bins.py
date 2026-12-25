@@ -58,14 +58,12 @@ def test_the_maps_yaw_tells_two_crates_apart_whose_heights_nobody_knows(bins, so
     """From one place their heights are a guess, and two crates are two or four ways round."""
     seen = [picture(i, 6.0, 6, sigma=(0.03, 0.2)) for i in some]
     assert not bins.place(seen, FLOOR)[0]
-    # Nor does the line on which they lie tell, if the map does not know its ends apart
-    assert not bins.place(seen, FLOOR, yaw=(PIPELINE[3], 0.2, math.pi))[0]
     for wrong in (-0.3, 0.3):
-        placed, _ = bins.place(seen, FLOOR, yaw=(PIPELINE[3] + wrong, 0.2, math.tau))
+        placed, _ = bins.place(seen, FLOOR, yaw=(PIPELINE[3] + wrong, 0.2))
         assert len(placed) == 4 and off(placed) < 0.12
     # A map that has them the other way round is overruled once their heights are known
     seen = [picture(i) for i in (0, 1, 2, 3)]
-    placed, _ = bins.place(seen, FLOOR, yaw=(PIPELINE[3] + math.pi, 0.2, math.tau))
+    placed, _ = bins.place(seen, FLOOR, yaw=(PIPELINE[3] + math.pi, 0.2))
     assert len(placed) == 4 and off(placed) < 0.03
 
 
@@ -134,7 +132,7 @@ def test_the_crates_stay_though_a_picture_strays(bins, reset):
     """Its track has taken in something else, half a metre on, and a new one begins where the crate
     is. With two pictures there is then another way to place them that is as good."""
     seen = [picture(i, 6.0, 9, sigma=(0.03, 0.2)) for i in (0, 1)]
-    yaw = PIPELINE[3], 0.2, math.tau
+    yaw = PIPELINE[3], 0.2
     assert off(bins.place(seen, FLOOR, yaw=yaw)[0]) < 0.12
     if reset:  # and back, as if odom had been elsewhere in between
         bins.rebase((1.0, -2.0, 0.5))
@@ -143,7 +141,7 @@ def test_the_crates_stay_though_a_picture_strays(bins, reset):
     strayed, again = seen[1], picture(1, 6.0, 9, sigma=(0.03, 0.2))
     strayed.mean = strayed.mean + np.array([0.3, -0.4, 0.0, 0.0])
     again.id = 200
-    placed, _ = bins.place([seen[0], strayed, again], FLOOR, yaw=(PIPELINE[3], 3.0, math.tau))
+    placed, _ = bins.place([seen[0], strayed, again], FLOOR, yaw=(PIPELINE[3], 3.0))
     assert len(placed) == 4 and off(placed) < 0.12
 
 

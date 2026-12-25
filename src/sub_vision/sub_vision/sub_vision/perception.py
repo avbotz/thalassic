@@ -129,13 +129,12 @@ class Perception:
     once what is seen speaks against it, it is not gone by any more for the rest of the run."""
 
     def __init__(self, game: Game, course_map: CourseMap | None = None, gate_within: float = 7.0):
-        self._crates_doubt = ""
         if course_map is not None:
             if unknown := set(course_map.props) - set(game.prop_names()):
                 raise ValueError(f"the course map has unknown props: {', '.join(sorted(unknown))}")
             if course_map.left_role not in (None, *game.roles):
                 raise ValueError(f"the course map's left_role is no role: {course_map.left_role}")
-            course_map, self._crates_doubt = course_map.with_crates_turned(game)
+            course_map = course_map.with_crates_turned(game)
         self.game = game
         self.floor: float | None = None
         self.skipped: Counter = Counter()
@@ -145,11 +144,6 @@ class Perception:
         self._dvl: tuple[float, float] | None = None
         self._templates = Path(get_package_share_directory("sub_vision")) / "templates"
         self.reset()
-
-    @property
-    def map_doubt(self) -> str:
-        """What the crew should know about its course map."""
-        return WRONG_MAP if self.map_refuted else self._crates_doubt
 
     def set_start_heading(self, heading: float | None) -> None:
         """The gate's bearing from the vehicle's heading at the release [rad]; None: unknown."""
@@ -779,8 +773,7 @@ class Perception:
                 next((n for n in mapped if n in self._behind), mapped[0])
             ]
             if (sigma := round(math.sqrt(covariance[3, 3]), 1)) < ANY_YAW:
-                again = math.pi if self._course.either_way else math.tau
-                yaw = round(float(pose[3]), 1), sigma, again
+                yaw = round(float(pose[3]), 1), sigma
 
         def place() -> tuple:
             made = latest(t.moment for t in pictures)

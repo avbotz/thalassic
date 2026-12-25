@@ -94,14 +94,13 @@ class Bins:
         tracks: list[Track],
         feet: tuple[float, float],
         now: Moment | None = None,
-        yaw: tuple[float, float, float] | None = None,
+        yaw: tuple[float, float] | None = None,
     ) -> tuple[list[Placed], dict[int, str | None]]:
         """All four crates, or none while it is not clear which pictures these are; and what each
         picture shows, by its track's number, if all likely ways to place them agree on it, else
         None: how far apart two are tells whether they show the same. ``feet`` is the height that
-        the pipeline stands at, and its sigma, and ``yaw`` how the course map has it turned, its
-        sigma, and after how much it is the same again: half a turn, if the map cannot tell the ends
-        apart. The covariances are as of ``now``, None: as of when each was last seen."""
+        the pipeline stands at, and its sigma, and ``yaw`` how the course map has it turned, and
+        the sigma of that. The covariances are as of ``now``, None: as of when each was last seen."""
         tracks = sorted(tracks, key=lambda t: -t.times_seen)[:MOST]
         if not (fits := self._fits(tracks, feet, now, yaw)):
             return [], {}
@@ -150,7 +149,7 @@ class Bins:
         tracks: list[Track],
         feet: tuple[float, float],
         now: Moment | None,
-        yaw: tuple[float, float, float] | None,
+        yaw: tuple[float, float] | None,
     ) -> list[_Fit]:
         """The ways to place two or more of the pictures that are not much worse than the best."""
         ways = []
@@ -206,8 +205,8 @@ class Bins:
         by_height = float(upright @ (height - z) ** 2 + ((z - feet[0]) / feet[1]) ** 2)
         yaw_variance = 1.0 / max(1e-9, float(level @ (a**2).sum(axis=1)))
         if mapped is not None:
-            said, sigma, again = mapped
-            away = math.remainder(yaw - said, again) ** 2 / (sigma**2 + yaw_variance)
+            said, sigma = mapped
+            away = math.remainder(yaw - said, math.tau) ** 2 / (sigma**2 + yaw_variance)
             cost += min(BY_THE_MAP, away)
         xy = b_mean - rot_z(yaw)[:2, :2] @ a_mean
         # Of the middle of the pictures seen, which is what the yaw turns about

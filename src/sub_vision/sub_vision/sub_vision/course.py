@@ -27,11 +27,8 @@ ON_ONE_FRAME = {"bin": (0.1, 0.03, 0.05)}
 MAX_YAW_SIGMA = 0.6
 # The sigma of a yaw that nobody has measured [rad]
 ANY_YAW = 2.0
-# The two crates of a role were not measured one by one if they are so much nearer to each other than
-# drawn, or farther apart [m]
-NOT_MEASURED = 0.5
-# From here on [rad] the yaw that a map gives its crates is a mistake, and not how well somebody took it
-MISTAKEN = math.radians(45.0)
+# The two crates of a role were measured one by one if they are as far apart as drawn, but for this [m]
+MEASURED = 0.5
 # What may be without a yaw in a map: a run can see these and not tell how they are turned
 MAYBE_UNTURNED = ("bin_", "octagon")
 
@@ -47,8 +44,7 @@ class CourseMap:
     is how far off they may be, but for those that have one of their own in ``sigmas``. ``gate`` is
     ``[x, y, yaw]`` from where the vehicle is released, x being straight towards the gate, and
     ``left_role`` the role whose pictures hang on its left side. Of the ``unturned`` nobody knows the
-    yaw, and the one in ``props`` is a guess: but the crates' is right or half a turn off if they may
-    as well lie ``either_way``."""
+    yaw, and the one in ``props`` is a guess."""
 
     props: Mapping[str, np.ndarray]
     sigma: float
@@ -56,7 +52,6 @@ class CourseMap:
     sigmas: Mapping[str, float] = field(default_factory=dict)
     left_role: str | None = None
     unturned: frozenset[str] = frozenset()
-    either_way: bool = False
 
     @classmethod
     def load(cls, path: str | Path) -> CourseMap:
@@ -106,62 +101,30 @@ class CourseMap:
     def sigma_of(self, name: str) -> float:
         return self.sigmas.get(name, self.sigma)
 
-    def with_crates_turned(self, game: Game) -> tuple[CourseMap, str]:
-        """The map with its crates turned as the two of each role stand in it, and what the crew should
-        know about them. The yaw that it gives them may be a guess, or from the file that somebody
-        copied, and only says which end of the pipeline is which. If the crates' heights say
-        otherwise, or their names where they are all as high, nobody knows that. All stays as it is
-        if no two are about as far apart as drawn, or where the roles contradict each other."""
-        crates = {name: pose for name, pose in self.props.items() if name.startswith("bin_")}
-        lies, ends = [], []
+    def with_crates_turned(self, game: Game) -> CourseMap:
+        """The map with its crates turned as the two of each role stand in it: the yaw beside them may
+        be from the file that somebody copied. Which end of the pipeline is which their heights tell,
+        or their names if those are the same."""
+        ways = []
         for role in game.roles:
-            pair = [crates.get(f"bin_{role}_{n}") for n in (1, 2)]
-            drawn = [crate for crate in game.crates if game.role_of[crate.art] == role]
+            pair = [self.props.get(f"bin_{role}_{n}") for n in (1, 2)]
+            one, two = (crate for crate in game.crates if game.role_of[crate.art] == role)
             if any(crate is None for crate in pair):
                 continue
-            (a, b), (c, d) = pair, drawn
-            if abs(apart(a, b) - apart(c.at, d.at)) < NOT_MEASURED:
-                ways = (b - a)[:2], np.subtract(d.at, c.at)
-                by_map, by_drawing = (math.atan2(y, x) for x, y in ways)
-                lies.append(by_map - by_drawing)
-                higher, meant = b[2] - a[2], d.rim - c.rim
-                exchanged = higher * meant < -(meant**2) / 2.0
-                ends.append(lies[-1] + (math.pi if exchanged else 0.0))
-        if not lies:
-            return self, ""
-        # Twice that is the same whichever of the two is called the first
-        doubled = [2.0 * lie for lie in lies]
-        if math.cos(doubled[0] - doubled[-1]) < 0.0:
-            return self, (
-                "the course map's crates: where it has the two of one role contradicts where it has "
-                "the other's"
-            )
-        yaw = _mean(doubled) / 2.0
-        given = [pose[3] for name, pose in crates.items() if name not in self.unturned]
-        said = _mean(given) if given else ends[0]
-        if math.cos(yaw - said) < 0.0:
-            yaw += math.pi
-        known = bool(given) and all(math.cos(yaw - end) > 0.0 for end in ends)
-        turned = {name: np.array([*pose[:3], wrap(yaw)]) for name, pose in crates.items()}
-        course = replace(
-            self,
-            props={**self.props, **turned},
-            unturned=frozenset(
-                {*self.unturned} - crates.keys() if known else {*self.unturned, *crates}
-            ),
-            either_way=not known,
-        )
-        if given and not known:
-            return course, (
-                "the course map's crates: their yaw contradicts which of each role's two is number 2, "
-                "the higher one: the cameras have to tell"
-            )
-        if given and (off := abs(wrap(yaw - said))) > MISTAKEN:
-            return course, (
-                f"the course map's crates stand turned by {math.degrees(off):.0f} deg from the yaw "
-                "that it gives them: their places count"
-            )
-        return course, ""
+            (a, b), drawn = pair, np.subtract(two.at, one.at)
+            if abs(apart(a, b) - math.hypot(*drawn)) < MEASURED:
+                higher, meant = b[2] - a[2], two.rim - one.rim
+                x, y = (a - b if higher * meant < -(meant**2) / 2.0 else b - a)[:2]
+                ways.append(math.atan2(y, x) - math.atan2(drawn[1], drawn[0]))
+        if not ways or math.cos(ways[0] - ways[-1]) < 0.0:
+            return self
+        yaw = math.atan2(sum(map(math.sin, ways)), sum(map(math.cos, ways)))
+        turned = {
+            name: np.array([*pose[:3], yaw])
+            for name, pose in self.props.items()
+            if name.startswith("bin_")
+        }
+        return replace(self, props={**self.props, **turned}, unturned=self.unturned - turned.keys())
 
     def gate_at(self, start: np.ndarray, heading: float) -> Pose:
         """The gate in odom, for a release at ``start`` ``[x, y, yaw]`` with the gate at a bearing
@@ -260,9 +223,8 @@ class CourseMap:
             frame = {name: pose for name, pose in placed.items() if together(name) == what}
             placed |= _by_the_others(frame, seen, *sigmas)
         for name in self.unturned & placed.keys():
-            if not (self.either_way and together(name) == "bin"):
-                pose, doubt = placed[name]
-                placed[name] = pose, _without_yaw(doubt)
+            pose, doubt = placed[name]
+            placed[name] = pose, _without_yaw(doubt)
         return placed, off
 
     def corrected(self, seen: Mapping[str, Pose], sigma: float) -> CourseMap:
@@ -298,9 +260,7 @@ class CourseMap:
 
     def without_props(self) -> CourseMap:
         """What is left of a map that is another course's: where the gate was found is not in doubt."""
-        return replace(
-            self, props={}, sigmas={}, left_role=None, unturned=frozenset(), either_way=False
-        )
+        return replace(self, props={}, sigmas={}, left_role=None, unturned=frozenset())
 
     @staticmethod
     def _turn(there, here, yaw_known: np.ndarray, kinds: list[str]) -> float | None:
@@ -370,10 +330,6 @@ def _without_yaw(covariance: np.ndarray) -> np.ndarray:
     free[3, :] = free[:, 3] = 0.0
     free[3, 3] = ANY_YAW**2
     return free
-
-
-def _mean(angles: list[float]) -> float:
-    return math.atan2(sum(map(math.sin, angles)), sum(map(math.cos, angles)))
 
 
 def together(name: str) -> str:

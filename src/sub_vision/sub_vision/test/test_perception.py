@@ -1666,7 +1666,7 @@ def a_map_with_crates(course: Course, guessed: float) -> CourseMap:
     return mapped
 
 
-@pytest.mark.parametrize("guessed", [0.0, 1.4, -1.4])
+@pytest.mark.parametrize("guessed", [1.4, np.pi])
 def test_where_a_map_has_the_crates_says_how_they_are_turned(guessed):
     """Their yaw may be from the file that somebody copied. The four stand nearly in a square: a quarter
     of a turn on, each would be the other role's."""
@@ -1682,26 +1682,6 @@ def test_where_a_map_has_the_crates_says_how_they_are_turned(guessed):
         assert np.hypot(*error(props[name].pose, course.props[name].pose)[:2]) < 0.15, name
     # They are all that is seen so far, and their yaw does not turn the rest of the map
     assert off(props["octagon"], course) < 1.0 and off(props["gate"], course) < 1.0
-    assert ("crates" in perception.map_doubt) == (guessed != 0.0)
-
-
-@pytest.mark.parametrize("guessed", [1.7, np.pi])
-def test_a_map_that_has_the_crates_the_wrong_way_round_places_nothing_wrong(guessed):
-    """From the other side the four look much the same: only their heights tell, from close by."""
-    course = Course(seed=12)
-    perception = Perception(GAME, a_map_with_crates(course, guessed))
-    perception.set_start_heading(0.0)
-    bench, names = Bench([course], Noise(false=0.0)), ("bin_SURVEY_1", "bin_SURVEY_2")
-    over = [camera_over(course.props[name].pose) for name in ("bins", *names)]
-    way = [stop for place in over for stop in (place, (*place, 3.0))]
-    for props, _ in drive(perception, bench, way, rate=4.0, cameras=("down",)):
-        for prop in (props[name] for name in names if "which" in props[name].labels):
-            # Whichever of the two it calls so
-            at = [error(prop.pose, course.props[name].pose) for name in names]
-            assert min(np.hypot(*e[:2]) for e in at) < 0.2
-    assert all(props[name].labels["which"] == "known" for name in names)
-    assert off(props["octagon"], course) < 1.0 and off(props["gate"], course) < 1.0
-    assert "cameras have to tell" in perception.map_doubt
 
 
 @pytest.mark.parametrize("name", ["bin_SURVEY_1", "bin_SEARCH_2"])
