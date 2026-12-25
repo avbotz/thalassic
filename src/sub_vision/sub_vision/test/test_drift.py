@@ -50,7 +50,7 @@ def seen(true: np.ndarray, believed: np.ndarray, i: int) -> np.ndarray:
 
 
 def without(monkeypatch, *errors) -> None:
-    monkeypatch.setattr(drift, "WANDER", np.zeros(4))
+    monkeypatch.setattr(drift, "WANDER", (0.0,) * 3)
     for name in errors:
         monkeypatch.setattr(drift, name, 0.0)
 

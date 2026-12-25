@@ -17,13 +17,12 @@ from sub_vision.pose import relative, rot_z
 # across (how it is mounted). The NaviGuider's data sheet has 0.3 % and 2 deg/min, the DVL-A50's 1 %
 GYRO_SCALE, GYRO_DRIFT = 0.003, math.radians(1.0) / 60.0
 WAY_SCALE, WAY_TURN = 0.01, math.radians(1.0)
-# And by what comes and goes: variance growth of x, y, z [m²/s] and yaw [rad²/s]
-WANDER = np.array([0.015**2, 0.015**2, 0.005**2, np.radians(0.06) ** 2])
+# And by what comes and goes: variance growth of x and y, of z [m²/s] and of yaw [rad²/s]
+WANDER = 0.015**2, 0.005**2, math.radians(0.06) ** 2
 # The same across the water while the DVL is silent: 0.25 m for 3 s of it. In 33 such times in four
 # runs of the simulator the way was off by 0.06 m mostly, and by 0.3 to 1.7 m if the vehicle touched
 # something, which is when it does not move as its thrusters say
 RECKONED = 0.2**2
-DIAGONAL, ACROSS = (np.arange(4), np.arange(4)), (np.arange(2), np.arange(2))
 # The sigma of an error that is anything up to its limit
 _UNIFORM = 1.0 / math.sqrt(3.0)
 
@@ -90,31 +89,35 @@ class Moment:
         x, y = float(at[0]), float(at[1])
         turned, seconds = self.turned - since.turned, self.stamp - since.stamp
         ahead, aside = self.x - since.x, self.y - since.y
-        # A row for each error: what a sigma of it does
         by_scale, by_drift = GYRO_SCALE * _UNIFORM, GYRO_DRIFT * _UNIFORM
         along, across = WAY_SCALE * _UNIFORM, WAY_TURN * _UNIFORM
-        rows = np.array(
+        # For each error: what a sigma of it does to x, y and yaw
+        errors = (
+            (
+                by_scale * (self.y_turns - since.y_turns - y * turned),
+                by_scale * (x * turned - self.x_turns + since.x_turns),
+                by_scale * turned,
+            ),
+            (
+                by_drift * (self.y_times - since.y_times - y * seconds),
+                by_drift * (x * seconds - self.x_times + since.x_times),
+                by_drift * seconds,
+            ),
+            (along * ahead, along * aside, 0.0),
+            (-across * aside, across * ahead, 0.0),
+        )
+        xs, ys, yaws = zip(*errors, strict=True)
+        xy, xyaw, yyaw = math.sumprod(xs, ys), math.sumprod(xs, yaws), math.sumprod(ys, yaws)
+        sideways, upwards, turning = (wander * max(0.0, seconds) for wander in WANDER)
+        sideways += RECKONED * max(0.0, self.reckoned - since.reckoned)
+        return np.array(
             [
-                (
-                    by_scale * (self.y_turns - since.y_turns - y * turned),
-                    by_scale * (x * turned - self.x_turns + since.x_turns),
-                    0.0,
-                    by_scale * turned,
-                ),
-                (
-                    by_drift * (self.y_times - since.y_times - y * seconds),
-                    by_drift * (x * seconds - self.x_times + since.x_times),
-                    0.0,
-                    by_drift * seconds,
-                ),
-                (along * ahead, along * aside, 0.0, 0.0),
-                (-across * aside, across * ahead, 0.0, 0.0),
+                (math.sumprod(xs, xs) + sideways, xy, 0.0, xyaw),
+                (xy, math.sumprod(ys, ys) + sideways, 0.0, yyaw),
+                (0.0, 0.0, upwards, 0.0),
+                (xyaw, yyaw, 0.0, math.sumprod(yaws, yaws) + turning),
             ]
         )
-        covariance = rows.T @ rows
-        covariance[DIAGONAL] += WANDER * max(0.0, seconds)
-        covariance[ACROSS] += RECKONED * max(0.0, self.reckoned - since.reckoned)
-        return covariance
 
 
 def latest(moments: Iterable[Moment]) -> Moment:
