@@ -144,9 +144,6 @@
             <input_port name="x" default="nan">Meters forward along the frame</input_port>
             <input_port name="y" default="nan">Meters left</input_port>
             <input_port name="z" default="nan">Meters up; 1 m deep in odom is -1</input_port>
-            <input_port name="altitude" default="nan">Meters above the bottom, in place of z</input_port>
-            <input_port name="roll" default="nan">Radians; positive lowers the right side</input_port>
-            <input_port name="pitch" default="nan">Radians; positive lowers the nose</input_port>
             <input_port name="yaw" default="nan">Radians counter-clockwise; 0 in a prop's frame faces through it</input_port>
             <input_port name="face" default="false">Look where it is going; without yaw</input_port>
             <input_port name="around" default="false">Go around what stands in the way; without tool</input_port>

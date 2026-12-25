@@ -97,7 +97,6 @@ class MissionTest : public ::testing::Test {
         Vehicle::ErrorMsg error;
         error.command_id = vehicle().last_sent.id;
         error.mode.fill(SetpointMsg::POSITION);
-        error.altitude = vehicle().altitude;
         error.xy_measured = error.z_measured = true;
         error.pos_error[sent().mode[X] == SetpointMsg::POSITION ? X : Z] = off;
         error.att_error[2] = turned;
@@ -288,7 +287,7 @@ TEST_F(MissionTest, NormalizeAngleWrapsAnyAngle) {
 
 TEST_F(MissionTest, VehicleCommandsOnlyTheAxesItNames) {
     vehicle().targets[X] = 1.0;
-    vehicle().moveTo({UNSET, 2.0, -1.0, UNSET, UNSET, UNSET}, false, 0.5);
+    vehicle().moveTo({UNSET, 2.0, -1.0, UNSET, UNSET, UNSET}, 0.5);
     EXPECT_EQ(sent().mode[X], SetpointMsg::POSITION);  // x and y share a mode
     EXPECT_DOUBLE_EQ(sent().position[X], 1.0);
     EXPECT_DOUBLE_EQ(sent().position[Y], 2.0);
@@ -314,11 +313,7 @@ TEST_F(MissionTest, ZeroErrorIsArrivalOnlyWhereSubControlMeansIt) {
     EXPECT_EQ(vehicle().progress(id, Z_ONLY), Vehicle::Progress::ARRIVED);
     EXPECT_EQ(vehicle().progress(id, XYZ, 0.25, 0.1, true), Vehicle::Progress::ARRIVED);  // by dead reckoning
     error = report();
-    error.mode[Z] = SetpointMsg::HOLD;  // sub_control lost the altitude, or something else took the axis
-    vehicle().onError(error);
-    EXPECT_EQ(vehicle().progress(id, XYZ), Vehicle::Progress::LOST);
-    error = report();
-    error.altitude = true;
+    error.mode[Z] = SetpointMsg::HOLD;  // something else took the axis
     vehicle().onError(error);
     EXPECT_EQ(vehicle().progress(id, XYZ), Vehicle::Progress::LOST);
 }
@@ -372,10 +367,6 @@ TEST_F(MissionTest, DepthStaysBetweenCeilingAndFloor) {
     EXPECT_DOUBLE_EQ(depth(-3.0), -1.75);
     EXPECT_DOUBLE_EQ(depth(-1.2), -1.2);
     EXPECT_FALSE(sent().surfacing);
-    vehicle().moveTo({UNSET, UNSET, 0.05, UNSET, UNSET, UNSET}, true);
-    EXPECT_DOUBLE_EQ(sent().position[Z], Vehicle::MIN_ALTITUDE);
-    // Closing, the jaws reach 4 cm further down than where they grasp.
-    EXPECT_GT(Vehicle::MIN_ALTITUDE + node->tool("grasp_link")->getOrigin().z() - 0.04, 0.05);
 }
 
 TEST_F(MissionTest, NothingMovesSidewaysAtTheSurface) {
@@ -402,7 +393,7 @@ TEST_F(MissionTest, AStopLevelsATilt) {
 }
 
 TEST_F(MissionTest, ALostCommandIsSentAgain) {
-    const std::uint64_t id = vehicle().moveTo({3.0, 0.0, -1.0, UNSET, UNSET, 0.5}, false, 0.25);
+    const std::uint64_t id = vehicle().moveTo({3.0, 0.0, -1.0, UNSET, UNSET, 0.5}, 0.25);
     arrive();
     clock->advance(1s);
     arrive();
@@ -623,8 +614,6 @@ TEST_F(MissionTest, BadPortsFailWithoutMoving) {
     for (const char *body : {
              R"(<Move x="{@not_set}"/>)",
              R"(<Move/>)",
-             R"(<Move z="-1.0" altitude="1.0"/>)",
-             R"(<Move altitude="0.0"/>)",
              R"(<Move frame="table" x="1.0"/>)",
              R"(<Move x="1.0" speed="1.5"/>)",
              R"(<Move x="1.0" tolerance="0.0"/>)",
@@ -907,13 +896,6 @@ TEST_F(MissionTest, RelativeMoveStartsFromWhereTheVehicleIsOnAxesWithoutATarget)
     EXPECT_DOUBLE_EQ(vehicle().targets[Y], 0.5);
 }
 
-TEST_F(MissionTest, RelativeUpRaisesAnAltitude) {
-    auto t = tree(R"(<Sequence><Move altitude="1.0"/><Move frame="relative" z="0.5"/></Sequence>)");
-    EXPECT_EQ(arriving(t), Status::SUCCESS);
-    EXPECT_TRUE(sent().altitude);
-    EXPECT_DOUBLE_EQ(sent().position[Z], 1.5);
-}
-
 TEST_F(MissionTest, StartFrameLooksTowardsTheGate) {
     node->parameters.start_heading = -M_PI_2;  // heads
     auto t = tree(R"(<Move frame="start" x="4.0" y="1.0" yaw="0.0"/>)");
@@ -971,18 +953,6 @@ TEST_F(MissionTest, MoveFollowsThePropsEstimate) {
     see(makeProp("gate", 5.515, 0.3, -0.2));
     EXPECT_EQ(precise.tickExactlyOnce(), Status::RUNNING);
     EXPECT_NEAR(vehicle().targets[X], 4.515, 1e-9);
-}
-
-TEST_F(MissionTest, MoveAtAnAltitudeFollowsThePropToo) {
-    see(makeProp("table", 5.0, 0.0, -1.35));
-    auto t = tree(R"(<Move frame="table" x="0.0" y="0.0" altitude="1.2"/>)");
-    EXPECT_EQ(t.tickExactlyOnce(), Status::RUNNING);
-    see(makeProp("table", 5.4, 0.3, -1.35));
-    EXPECT_EQ(t.tickExactlyOnce(), Status::RUNNING);
-    EXPECT_DOUBLE_EQ(vehicle().targets[X], 5.4);
-    EXPECT_DOUBLE_EQ(vehicle().targets[Y], 0.3);
-    EXPECT_DOUBLE_EQ(sent().position[Z], 1.2);
-    EXPECT_TRUE(sent().altitude);
 }
 
 TEST_F(MissionTest, MoveFailsWhenTheNameMeansAnotherObject) {

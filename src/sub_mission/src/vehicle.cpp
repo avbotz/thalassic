@@ -94,15 +94,7 @@ std::uint64_t Vehicle::send(SetpointMsg msg) {
     return msg.id;
 }
 
-double Vehicle::withinLimits(const double z, const bool altitude_target) const {
-    const double limited = altitude_target ? std::max(z, MIN_ALTITUDE) : std::clamp(z, floor, ceiling);
-    if (limited != z) {
-        RCLCPP_WARN(logger, "%s %.2f is out of bounds: %.2f instead.", altitude_target ? "Altitude" : "z", z, limited);
-    }
-    return limited;
-}
-
-std::uint64_t Vehicle::moveTo(const Pose &target, const bool altitude_target, const double speed) {
+std::uint64_t Vehicle::moveTo(const Pose &target, const double speed) {
     SetpointMsg msg = command();
     msg.speed = pace = speed;
     Pose sent = target;
@@ -111,14 +103,16 @@ std::uint64_t Vehicle::moveTo(const Pose &target, const bool altitude_target, co
             sent[axis] = std::isfinite(sent[axis]) ? sent[axis] : this->target(axis);
         }
         // From the surface, dive on the way.
-        if (!std::isfinite(sent[Z]) && !altitude && this->target(Z) > ceiling) {
+        if (!std::isfinite(sent[Z]) && this->target(Z) > ceiling) {
             sent[Z] = ceiling;
         }
     }
     if (std::isfinite(sent[Z])) {
-        sent[Z] = withinLimits(sent[Z], altitude_target);
-        msg.altitude = altitude_target;
-        altitude = altitude_target;
+        const double limited = std::clamp(sent[Z], floor, ceiling);
+        if (limited != sent[Z]) {
+            RCLCPP_WARN(logger, "z %.2f is out of bounds: %.2f instead.", sent[Z], limited);
+        }
+        sent[Z] = limited;
     }
     sent[YAW] = normalizeAngle(sent[YAW]);
     for (std::size_t axis = 0; axis < sent.size(); ++axis) {
@@ -137,7 +131,6 @@ std::uint64_t Vehicle::rise(const double z, const double speed) {
     msg.surfacing = true;
     msg.mode[Z] = SetpointMsg::POSITION;
     msg.position[Z] = targets[Z] = z;
-    altitude = false;
     return send(msg);
 }
 
@@ -147,7 +140,6 @@ std::uint64_t Vehicle::stayUp() {
     msg.mode[Z] = SetpointMsg::EFFORT;
     msg.effort[Z] = PUSH_UP;
     targets[Z] = pose[Z];
-    altitude = false;
     return send(msg);
 }
 
@@ -155,7 +147,6 @@ std::uint64_t Vehicle::goLimp() {
     SetpointMsg msg = command();
     msg.mode.fill(SetpointMsg::EFFORT);
     targets = UNSET_POSE;
-    altitude = false;
     const std::uint64_t id = send(msg);
     limp = true;
     return id;
@@ -180,9 +171,6 @@ std::uint64_t Vehicle::hold(const Axes &axes) {
             targets[axis] = level ? 0.0 : UNSET;
         }
     }
-    if (axes[Z]) {
-        altitude = false;
-    }
     return send(msg);
 }
 
@@ -195,7 +183,6 @@ void Vehicle::resend() {
     }
     SetpointMsg msg = command();
     msg.speed = pace;
-    msg.altitude = altitude;
     msg.surfacing = surfacing();
     for (std::size_t axis = 0; axis < targets.size(); ++axis) {
         if (std::isfinite(targets[axis])) {
@@ -233,9 +220,6 @@ Vehicle::Progress Vehicle::progress(const std::uint64_t id, const Axes &axes, co
             return Progress::LOST;
         }
     }
-    if (axes[Z] && error->altitude != altitude) {
-        return Progress::LOST;
-    }
     const bool there = distance(axes) <= position && angle(axes) <= angle_tolerance;
     return there && (dead_reckoned || measures(axes)) ? Progress::ARRIVED : Progress::MOVING;
 }
@@ -254,7 +238,7 @@ double Vehicle::angle(const Axes &axes) const {
 }
 
 bool Vehicle::measures(const Axes &axes) const {
-    return !error || ((!axes[X] || error->xy_measured) && (!axes[Z] || error->altitude || error->z_measured));
+    return !error || ((!axes[X] || error->xy_measured) && (!axes[Z] || error->z_measured));
 }
 
 bool Vehicle::still() const {
@@ -305,7 +289,6 @@ void Vehicle::onError(const ErrorMsg &msg) {
 
 void Vehicle::onNewRun() {
     targets = UNSET_POSE;
-    altitude = false;
     staying_up = false;
     limp = false;
     origin = {};

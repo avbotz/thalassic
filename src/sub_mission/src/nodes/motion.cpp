@@ -77,9 +77,6 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             BT::InputPort<double>("x", UNSET, "Meters forward along the frame"),
             BT::InputPort<double>("y", UNSET, "Meters left"),
             BT::InputPort<double>("z", UNSET, "Meters up; 1 m deep in odom is -1"),
-            BT::InputPort<double>("altitude", UNSET, "Meters above the bottom, in place of z"),
-            BT::InputPort<double>("roll", UNSET, "Radians; positive lowers the right side"),
-            BT::InputPort<double>("pitch", UNSET, "Radians; positive lowers the nose"),
             BT::InputPort<double>("yaw", UNSET, "Radians counter-clockwise; 0 in a prop's frame faces through it"),
             BT::InputPort<bool>("face", false, "Look where it is going; without yaw"),
             BT::InputPort<bool>("around", false, "Go around what stands in the way; without tool"),
@@ -109,7 +106,6 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         int settle_msec = 0;
         local = UNSET_POSE;
         if (!read("frame", where) || !read("x", local[X]) || !read("y", local[Y]) || !read("z", local[Z]) ||
-            !read("altitude", altitude) || !read("roll", local[ROLL]) || !read("pitch", local[PITCH]) ||
             !read("yaw", local[YAW]) || !read("face", face) || !read("around", around) || !read("tool", tool) ||
             !read("speed", speed) || !read("tolerance", tolerance) || !read("angle_tolerance", angle_tolerance) ||
             !read("aim", aim) || !read("settle_msec", settle_msec) || !read("loose_tolerance", loose_tolerance) ||
@@ -117,16 +113,12 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             !read("timeout_msec", timeout_msec)) {
             return BT::NodeStatus::FAILURE;
         }
-        if (std::isfinite(altitude) && (std::isfinite(local[Z]) || altitude <= 0.0)) {
-            return refuse("altitude must be above the bottom (> 0), and given without z");
-        }
         if (!(tolerance > 0.0 && angle_tolerance > 0.0 && speed > 0.0 && speed <= 1.0)) {
             return refuse("tolerances must be above 0, and speed in (0, 1]");
         }
         const auto set = [this](const std::size_t axis) { return std::isfinite(local[axis]); };
         face = face && !set(YAW) && (set(X) || set(Y));
-        axes = {set(X) || set(Y), set(X) || set(Y), set(Z) || std::isfinite(altitude),
-                set(ROLL),        set(PITCH),       set(YAW) || face};
+        axes = {set(X) || set(Y), set(X) || set(Y), set(Z), false, false, set(YAW) || face};
         if (std::none_of(axes.begin(), axes.end(), [](const bool axis) { return axis; })) {
             return refuse("no axis to move");
         }
@@ -138,7 +130,6 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         way.clear();
 
         prop.clear();
-        relative_altitude = false;
         frame = {};
         if (where == "start") {
             const double heading = mission.parameters.start_heading;
@@ -147,7 +138,6 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             for (std::size_t axis = 0; axis < frame.size(); ++axis) {
                 frame[axis] = vehicle.target(axis);
             }
-            relative_altitude = vehicle.altitudeHeld();
         } else if (where != "odom") {
             const Prop *known = mission.prop(where);
             if (known == nullptr) {
@@ -181,18 +171,10 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         countAnew(MissionClock::now());
         send();
         RCLCPP_INFO(logger(), "%s: to xyz=(%.2f, %.2f, %.2f) yaw=%.2f in %s", name().c_str(), there[X], there[Y],
-                    std::isfinite(altitude) ? altitude : there[Z], there[YAW], where.c_str());
+                    there[Z], there[YAW], where.c_str());
         const Pose &pose = vehicle.measured();
-        double turn = 0.0;
-        for (const std::size_t axis : {ROLL, PITCH, YAW}) {
-            if (axes[axis]) {
-                turn = std::max(turn, std::fabs(normalizeAngle(target[axis] - pose[axis])));
-            }
-        }
-        // Altitude isn't measured here: allow for crossing the pool's 2.1 m water column.
-        const double vertical = !axes[Z]                                       ? 0.0
-                                : std::isfinite(altitude) || relative_altitude ? 2.1
-                                                                               : target[Z] - pose[Z];
+        const double turn = axes[YAW] ? normalizeAngle(target[YAW] - pose[YAW]) : 0.0;
+        const double vertical = axes[Z] ? target[Z] - pose[Z] : 0.0;
         const double horizontal = around    ? length(here(vehicle), way)
                                   : axes[X] ? std::hypot(target[X] - pose[X], target[Y] - pose[Y])
                                             : 0.0;
@@ -236,10 +218,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             prop_id = known->id;
             frame = now;
             const Pose moved = outOf(frame, local);
-            // An altitude does not depend on the prop, and is NaN here.
-            const auto change = [&](const std::size_t axis) {
-                return axes[axis] && std::isfinite(moved[axis]) ? moved[axis] - there[axis] : 0.0;
-            };
+            const auto change = [&](const std::size_t axis) { return axes[axis] ? moved[axis] - there[axis] : 0.0; };
             if (std::hypot(change(X), change(Y), change(Z)) > std::min(RETARGET, tolerance / 2.0) ||
                 std::fabs(normalizeAngle(change(YAW))) > std::min(ANGLE_TOLERANCE, angle_tolerance) / 2.0) {
                 send();
@@ -328,11 +307,6 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             local[YAW] = heading - frame[YAW];
             there[YAW] = target[YAW] = heading;
         }
-        bool as_altitude = relative_altitude;
-        if (std::isfinite(altitude)) {
-            target[Z] = altitude;
-            as_altitude = true;
-        }
         const double yaw = axes[YAW] ? target[YAW] : vehicle.target(YAW);
         const Pose reach = outOf({0.0, 0.0, 0.0, 0.0, 0.0, yaw}, offset());
         Pose commanded = UNSET_POSE;
@@ -342,7 +316,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
                 commanded[axis] = target[axis];
             }
         }
-        id = vehicle.moveTo(commanded, as_altitude, speed);
+        id = vehicle.moveTo(commanded, speed);
         still_since.reset();
         to_go = to_turn = FAR;
     }
@@ -436,9 +410,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         astern = false;
         // If something keeps it from its depth as well, that is what it lies on, or under.
         const double kept = vehicle.target(Z) - pose[Z];
-        clear_z = std::fabs(kept) > PROGRESS && !vehicle.altitudeHeld() && !vehicle.surfacing()
-                      ? pose[Z] - std::copysign(RISE_OFF, kept)
-                      : UNSET;
+        clear_z = std::fabs(kept) > PROGRESS && !vehicle.surfacing() ? pose[Z] - std::copysign(RISE_OFF, kept) : UNSET;
         if (std::hypot(dx, dy) < tolerance) {
             return backAstern();  // it was the turn that something is in the way of
         }
@@ -503,7 +475,6 @@ class Move : public MissionAction<BT::StatefulActionNode> {
 
     // As the ports give it, in the frame.
     Pose local = UNSET_POSE;
-    double altitude = UNSET;
     double speed = 1.0;
     double tolerance = 0.0;
     double angle_tolerance = 0.0;
@@ -524,8 +495,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
     Pose frame{};
     std::string prop;  // whose frame it is, if a prop's
     std::uint32_t prop_id = 0;
-    Pose first{};  // the frame when the move began
-    bool relative_altitude = false;
+    Pose first{};          // the frame when the move began
     tf2::Transform mount;  // the tool's, in base_link
 
     Pose there{};   // the tool's target, as last sent
@@ -704,7 +674,7 @@ class Spiral : public MissionAction<BT::StatefulActionNode> {
         const auto now = MissionClock::now();
         if (const auto there = toStayOver(now)) {
             if (!staying || distance(*there, going) > MOVED) {
-                id = vehicle.moveTo({there->x, there->y, UNSET, UNSET, UNSET, UNSET}, false, STAYING_SPEED);
+                id = vehicle.moveTo({there->x, there->y, UNSET, UNSET, UNSET, UNSET}, STAYING_SPEED);
                 going = *there;
             }
             staying = true;
@@ -712,7 +682,7 @@ class Spiral : public MissionAction<BT::StatefulActionNode> {
         }
         if (std::exchange(staying, false)) {
             // On from where it was.
-            id = vehicle.moveTo({corner[X], corner[Y], UNSET, UNSET, UNSET, UNSET}, false, speed);
+            id = vehicle.moveTo({corner[X], corner[Y], UNSET, UNSET, UNSET, UNSET}, speed);
             nearest = FAR;
             progressed = now;
         }
@@ -787,7 +757,7 @@ class Spiral : public MissionAction<BT::StatefulActionNode> {
                 return distance(one.at, to) > std::min(one.berth, distance(one.at, from));
             });
             if (clear && route(from, to, obstacles).size() == 1) {
-                id = vehicle.moveTo({to.x, to.y, UNSET, UNSET, UNSET, UNSET}, false, speed);
+                id = vehicle.moveTo({to.x, to.y, UNSET, UNSET, UNSET, UNSET}, speed);
                 nearest = FAR;
                 progressed = MissionClock::now();
                 return BT::NodeStatus::RUNNING;

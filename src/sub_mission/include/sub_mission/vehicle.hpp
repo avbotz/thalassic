@@ -50,8 +50,6 @@ class Vehicle {
 
     // sub_control holds a streamed velocity not resent within this long, so a stalled mission cannot drive away.
     static constexpr double STREAM_TIMEOUT = 1.0;  // s
-    // Lowest altitude target: closing, the gripper's jaws reach 0.28 m below base_link.
-    static constexpr double MIN_ALTITUDE = 0.35;  // m
 
     explicit Vehicle(rclcpp::Node &node);
 
@@ -64,9 +62,9 @@ class Vehicle {
     bool silent = false;
 
     // Each command sends one MotionSetpoint, changing only the axes it names, and returns its id for progress().
-    // Targets on the finite axes, approached at `speed` of sub_control's limits; z is height above the bottom if
-    // `altitude`. x and y share a mode: giving one keeps the other at its target.
-    std::uint64_t moveTo(const Pose &target, bool altitude = false, double speed = 1.0);
+    // Targets on the finite axes, approached at `speed` of sub_control's limits. x and y share a mode: giving one keeps
+    // the other at its target.
+    std::uint64_t moveTo(const Pose &target, double speed = 1.0);
     // z above the ceiling, to surface. The next command that names x or y dives again: sideways is out of the octagon.
     std::uint64_t rise(double z, double speed);
     // Once up there, a steady push that keeps it up, also with something in the gripper. After a target out of its
@@ -96,7 +94,7 @@ class Vehicle {
         MOVING,
         ARRIVED,
         REJECTED,
-        LOST,  // sub_control has given the target up, e.g. an altitude the DVL no longer measures
+        LOST,  // sub_control has given the target up
     };
     // Whether sub_control took up command `id` and has brought `axes` within tolerance. An axis nothing measures does
     // not arrive, as its error is a guess, unless being there by dead reckoning will do.
@@ -113,9 +111,8 @@ class Vehicle {
 
     // An axis's target, or its measured value if it holds none (moving at a velocity, or unset since the release).
     double target(std::size_t axis) const;
-    bool altitudeHeld() const { return altitude; }
     // Whether rise() is what last moved z.
-    bool surfacing() const { return !altitude && targets[Z] > ceiling; }
+    bool surfacing() const { return targets[Z] > ceiling; }
     const Pose &measured() const { return pose; }
     // How far it has turned in all since the run began, rad; positive is to the left.
     double turned() const { return net_turn; }
@@ -142,7 +139,6 @@ class Vehicle {
     double net_turn = 0.0;             // rad
     bool counting = false;             // false until the run's first odometry
     Pose targets = UNSET_POSE;
-    bool altitude = false;
     bool staying_up = false;
     bool limp = false;
     std::optional<ErrorMsg> error;
@@ -155,7 +151,6 @@ class Vehicle {
    private:
     std::uint64_t send(SetpointMsg msg);
     SetpointMsg command() const;
-    double withinLimits(double z, bool altitude) const;
     bool refused(std::uint64_t id) const;
 
     rclcpp::Clock::SharedPtr clock;
