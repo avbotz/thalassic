@@ -175,7 +175,6 @@ class Perception:
             self._fixes = {name: fix.rebased(new_origin) for name, fix in self._fixes.items()}
             number, fixes = self._gate_then
             self._gate_then = number, [fix.rebased(new_origin) for fix in fixes]
-            self._gate_lost = self._gate_lost and self._gate_lost.rebased(new_origin)
             if self._octagon is not None:
                 number, at = self._octagon
                 self._octagon = number, relative(at, new_origin)
@@ -227,7 +226,6 @@ class Perception:
         self._passed: Track | None = None  # the gate the vehicle went through
         self._fixes: dict[str, Fix] = {}  # of the props that were seen
         self._gate_then: tuple[int, list[Fix]] = 0, []  # by its id, before it was long out of sight
-        self._gate_lost: Fix | None = None  # the passed one's, before it was found somewhere else
         self._before: dict[int, bool] = {}  # the gates that the camera was in front of
         self._held: dict[str, Track] = {}  # the tracks last chosen, by what for
         self._behind: dict[str, Track] = {}  # the tracks behind the names
@@ -511,26 +509,17 @@ class Perception:
 
     def _find_again(self, gate: Track) -> None:
         """The gate that was passed is where it is seen now, though odometry has drifted by more
-        than the tracker takes for one gate. What stood there before is something else that looks
-        like one, such as the slalom."""
-
-        def found(lost: Fix, within: float) -> Track | None:
-            """The nearest to there, of those that turned up once it could have drifted so far."""
-            off = {
-                t: apart(t.mean, lost.pose)
-                for t in self._gates.tracks
-                if t.confirmed and t.begun.stamp > lost.moment.stamp
-            }
-            near = [t for t in off if off[t] < min(within, 3.0 * spread(lost.by(t.begun)))]
-            return min(near, key=off.get, default=None)
-
+        than the tracker takes for one gate: the nearest of those that turned up once it could have
+        drifted so far. What stood there before is something else that looks like one, such as the
+        slalom."""
         lost = gate.fix()
-        if (seen := found(lost, GATES_APART)) is None and self._gate_lost is not None:
-            # That may have been something else, too: then ours is nearer to where it was before
-            lost = self._gate_lost
-            seen = found(lost, apart(gate.mean, lost.pose) - TAKE_OVER)
-        if seen is not None:
-            self._gate_lost = lost
+        off = {
+            t: apart(t.mean, lost.pose)
+            for t in self._gates.tracks
+            if t.confirmed and t.begun.stamp > lost.moment.stamp
+        }
+        near = [t for t in off if off[t] < min(GATES_APART, 3.0 * spread(lost.by(t.begun)))]
+        if (seen := min(near, key=off.get, default=None)) is not None:
             gate.become(seen)
             self._gates.tracks.remove(seen)
 

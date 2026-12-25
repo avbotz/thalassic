@@ -426,19 +426,6 @@ def test_what_looks_like_a_gate_behind_ours_is_not_the_way_home():
     np.testing.assert_allclose(written, (np.hypot(x, y), 0.0, yaw - np.arctan2(y, x)), atol=0.1)
 
 
-def test_a_false_gate_on_the_way_home_gives_way_to_ours(monkeypatch):
-    """It is in view first, and as near as ours may have drifted to."""
-    monkeypatch.setitem(REACH, "gate", 5.0)
-    course, perception = Course(seed=3), Perception(GAME)
-    bench = Bench([course], Noise(false=0.0))
-    last(drive(perception, bench, [*TO_THE_GATE, near("gate", 1.0, 0.75, z=-1.1)]))
-    home = elsewhere(perception, 30.0, 500)
-    bench.add_false("gate", course.props["gate"].world((2.8, 0.2, -0.7))[0], (2.9, 1.5), since=home)
-    gates = [props["gate"] for props, _ in drive(perception, bench, THE_WAY_HOME, start=home)]
-    assert max(off(gate, course) for gate in gates) > 2.5
-    assert off(gates[-1], course) < 0.2 and len({gate.id for gate in gates}) == 1
-
-
 def test_nothing_is_surer_than_odometry_lets_it_be():
     """The gyro is off by all that its data sheet allows, one way or the other."""
     beyond, off_by, said = [], [], []
