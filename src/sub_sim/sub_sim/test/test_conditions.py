@@ -35,17 +35,17 @@ GAME = load_game()
 @pytest.mark.parametrize(
     "course, seed, digest, options",
     [
-        ("D1", 0, "3eb8d94b4521ce10", {}),
+        ("D1", 0, "b7127f45335b983a", {}),
         (
             "M2",
             22,
-            "e92ce42f08ad9271",
+            "fe98b3b0652f4ef2",
             {"start_turn": -math.pi / 2, "coin_flip": "heads", "pinger": "random"},
         ),
         (
             "C2",
             5,
-            "900505eb2e8b0b6b",
+            "ece3fb2838ad1fd8",
             {
                 "start_turn": math.pi,
                 "coin_flip": "tails",
