@@ -43,6 +43,6 @@ float64 timeout
 # another command sets them; 0 is 1. Slows an approach without changing the limits.
 float64 speed
 
-# Echoed as command_id (with command_rejected) in control/error and control/status, so a sender
-# can tell when they reflect this command. 0: no id.
+# Echoed as command_id in control/error and control/status once this command was taken up or rejected.
+# Which of the two, rejected_id in the one and command_rejected in the other tell. 0: no id.
 uint64 id

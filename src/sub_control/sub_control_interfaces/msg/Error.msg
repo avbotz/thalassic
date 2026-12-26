@@ -12,10 +12,11 @@ bool altitude      # z is tracking DVL altitude
 bool xy_measured   # the DVL is fused; otherwise x and y are dead reckoned from what the thrusters were asked for
 bool z_measured    # z is known: by the pressure sensor or, for minutes without it, the DVL's vertical velocity
 
-# Id of the last MotionSetpoint taken up (0 if none) and whether it was rejected (sub_control logs
-# why). The errors above reflect that command. Back to 0 when its targets were dropped: a pose reset during a run
+# Id of the last MotionSetpoint taken up or rejected (0 if none). Unless it was rejected, the errors
+# above reflect that command. Back to 0 when its targets were dropped: a pose reset during a run
 # (control/pose_reset) holds where the vehicle is, and so does a sub_control that crashed and came back, but not a
 # vehicle that was let go. Send it again.
 uint64 command_id
-bool command_rejected
-uint64 rejected_id  # of the last one rejected, which a later command does not overwrite
+# Of the last one rejected, which a later command does not overwrite. sub_control logs why, unless it is killed or not
+# armed: then it rejects all but a let-go.
+uint64 rejected_id

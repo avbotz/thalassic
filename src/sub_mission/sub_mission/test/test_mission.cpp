@@ -523,7 +523,6 @@ TEST_F(MissionTest, RejectedMoveFailsAtOnce) {
     auto t = tree(R"(<Move z="-1.2"/>)");
     EXPECT_EQ(t.tickExactlyOnce(), Status::RUNNING);
     auto error = report();
-    error.command_rejected = true;
     error.rejected_id = error.command_id;
     vehicle().onError(error);
     EXPECT_EQ(t.tickExactlyOnce(), Status::FAILURE);

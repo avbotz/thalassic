@@ -179,7 +179,7 @@ class SubControl : public rclcpp::Node {
     Hindrance hindrance_;
     bool held_{false};
     std::optional<rclcpp::Time> last_update_time_;
-    // The last MotionSetpoint taken up.
+    // The last MotionSetpoint taken up or rejected.
     std::uint64_t command_id_{0};
     bool command_rejected_{false};
     std::uint64_t rejected_id_{0};

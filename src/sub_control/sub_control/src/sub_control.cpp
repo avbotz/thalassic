@@ -983,7 +983,6 @@ void SubControl::publish_diagnostics(const rclcpp::Time& now) {
     sub_control_interfaces::msg::Error error;
     error.header.stamp = now;
     error.command_id = command_id_;
-    error.command_rejected = command_rejected_;
     error.rejected_id = rejected_id_;
     error.altitude = generator_.altitude();
     const bool fresh = odometry_fresh(now);

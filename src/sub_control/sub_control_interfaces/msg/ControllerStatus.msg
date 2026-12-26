@@ -36,8 +36,7 @@ bool let_go        # no thrust until a command asks for motion: since the releas
                    # six axes. Nothing is held then, and `mode` says EFFORT
 float64 state_age  # [s] since the last odometry, by its stamp
 
-# As in control/error.
-uint64 command_id
-bool command_rejected
+uint64 command_id      # as in control/error
+bool command_rejected  # whether that one was rejected
 
 uint32 pose_resets  # count of the last control/pose_reset: whoever knows of fewer has one coming
