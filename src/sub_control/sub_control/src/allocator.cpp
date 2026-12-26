@@ -132,6 +132,25 @@ ThrusterAllocator::Forces ThrusterAllocator::solve(const Vector6d& wrench, const
     return f;
 }
 
+bool ThrusterAllocator::moves_straight(const std::array<bool, NUM_THRUSTERS>& usable) const {
+    ThrusterArray lower{};
+    ThrusterArray upper{};
+    for (int t = 0; t < NUM_THRUSTERS; ++t) {
+        lower[t] = usable[t] ? -1.0 : 0.0;
+        upper[t] = -lower[t];
+    }
+    // Nothing is given for what an axis loses to its neighbour.
+    for (const int axis : {X, Y}) {
+        Vector6d weights = Vector6d::Ones();
+        weights[axis == X ? Y : X] = 1e-6;
+        const Vector6d push = wrench_from_forces(allocate(0.1 * Vector6d::Unit(axis), lower, upper, weights));
+        if (std::fabs(push[axis]) > 0.05 && std::fabs(push[axis == X ? Y : X]) > 0.5 * std::fabs(push[axis])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 AxisFlags ThrusterAllocator::controllable_axes(const std::array<bool, NUM_THRUSTERS>& usable,
                                                const std::array<int, NUM_DOF>& priority) const {
     // Gram-Schmidt over the rows of B restricted to the usable thrusters, in priority order.

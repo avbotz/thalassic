@@ -125,6 +125,7 @@ class SubControl : public rclcpp::Node {
     MotionController controller_;
     ThrusterAllocator allocator_;
     AxisFlags controllable_{true, true, true, true, true, true};
+    bool straight_{true};  // it can push along x or y alone
     Vector6d last_wrench_{Vector6d::Zero()};
     ThrusterOutput last_output_;
 

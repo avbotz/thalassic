@@ -258,6 +258,13 @@ void SubControl::update_health() {
             controllable[axis] ? params_.allocation.axis_weights[axis] : DROPPED_AXIS_WEIGHT;
     }
     controllable_ = controllable;
+
+    const bool straight = allocator_.moves_straight(usable);
+    if (!straight && straight_) {
+        RCLCPP_ERROR(this->get_logger(),
+                     "the working thrusters only push along a diagonal: x and y are left to the water");
+    }
+    straight_ = straight;
 }
 
 void SubControl::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, const rclcpp::MessageInfo& info) {
@@ -866,9 +873,10 @@ void SubControl::run() {
     for (int axis = 0; axis < NUM_DOF; ++axis) {
         const bool xy = axis <= Y;
         const bool measured = xy ? dvl_ok_ : axis != Z || depth_ok_;
-        const bool pushes = controllable_[axis] && generator_.mode(axis) != AxisMode::EFFORT;
+        const bool goes = xy ? straight_ : measured && controllable_[axis];
+        const bool pushes = goes && controllable_[axis] && generator_.mode(axis) != AxisMode::EFFORT;
         // x and y go on by the model alone, and one of them without the other. The rest is left to the hull.
-        generator_.set_passive(axis, !xy && !(measured && controllable_[axis]));
+        generator_.set_passive(axis, !goes);
         active[axis] = measured && pushes;
         held[axis] = xy && !measured && pushes;
     }

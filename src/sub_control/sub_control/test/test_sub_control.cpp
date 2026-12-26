@@ -469,6 +469,21 @@ TEST_F(SubControlTest, SentBackItLeavesBehindWhatPressedItOnWhileItWasHeld) {
     EXPECT_TRUE(until([this] { return status->integral[X] < 0.05; }, 3s)) << status->integral[X];
 }
 
+TEST_F(SubControlTest, ThrustersThatOnlyPushDiagonallyLeaveItsPlaceAlone) {
+    // Two opposite corners. Sent ahead it would go as far to the side.
+    ASSERT_TRUE(control->set_parameter({"thrusters.t4.health", 0.0}).successful);
+    ASSERT_TRUE(control->set_parameter({"thrusters.t7.health", 0.0}).successful);
+    ASSERT_TRUE(ahead(10.0));
+    double most = 0.0;
+    until(
+        [&] {
+            most = std::max({most, std::abs(status->wrench_command[X]), std::abs(status->wrench_command[Y])});
+            return false;
+        },
+        1s);
+    EXPECT_LT(most, 0.1);
+}
+
 TEST_F(SubControlTest, NothingHoldsAVehicleWithoutThrust) {
     ASSERT_TRUE(ahead(10.0));
     ASSERT_TRUE(until([this] { return sensors.ends_with("it does not go where it is sent"); }));

@@ -80,6 +80,16 @@ TEST(Allocator, OnlyTwoFailuresInOneGroupCostAnAxis) {
     EXPECT_FALSE(a.controllable_axes(usable_without({4, 6}), PRIORITY)[X]);
 }
 
+TEST(Allocator, OnlyOppositeCornersPushAlongADiagonal) {
+    const ThrusterAllocator a = marlin();
+    for (int i = 0; i < NUM_THRUSTERS; ++i) {
+        for (int j = i; j < NUM_THRUSTERS; ++j) {
+            const bool diagonal = (i == 4 && j == 7) || (i == 5 && j == 6);
+            EXPECT_EQ(a.moves_straight(usable_without({i, j})), !diagonal) << i << "," << j;
+        }
+    }
+}
+
 TEST(Allocator, TieredWeightsKeepDepthAndAttitudeWhenSurgeSaturates) {
     const ThrusterAllocator a = marlin();
     ThrusterArray lower;
