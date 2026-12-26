@@ -129,14 +129,14 @@ jobs:
 
       # A whole competition in the headless simulator, scored by the handbook: the unit tests' course has no physics. In
       # ideal conditions and with a gripper it scores 17000 to 17700, and is below the floor without the torpedoes, without
-      # the octagon, or without both slalom and bins. It runs in real time: 9 minutes. `score` without --conditions says what
-      # to expect of a pool.
+      # the octagon, or without both slalom and bins. At twice real time it takes 5 minutes. `score` without --conditions
+      # says what to expect of a pool.
       - name: Competition
         if: ${{ matrix.runner == 'ubuntu-24.04' }}
         timeout-minutes: 25
         run: >-
           pixi run ros2 run sub_sim score --conditions ideal --courses M2 --roles SEARCH --seeds 22, --coin-flip heads
-          --pinger random --min-score 15000 --timeout 900 --out log/score grabber:=true
+          --pinger random --min-score 15000 --timeout 900 --realtime-factor 2 --out log/score grabber:=true
 
       - name: Upload logs
         if: failure()
