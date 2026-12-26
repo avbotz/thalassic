@@ -15,7 +15,7 @@ from sub_sim.truth import POOL, crates_by_name
 
 SRC = Path(__file__).parents[3]
 GAME = load_game()
-COURSE = "sub_mission/test/course.hpp"
+COURSE = "sub_mission/sub_mission/test/course.hpp"
 BAND = tuple(GAME.pinger["frequencies"])
 SPACING = GAME.props["slalom"]["spacing"]
 RADIUS = GAME.props["octagon"]["radius"]
@@ -104,7 +104,9 @@ def test_no_tree_has_one():
     sizes = {name: abs(size) for name, size in GAME.sizes.items()}
     telling = {name: size for name, size in sizes.items() if size > 0.05 and len(f"{size:g}") > 4}
     assert {"gate_lane", "slalom_half_gap", "basket_x", "octagon_radius"} < set(telling)
-    for tree in sorted((SRC / "sub_mission" / "resources").rglob("*.xml")):
+    trees = sorted((SRC / "sub_mission" / "sub_mission" / "resources").rglob("*.xml"))
+    assert trees
+    for tree in trees:
         for i, line in enumerate(
             re.sub(r"<!--.*?-->", _blank, tree.read_text(), flags=re.S).splitlines()
         ):

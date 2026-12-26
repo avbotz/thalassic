@@ -909,9 +909,15 @@ def test_a_lock_file_for_the_vehicle_needs_its_packages(laptop):
 @needs_rsync
 def test_sync_mission_loses_nothing(laptop):
     program(Path(laptop.env["VEHICLE_HOME"]).parent / "bin/colcon", "#!/bin/bash\n")  # tests pass
-    trees = "src/sub_mission/resources/trees"
+    trees = "src/sub_mission/sub_mission/resources/trees"
     fill(laptop.root, {f"{trees}/gate.xml": "one", f"{trees}/old.xml": "old"})
-    fill(laptop.root, {"src/sub_mission/src/main.cpp": "", "src/sub_mission/include/a.hpp": ""})
+    fill(
+        laptop.root,
+        {
+            "src/sub_mission/sub_mission/src/main.cpp": "",
+            "src/sub_mission/sub_mission/include/a.hpp": "",
+        },
+    )
     assert laptop.deploy().returncode == 0
     fill(laptop.vehicle, {f"{trees}/gate.xml": "tuned at the pool"})
 

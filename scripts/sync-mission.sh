@@ -7,9 +7,10 @@ usage() {
   cat <<'EOF'
 usage: sync-mission.sh [USER@HOST]      (pixi run sync-mission)
 
-Tests sub_mission here, and copies src/sub_mission/resources to ~/thalassic at avbotz@192.168.5.245
-(or $THALASSIC_VEHICLE). Nothing is copied if a test fails, if the vehicle's sub_mission has other
-C++ than this checkout, so that the tests do not cover it, or while the vehicle is released.
+Tests sub_mission here, and copies src/sub_mission/sub_mission/resources to ~/thalassic at
+avbotz@192.168.5.245 (or $THALASSIC_VEHICLE). Nothing is copied if a test fails, if the vehicle's
+sub_mission has other C++ than this checkout, so that the tests do not cover it, or while the
+vehicle is released.
 The next release runs the new trees. What they replace goes to ~/thalassic.edited there.
 For all of the code: pixi run deploy
 EOF
@@ -44,28 +45,28 @@ connect
 require_still
 
 # The C++ the tests ran against, as one hash; run here and on the vehicle.
-sources_hash='cd src/sub_mission && find src include -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum'
+sources_hash='cd src/sub_mission/sub_mission && find src include -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum'
 if [ "$(bash -c "$sources_hash")" != "$(there "cd $REMOTE && $sources_hash")" ]; then
   die "sub_mission's C++ on $VEHICLE differs from this checkout's, so these tests do not cover what it runs." \
     "Nothing copied; pixi run deploy brings it in line"
 fi
 
-echo "==> Copying src/sub_mission/resources to $VEHICLE"
+echo "==> Copying src/sub_mission/sub_mission/resources to $VEHICLE"
 # --delete: a leftover tree on the vehicle could replace a tested one by ID.
 # --checksum, no -t: a file only a checkout touched is not sent.
 # --backup: somebody may have edited one of them there. Seen from the folder it copies to.
 replaced=$REMOTE.edited/$(date +%Y-%m-%d_%H-%M-%S)
 changes=$(rsync -rl --checksum --delete --itemize-changes -e "${SSH[*]}" \
-  --backup --backup-dir="../../../../$replaced/src/sub_mission/resources" \
-  src/sub_mission/resources/ "$VEHICLE:$REMOTE/src/sub_mission/resources/")
+  --backup --backup-dir="../../../../../$replaced/src/sub_mission/sub_mission/resources" \
+  src/sub_mission/sub_mission/resources/ "$VEHICLE:$REMOTE/src/sub_mission/sub_mission/resources/")
 if [ -z "$changes" ]; then
   echo "already up to date"
 else
   printf '%s\n' "$changes"
   echo "what these replaced or deleted, if anything, is in ~/$replaced"
   {
-    echo "sync-mission brought src/sub_mission/resources of $(git describe --always), changed by:"
-    uncommitted src/sub_mission/resources
+    echo "sync-mission brought src/sub_mission/sub_mission/resources of $(git describe --always), changed by:"
+    uncommitted src/sub_mission/sub_mission/resources
   } | there "[ ! -e $REMOTE/install/deployed/files ] || cat >>$REMOTE/install/deployed/changes.diff"
 fi
 

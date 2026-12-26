@@ -87,8 +87,9 @@ def test_the_measures_are_worked_out_of_the_props():
 def test_the_missions_own_tests_fly_by_this_season():
     """Launched, a mission gets these from the game. Its tests have what stands in the C++."""
     game = Game.from_file(PACKAGE / "games" / f"{DEFAULT_GAME}.yaml")
-    header = PACKAGE.parent / "sub_mission" / "include" / "sub_mission" / "parameters.hpp"
-    fixture = PACKAGE.parent / "sub_mission" / "test" / "fixture.hpp"
+    mission = PACKAGE.parent / "sub_mission" / "sub_mission"
+    header = mission / "include" / "sub_mission" / "parameters.hpp"
+    fixture = mission / "test" / "fixture.hpp"
 
     def words(name: str, file: Path) -> list[str]:
         [block] = re.findall(rf"{name} = {{(.*?)}};", file.read_text(), re.DOTALL)
