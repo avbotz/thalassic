@@ -30,8 +30,7 @@ def apart(a, b) -> float:
 
 def spread(covariance: np.ndarray) -> float:
     """The largest sigma of a place across the water [m], which missions go by."""
-    x, both, y = float(covariance[0, 0]), float(covariance[1, 0]), float(covariance[1, 1])
-    return math.sqrt((x + y) / 2.0 + math.hypot((x - y) / 2.0, both))
+    return math.sqrt(np.linalg.eigvalsh(covariance[:2, :2])[-1])
 
 
 def relative(pose: np.ndarray, origin) -> np.ndarray:
