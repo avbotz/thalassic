@@ -690,6 +690,29 @@ TEST_F(SubLowTest, WhereTheVehicleWasLongAgoSaysNothingAboutTheZero) {
     EXPECT_NEAR(height(KILLED, {0.0f}), 0.0, 1e-6);
 }
 
+TEST_F(SubLowTest, Torpedo0GoesFirst) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    // Killed for long enough to load it.
+    state(KILLED);
+    ASSERT_TRUE(board.wait_for(CLOSE_DROPPERS));
+    board.clear();
+    state(KILLED, 0.0f, 10000);
+    state(0);
+    auto response = launch(1);
+    ASSERT_EQ(response.wait_for(500ms), std::future_status::ready);
+    EXPECT_FALSE(response.get()->success);
+    EXPECT_TRUE(launch(0).get()->success);
+    board.read_for(50ms);
+    EXPECT_EQ(sent(), std::vector<std::string>{OPEN_0});
+    // Not while its servo is where the last shot left it, nor after the mission has closed it, nor after a kill too
+    // short to load another.
+    EXPECT_TRUE(launch(0, false).get()->success);
+    state(KILLED);
+    state(KILLED, 0.0f, 5000);
+    state(0);
+    EXPECT_TRUE(launch(1).get()->success);
+}
+
 TEST_F(SubLowTest, AKillClosesTheTubesAndDroppers) {
     ASSERT_NO_FATAL_FAILURE(start());
     state(0);

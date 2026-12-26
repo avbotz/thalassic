@@ -156,6 +156,8 @@ constexpr int NUM_DROPPERS = 2;
 const std::string STOP = maritime::thruster_frame({});
 // For a servo to reach its new position, and what it holds to leave.
 constexpr auto SERVO_TIME = 1s;
+// Nobody reloads a tube faster than this: a shorter kill leaves the tubes as they were [ms, by the board's clock].
+constexpr std::uint32_t RELOAD_MS = 10000;
 // Older firmware's zero is less than this much older than the first state to report the release [ms].
 constexpr std::uint32_t OLD_ZERO_MS =
     maritime::OLD_ESC_INIT_MS + static_cast<std::uint32_t>(1e3 / maritime::STATE_RATE) + 10;
@@ -516,6 +518,12 @@ void SubLow::tend_tubes(const maritime::State& state) {
         const std::string close(2, '\0');
         tubes_closed_ =
             write(maritime::frame(maritime::TORPEDO, close)) && write(maritime::frame(maritime::DROPPER, close));
+        tubes_empty_ms_ = state.uptime_ms;
+    }
+    // A restart takes the board's clock back.
+    tubes_empty_ms_ = std::min(tubes_empty_ms_, state.uptime_ms);
+    if (state.uptime_ms - tubes_empty_ms_ >= RELOAD_MS) {
+        torpedo_0_loaded_ = true;
     }
 }
 
@@ -524,16 +532,26 @@ void SubLow::actuate(std::uint8_t type, const char* name, int id, bool open, con
         answer(false, std::format("no {} {}", name, id));
         return;
     }
+    const bool fire = type == maritime::TORPEDO && open;
+    if (fire && id == 1 && torpedo_0_loaded_) {
+        answer(false, "torpedo 0 is still loaded, and opening tube 1 would release both: fire 0 first");
+        return;
+    }
     const std::string payload = {static_cast<char>(id), static_cast<char>(open)};
-    move_servo(maritime::frame(type, payload), std::format("{} {} {}", name, id, open ? "opened" : "closed"), answer);
+    const std::string done = std::format("{} {} {}", name, id, open ? "opened" : "closed");
+    if (move_servo(maritime::frame(type, payload), done, answer) && fire) {
+        torpedo_0_loaded_ = false;
+        tubes_empty_ms_ = state_ ? state_->uptime_ms : 0;
+    }
 }
 
-void SubLow::move_servo(const std::string& frame, const std::string& done, const Answer& answer) {
-    if (write(frame)) {
-        moves_.push_back({std::chrono::steady_clock::now() + SERVO_TIME, done, answer});
-    } else {
+bool SubLow::move_servo(const std::string& frame, const std::string& done, const Answer& answer) {
+    if (!write(frame)) {
         answer(false, "the board is not connected");
+        return false;
     }
+    moves_.push_back({std::chrono::steady_clock::now() + SERVO_TIME, done, answer});
+    return true;
 }
 
 void SubLow::answer_moved() {
@@ -565,6 +583,7 @@ void SubLow::diagnose_board(diagnostic_updater::DiagnosticStatusWrapper& status)
                                               ? std::format("{:.3f}", depths_.back().second + params_.depth_afloat)
                                               : "unknown");
     status.add("depth of the board's zero [m]", std::format("{:.3f}", zero_depth_ + params_.depth_afloat));
+    status.add("torpedo 0", torpedo_0_loaded_ ? "loaded, as far as sub_low knows" : "fired, or not known");
     // Whether the kill switch and depth keep coming is the topic statuses' to report.
     using diagnostic_msgs::msg::DiagnosticStatus;
     const bool state_recent = last_state_ && std::chrono::steady_clock::now() - *last_state_ <
