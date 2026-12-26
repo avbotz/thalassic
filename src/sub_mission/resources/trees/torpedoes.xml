@@ -94,6 +94,17 @@
                 </ForceFailure>
               </ReactiveFallback>
             </Sequence>
+            <!-- In murky water from closer by, and from its own height, or it is not in the picture. No closer than this, and
+                 only to both sides: it may stand a meter from where the map has it, and the hull reaches 0.6 m around. -->
+            <ReactiveFallback name="closer">
+              <PropSeen prop="torpedo_board" within="8.0"/>
+              <ForceFailure>
+                <Sequence>
+                  <Move name="down" optional="true" z="-1.1"/>
+                  <SubTree ID="LookAt" prop="torpedo_board" view_x="-1.8"/>
+                </Sequence>
+              </ForceFailure>
+            </ReactiveFallback>
           </Fallback>
           <ReactiveFallback name="search">
             <PropSeen prop="torpedo_board" within="8.0"/>
