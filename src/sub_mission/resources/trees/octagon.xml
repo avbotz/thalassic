@@ -7,15 +7,7 @@
 <root BTCPP_format="4">
   <BehaviorTree ID="Octagon">
     <Task name="octagon" budget_sec="480" props="octagon;image_*;table;object_*;basket_*">
-      <Sequence>
-        <SubTree ID="VisitOctagon" max_sigma="1.0"/>
-        <!-- Whatever it takes: any higher it would run into the pictures. -->
-        <ForceSuccess>
-          <RetryUntilSuccessful name="three_times" num_attempts="3">
-            <Move name="dive" z="-0.95"/>
-          </RetryUntilSuccessful>
-        </ForceSuccess>
-      </Sequence>
+      <SubTree ID="VisitOctagon" max_sigma="1.0"/>
     </Task>
   </BehaviorTree>
 
@@ -29,6 +21,12 @@
       <!-- Where its place is not known to a meter, or the gate is in doubt, that can wait until there is nothing left to
            lose. -->
       <SubTree ID="SurfaceInside" max_sigma="{max_sigma}" _failureIf="@passed_unseen == 1"/>
+      <!-- Whatever it takes, unless that was the end: any higher it would run into the pictures. -->
+      <ForceSuccess _skipIf="max_sigma &lt;= 0">
+        <RetryUntilSuccessful name="three_times" num_attempts="3">
+          <Move name="dive" z="-0.95"/>
+        </RetryUntilSuccessful>
+      </ForceSuccess>
     </Sequence>
   </BehaviorTree>
 

@@ -123,6 +123,16 @@
           </Task>
         </Sequence>
       </ForceSuccess>
+      <!-- While the board and the crates still tell where it is: after the way home that may be a meter off. -->
+      <ForceSuccess _skipIf="@surfaced &gt; 0">
+        <Sequence name="octagon_left">
+          <PropSeen prop="octagon" min_seen="0" max_sigma="1.5"/>
+          <SubTree ID="OursKnown"/>
+          <Task name="octagon_again" budget_sec="240" props="octagon;image_*;table;object_*;basket_*">
+            <SubTree ID="VisitOctagon" max_sigma="1.0"/>
+          </Task>
+        </Sequence>
+      </ForceSuccess>
       <!-- Without a row there is no time bonus. From just past the gate, as the first time. -->
       <ForceSuccess _skipIf="@rows &gt; 0">
         <Task name="slalom_again" budget_sec="300" reserve_sec="110" props="slalom_*;path_1">
