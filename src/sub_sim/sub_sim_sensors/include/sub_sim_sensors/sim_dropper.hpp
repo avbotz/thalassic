@@ -27,7 +27,7 @@ class SimDropper : public rclcpp::Node {
     };
 
     void set_dropper_callback(const rmw_request_id_t& header, const SetDropper::Request& request);
-    void release(size_t id);
+    void release(size_t id, const rmw_request_id_t& header);
 
     Servo servo_{*this};
     std::string joint_name_;

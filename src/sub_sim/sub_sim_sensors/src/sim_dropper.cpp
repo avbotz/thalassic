@@ -38,29 +38,32 @@ void SimDropper::set_dropper_callback(const rmw_request_id_t& header, const SetD
     setpoint.position = {request.open ? OPEN_ANGLE : 0.0};
     joint_setpoint_pub_->publish(setpoint);
     if (request.open && balls_[id].held) {
-        servo_.after(OPENING_TIME, [this, id]() { release(id); });
+        servo_.after(OPENING_TIME, [this, id, header]() { release(id, header); });
+        return;
     }
     servo_.after(Servo::SERVO_TIME, [this, id, header, open = request.open]() {
         Servo::respond(set_dropper_srv_, header, true, std::format("dropper {} {}", id, open ? "opened" : "closed"));
     });
 }
 
-void SimDropper::release(size_t id) {
-    Ball& ball = balls_[id];
-    if (!ball.glue->service_is_ready()) {
-        RCLCPP_ERROR(this->get_logger(), "dropper %zu: the simulator does not offer the ball's glue", id);
+void SimDropper::release(size_t id, const rmw_request_id_t& header) {
+    if (!balls_[id].glue->service_is_ready()) {
+        Servo::respond(set_dropper_srv_, header, false, "the simulator does not offer the ball's glue: is it running?");
         return;
     }
-    ball.held = false;
     auto let_go = std::make_shared<SetBool::Request>();
     let_go->data = false;
-    ball.glue->async_send_request(let_go, [this, id](rclcpp::Client<SetBool>::SharedFuture future) {
+    balls_[id].glue->async_send_request(let_go, [this, id, header](rclcpp::Client<SetBool>::SharedFuture future) {
         const auto result = future.get();
-        if (result->success) {
-            RCLCPP_INFO(this->get_logger(), "dropper %zu let go of its ball", id);
-        } else {
-            RCLCPP_ERROR(this->get_logger(), "dropper %zu: the ball's glue holds: %s", id, result->message.c_str());
+        if (!result->success) {
+            Servo::respond(set_dropper_srv_, header, false, "the ball's glue holds: " + result->message);
+            return;
         }
+        balls_[id].held = false;
+        RCLCPP_INFO(this->get_logger(), "dropper %zu let go of its ball", id);
+        servo_.after(Servo::SERVO_TIME - OPENING_TIME, [this, id, header]() {
+            Servo::respond(set_dropper_srv_, header, true, std::format("dropper {} opened", id));
+        });
     });
 }
 

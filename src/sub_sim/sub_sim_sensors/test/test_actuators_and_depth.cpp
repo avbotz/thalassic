@@ -151,6 +151,31 @@ TEST_F(SimSensors, ABallFallsOnceTheGateHasTurned) {
     EXPECT_FALSE(glued.contains("sim/dropper_ball_0/glue"));
 }
 
+TEST_F(SimSensors, ABallThatStaysIsNotDropped) {
+    bool stuck = true;
+    int asked = 0;
+    auto glue_0 = stonefish->create_service<std_srvs::srv::SetBool>(
+        "sim/dropper_ball_0/glue", [&](const std::shared_ptr<std_srvs::srv::SetBool::Request>,
+                                       std::shared_ptr<std_srvs::srv::SetBool::Response> response) {
+            ++asked;
+            response->success = !stuck;
+            response->message = "no such joint";
+        });
+    start<SimDropper>();
+    spin_for(300ms);
+
+    SetDropper::Request open;
+    open.open = true;
+    const auto refused = call<SetDropper>("set_dropper", open).first;
+    EXPECT_FALSE(refused.success);
+    EXPECT_NE(refused.message.find("no such joint"), std::string::npos) << refused.message;
+    stuck = false;
+    EXPECT_TRUE(call<SetDropper>("set_dropper", open).first.success);
+    EXPECT_EQ(asked, 2);
+    open.dropper_id = 1;
+    EXPECT_FALSE(call<SetDropper>("set_dropper", open).first.success);  // nobody offers this one's glue
+}
+
 TEST_F(SimSensors, TheJawsHoldWhatIsBetweenThem) {
     glue("sim/grasp/pill/glue");
     auto vehicle = stonefish->create_publisher<nav_msgs::msg::Odometry>("sim/odometry", 10);
