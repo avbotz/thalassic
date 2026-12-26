@@ -1026,10 +1026,12 @@ def test_bags_are_where_run_env_says(tmp_path, monkeypatch, capfd):
 
 def test_prune_only_deletes_bags(tmp_path):
     fill(tmp_path, {"bag/x_0.mcap": "x", "bag/metadata.yaml": "", "photos/dive.png": "png"})
-    (tmp_path / "lost+found").mkdir(mode=0)  # root's, on a disk of its own
+    unreadable = tmp_path / "lost+found"  # root's, on a disk of its own
+    unreadable.mkdir(mode=0)
     assert bags.main(["--dir", str(tmp_path), "prune", "photos", "--yes"]) == 2
     assert bags.main(["--dir", str(tmp_path), "prune", "--keep", "0", "--yes"]) == 0
     assert not (tmp_path / "bag").exists() and (tmp_path / "photos/dive.png").exists()
+    unreadable.chmod(0o700)  # or pytest cannot delete it
 
 
 def test_prune_never_deletes_unasked(tmp_path, monkeypatch, capsys):
