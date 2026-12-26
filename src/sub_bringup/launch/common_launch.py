@@ -24,6 +24,9 @@ from sub_description.vehicle import load_vehicle
 # [s] Without the EKF or sub_control the thrusters are off and the hull floats up: from 1 m deep, out
 # of the water, and so out of the run, in about 5 s.
 RESPAWN_DELAY = 0.5
+# [m] The least that a mission keeps between base_link and the pool's floor. The hull reaches 0.21 m
+# below base_link.
+FLOOR_CLEARANCE = 0.4
 # For what can wait when the processors are busy: the estimate and the controller cannot.
 AFTER_CONTROL = "nice -n 5"
 
@@ -226,8 +229,7 @@ def _mission(context: LaunchContext):
                     "start_delay": ParameterValue(
                         LaunchConfiguration("start_delay"), value_type=float
                     ),
-                    # The hull reaches 0.21 m below base_link
-                    "floor": round(0.4 - game.pool_depth, 3),
+                    "floor": round(FLOOR_CLEARANCE - game.pool_depth, 3),
                     # An empty list has no type, and launch refuses it
                     "capabilities": [*vehicle.capabilities, *simulated.split()] or [""],
                     "obstacles": [
