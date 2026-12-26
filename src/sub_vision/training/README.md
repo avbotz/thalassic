@@ -99,7 +99,7 @@ Judge by real pictures only. The present networks are fetched by `pixi run fetch
 either, at the pool, `pixi run deploy` from the laptop, which takes `weights/` along; or, for good,
 a release with the file and its line in [`weights/manifest.toml`](../../../weights/manifest.toml).
 On the vehicle, `ros2 run sub_vision benchmark` says how fast it is there, and whether
-`all_27a.fp16.onnx` is faster and as good.
+`all_27a.fp16.onnx` is faster; `evaluate.py` says whether that one is as good.
 
 At an event the second stage alone will do, on 80 to 150 pictures from the first practice:
 
