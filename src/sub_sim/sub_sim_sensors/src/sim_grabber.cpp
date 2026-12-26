@@ -30,7 +30,7 @@ SimGrabber::SimGrabber(const rclcpp::NodeOptions& options) : Node("sim_grabber",
     const auto point = this->declare_parameter<std::vector<double>>("grasp_point", {0.0, 0.0, 0.0});
     grasp_point_ = tf2::Vector3(point.at(0), point.at(1), point.at(2));
     // What the scenario lets it pick up. An empty list has no type for a launch file, which passes an empty name.
-    for (const std::string& name : this->declare_parameter<std::vector<std::string>>("objects", {})) {
+    for (const std::string& name : this->declare_parameter("objects", std::vector<std::string>{})) {
         if (name.empty()) {
             continue;
         }
