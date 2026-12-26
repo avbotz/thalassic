@@ -44,9 +44,10 @@ These run on the vehicle, over SSH. A laptop looks for ROS nodes on itself only,
 | `src/sub_mission` | The run, as behavior trees |
 | `src/sub_control` | From "go there" to eight thrusters |
 | `src/sub_vision`, `src/sub_acoustics` | From images and sound to where the props are |
-| [`src/sub_vision/training`](src/sub_vision/training/README.md) | From footage of a pool to a network on the vehicle |
 | `src/sub_drivers` | The board, the IMU, the DVL, the cameras |
 | `src/sub_sim` | The pool, the props and the referee |
 | `deploy`, `scripts` | Setting up a Jetson, copying code and recordings, CI's helpers |
+
+The networks are trained in [remora](https://github.com/avbotz/remora), a repository of its own.
 
 CI runs `pixi run lint`, `pixi run build` and `pixi run test`: so should you before a pull request. It also flies a whole competition in the simulator, which has to score.

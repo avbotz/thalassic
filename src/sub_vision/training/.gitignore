@@ -1,5 +1,0 @@
-# Footage, what is made of it, and weights do not belong into the repository
-/sets/
-/runs/
-*.pt
-*.onnx

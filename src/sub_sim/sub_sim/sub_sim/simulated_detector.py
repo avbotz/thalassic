@@ -105,7 +105,7 @@ QUALITIES = {
     "perfect": Quality(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0),
     "good": Quality(0.9, 0.03, 4.0, 0.01, 0.01, 8.0, 1.0, 0.08),
     "poor": Quality(0.7, 0.10, 7.0, 0.02, 0.03, 25.0, 0.5, 0.20),
-    # The released networks in photographs of the 2026 finals (sub_vision/training/README.md, column
+    # The released networks in photographs of the 2026 finals (pose/README.md in remora, column
     # `real`): openings and the board as below, the bins' pictures once in 16, and nothing else of 97.
     # As most of those are small and drawn on, 0.02 is a guess, and the other numbers are `good`'s.
     # Footage of a pool will tell: evaluate.py there, then a file like config/conditions/pool.yaml.
@@ -178,7 +178,7 @@ def drawn(corners: np.ndarray) -> np.ndarray:
 
 FRONT, BEHIND, ABOVE = (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)
 # How much of a side a picture does not reach at each end: the boxes are then those that training
-# takes from the pictures themselves (sub_vision/training/props.py), to 15 %
+# takes from the pictures themselves (pose/props.py in remora, whose tests compare the two), to 15 %
 CUT = 0.35
 # The width and height of the art as a share of the object's side, and the baskets' sheets [m], as in the
 # textures

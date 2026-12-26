@@ -20,7 +20,6 @@ BAND = tuple(GAME.pinger["frequencies"])
 SPACING = GAME.props["slalom"]["spacing"]
 RADIUS = GAME.props["octagon"]["radius"]
 BASKET = GAME.props["table"]["baskets"]["x"]
-BAR = GAME.gate_keypoints["upper_left"][1] + 0.05  # it goes on for so much behind a leg's middle
 
 
 @dataclass(frozen=True)
@@ -69,12 +68,6 @@ PLACES = [
     Place(COURSE, r'"coin flip", "", ([\d.]+)', (GAME.points["coin_flip"],), "the coin's points"),
     Place(COURSE, r'"home", "", ([\d.]+)', (GAME.points["return_home"],), "the points for home"),
     Place(COURSE, r"run_time = ([\d.]+);", (GAME.limits["run_time"],), "how long a run lasts"),
-    Place(
-        "sub_vision/training/props.py",
-        r"rod\(\(0\.0, ([\d.]+), 0\.0\), \(0\.0, -([\d.]+), 0\.0\), rng",
-        (BAR, BAR),
-        "the gate's bar",
-    ),
     Place(
         "sub_acoustics/sub_acoustics/sub_acoustics/ping_detector.py",
         r'"section_frequencies": \[([\d.]+), .*?([\d.]+)\]',

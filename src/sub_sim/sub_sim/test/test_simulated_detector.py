@@ -12,7 +12,6 @@ from sub_description.game import load_game
 from sub_description.vehicle import Transform, load_vehicle
 from sub_sim.randomize_locs import nominal_truth
 from sub_sim.simulated_detector import (
-    ON,
     QUALITIES,
     Camera,
     SimulatedDetector,
@@ -20,7 +19,7 @@ from sub_sim.simulated_detector import (
     finds_everything,
     finds_nothing,
 )
-from sub_sim.truth import Placed, at
+from sub_sim.truth import at
 from sub_vision.detection import KEYPOINTS
 from sub_vision.detector import Class
 from sub_vision.models import Config, Spec
@@ -348,15 +347,3 @@ def test_networks_may_find_nothing(truth):
     simulated = detector(truth, replace(GOOD, ghosts=600.0), finds=finds_nothing())
     vehicle = looking(FRONT, truth.named(GAME)["gate"] @ at(-3.0, 0.0, -0.8))
     assert [simulated.detect(FRONT, vehicle, 0.1 * i) for i in range(50)] == [[]] * 50
-
-
-@pytest.mark.parametrize("art", GAME.props["table"]["object_shapes"])
-def test_an_objects_box_is_as_large_as_those_that_the_networks_learn(art, monkeypatch):
-    """Lying straight: turned, a pill has a shape that no outline here comes near. For what does not
-    move sub_vision/training/test/test_boxes.py has the same."""
-    monkeypatch.syspath_prepend(str(VISION / "training"))
-    props = pytest.importorskip("props")
-    [learnt] = [thing for thing in props.table_object(GAME, art).things if thing.label == art]
-    [ours] = ON["object"](Placed("object", "", f"{art}.scn", 0, 0, 0, 0, {}), GAME)
-    width, height, _ = np.ptp(ours.outline, axis=0)
-    assert (width, height) == pytest.approx(tuple(np.ptp(learnt.outline, axis=0)[:2]), rel=0.15)
