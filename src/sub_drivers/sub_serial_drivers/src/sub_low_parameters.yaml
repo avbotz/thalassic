@@ -6,12 +6,6 @@ sub_low:
     description: "A thruster command older than this when it arrives is not acted on [s]"
     read_only: true
     validation: {gt<>: [0.0]}
-  esc_startup:
-    type: double
-    default_value: 3.0
-    description: "How long the ESCs take to arm once a release gives them power [s]: kill_switch stays true until then"
-    read_only: true
-    validation: {bounds<>: [0.0, 10.0]}
   depth_afloat:
     type: double
     default_value: 0.0

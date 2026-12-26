@@ -113,12 +113,9 @@ def test_the_ekf_comes_back_to_the_imus_heading():
 
 
 def test_a_sub_control_that_takes_up_a_run_has_missed_no_kill():
-    """sub_low goes on saying killed for `esc_startup` after a release: one that is back in that time
-    still hears it."""
-    drivers = PACKAGE.parent / "sub_drivers" / "sub_serial_drivers" / "src"
-    parameters = yaml.safe_load((drivers / "sub_low_parameters.yaml").read_text())["sub_low"]
-    back = gains("vehicle.yaml")["safety.resume_after_crash"].value.double_value
-    assert 0.0 < back <= parameters["esc_startup"]["default_value"]
+    """The board goes on saying killed for 3 s after a release (ESC_INIT_MS in the firmware): one that
+    is back in that time still hears it."""
+    assert 0.0 < gains("vehicle.yaml")["safety.resume_after_crash"].value.double_value <= 3.0
 
 
 @pytest.mark.parametrize(

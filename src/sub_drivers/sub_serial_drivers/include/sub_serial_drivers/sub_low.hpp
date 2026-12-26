@@ -27,7 +27,7 @@
 
 namespace sub_serial_drivers {
 
-// Maritime board protocol 3 (board side: https://sw.avbotz.com/maritime/protocol/). Every frame on the wire is
+// Maritime board protocol 4 (board side: https://sw.avbotz.com/maritime/protocol/). Every frame on the wire is
 //
 //   0x00, COBS(type, payload), 0x00
 //
@@ -43,8 +43,8 @@ namespace sub_serial_drivers {
 //                 u32 command_timeouts, u32 rx_errors
 namespace maritime {
 
-// PROTOCOL_VERSION in the firmware. Older firmware speaks text, so sends no frames at all.
-constexpr int PROTOCOL = 3;
+// PROTOCOL_VERSION in the firmware. A board that speaks another gets no thrust.
+constexpr int PROTOCOL = 4;
 constexpr int NUM_THRUSTERS = 8;
 // All a Basic ESC has. What limits the thrusters is the current that all eight draw, which sub_control budgets.
 constexpr double MAX_COMMAND = 1.0;
@@ -54,11 +54,9 @@ constexpr double COMMAND_WATCHDOG = 0.5;
 constexpr double STATE_RATE = 10.0;
 // Ten missed states [s].
 constexpr double STATE_TIMEOUT = 10.0 / STATE_RATE;
-// The board says killed, with ESC_INIT, for this long after a release [ms] (ESC_INIT_MS in the firmware).
+// The board says killed, with ESC_INIT, for this long after a release [ms] (ESC_INIT_MS in the firmware): a shorter
+// silence hides no kill together with its release.
 constexpr std::uint32_t ESC_INIT_MS = 3000;
-// Firmware from before 2027 obeys commands, and reports the release, this long after it [ms]: before the ESCs have
-// armed.
-constexpr std::uint32_t OLD_ESC_INIT_MS = 750;
 // A depth zero the board took deeper than this is not the surface [m], as in the firmware. Afloat the sensor is 0.12 m
 // under.
 constexpr double SURFACE_BAND = 0.3;
@@ -107,7 +105,7 @@ std::string grabber_frame(bool open);
 // launch_torpedo, set_dropper and set_grabber services. See https://sw.avbotz.com/thalassic/architecture/.
 //
 // Thrusters are stopped whenever the port (re)opens and on exit, and a command older than `command_timeout` is not
-// acted on. After a release kill_switch stays true until the ESCs have armed. While it is true, every command goes out
+// acted on. While kill_switch is true, which it stays until the ESCs have armed, every command goes out
 // as a stop, and so does every one after it if none of those was a stop by itself: a sub_control that stood still all
 // through a kill goes on with the run from before.
 //
@@ -126,18 +124,11 @@ class SubLow : public SerialNode {
     bool handle_record(std::string_view record) override;
     void on_connect() override;
     void handle_state(const maritime::State& state);
-    // A shorter silence hides no kill together with its release.
-    std::chrono::milliseconds kill_and_release() const;
     // For the next process, should this one crash.
     void remember() const;
     void recall();
     // How deep `state` puts the sensor below where it is afloat.
     double corrected_depth(const maritime::State& state);
-    // Where the sensor was at `uptime_ms` by the board's clock: the middle one of the last three until then, as one of
-    // them may be wild, or else the first after it.
-    std::optional<double> depth_at(std::uint32_t uptime_ms) const;
-    // The board took a zero where the sensor was `depth` below where it is afloat.
-    void board_zeroed(double depth);
     void publish_depth(double depth);
     // How far the sensor is above base_link [m]: as if level while there is no recent attitude.
     double sensor_height() const;
@@ -164,24 +155,19 @@ class SubLow : public SerialNode {
     bool reconnected_{false};  // since then
     int board_restarts_{0};
 
-    // The release, if this process saw it.
-    std::optional<SteadyTime> escs_powered_;
-    // As last published: the board says so, or was silent for too long, or the ESCs are still starting.
+    // As last published: the board says so, or was silent for too long.
     bool killed_{false};
     // sub_control knows of the last kill: it said stop while that lasted.
     bool kill_answered_{true};
     // The silence in which a kill and its release may have passed, until the next kill.
     std::optional<std::chrono::duration<double>> missed_;
-    // The board has reported a release without ESC_INIT.
-    bool old_firmware_{false};
 
     // How deep the board's zero is below where the sensor is afloat [m].
     double zero_depth_{0.0};
     // It may have moved: the board restarted, and there has been no depth since.
     bool zero_unsure_{false};
-    // Corrected depths with the board's uptime [ms], from the last three before older firmware would have taken its
-    // zero.
-    std::deque<std::pair<std::uint32_t, double>> depths_;
+    // The last corrected one, unless that was too long ago.
+    std::optional<double> depth_;
     std::optional<nav_msgs::msg::Odometry> odometry_;
 
     // On this kill.

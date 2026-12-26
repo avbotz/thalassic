@@ -158,25 +158,18 @@ const std::string STOP = maritime::thruster_frame({});
 constexpr auto SERVO_TIME = 1s;
 // Nobody reloads a tube faster than this: a shorter kill leaves the tubes as they were [ms, by the board's clock].
 constexpr std::uint32_t RELOAD_MS = 10000;
-// Older firmware's zero is less than this much older than the first state to report the release [ms].
-constexpr std::uint32_t OLD_ZERO_MS =
-    maritime::OLD_ESC_INIT_MS + static_cast<std::uint32_t>(1e3 / maritime::STATE_RATE) + 10;
-// Between two readings this close, a jump of SURFACE_BAND is not motion [ms, by the board's clock]. It is the board's
-// zero moving if the next reading is within NEW_ZERO of it [m].
-constexpr std::uint32_t CONSECUTIVE_MS = 300;
-constexpr double NEW_ZERO = 0.1;
-// Where the vehicle was longer ago than this says nothing about where it is [ms]: without the board it floats up.
-constexpr std::uint32_t DEPTH_LIFETIME_MS = 5000;
+// Where the vehicle was longer ago than this says nothing about where it is: without the board it floats up.
+constexpr auto DEPTH_LIFETIME = 5s;
 // An attitude older than this is not the vehicle's any more [s].
 constexpr double ATTITUDE_LIFETIME = 0.5;
-// A hand takes about this long to engage the switch and release it again, and older firmware then to report it [ms].
-constexpr std::uint32_t OLD_KILL_AND_RELEASE_MS = 1250 + maritime::OLD_ESC_INIT_MS;
+// Of the board, that may hide a kill together with its release.
+constexpr std::chrono::milliseconds LONG_SILENCE(maritime::ESC_INIT_MS);
 
 // What its file holds.
 struct Memory {
     SteadyTime heard;
     maritime::State state;
-    bool old_firmware, kill_answered;
+    bool kill_answered;
     std::optional<std::chrono::duration<double>> missed;
     double zero_depth;
 };
@@ -277,7 +270,7 @@ bool SubLow::handle_record(std::string_view record) {
 }
 
 void SubLow::remember() const {
-    const Memory memory{*last_state_, *state_, old_firmware_, kill_answered_, missed_, zero_depth_};
+    const Memory memory{*last_state_, *state_, kill_answered_, missed_, zero_depth_};
     // Renamed into place once it is all there: a crash leaves the last one, and so does a full /dev/shm.
     const std::filesystem::path next = memory_.string() + ".new";
     if (std::ofstream(next, std::ios::binary).write(reinterpret_cast<const char*>(&memory), sizeof memory).flush()) {
@@ -294,7 +287,6 @@ void SubLow::recall() {
     last_state_ = last.heard;
     state_ = last.state;
     state_->depth.reset();
-    old_firmware_ = last.old_firmware;
     kill_answered_ = last.kill_answered;
     missed_ = last.missed;
     zero_depth_ = last.zero_depth;
@@ -326,8 +318,8 @@ void SubLow::handle_state(const maritime::State& state) {
             RCLCPP_ERROR(get_logger(), "the board restarted (uptime %u ms, was %u ms)", state.uptime_ms,
                          state_->uptime_ms);
             zero_unsure_ = true;
-            if (now - *last_state_ > std::chrono::milliseconds(DEPTH_LIFETIME_MS)) {
-                depths_.clear();
+            if (now - *last_state_ > DEPTH_LIFETIME) {
+                depth_.reset();
             }
         }
         // By the board's clock, as its states may have waited here. A kill and its release are both before a restart or
@@ -335,7 +327,7 @@ void SubLow::handle_state(const maritime::State& state) {
         const std::chrono::nanoseconds silence =
             restarted ? std::max<std::chrono::nanoseconds>(now - *last_state_ - uptime, uptime)
                       : uptime - uptime_before;
-        if (silence >= kill_and_release() && !state.killed) {
+        if (silence >= LONG_SILENCE && !state.killed) {
             missed_ = silence;
             RCLCPP_ERROR(
                 get_logger(),
@@ -351,32 +343,15 @@ void SubLow::handle_state(const maritime::State& state) {
             RCLCPP_ERROR(get_logger(), "the board dropped %u frames from sub_low", state.rx_errors - state_->rx_errors);
         }
     }
-    // The ESCs get power at the release, which older firmware reports late.
-    if (state.killed && !state.esc_init) {
-        escs_powered_.reset();
-    } else if (state_ && state_->killed && !state_->esc_init) {
-        escs_powered_ = state.esc_init ? now : now - std::chrono::milliseconds(maritime::OLD_ESC_INIT_MS);
-        if (!state.esc_init && !missed_ && !old_firmware_) {
-            old_firmware_ = true;
-            RCLCPP_WARN(get_logger(),
-                        "the board has older firmware, with which a bounce of the kill switch ends the run: flash "
-                        "maritime");
-        }
-    }
-    if (state.esc_init) {
-        old_firmware_ = false;
-    }
     if (state.killed) {
         missed_.reset();
     }
-    const bool escs_starting =
-        escs_powered_ && now - *escs_powered_ < std::chrono::duration<double>(params_.esc_startup);
     // Before kill_switch, as what follows that should go by a depth with the zero put right.
     if (state.depth) {
         publish_depth(corrected_depth(state));
         depth_diagnostic_->tick();
     }
-    const bool was_killed = std::exchange(killed_, state.killed || escs_starting || missed_);
+    const bool was_killed = std::exchange(killed_, state.killed || missed_);
     if (killed_ && !was_killed) {
         kill_answered_ = false;
     }
@@ -388,66 +363,27 @@ void SubLow::handle_state(const maritime::State& state) {
     state_ = state;
 }
 
-std::chrono::milliseconds SubLow::kill_and_release() const {
-    return std::chrono::milliseconds(old_firmware_ ? OLD_KILL_AND_RELEASE_MS : maritime::ESC_INIT_MS);
-}
-
 double SubLow::corrected_depth(const maritime::State& state) {
     const double raw = *state.depth;
-    const bool restarted = std::exchange(zero_unsure_, false);
-    while (!restarted && !depths_.empty() &&
-           (state.uptime_ms - depths_.front().first > DEPTH_LIFETIME_MS ||
-            (depths_.size() > 3 && depths_[3].first + OLD_ZERO_MS <= state.uptime_ms))) {
-        depths_.pop_front();
-    }
-    const std::optional<double> before = depth_at(UINT32_MAX);
-    const double kept = raw + zero_depth_;  // if the board's zero has not moved
-    const bool released = state_ && state_->killed && !state.killed;
-    if (restarted) {
+    const double before = zero_depth_;
+    if (std::exchange(zero_unsure_, false)) {
         // A board that carries on has kept its zero. Any other took one where it came up, unless having kept it makes
-        // for the smaller move: newer firmware may, and have been killed since.
+        // for the smaller move, as it may have been killed since.
         const bool carries_on = state.esc_init && !state.killed;
-        if (!carries_on && (!before || std::abs(raw) < std::abs(kept - *before))) {
-            board_zeroed(before.value_or(0.0));
+        if (!carries_on && (!depth_ || std::abs(raw) < std::abs(raw + zero_depth_ - *depth_))) {
+            zero_depth_ = depth_.value_or(0.0);
         }
-        // Timed by the clock from before the restart.
-        depths_.clear();
-    } else if (released && !state_->esc_init) {
-        // Older firmware takes one at every release: that long ago, when it was 0 deep.
-        board_zeroed(depth_at(state.uptime_ms - OLD_ZERO_MS).value_or(0.0));
-    } else if (released && zero_depth_ > 0.0 && before) {
-        // Newer firmware may have moved one it took under water: that shows in the state that reports the release.
-        board_zeroed(*before - raw);
-    } else if (state.killed && before && std::abs(kept - *before) > maritime::SURFACE_BAND &&
-               state.uptime_ms - depths_.back().first < CONSECUTIVE_MS &&
-               (std::abs(raw) < NEW_ZERO || std::abs(raw - *before) < maritime::SURFACE_BAND)) {
-        // Older firmware's, as it takes it. Or back, after a wild reading that looked like that.
-        board_zeroed(*before - raw);
+    } else if (state_ && state_->killed && !state.killed && zero_depth_ > 0.0 && depth_) {
+        // It may have moved one that it took under water: that shows in the state that reports the release.
+        zero_depth_ = *depth_ - raw;
     }
-    depths_.emplace_back(state.uptime_ms, raw + zero_depth_);
-    return depths_.back().second;
-}
-
-std::optional<double> SubLow::depth_at(std::uint32_t uptime_ms) const {
-    if (depths_.empty()) {
-        return std::nullopt;
+    if (zero_depth_ < maritime::SURFACE_BAND) {
+        zero_depth_ = 0.0;
+    } else if (std::abs(zero_depth_ - before) > 0.05) {
+        RCLCPP_WARN(get_logger(), "the board took its depth zero %.2f m under water: adding that", zero_depth_);
     }
-    std::vector<double> last;
-    for (auto it = depths_.rbegin(); it != depths_.rend() && last.size() < 3; ++it) {
-        if (it->first <= uptime_ms) {
-            last.push_back(it->second);
-        }
-    }
-    std::ranges::sort(last);
-    return last.empty() ? depths_.front().second : last[last.size() / 2];
-}
-
-void SubLow::board_zeroed(double depth) {
-    const double before = std::exchange(zero_depth_, depth > maritime::SURFACE_BAND ? depth : 0.0);
-    // Not again for the same zero.
-    if (zero_depth_ > 0.0 && std::abs(zero_depth_ - before) > 0.05) {
-        RCLCPP_WARN(get_logger(), "the board took its depth zero %.2f m under water: adding that", depth);
-    }
+    depth_ = raw + zero_depth_;
+    return *depth_;
 }
 
 void SubLow::publish_depth(double depth) {
@@ -493,8 +429,8 @@ void SubLow::thrusters_callback(const sub_control_interfaces::msg::ThrusterComma
     }
     // Once the port is open again, and after a silence, what the board says next decides whether there is thrust.
     const bool silent =
-        reconnected_ || (last_state_ && std::chrono::steady_clock::now() - *last_state_ >= kill_and_release());
-    if (killed_ || silent || !kill_answered_) {
+        reconnected_ || (last_state_ && std::chrono::steady_clock::now() - *last_state_ >= LONG_SILENCE);
+    if (killed_ || silent || !kill_answered_ || board_protocol_ != maritime::PROTOCOL) {
         write(STOP);
         return;
     }
@@ -546,8 +482,8 @@ void SubLow::actuate(std::uint8_t type, const char* name, int id, bool open, con
 }
 
 bool SubLow::move_servo(const std::string& frame, const std::string& done, const Answer& answer) {
-    if (!write(frame)) {
-        answer(false, "the board is not connected");
+    if (board_protocol_.value_or(maritime::PROTOCOL) != maritime::PROTOCOL || !write(frame)) {
+        answer(false, "the board is not connected, or speaks another protocol");
         return false;
     }
     moves_.push_back({std::chrono::steady_clock::now() + SERVO_TIME, done, answer});
@@ -579,9 +515,8 @@ void SubLow::diagnose_board(diagnostic_updater::DiagnosticStatusWrapper& status)
     status.add("restarts seen", board_restarts_);
     status.add("watchdog stops", known(&maritime::State::stops));
     status.add("frames dropped by the board", known(&maritime::State::rx_errors));
-    status.add("depth of the sensor [m]", state_ && state_->depth
-                                              ? std::format("{:.3f}", depths_.back().second + params_.depth_afloat)
-                                              : "unknown");
+    status.add("depth of the sensor [m]",
+               state_ && state_->depth ? std::format("{:.3f}", *depth_ + params_.depth_afloat) : "unknown");
     status.add("depth of the board's zero [m]", std::format("{:.3f}", zero_depth_ + params_.depth_afloat));
     status.add("torpedo 0", torpedo_0_loaded_ ? "loaded, as far as sub_low knows" : "fired, or not known");
     // Whether the kill switch and depth keep coming is the topic statuses' to report.
@@ -591,13 +526,12 @@ void SubLow::diagnose_board(diagnostic_updater::DiagnosticStatusWrapper& status)
     if (!connected()) {
         status.summary(DiagnosticStatus::ERROR, "not connected");
     } else if (!state_recent) {
-        status.summary(DiagnosticStatus::ERROR,
-                       std::format("no state for {:g} s (firmware older than protocol {} sends text, not frames)",
-                                   maritime::STATE_TIMEOUT, maritime::PROTOCOL));
+        status.summary(DiagnosticStatus::ERROR, std::format("no state for {:g} s", maritime::STATE_TIMEOUT));
     } else if (board_protocol_ != maritime::PROTOCOL) {
-        status.summary(DiagnosticStatus::ERROR,
-                       std::format("the board speaks protocol {}, not {}: the thrusters will not move",
-                                   *board_protocol_, maritime::PROTOCOL));
+        status.summary(
+            DiagnosticStatus::ERROR,
+            std::format("the board speaks protocol {}, not {}: flash maritime, or the thrusters will not move",
+                        *board_protocol_, maritime::PROTOCOL));
     } else if (missed_) {
         status.summary(DiagnosticStatus::ERROR,
                        std::format("killed, as the link was out for {:.1f} s: engage the kill switch and release it",
@@ -609,10 +543,7 @@ void SubLow::diagnose_board(diagnostic_updater::DiagnosticStatusWrapper& status)
     } else if (state_->esc_init && !state_->killed) {
         status.summary(DiagnosticStatus::WARN,
                        "no thrust: the kill switch opened for a moment, or the board reset, and the ESCs are starting");
-    } else if (old_firmware_) {
-        status.summary(DiagnosticStatus::WARN,
-                       "older firmware: a bounce of the kill switch ends the run. Flash maritime");
-    } else if (state_->esc_init || killed_ != state_->killed) {
+    } else if (state_->esc_init) {
         status.summary(DiagnosticStatus::OK, "released: the ESCs are starting");
     } else {
         status.summary(DiagnosticStatus::OK, state_->killed ? "killed" : "released");

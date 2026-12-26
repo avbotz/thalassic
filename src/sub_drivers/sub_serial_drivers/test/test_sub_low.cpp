@@ -48,7 +48,7 @@ using Thrusts = std::array<float, maritime::NUM_THRUSTERS>;
 
 constexpr std::uint8_t KILLED = 1 << 0;
 constexpr std::uint8_t DEPTH_VALID = 1 << 1;
-constexpr std::uint8_t ESC_INIT = 1 << 2;  // newer firmware only
+constexpr std::uint8_t ESC_INIT = 1 << 2;
 
 void put_u32(std::string& out, std::uint32_t value) {
     for (int i = 0; i < 4; ++i) {
@@ -153,17 +153,17 @@ TEST(Maritime, SanitizeStopsNonFiniteAndClamps) {
 
 TEST(Maritime, ParseState) {
     EXPECT_EQ(maritime::parse_state(state_record(KILLED | DEPTH_VALID, 0.5f, 123456, 3, 1)),
-              (maritime::State{3, true, false, 0.5, 123456, 3, 1}));
+              (maritime::State{maritime::PROTOCOL, true, false, 0.5, 123456, 3, 1}));
     EXPECT_EQ(maritime::parse_state(state_record(0, 0.0f, 1000)),
-              (maritime::State{3, false, false, std::nullopt, 1000, 0, 0}));
+              (maritime::State{maritime::PROTOCOL, false, false, std::nullopt, 1000, 0, 0}));
     EXPECT_EQ(maritime::parse_state(state_record(ESC_INIT, 0.0f, 1000)),
-              (maritime::State{3, false, true, std::nullopt, 1000, 0, 0}));
+              (maritime::State{maritime::PROTOCOL, false, true, std::nullopt, 1000, 0, 0}));
     // A flag newer than this driver changes nothing.
     EXPECT_EQ(maritime::parse_state(state_record(KILLED | 1 << 7, 0.0f, 1000)),
-              (maritime::State{3, true, false, std::nullopt, 1000, 0, 0}));
+              (maritime::State{maritime::PROTOCOL, true, false, std::nullopt, 1000, 0, 0}));
     // A depth that is not a number is no reading, but the rest stands.
     EXPECT_EQ(maritime::parse_state(state_record(DEPTH_VALID, NAN, 1000)),
-              (maritime::State{3, false, false, std::nullopt, 1000, 0, 0}));
+              (maritime::State{maritime::PROTOCOL, false, false, std::nullopt, 1000, 0, 0}));
     // Another protocol's layout is unknown.
     EXPECT_EQ(maritime::parse_state(maritime::cobs_encode("\x81\x02\x05"s)),
               (maritime::State{2, false, false, std::nullopt, 0, 0, 0}));
@@ -186,12 +186,9 @@ Commands all(double value) {
 class SubLowTest : public ::testing::Test {
    protected:
     void start(const std::vector<rclcpp::Parameter>& overrides = {}) {
-        rig = std::make_unique<Rig<SubLow>>(merged({{"device", board.path()},
-                                                    {"reconnect_period", 0.1},
-                                                    {"command_timeout", 0.5},
-                                                    {"data_timeout", 30.0},
-                                                    {"esc_startup", 0.0}},
-                                                   overrides));
+        rig = std::make_unique<Rig<SubLow>>(merged(
+            {{"device", board.path()}, {"reconnect_period", 0.1}, {"command_timeout", 0.5}, {"data_timeout", 30.0}},
+            overrides));
         publisher = rig->peer->create_publisher<ThrusterCommand>("control/thrusters", 10);
         kill_sub = rig->peer->create_subscription<std_msgs::msg::Bool>(
             "kill_switch", rclcpp::QoS(10).transient_local(),
@@ -259,14 +256,6 @@ class SubLowTest : public ::testing::Test {
             EXPECT_TRUE(eventually([&]() { return heights.size() > before; }));
         }
         return heights.items().back();
-    }
-
-    // A kill cycle as older firmware does it at `depth` from its zero: a new zero at the release, reported released
-    // OLD_ESC_INIT_MS later. The height published at the end.
-    double old_release(float depth) {
-        height(KILLED, std::vector<float>(12, depth));
-        height(KILLED, std::vector<float>(8, 0.0f));
-        return height(0, {0.0f});
     }
 
     std::future<LaunchTorpedo::Response::SharedPtr> launch(int id, bool open = true) {
@@ -383,41 +372,8 @@ TEST_F(SubLowTest, ActuatorServices) {
     EXPECT_TRUE(board.wait_for(record_of(maritime::grabber_frame(false))));
 }
 
-TEST_F(SubLowTest, OlderFirmwareDoesNotWaitForTheEscsSoTheDriverDoes) {
-    // It reports the release 0.75 s after it, so this leaves 1 s to wait.
-    ASSERT_NO_FATAL_FAILURE(start({{"esc_startup", 1.75}}));
-    EXPECT_TRUE(state(KILLED));
-    stop();
-    const auto released = std::chrono::steady_clock::now();
-    EXPECT_TRUE(state(0));
-    // An ESC that sees anything but neutral before it has armed never arms.
-    board.clear();
-    command(all(0.3));
-    EXPECT_TRUE(board.wait_for(STOP));
-    EXPECT_FALSE(std::ranges::any_of(sent(), thrusting(0.3)));
-    ASSERT_TRUE(eventually([this]() { return !state(0); }));
-    EXPECT_GE(std::chrono::steady_clock::now() - released, 1s);
-    command(all(0.3));
-    EXPECT_TRUE(board.wait_for(thrusting(0.3)));
-    // Killed again, and stopped, at once.
-    EXPECT_TRUE(state(KILLED));
-    board.clear();
-    command(all(0.3));
-    EXPECT_TRUE(board.wait_for(STOP));
-    EXPECT_FALSE(std::ranges::any_of(sent(), thrusting(0.3)));
-}
-
-TEST_F(SubLowTest, NewerFirmwareWaitsForTheEscsItself) {
-    ASSERT_NO_FATAL_FAILURE(start({{"esc_startup", 1.0}}));
-    EXPECT_TRUE(state(KILLED));
-    EXPECT_TRUE(state(KILLED | ESC_INIT));
-    std::this_thread::sleep_for(1s);
-    // Nothing on top of what the board has waited since.
-    EXPECT_FALSE(state(0));
-}
-
 TEST_F(SubLowTest, ADriverThatStartsAfterTheReleaseWaitsOnlyForTheBoard) {
-    ASSERT_NO_FATAL_FAILURE(start({{"esc_startup", 5.0}}));
+    ASSERT_NO_FATAL_FAILURE(start());
     EXPECT_FALSE(thrusts_now());
     EXPECT_FALSE(state(0));
     command(all(0.3));
@@ -425,7 +381,7 @@ TEST_F(SubLowTest, ADriverThatStartsAfterTheReleaseWaitsOnlyForTheBoard) {
 }
 
 TEST_F(SubLowTest, AMomentWithoutPowerIsNoKill) {
-    ASSERT_NO_FATAL_FAILURE(start({{"esc_startup", 5.0}}));
+    ASSERT_NO_FATAL_FAILURE(start());
     EXPECT_FALSE(state(0));
     // The board holds the thrusters at neutral; the run goes on.
     EXPECT_FALSE(state(ESC_INIT));
@@ -454,14 +410,6 @@ TEST_F(SubLowTest, AfterASilenceThatMayHideAKillTheSwitchHasToBeCycled) {
     // A release that nobody heard is no better.
     EXPECT_TRUE(state(KILLED));
     EXPECT_TRUE(state(0, 0.0f, 5000));
-}
-
-TEST_F(SubLowTest, OlderFirmwareHidesAKillInAShorterSilence) {
-    ASSERT_NO_FATAL_FAILURE(start());
-    EXPECT_TRUE(state(KILLED));
-    EXPECT_FALSE(state(0));
-    EXPECT_FALSE(state(0, 0.0f, 1900));
-    EXPECT_TRUE(state(0, 0.0f, 2000));
 }
 
 TEST_F(SubLowTest, NoThrustAfterALongOutageBeforeTheBoardHasBeenHeard) {
@@ -537,8 +485,6 @@ TEST_F(SubLowTest, OneThatTakesThePlaceOfACrashedOneKnowsHowLongNobodyListened) 
 TEST_F(SubLowTest, DepthIsFromTheSurface) {
     ASSERT_NO_FATAL_FAILURE(start({{"depth_afloat", 0.12}}));
     EXPECT_NEAR(height(KILLED, {0.0f}), -0.12, 1e-6);
-    // Afloat in a swell when it is released: the board's new zero is as good as the last.
-    EXPECT_NEAR(old_release(0.08f), -0.12, 1e-6);
     EXPECT_NEAR(height(0, {1.0f}), -1.12, 1e-6);
 }
 
@@ -574,60 +520,7 @@ TEST_F(SubLowTest, DepthIsBaseLinksAtAnyAttitude) {
     EXPECT_NEAR(sensor_height({NAN, 1.0, 0.0, 0.0}), 0.19, 1e-6);
 }
 
-TEST_F(SubLowTest, AReleaseUnderWaterDoesNotMoveTheSurface) {
-    ASSERT_NO_FATAL_FAILURE(start());
-    height(KILLED, std::vector<float>(12, 0.8f));
-    // The board's zero moves to where it is.
-    EXPECT_NEAR(height(KILLED, {0.0f}), -0.8, 1e-6);
-    EXPECT_NEAR(height(KILLED, std::vector<float>(7, 0.0f)), -0.8, 1e-6);
-    EXPECT_NEAR(height(0, {0.0f}), -0.8, 1e-6);
-    EXPECT_NEAR(height(0, {0.2f}), -1.0, 1e-6);
-    // The driver crashes.
-    ASSERT_NO_FATAL_FAILURE(crash());
-    uptime_ms += 1800;
-    EXPECT_NEAR(height(0, {0.2f}), -1.0, 1e-6);
-    // Again, a little higher: too small a step to stand out, but the zero has moved all the same.
-    height(0, between(0.2f, -0.2f));
-    EXPECT_NEAR(old_release(-0.2f), -0.6, 1e-6);
-    // And at the surface, where the board is right.
-    height(0, between(0.0f, -0.6f));
-    EXPECT_NEAR(old_release(-0.6f), 0.0, 1e-6);
-    EXPECT_NEAR(height(0, {1.0f}), -1.0, 1e-6);
-}
-
-TEST_F(SubLowTest, ABlipOfTheKillSwitchDoesNotMoveTheSurface) {
-    ASSERT_NO_FATAL_FAILURE(start());
-    height(0, {1.2f, 1.2f});
-    // Older firmware has taken its new zero by the first state that says killed.
-    EXPECT_NEAR(height(KILLED, {0.0f}), -1.2, 1e-6);
-    EXPECT_NEAR(height(KILLED, std::vector<float>(7, 0.0f)), -1.2, 1e-6);
-    EXPECT_NEAR(height(0, {0.0f}), -1.2, 1e-6);
-}
-
-TEST_F(SubLowTest, AWildDepthDoesNotMoveTheSurface) {
-    ASSERT_NO_FATAL_FAILURE(start());
-    height(KILLED, {0.0f, 0.0f, 0.0f, 3.0f});
-    EXPECT_NEAR(height(KILLED, {0.0f}), 0.0, 1e-6);
-    height(KILLED, {0.8f, 0.8f, 0.8f, 0.0f});
-    EXPECT_NEAR(height(KILLED, {0.8f}), -0.8, 1e-6);
-    height(KILLED, {-1.0f, 0.8f, 0.8f});
-    // Nor a diver lifting it.
-    EXPECT_NEAR(height(KILLED, {0.45f}), -0.45, 1e-6);
-}
-
-TEST_F(SubLowTest, AWildDepthInTheStateThatReportsTheReleaseCostsOnlyItself) {
-    ASSERT_NO_FATAL_FAILURE(start());
-    height(KILLED, std::vector<float>(12, 0.0f));
-    height(0, {-1.0f});
-    EXPECT_NEAR(height(0, {0.0f}), 0.0, 1e-6);
-    // And with newer firmware.
-    height(KILLED, {0.0f, 0.0f, 0.0f});
-    height(KILLED | ESC_INIT, std::vector<float>(5, 0.0f));
-    height(0, {-1.0f});
-    EXPECT_NEAR(height(0, {0.0f}), 0.0, 1e-6);
-}
-
-TEST_F(SubLowTest, NewerFirmwareZeroesAsItReportsTheRelease) {
+TEST_F(SubLowTest, AZeroTakenUnderWaterIsAddedUntilAReleasePutsItRight) {
     ASSERT_NO_FATAL_FAILURE(start());
     // It powered up 1.2 m down, and has been counting from there.
     height(0, {1.2f});
@@ -651,20 +544,10 @@ TEST_F(SubLowTest, ABoardRestartKeepsTheSurface) {
     EXPECT_NEAR(height(KILLED, {-0.4f}), -0.8, 1e-6);
 }
 
-TEST_F(SubLowTest, AReleaseFromWhileTheBoardWasOutOfTouchKeepsTheSurface) {
-    ASSERT_NO_FATAL_FAILURE(start());
-    height(0, {1.2f});
-    // It restarted, and older firmware has been killed and released by the time it is back: there is no depth from
-    // before the zero it took then.
-    uptime_ms = 1500;
-    EXPECT_NEAR(height(KILLED, {0.0f, 0.0f, 0.0f}), -1.2, 1e-6);
-    EXPECT_NEAR(height(0, {0.0f}), -1.2, 1e-6);
-}
-
 TEST_F(SubLowTest, ABoardThatCarriesOnAfterARestartHasKeptItsZero) {
     ASSERT_NO_FATAL_FAILURE(start());
     height(0, {1.2f});
-    // Newer firmware after a watchdog reset, higher up by most of what it was deep.
+    // After a watchdog reset, higher up by most of what it was deep.
     uptime_ms = 0;
     EXPECT_NEAR(height(ESC_INIT, {0.4f}), -0.4, 1e-6);
     // Killed before it was back.
@@ -675,11 +558,7 @@ TEST_F(SubLowTest, ABoardThatCarriesOnAfterARestartHasKeptItsZero) {
 
 TEST_F(SubLowTest, WhereTheVehicleWasLongAgoSaysNothingAboutTheZero) {
     ASSERT_NO_FATAL_FAILURE(start());
-    // Released at the dock, after the link had been gone since it was under water.
-    height(KILLED, std::vector<float>(12, 1.2f));
-    uptime_ms += 6000;
-    EXPECT_NEAR(height(0, {0.0f}), 0.0, 1e-6);
-    // The board plugged in again there.
+    // Plugged in again at the dock.
     height(0, {1.2f});
     board.unplug();
     std::this_thread::sleep_for(5100ms);
@@ -771,6 +650,19 @@ TEST_F(SubLowTest, WhatTheBoardKeptWhileClosedIsDropped) {
     EXPECT_EQ(kills.items(), std::vector<bool>{true});
 }
 
+TEST_F(SubLowTest, ABoardOfAnotherProtocolIsRejected) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    EXPECT_FALSE(state(0));
+    EXPECT_TRUE(thrusts_now());
+    // One of protocol 3 in its place, whose states and commands look the same.
+    board.clear();
+    const size_t before = kills.size();
+    board.send(state_frame(0, 0.0f, uptime_ms += 100, 3));
+    ASSERT_TRUE(eventually([this]() { return !thrusts_now(); }));
+    EXPECT_FALSE(launch(0).get()->success);
+    EXPECT_EQ(kills.size(), before);
+}
+
 TEST_F(SubLowTest, DiagnosticsSayWhatIsWrongWithTheBoard) {
     using diagnostic_msgs::msg::DiagnosticArray;
     using diagnostic_msgs::msg::DiagnosticStatus;
@@ -794,7 +686,7 @@ TEST_F(SubLowTest, DiagnosticsSayWhatIsWrongWithTheBoard) {
             },
             5s);
     };
-    EXPECT_TRUE(board_status(state_frame(0, 0.0f, 1000, 2), DiagnosticStatus::ERROR, "the board speaks protocol 2"));
+    EXPECT_TRUE(board_status(state_frame(0, 0.0f, 1000, 3), DiagnosticStatus::ERROR, "the board speaks protocol 3"));
     EXPECT_TRUE(board_status(state_frame(0, 0.0f, 2000), DiagnosticStatus::OK, "released"));
     // Out of touch until then
     EXPECT_TRUE(
