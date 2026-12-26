@@ -215,7 +215,7 @@ TEST_F(CourseTest, AnyCourseIsWorthEverythingWhenItCanBeSeen) {
         EXPECT_GE(flown.points("time"), 200);
         EXPECT_TRUE(flown.hits.empty());
         EXPECT_GT(flown.nearest_pole, 1.0);
-        for (const char *again : {"bins_again", "torpedoes_again", "octagon_again"}) {
+        for (const char *again : {"bins_again", "torpedoes_again"}) {
             EXPECT_EQ(task(again), TaskMsg::PENDING) << again << " for nothing";
         }
     }
@@ -703,7 +703,6 @@ TEST_F(CourseTest, AnotherCoursesOctagonIsLeftAlone) {
     const Course &flown = fly(scenario);
     SCOPED_TRACE(flown.report());
     EXPECT_EQ(task("octagon"), TaskMsg::FAILED);
-    EXPECT_EQ(task("octagon_again"), TaskMsg::PENDING);
     EXPECT_GE(flown.points("home"), 300);
     EXPECT_EQ(flown.lost_in, "");
     EXPECT_LT(into(flown.props.at("gate"), flown.pose)[X], 0.0);

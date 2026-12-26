@@ -8,7 +8,15 @@
 <root BTCPP_format="4">
   <BehaviorTree ID="Octagon">
     <Task name="octagon" budget_sec="480" props="octagon;image_*;table;object_*;basket_*">
-      <SubTree ID="VisitOctagon"/>
+      <Sequence>
+        <SubTree ID="VisitOctagon" max_sigma="1.0"/>
+        <!-- Whatever it takes: any higher it would run into the pictures. -->
+        <ForceSuccess>
+          <RetryUntilSuccessful name="three_times" num_attempts="3">
+            <Move name="dive" z="-0.95"/>
+          </RetryUntilSuccessful>
+        </ForceSuccess>
+      </Sequence>
     </Task>
   </BehaviorTree>
 
@@ -22,13 +30,7 @@
       <!-- Where its place is not known well, a breach may end the run: that can wait until there is nothing left to lose. In 60
            runs in the simulator all 49 that said they knew it to a meter would have come up inside, 8 of them partly. Coming
            back later cost time, and was no surer. If the gate is in doubt, that comes first here as well. -->
-      <SubTree ID="SurfaceInside" max_sigma="1.0" _failureIf="@passed_unseen == 1"/>
-      <!-- Whatever it takes: any higher it would run into the pictures. -->
-      <ForceSuccess>
-        <RetryUntilSuccessful name="three_times" num_attempts="3">
-          <Move name="dive" z="-0.95"/>
-        </RetryUntilSuccessful>
-      </ForceSuccess>
+      <SubTree ID="SurfaceInside" max_sigma="{max_sigma}" _failureIf="@passed_unseen == 1"/>
     </Sequence>
   </BehaviorTree>
 
@@ -52,7 +54,10 @@
         <!-- Without a map. In every course of 2026 it was to one side of the torpedo board, 4 to 6 m to the right or 3 to 10 m
              to the left, and 12 to 21 m past the gate. In murky water only the places closest to it will do. -->
         <ReactiveFallback name="search">
-          <SubTree ID="OursInSight" within="8.0"/>
+          <Sequence name="in_sight">
+            <PropSeen prop="octagon" within="8.0"/>
+            <SubTree ID="OursKnown"/>
+          </Sequence>
           <IfThenElse name="look">
             <PropSeen name="by_the_board" prop="torpedo_board" min_seen="0"/>
             <Sequence name="beside_it">
@@ -110,26 +115,14 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- In sight, or on the map. -->
+  <!-- On the map, or in sight and in our lane: in every course of 2026 ours was from 2 m to the right of the gate's middle to
+       13.4 m to its left, and the next ones at least 7 m to the right or 15.4 m to the left. -->
   <BehaviorTree ID="OursKnown">
-    <Fallback name="ours_known">
-      <SubTree ID="OursInSight" within="0.0"/>
-      <Sequence name="on_the_map">
-        <Inverter>
-          <PropSeen prop="octagon"/>
-        </Inverter>
-        <PropSeen name="mapped" prop="octagon" min_seen="0"/>
-      </Sequence>
-    </Fallback>
-  </BehaviorTree>
-
-  <!-- In sight, and in our lane: in every course of 2026 ours was from 2 m to the right of the gate's middle to 13.4 m to its
-       left, and the next ones at least 7 m to the right or 15.4 m to the left. -->
-  <BehaviorTree ID="OursInSight">
-    <Sequence name="ours_in_sight">
-      <PropSeen prop="octagon" within="{within}"/>
+    <Sequence name="ours_known">
+      <PropSeen prop="octagon" min_seen="0"/>
       <Inverter name="ours">
         <Sequence name="the_next_courses">
+          <PropSeen prop="octagon"/>
           <Locate prop="octagon" frame="gate" y="{aside}"/>
           <ScriptCondition code="aside &lt; -6 || aside &gt; 14.5"/>
         </Sequence>
@@ -178,13 +171,7 @@
             </ReactiveFallback>
             <Move name="face_it" frame="{image}" yaw="0.0"/>
           </Sequence>
-          <!-- The role's other one is worth 400 as well. -->
-          <Sequence name="the_other">
-            <Script code="image := 'image_' .. @role .. '_*'"/>
-            <PropSeen prop="{image}" found="{image}"/>
-            <Move name="face_it" frame="{image}" yaw="0.0"/>
-          </Sequence>
-          <!-- Neither was recognized: one picture after the other, as they hang at a right angle to each other. The other
+          <!-- It was not recognized: one picture after the other, as they hang at a right angle to each other. The other
                role's alone would be worth 200. -->
           <Repeat num_cycles="8">
             <Sequence>
@@ -350,8 +337,8 @@
   </BehaviorTree>
 
   <TreeNodesModel>
-    <SubTree ID="OursInSight">
-      <input_port name="within">Meters from the vehicle; 0 is any</input_port>
+    <SubTree ID="VisitOctagon">
+      <input_port name="max_sigma">Meters its place may be uncertain by to surface (1 sigma); 0.0 is any</input_port>
     </SubTree>
     <SubTree ID="SurfaceInside">
       <input_port name="max_sigma">Meters its place may be uncertain by (1 sigma); 0.0 is any</input_port>

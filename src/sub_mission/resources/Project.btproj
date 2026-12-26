@@ -146,9 +146,6 @@
         </Action>
         <SubTree ID="Objects"/>
         <SubTree ID="Octagon"/>
-        <SubTree ID="OursInSight">
-            <input_port name="within">Meters from the vehicle; 0 is any</input_port>
-        </SubTree>
         <SubTree ID="OursKnown"/>
         <SubTree ID="PassBeside">
             <input_port name="reach">Meters from here that ours is within</input_port>
@@ -231,7 +228,9 @@
         <SubTree ID="TellThemApart"/>
         <SubTree ID="ThatWasIt"/>
         <SubTree ID="Torpedoes"/>
-        <SubTree ID="VisitOctagon"/>
+        <SubTree ID="VisitOctagon">
+            <input_port name="max_sigma">Meters its place may be uncertain by to surface (1 sigma); 0.0 is any</input_port>
+        </SubTree>
         <Action ID="Wait">
             <input_port name="msec">How long</input_port>
         </Action>
