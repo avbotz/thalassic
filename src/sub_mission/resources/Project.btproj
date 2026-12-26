@@ -23,7 +23,6 @@
         <SubTree ID="AsSureAsItGets">
             <input_port name="prop">What to go for</input_port>
         </SubTree>
-        <SubTree ID="BackTheWayItCame"/>
         <SubTree ID="BackThroughGate"/>
         <SubTree ID="Bins"/>
         <SubTree ID="Competition"/>

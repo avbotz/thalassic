@@ -73,11 +73,6 @@
           </Sequence>
         </Task>
         <Surface anywhere="true"/>
-        <!-- Something was above it. -->
-        <Sequence name="further_on">
-          <Move name="aside" frame="relative" x="1.0" blind="true"/>
-          <Surface anywhere="true"/>
-        </Sequence>
       </Fallback>
     </Sequence>
   </BehaviorTree>
