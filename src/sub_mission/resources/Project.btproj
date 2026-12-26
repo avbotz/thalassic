@@ -153,7 +153,6 @@
             <input_port name="frame">gate, by the course map; or start, by guess</input_port>
             <input_port name="before">x to line up at, 2 m before the gate</input_port>
             <input_port name="beyond">x to go on to, past it</input_port>
-            <input_port name="aside" default="0.0">y that its middle is at</input_port>
         </SubTree>
         <Condition ID="PropSeen">
             <input_port name="prop">Prop name, or a prefix ending in * for any of them: bin_*</input_port>

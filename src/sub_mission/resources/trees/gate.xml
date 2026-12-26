@@ -108,7 +108,7 @@
        one. Never fails. -->
   <BehaviorTree ID="PassUnseen">
     <Sequence name="pass_unseen">
-      <Script code="@side := @left_role == '' || @left_role == @role ? 1 : -1; lane := aside + 0.3 * @side"/>
+      <Script code="@side := @left_role == '' || @left_role == @role ? 1 : -1; lane := 0.3 * @side"/>
       <Move name="line_up" optional="true" frame="{frame}" x="{before}" y="{lane}" yaw="0.0" around="true"
             blind="true"/>
       <SubTree ID="Style"/>
@@ -137,12 +137,26 @@
           <ScriptCondition name="not_yet" code="through &lt; enough"/>
           <!-- Rows passed before the gate do not count. -->
           <Script code="@rows := 0; before := x - 1.6; beyond := x + 1.5"/>
-          <ForceSuccess>
+          <Fallback name="back">
+            <!-- Just past it, the way that it came is clear: around the gate there may be the pool's wall. -->
+            <Sequence name="the_way_it_came">
+              <Locate frame="gate" x="{past}" y="{from}"/>
+              <ScriptCondition code="past &gt; 0 &amp;&amp; past &lt; 4"/>
+              <Move name="straight_back" frame="gate" x="{before}" y="{from}" yaw="0.0" blind="true"/>
+            </Sequence>
             <SubTree ID="GoTo" prop="gate" x="{before}" y="{y}"/>
-          </ForceSuccess>
+            <AlwaysSuccess/>
+          </Fallback>
           <Fallback name="through">
             <SubTree ID="PassGate"/>
-            <SubTree ID="PassUnseen" frame="gate" before="{before}" beyond="{beyond}" aside="{y}"/>
+            <!-- One pass for each place: to try again beside it, as the first time, only runs into the same thing. -->
+            <Sequence name="unseen">
+              <Script code="@side := @left_role == '' || @left_role == @role ? 1 : -1; lane := y + 0.3 * @side; @passed_unseen := 1"/>
+              <Move name="under_the_divider" optional="true" z="-1.37"/>
+              <Move name="aside" optional="true" frame="gate" x="{before}" y="{lane}" yaw="0.0" blind="true"/>
+              <Move name="past_it" optional="true" frame="gate" x="{beyond}" y="{lane}" yaw="0.0" blind="true"/>
+              <SavePose name="save_home" x="{@home_x}" y="{@home_y}" yaw="{@home_yaw}"/>
+            </Sequence>
           </Fallback>
         </Sequence>
       </Repeat>
