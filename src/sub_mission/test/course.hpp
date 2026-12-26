@@ -155,9 +155,7 @@ struct Scenario {
     double clarity = 1.0;       // of the water: how much it leaves of this and the other ranges
     bool panels = true;         // the gate's can be read
     bool board_read = true;     // the board's version can
-    bool next_gate = false;     // another course's gate is in view, and ours is not until close by
     bool next_octagon = false;  // another course's octagon has been seen, and ours not yet
-    std::string mistaken;       // a crate that vision puts where bin_SEARCH_2 is, until it looks from there
     bool misnamed = false;      // vision takes a crate alone for its role's other one, and places all of them by that
     double too_high = 0.0;      // m; that vision takes the objects on the table to be
     double drift = 0.01;        // of the distance travelled
@@ -353,7 +351,6 @@ class Course {
     void grab(const bool open) {
         const Pose grasp = outOf(pose, {-0.350735, -0.073819, -0.241335, 0.0, 0.0, 0.0});
         const bool was_open = std::exchange(jaws_open, open);
-        opened_again += open && was_open ? 1 : 0;
         const Pose on_table = into(props.at("table"), grasp);
         if (!open) {
             // Closing they reach below the grasp point, and what is there lifts the vehicle: on its way down again it
@@ -371,7 +368,6 @@ class Course {
             }
         } else if (!held.empty()) {
             const std::string object = std::exchange(held, "");
-            ++let_go;
             award("drop " + object, "let go", 200.0);
             props.at(object)[Z] = -2.0;  // off the table, sub_vision has nothing to say of it
             for (const auto &[name, basket] : props) {
@@ -395,6 +391,19 @@ class Course {
         const bool earned = points("slalom_") > 0.0 && (filled.size() + shots.size() > 0 || points("marker") > 0.0) &&
                             surfaced != awards.end() && surfaced->second.points > 400.0;
         award("time", "left", earned ? (scenario.run_time - time) / 60.0 * 100.0 : 0.0);
+    }
+
+    // Where things stand that the map has elsewhere: moves those of these prefixes, once.
+    void shift(const std::vector<std::string> &prefixes, const double x, const double y) {
+        if (std::exchange(shifted, true)) {
+            return;
+        }
+        for (auto &[name, prop] : props) {
+            if (std::ranges::any_of(prefixes, [&, &name = name](const auto &part) { return name.starts_with(part); })) {
+                prop[X] += x;
+                prop[Y] += y;
+            }
+        }
     }
 
     // As a tracker does that has not seen something for a moment.
@@ -454,12 +463,9 @@ class Course {
     bool deaf = false;                 // and sub_acoustics hears nothing
     std::set<std::string> overlooked;  // prefixes of what it does not see now
     double time = 0.0;
-    double nearest_pole = 100.0;   // on the way home, m from the middle of the vehicle
-    int let_go = 0;                // how often the grabber opened with an object in it
-    int opened_again = 0;          // and how often it was open already
     std::set<std::string> passed;  // rows, by either gap
 
-   private:
+    // With its gate where the scenario has it.
     static Layout find(const Scenario &scenario) {
         Layout found =
             scenario.layout == ACROSS.name ? ACROSS : *std::ranges::find(LAYOUTS, scenario.layout, &Layout::name);
@@ -467,6 +473,7 @@ class Course {
         return found;
     }
 
+   private:
     static Pose at(const Place &place, const double z) { return {place.x, place.y, z, 0.0, 0.0, place.yaw}; }
 
     void place() {
@@ -515,9 +522,6 @@ class Course {
         on(layout.octagon, "object_SURVEY_2", 0.22, 0.13, top + 0.03);
         on(layout.octagon, "object_SEARCH_1", 0.13, -0.12, top + 0.05);
         on(layout.octagon, "object_SEARCH_2", -0.08, -0.18, top + 0.03);
-        if (scenario.next_gate) {
-            props["next_gate"] = outOf(gate, {4.0, -11.0, 0.0, 0.0, 0.0, 0.0});
-        }
     }
 
     // Of all that is there a course map has these, each `map_error` off.
@@ -963,10 +967,7 @@ class Course {
 
     void measure(const std::string &name, const double distance, const double relative = 0.02,
                  const double turned = 0.0) {
-        const bool misplaced = name == scenario.mistaken && !sorted_out;
-        Pose there = pictured(props.at(name == "gate" && gate_is_next ? "next_gate"
-                                       : misplaced                    ? "bin_SEARCH_2"
-                                                                      : name));
+        Pose there = pictured(props.at(name));
         Track &track = tracks[name];
         ++track.times_seen;
         track.last = time;
@@ -1175,25 +1176,11 @@ class Course {
         Pose gate = props.at("gate");
         gate[Z] -= 0.5;
         const auto gate_at = ahead(gate);
-        if (gate_at && *gate_at < scenario.clarity * scenario.gate_range && (!scenario.next_gate || *gate_at < 1.8)) {
-            if (recognized("gate")) {
-                if (std::exchange(gate_is_next, false)) {
-                    tracks.erase("gate");
-                }
-                measure("gate", *gate_at);
-            }
+        if (gate_at && *gate_at < scenario.clarity * scenario.gate_range) {
+            sight("gate", *gate_at);
             // The back is blank.
             const bool legible = scenario.panels && *gate_at < 4.5 && into(props.at("gate"), pose)[X] < 0.0;
             panels_read += legible && recognized("panel") ? 1 : 0;
-        } else if (scenario.next_gate) {
-            Pose next = props.at("next_gate");
-            next[Z] -= 0.5;
-            const auto next_at = ahead(next);
-            const bool ours = tracks.contains("gate") && !gate_is_next;
-            if (next_at && *next_at < 16.0 && !ours) {
-                gate_is_next = true;
-                sight("gate", *next_at);
-            }
         }
         for (const auto &[name, there] : props) {
             const auto distance = ahead(there);
@@ -1235,11 +1222,6 @@ class Course {
     }
 
     void lookBelow() {
-        const Pose mixed_up = props.at("bin_SEARCH_2");
-        if (!sorted_out && std::hypot(mixed_up[X] - pose[X], mixed_up[Y] - pose[Y]) < 0.5) {
-            sorted_out = true;
-            tracks.erase(scenario.mistaken);
-        }
         std::set<std::string> crates;
         double lowest = 0.0;
         for (const auto &[name, there] : props) {
@@ -1347,13 +1329,6 @@ class Course {
                 award(row, right ? "the right side" : "the wrong side", right ? 400.0 : 200.0);
                 award(row + " depth", "", 200.0);
             }
-            // On the way home; right behind the gate there may be no more room than that.
-            if (awards.contains("surface") && gate[X] > 3.0) {
-                for (const double y : {-1.524, 0.0, 1.524}) {
-                    const Pose pole = outOf(props.at(row), {0.0, y, 0.0, 0.0, 0.0, 0.0});
-                    nearest_pole = std::min(nearest_pole, std::hypot(pole[X] - pose[X], pole[Y] - pose[Y]));
-                }
-            }
         }
 
         const Pose octagon = into(props.at("octagon"), pose);
@@ -1370,7 +1345,7 @@ class Course {
         if (!under && inside) {
             award("surface", from_middle < 0.78 ? "" : "partly", from_middle < 0.78 ? 800.0 : 400.0);
             if (!held.empty()) {
-                award("surface with " + held, "", 400.0);
+                award("shown " + held, "", 400.0);
             }
             for (const auto &[name, picture] : props) {
                 const double off = std::atan2(picture[Y] - pose[Y], picture[X] - pose[X]) - pose[YAW];
@@ -1420,14 +1395,13 @@ class Course {
     std::map<std::string, Track> tracks;
     std::map<std::string, Pose> ghosts;
     unsigned last_id = 0;
-    bool gate_is_next = false;
     bool octagon_is_next = scenario.next_octagon;
     int panels_read = 0;
     int prints_read = 0;
-    bool sorted_out = false;
     std::mt19937 random;
     std::normal_distribution<double> normal;
 
+    bool shifted = false;
     bool submerged = false;
     bool faced = false;
     bool left_lane = false;
