@@ -125,7 +125,7 @@
         <Sequence name="torpedoes_left">
           <PropSeen prop="torpedo_board" min_seen="0"/>
           <Task name="torpedoes_again" budget_sec="150" reserve_sec="110" props="torpedo_board;opening_*">
-            <SubTree ID="FireTorpedoes" insist="1"/>
+            <SubTree ID="FireTorpedoes"/>
           </Task>
         </Sequence>
       </ForceSuccess>

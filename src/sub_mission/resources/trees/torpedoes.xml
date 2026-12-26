@@ -8,36 +8,29 @@
 <root BTCPP_format="4">
   <BehaviorTree ID="Torpedoes">
     <Task name="torpedoes" budget_sec="210" reserve_sec="90" props="torpedo_board;opening_*">
-      <SubTree ID="FireTorpedoes" insist="0"/>
+      <SubTree ID="FireTorpedoes"/>
     </Task>
   </BehaviorTree>
 
   <!-- Those there are left. -->
   <BehaviorTree ID="FireTorpedoes">
     <Sequence name="fire_torpedoes">
-      <SubTree ID="FaceBoard" insist="{insist}"/>
+      <SubTree ID="FaceBoard"/>
       <!-- The role may turn out to be the other one now, or that it has to go back to the gate first. -->
       <SubTree ID="TellTheLane"/>
       <Locate frame="torpedo_board" x="{away}"/>
-      <SubTree ID="FaceBoard" insist="{insist}" _skipIf="away &gt; -4"/>
+      <SubTree ID="FaceBoard" _skipIf="away &gt; -4"/>
       <Script code="large := 'opening_' .. @role .. '_large'; small := 'opening_' .. @role .. '_small'"/>
       <ForceSuccess _skipIf="@torpedo &gt; 0">
         <SubTree ID="Shoot" opening="{large}" y="{@hole_large_y}" z="{@hole_large_z}" tolerance="0.025"/>
       </ForceSuccess>
       <ForceSuccess>
         <Sequence name="next_one">
-          <!-- Out of sight for a little longer, it would go through the large one again. -->
-          <RetryUntilSuccessful name="twice" num_attempts="2">
-            <SubTree ID="StillInSight" insist="{insist}"/>
-          </RetryUntilSuccessful>
+          <!-- Once it is lost from sight it is where the course map has it, which may be a meter off. -->
+          <ForceSuccess>
+            <WaitForProp prop="torpedo_board" max_sigma="0.15" timeout_msec="8000"/>
+          </ForceSuccess>
           <SubTree ID="Shoot" opening="{small}" y="{@hole_small_y}" z="{@hole_small_z}" tolerance="0.015"/>
-        </Sequence>
-      </ForceSuccess>
-      <!-- One is left if it could not be lined up with one of them. -->
-      <ForceSuccess _skipIf="@torpedo &gt; 1">
-        <Sequence name="last_one">
-          <SubTree ID="StillInSight" insist="{insist}"/>
-          <SubTree ID="Shoot" opening="{large}" y="{@hole_large_y}" z="{@hole_large_z}" tolerance="0.05"/>
         </Sequence>
       </ForceSuccess>
       <!-- Far enough to turn and go past it. -->
@@ -56,21 +49,11 @@
       <Move name="square_up" optional="true" frame="torpedo_board" tool="front_camera_link" x="-1.1" y="0.0" z="0.0"
             yaw="0.0" tolerance="0.1" angle_tolerance="0.035" timeout_msec="20000" blind="true"/>
       <!-- What was seen from the side or from further away is not exact enough. A sub_vision that just died is back within
-           that time; if there is nothing to be seen from here all the same, better come back later. -->
-      <Fallback name="fresh_look">
+           that time. -->
+      <ForceSuccess>
         <WaitForProp prop="torpedo_board" fresh="10" timeout_msec="20000"/>
-        <ScriptCondition name="or_never" code="insist &gt; 0"/>
-      </Fallback>
+      </ForceSuccess>
     </Sequence>
-  </BehaviorTree>
-
-  <!-- Once it is lost from sight it is where the course map has it, which may be a meter off. Then the torpedo is better kept
-       for later, unless there is no later. -->
-  <BehaviorTree ID="StillInSight">
-    <Fallback name="still_in_sight">
-      <WaitForProp prop="torpedo_board" max_sigma="0.15" timeout_msec="8000"/>
-      <ScriptCondition name="or_never" code="insist &gt; 0"/>
-    </Fallback>
   </BehaviorTree>
 
   <!-- And go in front of it, no deeper on the way than over the crates or the table. Without a map: in every course of 2026
@@ -108,17 +91,6 @@
                 </ForceFailure>
               </ReactiveFallback>
             </Sequence>
-            <!-- In murky water from closer by, and from its own height, or it is not in the picture. No closer than this, and
-                 only to both sides: it may stand a meter from where the map has it, and the hull reaches 0.6 m around. -->
-            <ReactiveFallback name="closer">
-              <PropSeen prop="torpedo_board" within="8.0"/>
-              <ForceFailure>
-                <Sequence>
-                  <Move name="down" optional="true" z="-1.1"/>
-                  <SubTree ID="LookAt" prop="torpedo_board" view_x="-1.8"/>
-                </Sequence>
-              </ForceFailure>
-            </ReactiveFallback>
           </Fallback>
           <ReactiveFallback name="search">
             <PropSeen prop="torpedo_board" within="8.0"/>
@@ -173,7 +145,7 @@
        in the same places, and these two are always one role's. From 0.7 m the hull is 0.56 m from the board. -->
   <BehaviorTree ID="Shoot">
     <Sequence name="shoot">
-      <Script code="tube := 'torpedo_' .. @torpedo .. '_link'; loosely := 2 * tolerance"/>
+      <Script code="tube := 'torpedo_' .. @torpedo .. '_link'"/>
       <Fallback name="target">
         <Sequence name="read">
           <PropSeen prop="{opening}"/>
@@ -181,14 +153,10 @@
         </Sequence>
         <Script name="not_read" code="target := 'torpedo_board'; left := y; up := z"/>
       </Fallback>
-      <Fallback name="line_up">
-        <Move name="aim" frame="{target}" tool="{tube}" x="-0.7" y="{left}" z="{up}" yaw="0.0" aim="true"
-              tolerance="{tolerance}" settle_msec="1000" speed="0.25" max_shift="0.3" timeout_msec="45000"/>
-        <!-- Also without the DVL, by sight: a torpedo that only touches the board still scores. -->
-        <Move name="aim_loosely" frame="{target}" tool="{tube}" x="-0.7" y="{left}" z="{up}" yaw="0.0" aim="true"
-              tolerance="{loosely}" settle_msec="500" speed="0.25" max_shift="0.3" timeout_msec="15000"
-              loose_tolerance="0.15" blind="true"/>
-      </Fallback>
+      <!-- Also without the DVL, by sight: a torpedo that only touches the board still scores. -->
+      <Move name="aim" frame="{target}" tool="{tube}" x="-0.7" y="{left}" z="{up}" yaw="0.0" aim="true" blind="true"
+            tolerance="{tolerance}" loose_tolerance="0.15" settle_msec="1000" speed="0.25" max_shift="0.3"
+            timeout_msec="45000"/>
       <FireTorpedo id="{@torpedo}"/>
       <!-- Clear of the vehicle, and the water still again. -->
       <Wait msec="1500"/>
@@ -196,15 +164,6 @@
   </BehaviorTree>
 
   <TreeNodesModel>
-    <SubTree ID="FireTorpedoes">
-      <input_port name="insist">1 to fire even if the board is out of sight by then</input_port>
-    </SubTree>
-    <SubTree ID="FaceBoard">
-      <input_port name="insist">1 to go on even if it is out of sight then</input_port>
-    </SubTree>
-    <SubTree ID="StillInSight">
-      <input_port name="insist">1 to go on even if it is not</input_port>
-    </SubTree>
     <SubTree ID="Shoot">
       <input_port name="opening">Prop name of the opening</input_port>
       <input_port name="y">Where a hole of that size is on the board, meters left of its middle</input_port>

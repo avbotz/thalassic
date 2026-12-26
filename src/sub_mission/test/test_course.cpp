@@ -806,8 +806,8 @@ TEST_F(CourseTest, WhatTurnsOutToBeNothingIsSearchedForAgain) {
 }
 
 TEST_F(CourseTest, WhatWasMissedGetsASecondChance) {
-    // No model finds anything while it passes the bins, or while it would shoot.
-    for (const auto &[layout, from, to] : {std::tuple{"semi_A", 45.0, 150.0}, {"M2", 90.0, 220.0}}) {
+    // No model finds anything while it passes the bins.
+    for (const auto &[layout, from, to] : {std::tuple{"semi_A", 45.0, 150.0}}) {
         Scenario scenario;
         scenario.layout = layout;
         scenario.map_error = -1.0;
