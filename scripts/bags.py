@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The recorded runs in bags/: what there is, room for more, and the last one onto a laptop.
+"""The recorded runs in bags/ or run.env's BAG_DIR: list them, make room, fetch the last one.
 
     bags.py                       list them: size, when, and the runs each holds
     bags.py fetch                 on a laptop: copy the last run from the vehicle into bags/
@@ -25,6 +25,7 @@ from pathlib import Path
 
 WORKSPACE = Path(__file__).resolve().parent.parent
 VEHICLE = os.environ.get("THALASSIC_VEHICLE", "avbotz@192.168.5.245")
+RUN_ENV = ".config/thalassic/run.env"  # in the home folder
 GB = 1e9
 # A bag without metadata.yaml, which comes last, is being recorded if written to this lately [s]
 RECORDING = 30.0
@@ -36,6 +37,13 @@ class Run:
     killed: str  # when, empty if it was not yet
     files: tuple[str, ...]  # of the bag, in order
     mission: str  # and role
+
+
+def bag_dir(run_env: str) -> str:
+    """The folder that a stack with this run.env records into, relative to its workspace."""
+    line = r"^[ \t]*BAG_DIR[ \t]*=[ \t]*(\S.*?)\s*$"  # as stack.sh reads it
+    found = re.findall(line, run_env, re.MULTILINE | re.IGNORECASE)
+    return found[-1] if found else "bags"
 
 
 def number(file: str) -> int:
@@ -83,11 +91,11 @@ class Bag:
 
 
 def bags(folder: Path) -> list[Bag]:
-    """Oldest first."""
+    """Oldest first. Folders without recordings are none: BAG_DIR may be a whole disk."""
     found = []
     for path in folder.iterdir() if folder.is_dir() else ():
-        files = [f.stat() for f in path.iterdir() if f.is_file()] if path.is_dir() else []
-        if files:
+        if any(path.glob("*.mcap")):
+            files = [f.stat() for f in path.iterdir() if f.is_file()]
             size, written = sum(f.st_size for f in files), max(f.st_mtime for f in files)
             found.append(Bag(path, size, written))
     return sorted(found, key=lambda bag: bag.written)
@@ -150,7 +158,6 @@ def prune(folder: Path, names: Sequence[str], keep: int | None, yes: bool) -> in
 
 def fetch(folder: Path, vehicle: str, name: str | None, whole: bool) -> int:
     """The copy goes on where a broken one stopped."""
-    remote = "thalassic/bags"
     with tempfile.TemporaryDirectory() as control:
         # One connection, so one password
         ssh = ["ssh", "-o", "ControlMaster=auto", "-o", f"ControlPath={control}/ssh"]
@@ -164,6 +171,8 @@ def fetch(folder: Path, vehicle: str, name: str | None, whole: bool) -> int:
             return run.stdout
 
         try:
+            configured = bag_dir(there(f"cat {RUN_ENV} 2>/dev/null || true"))
+            remote = there(f"cd thalassic && cd {configured} && pwd").strip()
             newest = name or there(f"cd {remote} && ls -td */ | head -n 1").strip().rstrip("/")
             if not newest:
                 print(f"{vehicle} has no bags", file=sys.stderr)
@@ -210,7 +219,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description=doc[0], epilog=doc[2], formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--dir", type=Path, default=WORKSPACE / "bags", help="where the bags are")
+    parser.add_argument("--dir", type=Path, help="where the bags are")
     commands = parser.add_subparsers(dest="command", metavar="list | fetch | prune")
     commands.add_parser("list", help="what there is (the default)")
     pruning = commands.add_parser("prune", help="delete some, after asking")
@@ -222,14 +231,17 @@ def main(argv=None) -> int:
     fetching.add_argument("--bag", metavar="NAME", help="from this bag, not the newest")
     fetching.add_argument("--whole", action="store_true", help="the bag, not only its last run")
     args = parser.parse_args(argv)
+    run_env = Path.home() / RUN_ENV
+    saved = run_env.read_text() if run_env.exists() else ""
+    folder = args.dir or WORKSPACE / Path(bag_dir(saved)).expanduser()
 
     if args.command == "prune":
         if args.keep is not None and (args.keep < 0 or args.names):
             parser.error("prune takes names, or --keep and a number of 0 or more")
-        return prune(args.dir, args.names, args.keep, args.yes)
+        return prune(folder, args.names, args.keep, args.yes)
     if args.command == "fetch":
-        return fetch(args.dir, args.vehicle, args.bag, args.whole)
-    return show(args.dir)
+        return fetch(folder, args.vehicle, args.bag, args.whole)
+    return show(folder)
 
 
 if __name__ == "__main__":

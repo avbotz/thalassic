@@ -1006,6 +1006,32 @@ def test_fetch_copies_the_last_run(tmp_path, monkeypatch, capfd):
     assert (here / "b/metadata.yaml").read_text() == "of all\n"
 
 
+@needs_rsync
+def test_bags_are_where_run_env_says(tmp_path, monkeypatch, capfd):
+    """Each computer's own, written by hand as stack.sh takes it."""
+    vehicle, laptop = tmp_path / "vehicle", tmp_path / "laptop"
+    fill(vehicle, {".config/thalassic/run.env": "ROLE=SEARCH\r\n bag_dir = ~/disk\r\n"})
+    fill(vehicle, {"thalassic/bags/not_this/a_0.mcap": "a", "disk/b/b_0.mcap": "b"})
+    fill(laptop, {".config/thalassic/run.env": f"BAG_DIR=\nBAG_DIR={tmp_path / 'other disk'}\n"})
+    program(tmp_path / "bin/ssh", SSH)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")  # without ros2
+    monkeypatch.setenv("VEHICLE_HOME", str(vehicle))
+    monkeypatch.setenv("HOME", str(laptop))
+    assert bags.main(["fetch", "avbotz@vehicle"]) == 0
+    assert (tmp_path / "other disk/b/b_0.mcap").read_text() == "b"
+    capfd.readouterr()
+    assert bags.main([]) == 0
+    assert f"1 bags in {tmp_path / 'other disk'}" in capfd.readouterr().out
+
+
+def test_prune_only_deletes_bags(tmp_path):
+    fill(tmp_path, {"bag/x_0.mcap": "x", "bag/metadata.yaml": "", "photos/dive.png": "png"})
+    (tmp_path / "lost+found").mkdir(mode=0)  # root's, on a disk of its own
+    assert bags.main(["--dir", str(tmp_path), "prune", "photos", "--yes"]) == 2
+    assert bags.main(["--dir", str(tmp_path), "prune", "--keep", "0", "--yes"]) == 0
+    assert not (tmp_path / "bag").exists() and (tmp_path / "photos/dive.png").exists()
+
+
 def test_prune_never_deletes_unasked(tmp_path, monkeypatch, capsys):
     for i in range(4):
         fill(tmp_path / f"bag{i}", {"x_0.mcap": "x" * 100})
