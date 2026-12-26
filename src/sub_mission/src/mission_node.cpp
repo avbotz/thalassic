@@ -755,7 +755,7 @@ void MissionNode::execute() {
             RCLCPP_ERROR(get_logger(), "sub_control does not say that it let go of the vehicle: kill it first.");
             break;
         }
-        MissionClock::sleep(TICK);
+        std::this_thread::sleep_for(TICK);
     }
 }
 
