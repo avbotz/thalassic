@@ -103,11 +103,7 @@
             <ScriptCondition code="through &lt; 0.95"/>
             <Task name="gate_again" budget_sec="150" reserve_sec="250" props="gate">
               <Sequence>
-                <ForceSuccess>
-                  <SubTree ID="GoTo" prop="gate" x="-1.6" y="0.0"/>
-                </ForceSuccess>
-                <SubTree ID="PassBeside" reach="8.0" enough="0.95"/>
-                <!-- It may have come into view on the way back. -->
+                <SubTree ID="MakeSure" enough="0.95"/>
                 <SubTree ID="TellTheLane"/>
               </Sequence>
             </Task>

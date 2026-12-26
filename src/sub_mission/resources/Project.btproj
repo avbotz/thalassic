@@ -110,17 +110,14 @@
         <SubTree ID="LookFor">
             <input_port name="prop">Prop name of something on the table</input_port>
         </SubTree>
-        <SubTree ID="LookForGate"/>
         <SubTree ID="LookFrom">
             <input_port name="from">Name of a prop that is known</input_port>
             <input_port name="x">Meters along its frame</input_port>
             <input_port name="y">Meters left</input_port>
         </SubTree>
         <SubTree ID="LookOverTable"/>
-        <SubTree ID="LookRound">
-            <input_port name="frame">start, or relative</input_port>
-            <input_port name="x">Meters along it</input_port>
-            <input_port name="y">Meters left</input_port>
+        <SubTree ID="MakeSure">
+            <input_port name="enough">How sure to be that it was through, up to 1</input_port>
         </SubTree>
         <Action ID="Move">
             <input_port name="frame" default="odom">odom; start: where the run began, x towards the gate; relative: from the current target, along its heading; or a prop's name</input_port>
@@ -146,20 +143,13 @@
         <SubTree ID="Objects"/>
         <SubTree ID="Octagon"/>
         <SubTree ID="OursKnown"/>
-        <SubTree ID="PassBeside">
-            <input_port name="reach">Meters from here that ours is within</input_port>
-            <input_port name="enough">How sure to be that it was through, up to 1</input_port>
-        </SubTree>
-        <SubTree ID="PassGate">
-            <input_port name="reach">Meters from here that ours is within</input_port>
-        </SubTree>
+        <SubTree ID="PassGate"/>
         <SubTree ID="PassRows"/>
         <SubTree ID="PassUnseen">
             <input_port name="frame">gate, by the course map; or start, by guess</input_port>
             <input_port name="before">x to line up at, 2 m before the gate</input_port>
             <input_port name="beyond">x to go on to, past it</input_port>
             <input_port name="aside" default="0.0">y that its middle is at</input_port>
-            <input_port name="reach">Meters from here that ours is within</input_port>
         </SubTree>
         <Condition ID="PropSeen">
             <input_port name="prop">Prop name, or a prefix ending in * for any of them: bin_*</input_port>
@@ -225,7 +215,6 @@
         </Decorator>
         <SubTree ID="TellTheLane"/>
         <SubTree ID="TellThemApart"/>
-        <SubTree ID="ThatWasIt"/>
         <SubTree ID="Torpedoes"/>
         <SubTree ID="VisitOctagon">
             <input_port name="max_sigma">Meters its place may be uncertain by to surface (1 sigma); 0.0 is any</input_port>
