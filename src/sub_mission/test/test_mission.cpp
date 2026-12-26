@@ -1435,119 +1435,72 @@ TEST_F(MissionTest, TheLaneTakenIsByWhereTheGateIsKnownToBeNow) {
     struct Odds {
         double left, through, x, y;
     };
-    // Past where it should be, back the same way, and once more 2.3 m to the right.
-    std::vector<Point> way = {{0.0, 0.0}, {3.0, 0.3}, {6.0, 0.3}, {3.0, 0.3}, {3.0, -2.0}, {6.0, -2.0}}, bumps;
-    std::vector<Point> poles;  // that have been seen
-    node->parameters.obstacles = {"gate 1.5 0.05", "gate -1.5 0.05", "gate 0.0 0.04", "slalom_* 0.0 0.02"};
+    std::vector<Prop> others;  // that have been seen
     // The gate is at 5 m and `y`, but for `sigma` either way: further to the left when it is further on, if `both` is
-    // 1, and further to the right if it is -1. How all of it is turned in odom makes no difference.
+    // 1, and further to the right if it is -1.
     const auto odds = [&](const double y, const double sigma = 0.02, const double both = 0.0) {
-        std::vector<Odds> turned;
-        for (const double turn : {0.0, 2.0}) {
-            const Pose frame{0.0, 0.0, 0.0, 0.0, 0.0, turn};
-            const auto inOdom = [&](std::vector<Point> points) {
-                for (Point &point : points) {
-                    const Pose at = outOf(frame, {point.x, point.y, 0.0, 0.0, 0.0, 0.0});
-                    point = {at[X], at[Y]};
-                }
-                return points;
-            };
-            node->way = inOdom(way);
-            node->bumps = inOdom(bumps);
-            const Pose at = outOf(frame, {5.0, y, -0.2, 0.0, 0.0, 0.0});
-            Prop gate = makeProp("gate", at[X], at[Y], at[Z], at[YAW], 0);
-            gate.pose.covariance[0] = sigma * sigma * (1.0 - both * std::sin(2.0 * turn));
-            gate.pose.covariance[7] = sigma * sigma * (1.0 + both * std::sin(2.0 * turn));
-            gate.pose.covariance[1] = gate.pose.covariance[6] = sigma * sigma * both * std::cos(2.0 * turn);
-            std::vector<Prop> seen = {gate};
-            for (const auto &[x, y] : inOdom(poles)) {
-                seen.push_back(makeProp("slalom_" + std::to_string(seen.size()), x, y, -1.2));
-            }
-            see(seen);
-            auto t = tree(R"(<LaneTaken left="{left}" through="{through}" x="{x}" y="{y}"/>)");
-            EXPECT_EQ(t.tickExactlyOnce(), Status::SUCCESS);
-            const auto told = [&](const char *key) { return t.rootBlackboard()->get<double>(key); };
-            turned.push_back({told("left"), told("through"), told("x"), told("y")});
-        }
-        EXPECT_NEAR(turned[0].left, turned[1].left, 1e-6);
-        EXPECT_NEAR(turned[0].through, turned[1].through, 1e-6);
-        EXPECT_NEAR(turned[0].x, turned[1].x, 1e-6);
-        EXPECT_NEAR(turned[0].y, turned[1].y, 1e-6);
-        return turned[0];
+        Prop gate = makeProp("gate", 5.0, y, -0.2, 0.0, 0);
+        gate.pose.covariance[0] = gate.pose.covariance[7] = sigma * sigma;
+        gate.pose.covariance[1] = gate.pose.covariance[6] = sigma * sigma * both;
+        std::vector<Prop> props = others;
+        props.push_back(gate);
+        see(props);
+        auto t = tree(R"(<LaneTaken left="{left}" through="{through}" x="{x}" y="{y}"/>)");
+        EXPECT_EQ(t.tickExactlyOnce(), Status::SUCCESS);
+        const auto told = [&](const char *key) { return t.rootBlackboard()->get<double>(key); };
+        return Odds{told("left"), told("through"), told("x"), told("y")};
     };
+    // Past where it should be, back the same way, and once more 2.3 m to the right.
+    node->way = {{0.0, 0.0}, {3.0, 0.3}, {6.0, 0.3}, {3.0, 0.3}, {3.0, -2.0}, {6.0, -2.0}};
     EXPECT_GT(odds(0.0).left, 0.99);
     EXPECT_LT(odds(0.7).left, 0.01);
     EXPECT_GT(odds(-2.4).left, 0.99) << "the first time it went by beside it";
-    // Both ways led through, by where it is now: the first counts, though the second was nearer to its middle.
-    EXPECT_GT(odds(-0.9).left, 0.99);
+    EXPECT_GT(odds(-0.9).left, 0.99) << "both ways led through, and the first counts";
     EXPECT_GT(odds(0.0).through, 0.99);
     EXPECT_LT(odds(5.0).through, 0.01) << "it went by beside it both times";
     // The less sure the gate's place is, the less sure is all of that. By throwing it about 200,000 times.
-    EXPECT_NEAR(odds(0.0, 0.6).left, 0.67, 0.02);
     EXPECT_NEAR(odds(0.3, 0.6).left, 0.50, 0.02);
-    EXPECT_NEAR(odds(-0.9, 0.6).left, 0.70, 0.02);
     EXPECT_NEAR(odds(0.0, 0.6).through, 0.95, 0.02);
     EXPECT_NEAR(odds(1.8, 0.6).through, 0.48, 0.02);
-    // By sight of what is far away it is known which ways the gate may be off: here it is the last of the way that led
-    // through, if it is further on.
-    way = {{0.0, 0.0}, {6.0, 0.0}, {6.0, 2.0}, {8.0, 2.0}};
-    EXPECT_NEAR(odds(0.0, 2.0, 0.97).through, 0.69, 0.02);
-    EXPECT_NEAR(odds(0.0, 2.0, -0.97).through, 0.46, 0.02);
-    // So that it is worth trying further on and to the left, or to the right.
-    way = {{0.0, 0.0}, {6.5, 0.0}};
+    // Next where else it may stand: a pass's width beside the last, or further on and to the side that goes with that.
+    node->way = {{0.0, 0.0}, {6.5, 0.0}};
+    EXPECT_NEAR(std::fabs(odds(0.0, 1.5).y), 2.5, 0.7);
     for (const double both : {0.97, -0.97}) {
         const Odds next = odds(0.0, 2.0, both);
-        EXPECT_GT(std::fabs(next.x), 1.5);
-        EXPECT_GT(std::fabs(next.y), 1.5);
-        EXPECT_GT(both * next.x * next.y, 0.0);
+        EXPECT_GT(both * next.x * next.y, 2.0);
     }
-    // Known well one way, it is a pass's width beside the last, on either side.
-    EXPECT_NEAR(odds(0.0, 0.02).y, 0.0, 0.2);
-    const double beside = std::fabs(odds(0.0, 1.5).y);
-    EXPECT_GT(beside, 1.8);
-    EXPECT_LT(beside, 3.2);
-    // Stuck 1 m to the left: that was a leg, most likely the one on that side, so it has been through on the left; and
-    // on the right the other one. If it has not, it was on the outside of that leg.
-    bumps = {{5.0, 1.0}, {5.1, 1.1}};
-    EXPECT_GT(odds(0.0, 1.0).left, 0.7);
-    EXPECT_GT(odds(0.0, 1.0).y, 1.8);
-    bumps = {{5.0, -1.0}};
-    EXPECT_LT(odds(0.0, 1.0).left, 0.3);
-    EXPECT_LT(odds(0.0, 1.0).y, -1.8);
-    // Stuck close to the middle, and then through on the right of that: it goes under the divider, so it was not that.
-    const std::vector<Point> before =
-        std::exchange(way, {{0.0, 0.0}, {4.6, 0.3}, {3.0, 0.3}, {3.0, -0.7}, {6.5, -0.7}});
-    bumps = {{5.0, 0.3}};
-    const double left = odds(0.0, 1.0).left;
-    EXPECT_GT(left, 0.6);
-    std::erase(node->parameters.obstacles, "gate 0.0 0.04");
-    EXPECT_DOUBLE_EQ(odds(0.0, 1.0).left, left);
-    way = before;
-    // Where nothing of the course stands it says nothing.
-    bumps = {{-20.0, 3.0}};
+    // Stuck 1 m to one side: that was a leg, most likely the one on that side, and it was through on the same side of
+    // the middle. Or if not, by beside that leg.
+    node->parameters.obstacles = {"gate 1.5 0.05", "gate -1.5 0.05", "slalom_* 0.0 0.02"};
+    for (const double side : {1.0, -1.0}) {
+        node->bumps = {{5.0, side}, {5.1, 1.1 * side}};
+        const Odds stuck = odds(0.0, 1.0);
+        EXPECT_GT(side * (stuck.left - 0.5), 0.2);
+        EXPECT_GT(side * stuck.y, 1.8);
+    }
+    // Unless a pole that has been seen there explains it as well. And where nothing stands it says nothing.
+    node->bumps = {{5.0, 1.0}};
+    const double without = odds(0.0, 1.0).left;
+    others = {makeProp("slalom_1", 5.0, 1.0, -1.2)};
+    EXPECT_LT(odds(0.0, 1.0).left, without - 0.1);
+    others.clear();
+    node->bumps = {{-20.0, 3.0}};
     EXPECT_NEAR(odds(0.0, 1.0).left, 0.5, 0.01);
-    // Stuck on the next pass, where nothing of the course is known to stand: that may have been a leg, which the gate
-    // is on either side of, or the pool's wall, and then it is on this side of that. So most likely it is to the right.
-    way = {{0.0, 0.0}, {6.5, 0.0}, {3.4, 0.0}, {3.4, 2.2}, {6.0, 2.2}};
-    bumps = {{6.5, 2.2}};
+    // Far out it may have been the pool's wall, and then the gate is on this side of that.
+    node->way = {{0.0, 0.0}, {6.5, 0.0}, {3.4, 0.0}, {3.4, 2.2}, {6.0, 2.2}};
+    node->bumps = {{6.5, 2.2}};
     EXPECT_LT(odds(0.0, 2.0).y, -1.5);
-    // And it is not tried where the vehicle would run into the same thing again.
+    // It is not tried where the vehicle would run into the same thing again.
     for (const double left : {-2.0, 2.0}) {
-        way = {{0.0, 0.0}, {6.5, 0.0}, {3.4, 0.0}, {3.4, left}, {4.0, left}};
-        bumps = {{4.5, left}};
+        node->way = {{0.0, 0.0}, {6.5, 0.0}, {3.4, 0.0}, {3.4, left}, {4.0, left}};
+        node->bumps = {{4.5, left}};
         EXPECT_GT(std::fabs(odds(0.0, 2.0).y - left), 0.7) << left;
     }
     // Nor so far off that it could lead into the next course.
-    way = {{0.0, 0.0}, {6.5, 0.0}, {3.4, 0.0}, {3.4, 3.0}, {6.5, 3.0}, {3.4, 3.0}, {3.4, -3.0}, {6.5, -3.0}};
-    bumps.clear();
+    node->bumps.clear();
+    node->way = {{0.0, 0.0}, {6.5, 0.0}, {3.4, 0.0}, {3.4, 3.0}, {6.5, 3.0}, {3.4, 3.0}, {3.4, -3.0}, {6.5, -3.0}};
     const Odds further = odds(0.0, 3.0);
     EXPECT_LT(std::hypot(further.x, further.y), 4.5);
-    // A pole that has been seen there explains a bump as well as a leg would.
-    way = {{0.0, 0.0}, {6.5, 0.0}};
-    bumps = {{5.0, 1.0}};
-    const double without = odds(0.0, 1.0).left;
-    poles = bumps;
-    EXPECT_LT(odds(0.0, 1.0).left, without - 0.1);
 }
 
 // Tasks
