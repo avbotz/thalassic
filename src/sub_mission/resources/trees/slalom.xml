@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Three rows of a red pole between two white ones, 1.5 m apart. The points are for passing each on the same side of its red
-  pole as of the gate's red divider (@side), with the hull between the poles' ends: 1.2 m deep is inside them however
-  they are moored. The hull leaves 0.4 m on each side of a gap's middle, which a course map does not promise: so each row is
-  looked at before it is passed, and only if it stays out of sight flown by the map, or by the handbook's drawing.
+  Three rows of a red pole between two white ones, 1.5 m apart, to be passed on the same side of the red pole as of the
+  gate's red divider (@side). 1.2 m deep the hull is between the poles' ends however they are moored. It leaves 0.4 m on
+  each side of a gap's middle, which a course map does not promise: so each row is looked at before it is passed, and only
+  if it stays out of sight flown by the map, or by the handbook's drawing.
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Slalom">
@@ -12,7 +12,6 @@
     </Task>
   </BehaviorTree>
 
-  <!-- @rows counts them. -->
   <BehaviorTree ID="PassRows">
     <Sequence name="pass_rows">
       <Move name="depth" optional="true" z="-1.2"/>
@@ -20,21 +19,20 @@
       <ForceSuccess>
         <SubTree ID="FindSlalom"/>
       </ForceSuccess>
-      <!-- Which side of them that makes. -->
       <SubTree ID="TellTheLane"/>
       <Move name="depth" optional="true" z="-1.2"/>
       <!-- One more than there are, as one may turn out to be none. -->
       <Repeat num_cycles="4">
         <SubTree ID="Row" beside="{beside}" further="{further}" _skipIf="@rows &gt; 2"/>
       </Repeat>
-      <!-- The bins may lie back beside the slalom: far enough past it to turn that way clear of the last poles. -->
+      <!-- The bins may lie back beside the slalom: far enough to turn that way clear of the last poles. -->
       <Move name="clear_of_it" optional="true" frame="relative" x="1.0" blind="true" _skipIf="@rows &lt; 1"/>
       <ScriptCondition name="any_passed" code="@rows &gt; 0"/>
     </Sequence>
   </BehaviorTree>
 
-  <!-- Until all three are known, by sight or by the map: from just past the gate the first may be too far to the side to
-       be seen before the others. If none is, the first path marker, 1 to 2 m past the gate, points towards them. -->
+  <!-- Until all three are known: from just past the gate the first may be too far to the side to be seen before the others.
+       If none is, the first path marker, 1 to 2 m past the gate, points towards them. -->
   <BehaviorTree ID="FindSlalom">
     <Fallback name="find_slalom">
       <PropSeen name="all" prop="slalom_3" min_seen="0"/>
@@ -61,9 +59,8 @@
     </Fallback>
   </BehaviorTree>
 
-  <!-- The next row ahead: {row}, whatever its number is. The handbook's drawing has the second one @slalom_2_x behind the
-       first and @slalom_2_y to the left of it, and the third at @slalom_3_x, @slalom_3_y. At the venue it has been anything
-       from 0.3 to 1.4 m to the side of the one before. -->
+  <!-- The next row ahead, whatever its number is. The handbook draws the second at @slalom_2_x, @slalom_2_y from the first,
+       and the third at @slalom_3_x, @slalom_3_y. At the venue it was 0.3 to 1.4 m to the side of the one before. -->
   <BehaviorTree ID="Row">
     <Fallback name="row">
       <Sequence name="known">
@@ -111,8 +108,8 @@
                 </Fallback>
                 <Move name="pass" frame="{row}" x="{behind}" y="{line}" yaw="0.0" blind="true"/>
               </Sequence>
-              <!-- One of its poles is in the way: so the rows are not where the map has them. Half a gap further, where the
-                   red one ought to be, is clear of them all and between the white ones, whichever it was. -->
+              <!-- One of its poles is in the way, so they are not where the map has them. Half a gap further, where the red
+                   one ought to be, is clear of them all, whichever it was. -->
               <ForceFailure>
                 <Script code="beside := 1 - beside"/>
               </ForceFailure>
@@ -133,8 +130,8 @@
     </Fallback>
   </BehaviorTree>
 
-  <!-- From before the gap: 2 m away the camera has both of its poles in view, but between two rows there is no room for that,
-       and it has to turn to the red one. -->
+  <!-- From 2 m before the gap the camera has both of its poles in view. Between two rows there is no room for that, and it
+       has to turn to the red one. -->
   <BehaviorTree ID="LookAtRow">
     <ReactiveFallback name="until_seen">
       <PropSeen prop="{row}"/>

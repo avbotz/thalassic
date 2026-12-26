@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  A board with four openings, a large and a small one for each role. Through the role's large one and then its small one
-  scores 1400, and 400 more each from 0.46 m or further. An opening leaves a torpedo 3.7 cm or 2.4 cm on each side, so what
-  counts is where the tube points on the board (Move's aim). The pinger stands beside the board: come and go straight.
-  Offsets are in the board's frame or an opening's: x through it, so in front is negative, y left, z up.
+  A board with four openings, a large and a small one for each role: through the role's large one, then its small one. They
+  leave a torpedo 3.7 cm or 2.4 cm on each side, so what counts is where the tube points on the board (Move's aim). The
+  pinger stands beside the board: come and go straight. Offsets are in the board's frame or an opening's: x through it, so
+  in front is negative, y left, z up.
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Torpedoes">
@@ -12,11 +12,10 @@
     </Task>
   </BehaviorTree>
 
-  <!-- Those there are left. -->
   <BehaviorTree ID="FireTorpedoes">
     <Sequence name="fire_torpedoes">
       <SubTree ID="FaceBoard"/>
-      <!-- The role may turn out to be the other one now, or that it has to go back to the gate first. -->
+      <!-- The role may turn out to be the other one now, or that it has to go back to the gate. -->
       <SubTree ID="TellTheLane"/>
       <Locate frame="torpedo_board" x="{away}"/>
       <SubTree ID="FaceBoard" _skipIf="away &gt; -4"/>
@@ -33,7 +32,6 @@
           <SubTree ID="Shoot" opening="{small}" y="{@hole_small_y}" z="{@hole_small_z}" tolerance="0.015"/>
         </Sequence>
       </ForceSuccess>
-      <!-- Far enough to turn and go past it. -->
       <Move name="back_off" optional="true" frame="relative" x="-2.0" blind="true"/>
       <ScriptCondition name="any_fired" code="@torpedo &gt; 0"/>
     </Sequence>
@@ -48,8 +46,7 @@
       </ForceSuccess>
       <Move name="square_up" optional="true" frame="torpedo_board" tool="front_camera_link" x="-1.1" y="0.0" z="0.0"
             yaw="0.0" tolerance="0.1" angle_tolerance="0.035" timeout_msec="20000" blind="true"/>
-      <!-- What was seen from the side or from further away is not exact enough. A sub_vision that just died is back within
-           that time. -->
+      <!-- What was seen from further away is not exact enough. A sub_vision that just died is back within that time. -->
       <ForceSuccess>
         <WaitForProp prop="torpedo_board" fresh="10" timeout_msec="20000"/>
       </ForceSuccess>
@@ -71,10 +68,10 @@
         <IfThenElse name="look">
           <PropSeen name="mapped" prop="torpedo_board" min_seen="0"/>
           <Fallback name="where_the_map_has_it">
-            <!-- Standing nearer than the map has it, its lower openings would be below the picture from higher up. -->
+            <!-- Nearer than the map has it, its lower openings would be below the picture from higher up. -->
             <SubTree ID="Find" prop="torpedo_board" view_x="-2.8" view_z="-0.9" look_z="-1.1" steps="0"/>
-            <!-- A map that is turned about the start has it a few meters to one side. Its openings are found best from 1.5 to
-                 3 m: so past where its front should be, looking at it all the way. -->
+            <!-- Or a few meters to one side, as a map has it that is turned about the start: past where its front should
+                 be, looking at it all the way. -->
             <Sequence name="anywhere_beside_it">
               <Inverter>
                 <PropSeen name="well_known" prop="torpedo_board" min_seen="0" max_sigma="1.0"/>
@@ -108,7 +105,6 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- Or near there, if something is in the way. -->
   <BehaviorTree ID="StandBeforeBoard">
     <Sequence name="stand_before_board">
       <ForceSuccess>
@@ -142,7 +138,7 @@
   </BehaviorTree>
 
   <!-- The next torpedo, through {opening}. If the board was not read, through the hole at {y}, {z}: both layouts have holes
-       in the same places, and these two are always one role's. From 0.7 m the hull is 0.56 m from the board. -->
+       in the same places, and these two are always one role's. -->
   <BehaviorTree ID="Shoot">
     <Sequence name="shoot">
       <Script code="tube := 'torpedo_' .. @torpedo .. '_link'"/>
@@ -153,12 +149,11 @@
         </Sequence>
         <Script name="not_read" code="target := 'torpedo_board'; left := y; up := z"/>
       </Fallback>
-      <!-- Also without the DVL, by sight: a torpedo that only touches the board still scores. -->
+      <!-- Also without the DVL, by sight: a torpedo that only touches the board scores, too. -->
       <Move name="aim" frame="{target}" tool="{tube}" x="-0.7" y="{left}" z="{up}" yaw="0.0" aim="true" blind="true"
             tolerance="{tolerance}" loose_tolerance="0.15" settle_msec="1000" speed="0.25" max_shift="0.3"
             timeout_msec="45000"/>
       <FireTorpedo id="{@torpedo}"/>
-      <!-- Clear of the vehicle, and the water still again. -->
       <Wait msec="1500"/>
     </Sequence>
   </BehaviorTree>

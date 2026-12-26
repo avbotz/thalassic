@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Back through the gate from the far side, under water, and around the slalom, which lies between here and there. Offsets are
-  in the gate's frame, whose x is the way out, so home is -x.
+  Back through the gate, under water, and around the slalom, which lies between here and there. Offsets are in the gate's
+  frame, whose x is the way out.
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Home">
@@ -13,7 +13,6 @@
         <!-- The better of the two attempts counts: this one insures the first. -->
         <ForceSuccess _skipIf="@time_left &lt; 60">
           <Task name="style_again" budget_sec="45">
-            <!-- The other way round than at first, for the gyro's sake. -->
             <Spin name="two_turns" yaw="-13.3518" rate="1.0"/>
           </Task>
         </ForceSuccess>

@@ -31,8 +31,8 @@ constexpr double FAR_OFF = 1.0;           // m
 constexpr double CLOSE_BY = 0.1;          // m: the last centimeters may take longer
 constexpr double ANGLE_PROGRESS = 0.052;  // rad, 3 deg
 constexpr auto STUCK_AFTER = 8s;
-// Room between the middle of the hull, which is 0.36 m to a side and 0.6 m to a corner, and what it goes around: this
-// does not fit between two poles of the slalom, nor through the gate.
+// Between the middle of the hull, which is 0.36 m to a side and 0.6 m to a corner, and what it goes around: this does
+// not fit between two poles of the slalom, nor through the gate.
 constexpr double NARROW = 0.8;  // m
 // Well before a streamed velocity runs out.
 constexpr auto RESEND = std::chrono::milliseconds(static_cast<int>(Vehicle::STREAM_TIMEOUT * 250));
@@ -43,10 +43,8 @@ BT::PortsList::value_type timeoutPort(const int default_msec, const char *descri
 
 Point here(const Vehicle &vehicle) { return {vehicle.measured()[X], vehicle.measured()[Y]}; }
 
-// Where the pole must be that stopped the vehicle on its way to `target`, as long as that is still commanded. Beside
-// the middle of the hull it has turned the vehicle towards its side: so 58 of 60 times that it was by 0.2 rad or more,
-// going ahead in recorded runs of the simulator. Of 87 poles in there this was 0.08 m off for half, and more than 0.4 m
-// for 8.
+// Where the pole must be that stopped the vehicle on its way to `target`, as long as that is still commanded. One
+// beside the middle of the hull has turned the vehicle towards its side.
 Point whatStopped(const Vehicle &vehicle, const Point &target) {
     constexpr double END = 0.46, SIDE = 0.35;      // m from the hull's middle
     constexpr double BESIDE = 0.25, TURNED = 0.3;  // m to the side, for having been turned by so many rad or more
@@ -61,10 +59,9 @@ Point whatStopped(const Vehicle &vehicle, const Point &target) {
 }
 
 // Goes to a pose given in a frame and waits until sub_control reaches it. Unset axes keep their targets; x and y go
-// together, so an unset one keeps where the target is along it in the frame. In a prop's frame it follows the prop's
-// estimate as it changes. Holds where it is if it fails or is halted; if it is stuck, a little back from where it was
-// going, or else straight astern, off what it lies on, and without turning any further, so that what comes next is free
-// to move.
+// together, so an unset one keeps where the target is along it. In a prop's frame it follows the prop's estimate. If it
+// is stuck it backs off a little, or else straight astern, so that what comes next is free to move. Holds at its end if
+// it fails or is halted.
 class Move : public MissionAction<BT::StatefulActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -219,8 +216,8 @@ class Move : public MissionAction<BT::StatefulActionNode> {
             const auto apart = [&](const Pose &before) {
                 return std::hypot(now[X] - before[X], now[Y] - before[Y], now[Z] - before[Z]);
             };
-            // Another track under the same name is another object, unless it is where the last one was. From the map
-            // to the first sighting (0 to an id) it is the same one, measured.
+            // Another track under the same name is another object, unless it is where the last one was, or that was
+            // only the map's (id 0).
             const bool other = known->id != prop_id && prop_id != 0 && apart(frame) > SAME_PROP;
             if (other || (max_shift > 0.0 && apart(first) > max_shift)) {
                 return fail("the " + prop + " is not where it was");
@@ -367,8 +364,8 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         if (progress != Vehicle::Progress::PENDING) {
             const double distance = vehicle.distance(axes);
             const double angle = vehicle.angle(axes);
-            // What counts is how much closer it comes to wherever it was sent last. One that is held may be sent one
-            // way after another, as long as there is none out of there: that is no progress.
+            // How much closer it comes to wherever it was sent last. One that is held may be sent one way after
+            // another: that is no progress.
             gone += std::isfinite(to_go) ? to_go - distance : 0.0;
             turned += std::isfinite(to_turn) ? to_turn - angle : 0.0;
             to_go = distance;
@@ -517,17 +514,16 @@ class Move : public MissionAction<BT::StatefulActionNode> {
     bool backing = false;
     bool astern = false;
     double clear_z = UNSET;  // to back off to
-    // To the target as last sent, m and rad, and how much closer it came to this one and those before since
-    // `progressed`, when it was at `counted_from`.
+    // m and rad to the target as last sent, and how much closer it came to its targets since `progressed`, when it was
+    // at `counted_from`.
     double to_go = FAR, to_turn = FAR;
     double gone = 0.0, turned = 0.0;
     Pose counted_from{};
 };
 
 // Turns through `yaw` at `rate`, counting the measured turn. Within HANDOFF of the end it sets the final heading as a
-// target, which sub_control brakes into; stopping the velocity there would overshoot. Whole turns end where they began
-// whichever way they go: that is the way that undoes the turns so far. The gyro's scale error, 0.3 % by its data sheet,
-// adds up with them: always to the left it was 10 degrees by the end of a run.
+// target, which sub_control brakes into. Whole turns go whichever way undoes the turns so far: the gyro's scale error
+// adds up with them, to 10 degrees by the end of a run.
 class Spin : public MissionAction<BT::StatefulActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -606,8 +602,8 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
     void onHalted() override { vehicle.hold(YAW_ONLY); }
 
    private:
-    // The final heading takes over as late as it can and still brake: it is turned to at sub_control's full rate, which
-    // is no look around. At most a quarter turn before, so that the short way there is the spin's direction.
+    // As late as it can and still brake: the final heading is turned to at sub_control's full rate, which is no look
+    // around. At most a quarter turn before, so that the short way there is the spin's direction.
     static constexpr double HANDOFF = 0.2;  // rad, at the slowest
     static constexpr double BRAKING = 0.8;  // rad/s^2, a little under sub_control's
     static constexpr Axes YAW_ONLY = {false, false, false, false, false, true};
@@ -634,8 +630,8 @@ class Spin : public MissionAction<BT::StatefulActionNode> {
 };
 
 // Flies an outward square spiral around where the target is, heading unchanged, to look for something with the down
-// camera, and leaves out the corners that something stands in the way to. It only ends by failing, after timeout_msec
-// or if there is no way on: a reactive parent stops it once the thing is seen.
+// camera, and leaves out the corners that something stands in the way to. It only ends by failing: a reactive parent
+// stops it once the thing is seen.
 class Spiral : public MissionAction<BT::StatefulActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -717,9 +713,8 @@ class Spiral : public MissionAction<BT::StatefulActionNode> {
    private:
     // Turned at this distance, without stopping.
     static constexpr double CORNER = 0.15;  // m
-    // By estimate with networks that find a crate once in 15 to 30 looks, five a second, and once in 10 s one that is
-    // not there: staying over what was seen once, for so long, and for so much longer each time that it is seen again,
-    // finds a crate within a minute in 7 to 9 of 10 searches; just going on, in 3 to 5.
+    // Networks that find a crate once in 15 to 30 looks see one that is there again within that time, and each time it
+    // is seen again is a reason to stay for longer.
     static constexpr auto STAY = 6s;
     static constexpr auto STAY_LONGER = 3s;
     static constexpr double STAYING_SPEED = 0.5;
@@ -794,8 +789,8 @@ class Spiral : public MissionAction<BT::StatefulActionNode> {
     Point going{};  // to be over it
 };
 
-// Rises until the water ends, then keeps pressing up gently so that it is seen to be up. Only here may the vehicle go
-// above Vehicle::ceiling: a breach outside the octagon ends the run, so it must be inside, unless told otherwise.
+// Rises until the water ends, then presses up gently so that it is seen to be up. Only here may the vehicle go above
+// Vehicle::ceiling: a breach outside the octagon ends the run, so it must be inside, unless told otherwise.
 class Surface : public MissionAction<BT::StatefulActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -838,8 +833,8 @@ class Surface : public MissionAction<BT::StatefulActionNode> {
             highest = z;
             risen = now;
         }
-        // Whatever the depth sensor calls it, where it stops rising is the surface. Below the ceiling it is not:
-        // something is above the vehicle.
+        // Where it stops rising is the surface, whatever the depth sensor says. Below the ceiling something is above
+        // it.
         if (z > vehicle.ceiling && now - risen > STOPPED_RISING) {
             up = now;
             vehicle.stayUp();

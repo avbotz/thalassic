@@ -207,9 +207,8 @@ class Locate : public MissionAction<BT::SyncActionNode> {
 };
 
 // By the way that the vehicle came: whether it has been through the gate, by which of its lanes, and where to try next.
-// When it passed nobody may have seen the gate, and it may have tried several ways: the first that led through counts,
-// wherever the gate may be by its covariance and by what the vehicle ran into. That was a leg of it, most likely, or
-// another pole, which the map has as far off as the gate until it has been seen.
+// Of several passes the first that led through counts, wherever the gate may be by its covariance and by what the
+// vehicle ran into: a leg of it, another pole, or the pool's wall.
 class LaneTaken : public MissionAction<BT::SyncActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -373,8 +372,8 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
     }
 
     // The middle of what one more pass would lead through most of, `leg` being how far the gate's legs are from there.
-    // But not where it would run into the same thing again, nor so far off that the next course may begin there. If
-    // nothing else is left, where the gate should be.
+    // But not where it would run into the same thing again, nor so far off that the next course may begin there. Else
+    // where the gate should be.
     static Point whereMost(const std::vector<std::pair<Point, double>> &places, const std::vector<Bump> &bumps,
                            const double leg) {
         constexpr double HULL = 0.3;   // m to either side
