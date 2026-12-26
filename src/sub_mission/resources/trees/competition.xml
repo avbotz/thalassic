@@ -144,9 +144,4 @@
       </ForceSuccess>
     </Sequence>
   </BehaviorTree>
-  <TreeNodesModel>
-    <SubTree ID="AsSureAsItGets">
-      <input_port name="prop">What to go for</input_port>
-    </SubTree>
-  </TreeNodesModel>
 </root>

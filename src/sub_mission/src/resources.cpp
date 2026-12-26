@@ -17,24 +17,11 @@ std::string resourcesDirectory() {
     }
 }
 
-std::vector<std::string> listXmlFiles(const std::string &directory, const bool stem_only) {
-    std::vector<std::string> files;
-    std::error_code error;
-    for (const auto &entry : std::filesystem::directory_iterator(directory, error)) {
-        // Skip dangling symlinks: --symlink-install leaves dead links in install/ to deleted trees.
-        if (entry.path().extension() == ".xml" && std::filesystem::exists(entry.path(), error)) {
-            files.push_back(stem_only ? entry.path().stem().string() : entry.path().string());
-        }
-    }
-    std::sort(files.begin(), files.end());
-    return files;
-}
-
 }  // namespace
 
 std::string missionsDirectory() { return resourcesDirectory() + "/missions"; }
 
-std::string treesDirectory() { return resourcesDirectory() + "/trees"; }
+std::string projectFile() { return resourcesDirectory() + "/Project.btproj"; }
 
 std::string resolveMissionPath(const std::string &name_or_path) {
     if (name_or_path.find('/') != std::string::npos || std::filesystem::exists(name_or_path)) {
@@ -50,11 +37,15 @@ std::string resolveMissionPath(const std::string &name_or_path) {
     return missionsDirectory() + "/" + file_name;
 }
 
-std::vector<std::string> availableMissions() { return listXmlFiles(missionsDirectory(), true); }
-
-std::vector<std::string> treeFiles() {
-    std::vector<std::string> files = listXmlFiles(treesDirectory(), false);
-    const std::vector<std::string> missions = listXmlFiles(missionsDirectory(), false);
-    files.insert(files.end(), missions.begin(), missions.end());
-    return files;
+std::vector<std::string> availableMissions() {
+    std::vector<std::string> names;
+    std::error_code error;
+    for (const auto &entry : std::filesystem::directory_iterator(missionsDirectory(), error)) {
+        // Not the dead links that --symlink-install leaves to deleted files.
+        if (entry.path().extension() == ".xml" && std::filesystem::exists(entry.path(), error)) {
+            names.push_back(entry.path().stem().string());
+        }
+    }
+    std::sort(names.begin(), names.end());
+    return names;
 }

@@ -180,16 +180,4 @@
       </Sequence>
     </ForceSuccess>
   </BehaviorTree>
-
-  <TreeNodesModel>
-    <SubTree ID="PassUnseen">
-      <input_port name="frame">gate, by the course map; or start, by guess</input_port>
-      <input_port name="before">x to line up at, 2 m before the gate</input_port>
-      <input_port name="beyond">x to go on to, past it</input_port>
-      <input_port name="aside" default="0.0">y that its middle is at</input_port>
-    </SubTree>
-    <SubTree ID="MakeSure">
-      <input_port name="enough">How sure to be that it was through, up to 1</input_port>
-    </SubTree>
-  </TreeNodesModel>
 </root>

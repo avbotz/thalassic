@@ -98,37 +98,4 @@
       </RetryUntilSuccessful>
     </Sequence>
   </BehaviorTree>
-
-  <TreeNodesModel>
-    <SubTree ID="GoTo">
-      <input_port name="prop">Prop name</input_port>
-      <input_port name="x">Meters along its frame</input_port>
-      <input_port name="y">Meters left</input_port>
-      <input_port name="speed" default="1.0">Fraction of sub_control's speed limits</input_port>
-      <input_port name="tolerance" default="0.25">Meters off that count as there</input_port>
-    </SubTree>
-    <SubTree ID="Find">
-      <input_port name="prop">Prop name, or a prefix ending in *</input_port>
-      <input_port name="view_x" default="-2.5">Meters from it to look at it from, along its x</input_port>
-      <input_port name="view_z" default="-1.1">Depth to look from, odom z</input_port>
-      <input_port name="look_z" default="0.0">Another one to look from in front of where the map has it; 0: the same</input_port>
-      <input_port name="steps" default="1">Times to go on and look again</input_port>
-      <input_port name="step" default="1.5">Meters to go on each time</input_port>
-    </SubTree>
-    <SubTree ID="LookAt">
-      <input_port name="prop">Prop name</input_port>
-      <input_port name="view_x">Meters from it to look from, along its x</input_port>
-      <input_port name="look_z" default="0.0">Depth to look from, odom z; 0: as deep as it is</input_port>
-    </SubTree>
-    <SubTree ID="LookFrom">
-      <input_port name="from">Name of a prop that is known</input_port>
-      <input_port name="x">Meters along its frame</input_port>
-      <input_port name="y">Meters left</input_port>
-    </SubTree>
-    <SubTree ID="FindBelow">
-      <input_port name="prop">Prop name, or a prefix ending in *</input_port>
-      <input_port name="maybe" default="none">What sub_vision calls what may be one: maybe_bin</input_port>
-      <input_port name="timeout_msec" default="45000">How long to spiral</input_port>
-    </SubTree>
-  </TreeNodesModel>
 </root>

@@ -491,15 +491,9 @@ bool MissionNode::load_mission() {
     try {
         BT::BehaviorTreeFactory factory;
         registerNodes(factory);
-        for (const std::string &file : treeFiles()) {
-            try {
-                factory.registerBehaviorTreeFromFile(file);
-            } catch (const std::exception &error) {
-                // Only matters if the mission uses it, which then says so below.
-                RCLCPP_ERROR(get_logger(), "Skipping %s: %s", file.c_str(), error.what());
-            }
-        }
-        // Registered again here, last, so an explicit path's trees win.
+        // Every tree and mission, so that one can run any other as a SubTree, and the defaults of their ports.
+        factory.registerBehaviorTreeFromFile(projectFile());
+        // The mission's again, last, so an explicit path's trees win.
         auto blackboard = BT::Blackboard::create();
         initBlackboard(*blackboard);
         const std::lock_guard<std::mutex> lock(state_mutex);
@@ -761,7 +755,7 @@ void MissionNode::execute() {
             RCLCPP_ERROR(get_logger(), "sub_control does not say that it let go of the vehicle: kill it first.");
             break;
         }
-        std::this_thread::sleep_for(TICK);
+        MissionClock::sleep(TICK);
     }
 }
 

@@ -335,26 +335,4 @@
       </Parallel>
     </Sequence>
   </BehaviorTree>
-
-  <TreeNodesModel>
-    <SubTree ID="VisitOctagon">
-      <input_port name="max_sigma">Meters its place may be uncertain by to surface (1 sigma); 0.0 is any</input_port>
-    </SubTree>
-    <SubTree ID="SurfaceInside">
-      <input_port name="max_sigma">Meters its place may be uncertain by (1 sigma); 0.0 is any</input_port>
-    </SubTree>
-    <SubTree ID="LookFor">
-      <input_port name="prop">Prop name of something on the table</input_port>
-    </SubTree>
-    <SubTree ID="DeliverBoth">
-      <input_port name="role">Whose objects, and basket</input_port>
-    </SubTree>
-    <SubTree ID="Deliver">
-      <input_port name="object">Prop name of the object</input_port>
-      <input_port name="basket">Prop name of the basket</input_port>
-    </SubTree>
-    <SubTree ID="Grab">
-      <input_port name="object">Prop name of the object</input_port>
-    </SubTree>
-  </TreeNodesModel>
 </root>

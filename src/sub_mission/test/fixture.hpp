@@ -67,11 +67,7 @@ class TestClock {
 
 // Every packaged tree and mission, as `mission` registers them.
 inline void registerTrees(BT::BehaviorTreeFactory &factory) {
-    for (const char *directory : {"trees", "missions"}) {
-        for (const auto &entry : std::filesystem::directory_iterator(RESOURCES / directory)) {
-            factory.registerBehaviorTreeFromFile(entry.path());
-        }
-    }
+    factory.registerBehaviorTreeFromFile(RESOURCES / "Project.btproj");
 }
 
 // As the game file has them.

@@ -3,7 +3,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -21,11 +20,11 @@
 #include <string>
 #include <thread>
 #include <tuple>
-#include <typeinfo>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "behaviortree_cpp/xml_parsing.h"
 #include "fixture.hpp"
 #include "std_msgs/msg/bool.hpp"
 
@@ -195,79 +194,39 @@ TEST_F(MissionTest, NoTreeUsesWallTime) {
 
 TEST_F(MissionTest, GrootProjectModelsEveryNode) {
     // Groot2 edits against Project.btproj's models, not the C++.
-    const std::string project = readFile(RESOURCES / "Project.btproj");
-    std::set<std::string> registered;
-    for (const auto &[id, manifest] : factory.manifests()) {
-        if (factory.builtinNodes().count(id) != 0 || manifest.type == BT::NodeType::SUBTREE) {
-            continue;
-        }
-        registered.insert(id);
-        const std::string tag = "<" + BT::toStr(manifest.type) + " ID=\"" + id + "\"";
-        const std::size_t begin = project.find(tag);
-        ASSERT_NE(begin, std::string::npos) << id << " is not modelled";
-        const std::string model = project.substr(begin, project.find("ID=", begin + tag.size()) - begin);
-        for (const auto &[port, info] : manifest.ports) {
-            const std::string declared = "name=\"" + port + "\"";
-            EXPECT_NE(model.find(declared), std::string::npos) << id << "." << port << " is not modelled";
-            if (info.defaultValue().empty()) {
-                continue;
-            }
-            const std::size_t at = model.find(declared);
-            const std::string line = model.substr(at, model.find('>', at) - at);
-            const std::size_t value = line.find("default=\"");
-            ASSERT_NE(value, std::string::npos) << id << "." << port << " has no default in the model";
-            const std::string modelled = line.substr(value + 9, line.find('"', value + 9) - value - 9);
-            const std::string expected = info.defaultValueString();
-            if (info.type() == typeid(double)) {
-                const double a = std::stod(modelled);
-                const double b = std::stod(expected);
-                EXPECT_TRUE(a == b || (std::isnan(a) && std::isnan(b)) || std::fabs(a - b) < 1e-6)
-                    << id << "." << port << " should default to " << expected;
-            } else {
-                EXPECT_EQ(modelled, expected) << id << "." << port;
-            }
-        }
-    }
-    for (const auto &match : findAll(project, R"re(<(Action|Condition|Decorator|Control) ID="(\w+)")re")) {
-        EXPECT_EQ(registered.count(match[2]), 1u) << match[2] << " is modelled but not registered";
-    }
-    for (const auto &[file, xml] : packagedFiles()) {
-        EXPECT_NE(project.find("<include path=\"" + file + "\"/>"), std::string::npos) << file << " is not in it";
-    }
-}
-
-TEST_F(MissionTest, GrootProjectModelsEverySubtree) {
-    // BehaviorTree.CPP checks a SubTree's ports against the model in its file, but lets one it does not know pass.
-    const auto portsOf = [](const std::string &xml, const std::string &id) {
+    const auto ports = [](const std::string &xml) {
         std::set<std::string> ports;
-        for (const auto &model : findAll(xml, "<SubTree ID=\"" + id + "\">([\\s\\S]*?)</SubTree>")) {
-            const std::string body = model[1];
-            for (const auto &port : findAll(body, R"re(name="(\w+)"( default="[^"]*")?)re")) {
-                ports.insert(port[0]);
+        std::string node;
+        std::istringstream lines(xml.substr(xml.find("<TreeNodesModel>")));
+        for (std::string line; std::getline(lines, line);) {
+            node = line.find(" ID=") != std::string::npos ? line : node;
+            if (line.find("put_port") != std::string::npos && node.find("<SubTree") == std::string::npos) {
+                ports.insert(node + "\n" + std::regex_replace(line, std::regex(R"re( type="[^"]*")re"), ""));
             }
         }
         return ports;
     };
+    EXPECT_EQ(ports(readFile(RESOURCES / "Project.btproj")), ports(BT::writeTreeNodesModelXML(factory)));
+}
+
+TEST_F(MissionTest, GrootProjectModelsEveryTree) {
+    // The trees have the defaults of their ports from there, and BehaviorTree.CPP lets a port pass that it does not
+    // know.
     const std::string project = readFile(RESOURCES / "Project.btproj");
-    const auto files = packagedFiles();
-    for (const auto &[file, xml] : files) {
+    const auto model = [&](const std::string &id) {
+        const std::size_t begin = project.find("<SubTree ID=\"" + id + "\"");
+        return begin == std::string::npos ? "" : project.substr(begin, project.find(" ID=", begin + 12) - begin);
+    };
+    for (const auto &[file, xml] : packagedFiles()) {
+        EXPECT_NE(project.find("<include path=\"" + file + "\"/>"), std::string::npos) << file << " is not in it";
         for (const auto &tree : findAll(xml, R"re(<BehaviorTree ID="(\w+)")re")) {
-            const std::string id = tree[1];
-            if (file.starts_with("trees/")) {
-                EXPECT_NE(project.find("<SubTree ID=\"" + id + "\""), std::string::npos) << id << " is not modelled";
-            }
-            const std::string models = xml.substr(std::min(xml.find("<TreeNodesModel>"), xml.size()));
-            EXPECT_EQ(portsOf(models, id), portsOf(project, id)) << id << " in " << file << " and in the project";
+            EXPECT_TRUE(file.starts_with("missions/") || !model(tree[1]).empty()) << tree[1] << " is not modelled";
         }
-        const std::string trees = xml.substr(0, xml.find("<TreeNodesModel>"));
-        for (const auto &use : findAll(trees, R"re(<SubTree ID="(\w+)"([^>]*)>)re")) {
+        for (const auto &use : findAll(xml, R"re(<SubTree ID="(\w+)"([^>]*)>)re")) {
             const std::string attributes = use[2];
-            for (const auto &port : findAll(attributes, R"re(\s([a-z]\w*)=")re")) {
-                bool known = false;
-                for (const std::string &declared : portsOf(project, use[1])) {
-                    known = known || declared.starts_with("name=\"" + port.str(1) + "\"");
-                }
-                EXPECT_TRUE(known) << file << ": " << use[1] << " has no port " << port[1];
+            for (const auto &port : findAll(attributes, R"re(\s([a-z]\w*)=)re")) {
+                EXPECT_NE(model(use[1]).find("name=\"" + port.str(1) + "\""), std::string::npos)
+                    << file << ": " << use[1] << " has no port " << port[1];
             }
         }
     }

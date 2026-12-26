@@ -162,13 +162,4 @@
       <Wait msec="1500"/>
     </Sequence>
   </BehaviorTree>
-
-  <TreeNodesModel>
-    <SubTree ID="Shoot">
-      <input_port name="opening">Prop name of the opening</input_port>
-      <input_port name="y">Where a hole of that size is on the board, meters left of its middle</input_port>
-      <input_port name="z">and above it</input_port>
-      <input_port name="tolerance">Meters off the opening's middle that will do</input_port>
-    </SubTree>
-  </TreeNodesModel>
 </root>

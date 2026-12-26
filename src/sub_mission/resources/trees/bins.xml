@@ -281,16 +281,4 @@
       </Sequence>
     </Fallback>
   </BehaviorTree>
-
-  <TreeNodesModel>
-    <SubTree ID="DropInto">
-      <input_port name="bin">Crate to drop the next marker into</input_port>
-    </SubTree>
-    <SubTree ID="LookAndDrop">
-      <input_port name="bin">Crate to look for, or bin_SURVEY_* for either</input_port>
-    </SubTree>
-    <SubTree ID="DropAnywhere">
-      <input_port name="bin">Crate to go by the map to, if none has been seen</input_port>
-    </SubTree>
-  </TreeNodesModel>
 </root>
