@@ -36,7 +36,7 @@
       <!-- A random pinger pays 500 for doing the task it marks first, and 1500 for the other one after. Unheard, the
            torpedoes are right half the time, and nearer. -->
       <Fallback name="first">
-        <NearestProp to="pinger" among="torpedo_board;octagon" prop="{first}"/>
+        <ReadLabel prop="pinger" label="at" value="{first}"/>
         <Script code="first := 'torpedo_board'"/>
       </Fallback>
       <ForceSuccess _skipIf="first != 'octagon'">

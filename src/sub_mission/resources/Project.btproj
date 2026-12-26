@@ -148,11 +148,6 @@
             <input_port name="timeout_msec" default="0">FAILURE after this long; 0 scales it with the move</input_port>
             <input_port name="optional" default="false">SUCCESS whatever comes of it</input_port>
         </Action>
-        <Action ID="NearestProp">
-            <input_port name="to">Prop name</input_port>
-            <input_port name="among">Prop names, ; between them</input_port>
-            <output_port name="prop">The one it is by</output_port>
-        </Action>
         <SubTree ID="Objects"/>
         <SubTree ID="Octagon"/>
         <SubTree ID="OursInSight">

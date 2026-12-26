@@ -414,54 +414,6 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
     static constexpr double NEAR = 0.4;
 };
 
-// Which of several props another one is by: what the pinger marks. What it says of that itself, its label `at`, comes
-// first: its bearings tell the tasks apart long before its place is known. Without it, only one that is next to it.
-class NearestProp : public MissionAction<BT::SyncActionNode> {
-   public:
-    using MissionAction::MissionAction;
-
-    static BT::PortsList providedPorts() {
-        return {BT::InputPort<std::string>("to", "Prop name"),
-                BT::InputPort<std::string>("among", "Prop names, ; between them"),
-                BT::OutputPort<std::string>("prop", "The one it is by")};
-    }
-
-    BT::NodeStatus tick() override {
-        std::string to, among;
-        if (!read("to", to) || !read("among", among)) {
-            return BT::NodeStatus::FAILURE;
-        }
-        std::string by;
-        if (const Prop *marker = mission.prop(to, 1)) {  // heard, not only on a map
-            double least = BESIDE;
-            for (const auto &part : BT::splitString(among, ';')) {
-                const std::string candidate(part);
-                double away = least;
-                if (candidate == label(*marker, "at")) {
-                    away = 0.0;
-                } else if (const Prop *prop = mission.prop(candidate)) {
-                    const Pose off = into(origin(*prop), origin(*marker));
-                    away = std::hypot(off[X], off[Y]);
-                }
-                if (away < least) {
-                    least = away;
-                    by = candidate;
-                }
-            }
-        }
-        if (by.empty()) {
-            RCLCPP_WARN(logger(), "%s: no telling what the %s is by.", name().c_str(), to.c_str());
-            return BT::NodeStatus::FAILURE;
-        }
-        RCLCPP_INFO(logger(), "%s: the %s is by the %s.", name().c_str(), to.c_str(), by.c_str());
-        setOutput("prop", by);
-        return BT::NodeStatus::SUCCESS;
-    }
-
-   private:
-    static constexpr double BESIDE = 3.0;  // m
-};
-
 }  // namespace
 
 void registerPropNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission) {
@@ -470,5 +422,4 @@ void registerPropNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission) {
     factory.registerNodeType<ReadLabel>("ReadLabel", std::ref(mission));
     factory.registerNodeType<Locate>("Locate", std::ref(mission));
     factory.registerNodeType<LaneTaken>("LaneTaken", std::ref(mission));
-    factory.registerNodeType<NearestProp>("NearestProp", std::ref(mission));
 }

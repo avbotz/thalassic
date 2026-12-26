@@ -1417,27 +1417,6 @@ TEST_F(MissionTest, ReadLabelWritesWhatItSays) {
     EXPECT_EQ(other.tickExactlyOnce(), Status::FAILURE);
 }
 
-TEST_F(MissionTest, NearestPropNeedsAPingerThatWasHeard) {
-    see({makeProp("torpedo_board", 10.0, 0.0, -1.2, 0.0, 0), makeProp("octagon", 14.0, 5.0, 0.0)});
-    const auto ask = [&](const std::string &among) {
-        auto t = tree("<NearestProp to=\"pinger\" among=\"" + among + "\" prop=\"{it}\"/>");
-        return t.tickExactlyOnce() == Status::SUCCESS ? t.rootBlackboard()->get<std::string>("it") : "";
-    };
-    EXPECT_EQ(ask("torpedo_board;octagon"), "");
-    MissionNode::PropArray heard;
-    heard.props = {makeProp("pinger", 13.5, 4.0, -2.1, 0.0, 0)};
-    node->props_callback(node->acoustics, heard);
-    EXPECT_EQ(ask("torpedo_board;octagon"), "");
-    heard.props = {makeProp("pinger", 13.5, 4.0, -2.1)};
-    node->props_callback(node->acoustics, heard);
-    EXPECT_EQ(ask("torpedo_board;octagon"), "octagon");
-    EXPECT_EQ(ask("torpedo_board;table"), "") << "not next to it";
-    // Its bearings know better than its position.
-    addLabel(heard.props[0], "at", "torpedo_board");
-    node->props_callback(node->acoustics, heard);
-    EXPECT_EQ(ask("octagon;torpedo_board"), "torpedo_board");
-}
-
 TEST_F(MissionTest, LocateGivesAPlaceInAPropsFrame) {
     see({makeProp("slalom_1", 5.0, 2.0, -1.2, M_PI_2), makeProp("gate", 5.0, 0.0, -0.2)});
     auto t = tree(R"(<Sequence><Locate prop="gate" frame="slalom_1" x="{gx}" y="{gy}"/>

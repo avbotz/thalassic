@@ -44,10 +44,8 @@
           <PropSeen name="still_known" prop="octagon" min_seen="0"/>
         </Sequence>
         <Sequence name="by_the_pinger">
-          <PropSeen prop="pinger" min_seen="1"/>
-          <Inverter name="unless_it_is_the_boards">
-            <NearestProp to="pinger" among="torpedo_board" prop="{by}"/>
-          </Inverter>
+          <ReadLabel prop="pinger" label="at" value="{by}"/>
+          <ScriptCondition code="by == 'octagon'"/>
           <SubTree ID="GoTo" prop="pinger" x="0.0" y="0.0"/>
           <SubTree ID="Find" prop="octagon" view_z="-0.75" steps="0"/>
         </Sequence>
