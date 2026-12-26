@@ -42,7 +42,9 @@
         <Action ID="DropMarker">
             <input_port name="id">0 or 1, and 0 first, as one servo opens both tubes; {@torpedo} and {@marker} are the next</input_port>
         </Action>
-        <SubTree ID="FaceBoard"/>
+        <SubTree ID="FaceBoard">
+            <input_port name="insist">1 to go on even if it is out of sight then</input_port>
+        </SubTree>
         <SubTree ID="FillBins"/>
         <SubTree ID="Find">
             <input_port name="prop">Prop name, or a prefix ending in *</input_port>
@@ -64,7 +66,9 @@
         <Action ID="FireTorpedo">
             <input_port name="id">0 or 1, and 0 first, as one servo opens both tubes; {@torpedo} and {@marker} are the next</input_port>
         </Action>
-        <SubTree ID="FireTorpedoes"/>
+        <SubTree ID="FireTorpedoes">
+            <input_port name="insist">1 to fire even if the board is out of sight by then</input_port>
+        </SubTree>
         <SubTree ID="Gate"/>
         <SubTree ID="GoTo">
             <input_port name="prop">Prop name</input_port>

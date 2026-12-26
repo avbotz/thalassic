@@ -8,27 +8,32 @@
 <root BTCPP_format="4">
   <BehaviorTree ID="Torpedoes">
     <Task name="torpedoes" budget_sec="210" reserve_sec="90" props="torpedo_board;opening_*">
-      <SubTree ID="FireTorpedoes"/>
+      <SubTree ID="FireTorpedoes" insist="0"/>
     </Task>
   </BehaviorTree>
 
+  <!-- Those there are left. Once the board is lost from sight it is where the course map has it, which may be a meter off:
+       a torpedo is better kept for later then, unless there is no later ({insist}). -->
   <BehaviorTree ID="FireTorpedoes">
     <Sequence name="fire_torpedoes">
-      <SubTree ID="FaceBoard"/>
+      <SubTree ID="FaceBoard" insist="{insist}"/>
       <!-- The role may turn out to be the other one now, or that it has to go back to the gate. -->
       <SubTree ID="TellTheLane"/>
       <Locate frame="torpedo_board" x="{away}"/>
-      <SubTree ID="FaceBoard" _skipIf="away &gt; -4"/>
+      <SubTree ID="FaceBoard" insist="{insist}" _skipIf="away &gt; -4"/>
       <Script code="large := 'opening_' .. @role .. '_large'; small := 'opening_' .. @role .. '_small'"/>
       <ForceSuccess _skipIf="@torpedo &gt; 0">
         <SubTree ID="Shoot" opening="{large}" y="{@hole_large_y}" z="{@hole_large_z}" tolerance="0.025"/>
       </ForceSuccess>
       <ForceSuccess>
         <Sequence name="next_one">
-          <!-- Once it is lost from sight it is where the course map has it, which may be a meter off. -->
-          <ForceSuccess>
-            <WaitForProp prop="torpedo_board" max_sigma="0.15" timeout_msec="8000"/>
-          </ForceSuccess>
+          <!-- Out of sight for a little longer, it would go through the large one again. -->
+          <RetryUntilSuccessful name="twice" num_attempts="2">
+            <Fallback name="still_in_sight">
+              <WaitForProp prop="torpedo_board" max_sigma="0.15" timeout_msec="8000"/>
+              <ScriptCondition name="or_never" code="insist &gt; 0"/>
+            </Fallback>
+          </RetryUntilSuccessful>
           <SubTree ID="Shoot" opening="{small}" y="{@hole_small_y}" z="{@hole_small_z}" tolerance="0.015"/>
         </Sequence>
       </ForceSuccess>
@@ -47,9 +52,10 @@
       <Move name="square_up" optional="true" frame="torpedo_board" tool="front_camera_link" x="-1.1" y="0.0" z="0.0"
             yaw="0.0" tolerance="0.1" angle_tolerance="0.035" timeout_msec="20000" blind="true"/>
       <!-- What was seen from further away is not exact enough. A sub_vision that just died is back within that time. -->
-      <ForceSuccess>
+      <Fallback name="fresh_look">
         <WaitForProp prop="torpedo_board" fresh="10" timeout_msec="20000"/>
-      </ForceSuccess>
+        <ScriptCondition name="or_never" code="insist &gt; 0"/>
+      </Fallback>
     </Sequence>
   </BehaviorTree>
 

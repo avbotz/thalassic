@@ -434,7 +434,10 @@ unseen=bin_
 unseen=torpedo_board unseen=opening_
 unseen=path_)",
      "gate:100 surface:400 home:300 t:899"},
-    {"WhatWasMissedGetsASecondChance", "map=-1 layout=semi_A dark_from=45 dark_to=150",
+    // No model finds anything while it passes the bins, or while it would shoot.
+    {"WhatWasMissedGetsASecondChance", R"(map=-1
+layout=semi_A dark_from=45 dark_to=150
+layout=M2 dark_from=90 dark_to=220)",
      "torpedo:2000 surface:800 home:300"},
     {"RowsNotFoundAtFirst", "map=-1 late=slalom_:150", "slalom_:1800 home:300 time:200"},
     {"WithNothingToLetGo", "fitted=", "slalom_:1800 surface:800 home:300 t:200"},
