@@ -18,23 +18,12 @@
 #include <geometry_msgs/msg/vector3.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
-#include <std_srvs/srv/set_bool.hpp>
 
 #include <Eigen/Geometry>
 
 class Stonefish : public ::testing::Test {
    protected:
-    using SetBool = std_srvs::srv::SetBool;
     using Parameters = std::vector<rclcpp::Parameter>;
-
-    // What holds a body in its place until it is asked to let go.
-    struct Glue {
-        rclcpp::Service<SetBool>::SharedPtr service;
-        bool holds = true;
-        bool stuck = false;
-        int asked = 0;
-        double asked_at = 0.0;  // [s] the last time
-    };
 
     struct Answer {
         bool success = false;
@@ -123,19 +112,6 @@ class Stonefish : public ::testing::Test {
         settle();
     }
 
-    Glue& glue(const std::string& name) {
-        Glue& glue = glues[name];
-        glue.service = world->create_service<SetBool>(
-            name, [&](const std::shared_ptr<SetBool::Request> request, std::shared_ptr<SetBool::Response> response) {
-                ++glue.asked;
-                glue.asked_at = now().seconds();
-                response->success = !glue.stuck;
-                response->message = glue.stuck ? "no such joint" : "";
-                glue.holds = glue.stuck ? glue.holds : request->data;
-            });
-        return glue;
-    }
-
     // Until it is answered.
     template <class Service>
     Answer ask(const std::string& name, const typename Service::Request& request) {
@@ -157,7 +133,6 @@ class Stonefish : public ::testing::Test {
 
     rclcpp::Node::SharedPtr world = std::make_shared<rclcpp::Node>("stonefish");
     std::shared_ptr<rclcpp::Node> component;
-    std::map<std::string, Glue> glues;
 
    private:
     rclcpp::executors::SingleThreadedExecutor executor;

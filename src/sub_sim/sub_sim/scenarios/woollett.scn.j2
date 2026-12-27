@@ -337,12 +337,13 @@
 
   {%- if "octagon" in areas[dock.area] %}
 
-  <!-- sim_grabber activates one by its service to hold its object while the jaws are closed -->
+  <!-- Holds an object while both jaws are closed on it: Stonefish's friction alone would not -->
   {% for name in objects %}
   <glue name="grasp_{{ name }}" activated="false">
     <first_body name="{{ robot_name }}/base_link_ned" />
     <second_body name="{{ name }}" />
-    <ros_service topic="/{{ robot_name }}/sim/grasp/{{ name }}/glue" />
+    <jaw joint="{{ robot_name }}/left_grabber_joint" />
+    <jaw joint="{{ robot_name }}/right_grabber_joint" />
   </glue>
   {% endfor %}
   {%- endif %}

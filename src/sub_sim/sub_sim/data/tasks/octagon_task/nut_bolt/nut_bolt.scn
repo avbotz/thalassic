@@ -19,7 +19,7 @@
     <mass value="0.2075" />
     <look name="nut_bolt" />
 
-    <!-- Its middle, for sim_grabber, sim_perception and sim_referee -->
+    <!-- Its middle, for sim_perception and sim_referee -->
     <sensor name="odometry" rate="10.0" type="odometry">
       <origin xyz="0 0 0" rpy="0 0 0" />
       <ros_publisher topic="/sim/objects/nut_bolt/odometry" />
