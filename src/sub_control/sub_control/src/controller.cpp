@@ -55,11 +55,10 @@ Vector6d VehicleModel::drag(const Vector6d& nu) const {
 }
 
 void MotionController::clamp_integrals() {
-    for (int i = 0; i < 3; ++i) {
-        integral_world_[i] = std::clamp(integral_world_[i], -gains_.integral_limit[i], gains_.integral_limit[i]);
-        integral_body_rotation_[i] =
-            std::clamp(integral_body_rotation_[i], -gains_.integral_limit[3 + i], gains_.integral_limit[3 + i]);
-    }
+    const Eigen::Vector3d linear = gains_.integral_limit.head<3>();
+    const Eigen::Vector3d angular = gains_.integral_limit.tail<3>();
+    integral_world_ = integral_world_.cwiseMax(-linear).cwiseMin(linear);
+    integral_body_rotation_ = integral_body_rotation_.cwiseMax(-angular).cwiseMin(angular);
 }
 
 void MotionController::reset() {

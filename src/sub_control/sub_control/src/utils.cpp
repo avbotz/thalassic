@@ -26,7 +26,7 @@ Curve curve_at(const CurvePerVoltage& measured, double voltage) {
         (voltage - THRUST_VOLTAGES[upper - 1]) / (THRUST_VOLTAGES[upper] - THRUST_VOLTAGES[upper - 1]);
     Curve curve{};
     for (size_t i = 0; i < curve.size(); ++i) {
-        curve[i] = measured[upper - 1][i] + fraction * (measured[upper][i] - measured[upper - 1][i]);
+        curve[i] = std::lerp(measured[upper - 1][i], measured[upper][i], fraction);
     }
     return curve;
 }
@@ -36,7 +36,7 @@ double interpolate(const Curve& curve, double command) {
     command = std::clamp(command, THRUST_COMMANDS.front(), THRUST_COMMANDS.back());
     const size_t i = upper_point(THRUST_COMMANDS, command);
     const double fraction = (command - THRUST_COMMANDS[i - 1]) / (THRUST_COMMANDS[i] - THRUST_COMMANDS[i - 1]);
-    return curve[i - 1] + fraction * (curve[i] - curve[i - 1]);
+    return std::lerp(curve[i - 1], curve[i], fraction);
 }
 
 Curve active_curve = curve_at(THRUST_FORCES, DEFAULT_THRUSTER_VOLTAGE);
@@ -70,7 +70,7 @@ double force_to_norm(double force_n) {
         i += side;
     }
     const double t = (force_n - active_curve[i - side]) / (active_curve[i] - active_curve[i - side]);
-    return THRUST_COMMANDS[i - side] + t * (THRUST_COMMANDS[i] - THRUST_COMMANDS[i - side]);
+    return std::lerp(THRUST_COMMANDS[i - side], THRUST_COMMANDS[i], t);
 }
 
 double norm_to_force(double normalized) { return std::isnan(normalized) ? 0.0 : interpolate(active_curve, normalized); }
@@ -96,15 +96,7 @@ Eigen::Quaterniond quaternion_from_rpy(const Eigen::Vector3d& rpy) {
 }
 
 Eigen::Vector3d rpy_from_quaternion(const Eigen::Quaterniond& q) {
-    const Eigen::Quaterniond n = q.normalized();
-    const double w = n.w();
-    const double x = n.x();
-    const double y = n.y();
-    const double z = n.z();
-    const double roll = std::atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y));
-    const double pitch = std::asin(std::clamp(2.0 * (w * y - z * x), -1.0, 1.0));
-    const double yaw = std::atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z));
-    return {roll, pitch, yaw};
+    return q.normalized().toRotationMatrix().canonicalEulerAngles(2, 1, 0).reverse();
 }
 
 Eigen::Vector3d attitude_error(const Eigen::Quaterniond& target, const Eigen::Quaterniond& current) {

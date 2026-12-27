@@ -6,6 +6,7 @@
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <tf2/exceptions.hpp>
 #include <tf2/time.hpp>
+#include <tf2_eigen/tf2_eigen.hpp>
 
 #include <time.h>
 #include <unistd.h>
@@ -57,8 +58,16 @@ Vector6d vector6(const std::vector<double>& v) { return Eigen::Map<const Vector6
 
 ShaperLimits shaper_limits(const std::vector<double>& v) { return {v[0], v[1], v[2]}; }
 
-// normalized() leaves a zero quaternion zero, which would read as level at yaw 0.
-bool is_rotation(const Eigen::Quaterniond& q) { return std::isfinite(q.norm()) && q.norm() > 1e-6; }
+// A message's vector or quaternion; quaternions come out normalized.
+template <class T>
+T eigen(const auto& msg) {
+    T value;
+    tf2::fromMsg(msg, value);
+    return value;
+}
+
+// Normalizing leaves a zero quaternion zero, which would read as level at yaw 0.
+bool is_rotation(const Eigen::Quaterniond& normalized) { return normalized.norm() > 0.5; }
 
 // [s] since boot, which no clock step changes and another process can compare with.
 double uptime() {
@@ -270,10 +279,10 @@ void SubControl::update_health() {
 void SubControl::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, const rclcpp::MessageInfo& info) {
     const auto& p = msg->pose.pose;
     const auto& t = msg->twist.twist;
-    const Eigen::Vector3d position(p.position.x, p.position.y, p.position.z);
-    const Eigen::Quaterniond orientation(p.orientation.w, p.orientation.x, p.orientation.y, p.orientation.z);
-    const Eigen::Vector3d velocity(t.linear.x, t.linear.y, t.linear.z);
-    const Eigen::Vector3d rates(t.angular.x, t.angular.y, t.angular.z);
+    const auto position = eigen<Eigen::Vector3d>(p.position);
+    const auto orientation = eigen<Eigen::Quaterniond>(p.orientation);
+    const auto velocity = eigen<Eigen::Vector3d>(t.linear);
+    const auto rates = eigen<Eigen::Vector3d>(t.angular);
     if (!position.allFinite() || !is_rotation(orientation) || !velocity.allFinite() || !rates.allFinite()) {
         RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
                              "ignoring odometry with NaN/inf or no orientation in it");
@@ -283,7 +292,7 @@ void SubControl::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, con
     base_frame_ = msg->child_frame_id;
     VehicleState state = state_;
     state.position = position;
-    state.orientation = orientation.normalized();
+    state.orientation = orientation;
     state.linear_velocity = velocity;
     if (age(imu_rate_time_, this->now()) > GYRO_FRESH) {
         state.angular_velocity = rates;
@@ -332,9 +341,8 @@ double SubControl::imu_heading(const rclcpp::Time& stamp) const {
 
 void SubControl::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg) {
     // The gyro is the freshest, least filtered rate, so rate feedback uses it rather than the EKF's copy.
-    const Eigen::Vector3d rates(msg->angular_velocity.x, msg->angular_velocity.y, msg->angular_velocity.z);
-    const auto& q = msg->orientation;
-    const Eigen::Quaterniond orientation(q.w, q.x, q.y, q.z);
+    const auto rates = eigen<Eigen::Vector3d>(msg->angular_velocity);
+    const auto orientation = eigen<Eigen::Quaterniond>(msg->orientation);
     if (!rates.allFinite() || !is_rotation(orientation)) {
         RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
                              "ignoring IMU data with NaN/inf or no orientation in it");
@@ -348,8 +356,7 @@ void SubControl::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg) {
         }
         try {
             const auto tf = tf_buffer_->lookupTransform(base_frame_, msg->header.frame_id, tf2::TimePointZero);
-            const auto& r = tf.transform.rotation;
-            imu_to_base_ = Eigen::Quaterniond(r.w, r.x, r.y, r.z).normalized();
+            imu_to_base_ = eigen<Eigen::Quaterniond>(tf.transform.rotation);
         } catch (const tf2::TransformException& e) {
             RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000,
                                  "no transform from %s to %s yet (%s); using the EKF's rates",
@@ -358,7 +365,7 @@ void SubControl::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg) {
         }
     }
     state_.angular_velocity = *imu_to_base_ * rates;
-    imu_yaw_ = rpy_from_quaternion(orientation.normalized() * imu_to_base_->conjugate()).z();
+    imu_yaw_ = rpy_from_quaternion(orientation * imu_to_base_->conjugate()).z();
     imu_rate_time_ = imu_time_;
 }
 
@@ -457,7 +464,6 @@ void SubControl::request_pose_reset(const rclcpp::Time& now) {
     // Not depth (pressure) or roll/pitch (gravity): the EKF would only jump back.
     const Eigen::Vector3d rpy = rpy_from_quaternion(state_.orientation);
     reset_origin_ = reset_origin_ * Eigen::Translation2d(state_.position.head<2>()) * Eigen::Rotation2Dd(rpy.z());
-    const Eigen::Quaterniond level_heading = quaternion_from_rpy({rpy.x(), rpy.y(), 0.0});
     auto request = std::make_shared<robot_localization::srv::SetPose::Request>();
     request->pose.header.frame_id = odom_frame_;
     request->pose.header.stamp = now;
@@ -466,10 +472,7 @@ void SubControl::request_pose_reset(const rclcpp::Time& now) {
     // reference for its depth.
     const double least = seeded_ ? 0.0 : 0.5 * params_.safety.depth.z_feedback_off_above;
     request->pose.pose.covariance[14] = std::isfinite(z_variance_) ? std::max(z_variance_, least) : 1e6;
-    request->pose.pose.pose.orientation.w = level_heading.w();
-    request->pose.pose.pose.orientation.x = level_heading.x();
-    request->pose.pose.pose.orientation.y = level_heading.y();
-    request->pose.pose.pose.orientation.z = level_heading.z();
+    request->pose.pose.pose.orientation = tf2::toMsg(quaternion_from_rpy({rpy.x(), rpy.y(), 0.0}));
     // A late reply to an earlier request (killed and released since) confirms nothing about this one.
     set_pose_client_->async_send_request(
         request, [this, requested = now](rclcpp::Client<robot_localization::srv::SetPose>::SharedFuture) {
@@ -954,9 +957,7 @@ void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
     geometry_msgs::msg::TwistStamped msg;
     msg.header.stamp = now;
     msg.header.frame_id = base_frame_;
-    msg.twist.linear.x = velocity.x();
-    msg.twist.linear.y = velocity.y();
-    msg.twist.linear.z = velocity.z();
+    tf2::toMsg(velocity, msg.twist.linear);
     expected_velocity_pub_->publish(msg);
 
     // Not while the DVL can be heard, even if the EKF rejects it: it accepts it again only once it is unsure enough.
