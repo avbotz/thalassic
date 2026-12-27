@@ -19,8 +19,5 @@ def open_bag(bag: Path) -> rosbag2_py.SequentialReader:
             f"If it was cut off: ros2 bag reindex {bag}"
         )
     reader = rosbag2_py.SequentialReader()
-    reader.open(
-        rosbag2_py.StorageOptions(uri=str(bag), storage_id=""),
-        rosbag2_py.ConverterOptions("cdr", "cdr"),
-    )
+    reader.open_uri(str(bag))
     return reader
