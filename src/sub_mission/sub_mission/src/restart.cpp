@@ -24,7 +24,6 @@ void handle_signal(int) { shutdown_requested = 1; }
 
 int main(int argc, char **argv) {
     // SIGINT/SIGTERM handled here, not by rclcpp, so the mission process is stopped before this one exits.
-    RCLCPP_INFO(rclcpp::get_logger("restart"), "Init node");
     rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);

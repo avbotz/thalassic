@@ -24,7 +24,6 @@ void handle_signal(int) {
 
 int main(int argc, char** argv) {
     // SIGINT/SIGTERM go through MissionNode::interrupt, not rclcpp shutdown, so the mission can still stop the vehicle.
-    RCLCPP_INFO(rclcpp::get_logger("mission"), "Init node");
     rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
     std::shared_ptr<MissionNode> node;
     try {

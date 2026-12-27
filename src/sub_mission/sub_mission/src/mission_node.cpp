@@ -203,7 +203,7 @@ void MissionNode::status_callback(const ControllerStatus &msg) {
 void MissionNode::reset_callback(const PoseReset &msg) {
     const std::lock_guard<std::mutex> lock(state_mutex);
     const bool first = !zeroed;
-    zeroed = rclcpp::Time(msg.header.stamp, RCL_ROS_TIME);
+    zeroed = msg.header.stamp;
     if (resume && state == StatusMsg::WAITING) {
         if (first && (msg.new_run ? zeroed->nanoseconds() == progress.run : msg.count == progress.resets)) {
             return;  // the run to carry on with already knows this one
@@ -250,8 +250,7 @@ void MissionNode::props_callback(PropSet &props, const PropArray &msg, const Pro
         prop.pose.covariance = tf2::transformCovariance(prop.pose.covariance, turn);
         prop.pose.pose.position.x = pose[X];
         prop.pose.pose.position.y = pose[Y];
-        prop.pose.pose.orientation.z = std::sin(pose[YAW] / 2.0);
-        prop.pose.pose.orientation.w = std::cos(pose[YAW] / 2.0);
+        prop.pose.pose.orientation = tf2::toMsg(tf2::Quaternion(tf2::Vector3(0.0, 0.0, 1.0), pose[YAW]));
     }
     props.update(in_run, publisher);
 }
@@ -304,11 +303,9 @@ const tf2::Transform *MissionNode::tool(const std::string &name) {
     // Frames share the robot's prefix, marlin_v3/.
     const std::string &base = vehicle.base_frame;
     try {
-        const auto found =
-            tf_buffer.lookupTransform(base, base.substr(0, base.rfind('/') + 1) + name, tf2::TimePointZero).transform;
-        const tf2::Transform transform(
-            tf2::Quaternion(found.rotation.x, found.rotation.y, found.rotation.z, found.rotation.w),
-            tf2::Vector3(found.translation.x, found.translation.y, found.translation.z));
+        const std::string frame = base.substr(0, base.rfind('/') + 1) + name;
+        tf2::Transform transform;
+        tf2::fromMsg(tf_buffer.lookupTransform(base, frame, tf2::TimePointZero).transform, transform);
         return &tools.emplace(name, transform).first->second;
     } catch (const tf2::TransformException &error) {
         RCLCPP_ERROR(get_logger(), "No %s on the vehicle: %s", name.c_str(), error.what());
@@ -551,7 +548,7 @@ std::string MissionNode::missing() const {
 
 bool MissionNode::activate() {
     const auto asked = std::chrono::steady_clock::now();
-    auto next_log = asked;
+    rclcpp::Clock steady(RCL_STEADY_TIME);          // the simulator's may not have started yet
     std::optional<MissionClock::time_point> ready;  // since when nothing is missing
     while (rclcpp::ok() && !interrupted) {
         std::string waiting;
@@ -582,10 +579,7 @@ bool MissionNode::activate() {
             }
         } else {
             ready.reset();
-            if (std::chrono::steady_clock::now() >= next_log) {
-                RCLCPP_INFO(get_logger(), "Waiting for %s...", waiting.c_str());
-                next_log += 5s;
-            }
+            RCLCPP_INFO_THROTTLE(get_logger(), steady, 5000, "Waiting for %s...", waiting.c_str());
         }
         std::this_thread::sleep_for(20ms);
     }
