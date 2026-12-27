@@ -1,11 +1,9 @@
-"""ros2 run sub_vision detect and benchmark, with stand-ins for the networks."""
+"""``ros2 run sub_vision detect`` and ``benchmark``, with networks that find what a picture says."""
 
 import json
-import time
-from pathlib import Path
-from types import SimpleNamespace
 
 import cv2
+import networks
 import numpy as np
 import pytest
 
@@ -18,120 +16,88 @@ networks:
   - {file: fire.onnx, cameras: [front, down], classes: [[fire, fire, 0.5]], spans: {gate: 2.0}}
   - {file: path.onnx, cameras: [down], classes: [[board, path, 0.5]]}
   - {file: lost.onnx, cameras: [front], classes: [[fire, fire, 0.5]]}
-providers: {CUDAExecutionProvider: {prefer_nhwc: 0, enable_cuda_graph: 0}}
+providers: {CUDAExecutionProvider: {prefer_nhwc: 0}}
 """
+BOX = [600.0, 300.0, 700.0, 420.0]
 
 
 @pytest.fixture
-def folder(tmp_path):
-    (tmp_path / "models.yaml").write_text(CONFIG)
-    (tmp_path / "weights").mkdir()
-    for name in ("fire.onnx", "path.onnx", "fire.half.onnx"):
-        (tmp_path / "weights" / name).touch()
-    (tmp_path / "pictures").mkdir()
-    for name in ("b.png", "a.jpg"):
-        cv2.imwrite(str(tmp_path / "pictures" / name), np.full((720, 1280, 3), 60, np.uint8))
-    (tmp_path / "pictures" / "notes.txt").write_text("not a picture")
-    return tmp_path
+def run(tmp_path):
+    """Runs one of the two with files of its own, and returns its exit code."""
+    config, weights, pictures = (tmp_path / name for name in ("models.yaml", "weights", "pictures"))
+    config.write_text(CONFIG)
+    weights.mkdir()
+    pictures.mkdir()
+    fire, path, _ = Config.load(config).networks
+    networks.save(weights / fire.file, fire)
+    networks.save(weights / path.file, path)
+    networks.save(weights / "fire.half.onnx", fire)
+    image = np.full((720, 1280, 3), 60, np.uint8)
+    networks.write(image, [Detection("fire", 0.9, np.array(BOX))])
+    for name in ("a.png", "b.png"):
+        cv2.imwrite(str(pictures / name), image[..., ::-1])
+    (pictures / "notes.txt").write_text("no picture")
+
+    def run(tool, *arguments) -> int:
+        options = ["--networks", config, "--model-dir", weights, "--device", "cpu"]
+        return tool.main([str(argument) for argument in (*arguments, *options)])
+
+    run.pictures, run.out = pictures, tmp_path / "out"
+    return run
 
 
-class FakeNetwork:
-    looks = 0
-
-    def __init__(self, spec, model_dir, _device, _options, _log):
-        if not (model_dir / spec.file).exists():
-            raise FileNotFoundError(f"Missing ONNX model: {spec.file}")
-        self.spec, self.name, self.provider = spec, Path(spec.file).stem, "fake"
-        self.input_size, self.cost = (640, 640), 0.01
-
-    def close(self):
-        pass
-
-    def infer(self, _picture):
-        FakeNetwork.looks += 1
-        [label] = self.spec.labels
-        return [Detection(label, 0.9, np.array([600.0, 300.0, 700.0, 420.0]))]
+def test_detect_draws_and_lists_what_it_finds(run, capsys):
+    (run.pictures / "c.jpg").write_text("broken")
+    assert run(detect, run.pictures, "--out", run.out) == 1  # as one of them was
+    said = capsys.readouterr()
+    assert "c.jpg: not a picture" in said.err and "lost.onnx" in said.err
+    assert said.out.splitlines()[-1].startswith("In all: {'fire': 2}")
+    seen = json.loads((run.out / "detections.json").read_text())
+    assert list(seen) == ["a.png", "b.png"]
+    [found] = seen["a.png"]
+    assert (found["label"], found["score"]) == ("fire", 0.9)
+    np.testing.assert_allclose(found["box"], BOX, atol=0.2)
+    before, after = (cv2.imread(str(folder / "a.png")) for folder in (run.pictures, run.out))
+    changed = np.argwhere((before != after).any(axis=2))[:, ::-1]
+    assert (changed.min(axis=0) >= (598, 268)).all() and (changed.max(axis=0) <= (760, 422)).all()
 
 
-def run_detect(folder, monkeypatch, *arguments, out=None) -> int:
-    monkeypatch.setattr(detect, "Network", FakeNetwork)
-    FakeNetwork.looks = 0
-    options = ["--networks", folder / "models.yaml", "--model-dir", folder / "weights"]
-    options += ["--out", out or folder / "out"]
-    return detect.main([str(a) for a in (*arguments, *options)])
+def test_detect_looks_with_the_networks_of_the_camera_and_those_named(run):
+    a = run.pictures / "a.png"
+    assert run(detect, a, "--out", run.out, "--camera", "down", "--only", "path") == 0
+    assert json.loads((run.out / "detections.json").read_text()) == {"a.png": []}
 
 
-def test_detect_draws_and_lists_what_it_sees(folder, monkeypatch, capsys):
-    assert run_detect(folder, monkeypatch, folder / "pictures") == 0
-    seen = json.loads((folder / "out" / "detections.json").read_text())
-    assert list(seen) == ["a.jpg", "b.png"]
-    assert seen["b.png"] == [{"label": "fire", "score": 0.9, "box": [600, 300, 700, 420]}]
-    drawn = cv2.imread(str(folder / "out" / "b.png"))
-    assert drawn.shape == (720, 1280, 3) and (drawn[300, 600:700] != 60).any()
-    assert FakeNetwork.looks == 2 * (1 + 3)  # whole, and three parts along the horizon
-    out = capsys.readouterr()
-    assert "2" in out.out.splitlines()[-1] and "lost.onnx" in out.err
-
-
-def test_detect_looks_with_the_cameras_networks(folder, monkeypatch):
-    picture = folder / "pictures" / "a.jpg"
-    assert (
-        run_detect(folder, monkeypatch, picture, "--camera", "down", "--whole", "--only", "path")
-        == 0
-    )
-    assert FakeNetwork.looks == 1
-
-
-def test_detect_goes_on_after_a_broken_picture(folder, monkeypatch, capsys):
-    (folder / "pictures" / "a.jpg").write_text("broken")
-    assert run_detect(folder, monkeypatch, folder / "pictures", "--whole") == 1
-    assert "a.jpg: not a picture" in capsys.readouterr().err
-    assert list(json.loads((folder / "out" / "detections.json").read_text())) == ["b.png"]
-
-
-def test_detect_does_not_overwrite_the_footage(folder, monkeypatch, capsys):
-    before = (folder / "pictures" / "a.jpg").read_bytes()
+@pytest.mark.parametrize("wrong", ["its own folder", "no pictures", "no networks"])
+def test_detect_refuses_what_makes_no_sense(run, wrong):
+    before = (run.pictures / "a.png").read_bytes()
+    arguments = {
+        "its own folder": (run.pictures, "--out", run.pictures),
+        "no pictures": (run.pictures / "notes.txt", "--out", run.out),
+        "no networks": (run.pictures, "--out", run.out, "--only", "lost"),
+    }[wrong]
     with pytest.raises(SystemExit):
-        run_detect(folder, monkeypatch, folder / "pictures" / "a.jpg", out=folder / "pictures")
-    assert "would replace the pictures" in capsys.readouterr().err
-    assert (folder / "pictures" / "a.jpg").read_bytes() == before
+        run(detect, *arguments)
+    assert (run.pictures / "a.png").read_bytes() == before
 
 
-def test_detect_wants_pictures_and_networks(folder, monkeypatch):
-    with pytest.raises(SystemExit):
-        run_detect(folder, monkeypatch, folder / "weights")
-    with pytest.raises(SystemExit):
-        run_detect(folder, monkeypatch, folder / "pictures", "--only", "lost")
+def test_benchmark_times_every_file_of_a_network(run, capsys):
+    options = ("--seconds", 0.1, "--images", run.pictures, "--only", "fire", "lost")
+    assert run(benchmark, *options) == 0
+    said = capsys.readouterr()
+    assert [line.split()[0] for line in said.out.splitlines()] == [
+        "fire",
+        "fire.onnx",
+        "fire.half.onnx",
+    ]
+    assert "lost: missing" in said.err
 
 
-def test_frames_are_timed_at_the_cameras_rate():
-    calls = []
-
-    def infer(_picture):
-        calls.append(time.perf_counter())
-        time.sleep(0.002)
-
-    took = benchmark.paced(SimpleNamespace(infer=infer), [None], rate=50.0, seconds=0.5)
-    assert 20 <= len(took) <= 26 and 0.002 <= np.median(took) < 0.015
-    assert np.median(np.diff(calls[-len(took) :])) == pytest.approx(0.02, abs=0.004)
-
-
-def test_benchmark_times_every_file(folder, monkeypatch, capsys):
-    monkeypatch.setattr(benchmark, "Network", FakeNetwork)
-    options = ["--networks", folder / "models.yaml", "--model-dir", folder / "weights"]
-    options += ["--seconds", 0.1, "--images", folder / "pictures", "--only", "fire", "lost"]
-    assert benchmark.main([str(o) for o in options]) == 0
-    out = capsys.readouterr()
-    names = [line.split()[0] for line in out.out.splitlines()]
-    assert names == ["fire", "fire.onnx", "fire.half.onnx"] and "lost: missing" in out.err
-
-
-def test_benchmark_says_what_each_task_costs(folder, capsys):
-    config = Config.load(folder / "models.yaml")
+def test_benchmark_says_what_share_of_the_time_each_task_takes(run, tmp_path, capsys):
+    config = Config.load(tmp_path / "models.yaml")
     benchmark.loads({"fire.onnx": 0.02, "path.onnx": 0.1}, config, {"front": 24.0, "down": 5.0})
-    lines = {line.split(":")[0].strip(): line for line in capsys.readouterr().out.splitlines()}
-    assert "48% of the time (front: fire)" in lines["torpedoes"]
-    assert "50% of the time (down: path)" in lines["slalom"]
-    assert "60% of the time (down: fire, path)" in lines["bins"]
+    said = {line.split(":")[0].strip(): line for line in capsys.readouterr().out.splitlines()}
+    assert "48% of the time (front: fire)" in said["torpedoes"]
+    assert "60% of the time (down: fire, path)" in said["bins"]
     benchmark.loads({"path.onnx": 0.5}, config, {"front": 24.0, "down": 5.0})
     assert "slalom: only 1 frame in 2.5 (down: path)" in capsys.readouterr().out

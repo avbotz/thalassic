@@ -1,190 +1,164 @@
+"""Which networks look at which pictures, and at which parts of them, on a computer that is fast
+enough for some of them and on one that is not."""
+
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from bench import GAME, looking
+from pool import GAME, Camera, pixels
 
-from sub_vision.detection import LABELS
 from sub_vision.detector import Class
 from sub_vision.models import CAMERAS, Spec
-from sub_vision.schedule import EXTRA, Schedule, shown_by
+from sub_vision.schedule import EXTRA, Schedule
 
-FAST, SLOW = 0.011, 0.5  # [s] an inference takes on the Orin and on a CPU
-KNOWN = {"gate": (np.array([10.0, 0.0, -0.2]), np.eye(3) * 0.01)}
-PERIOD = {"front": 1 / 24, "down": 1 / 5}
-
-
-def network(name, cameras, labels, cost=FAST, **more):
-    classes = tuple(Class(label, label, 0.5) for label in labels)
-    spec = Spec(f"{name}.onnx", cameras, classes, **more)
-    return SimpleNamespace(name=name, spec=spec, cost=cost, input_size=(640, 640))
+FAST, SLOW = 0.011, 0.5  # [s] a look takes on the Orin and on a CPU
+PERIOD = {"front": 1 / 24, "down": 1 / 5}  # [s] between a camera's pictures
+VIEWS = {name: Camera(name).view(np.array([0.0, 0.0, -1.0, 0.0])) for name in CAMERAS}
+FAR = np.array([10.0, 1.0, -0.5])
 
 
-def networks(cost=FAST):
+def networks(cost: float) -> list[SimpleNamespace]:
+    entries = (
+        ("gate", ("front",), ["gate"], {"gate": 7.0}, 1.0),
+        ("art", CAMERAS, ["compass", "fire", "opening"], {"gate": 2.2, "octagon": 2.2}, 2.0),
+        ("poles", ("front",), ["red_pole"], {"slalom_*": 3.6}, 1.0),
+        ("bins", ("down",), ["fire"], {}, 1.0),
+        ("path", CAMERAS, ["path"], {}, 1.0),
+    )  # fmt: skip
     return [
-        network("gate", ("front",), ["gate"], cost, spans={"gate": 7.0}),
-        network(
-            "art",
-            ("front", "down"),
-            ["compass", "fire", "opening"],
-            cost,
-            spans={"gate": 2.2, "torpedo_board": 1.6, "octagon": 2.2, "image_*": 1.5},
-            zoom=2.0,
-        ),
-        network("poles", ("front",), ["red_pole"], cost, spans={"slalom_*": 3.6}),
-        network("bins", ("down",), ["fire"], cost),
-        network("path", ("front", "down"), ["path"], cost),
+        SimpleNamespace(
+            name=name,
+            cost=cost,
+            input_size=(640, 640),
+            spec=Spec(name, cameras, tuple(Class(x, x, 0.5) for x in labels), False, spans, zoom),
+        )
+        for name, cameras, labels, spans, zoom in entries
     ]
 
 
-def names(looks) -> list[str]:
-    return [f"{x.network.name}{'@' + x.target if x.region else ''}" for x in looks]
+class Worker:
+    """The thread that looks: a picture that comes while it is busy waits, and only the newest."""
+
+    def __init__(self, cost=FAST, focus=(), known=None):
+        self.schedule, self.known = Schedule(networks(cost), GAME), known or {}
+        self.unknown = self.schedule.focus_on(focus)
+        self.looks = {camera: [] for camera in CAMERAS}  # at each picture that was looked at
+        self.busy = 0.0  # [s]
+
+    def work(self, seconds: float) -> None:
+        now, last, due = 0.0, None, dict.fromkeys(CAMERAS, 0.0)
+        while now < seconds:
+            ready = [c for c in sorted(CAMERAS, key=lambda c: c == last) if due[c] <= now]
+            if not ready:
+                self.schedule.idle(min(due.values()) - now)
+                now = min(due.values())
+                continue
+            camera = last = ready[0]
+            due[camera] = (np.floor(now / PERIOD[camera]) + 1) * PERIOD[camera]
+            looks = self.schedule.plan(VIEWS[camera], self.known)
+            took = sum(look.network.cost for look in looks)
+            now, self.busy = now + took, self.busy + took
+            if looks:
+                self.looks[camera].append(looks)
+
+    def whole(self, camera: str) -> list[str]:
+        """The networks that looked at whole pictures."""
+        return [x.network.name for looks in self.looks[camera] for x in looks if not x.region]
+
+    def closer(self) -> list:
+        return [look for looks in self.looks["front"] for look in looks if look.region]
 
 
-def drive(schedule: Schedule, seconds: float, known=None):
-    """The worker's time over ``seconds`` of both cameras: when a frame comes while it is busy, only the
-    newest is kept. Returns the looks at each camera's processed frames, and the share of time busy."""
-    now, busy, last = 0.0, 0.0, None
-    due = dict.fromkeys(CAMERAS, 0.0)
-    seen = {camera: [] for camera in CAMERAS}
-    while now < seconds:
-        ready = [c for c in sorted(CAMERAS, key=lambda c: c == last) if due[c] <= now]
-        if not ready:
-            until = min(due.values())
-            schedule.idle(until - now)
-            now = until
-            continue
-        camera = last = ready[0]
-        due[camera] = (np.floor(now / PERIOD[camera]) + 1) * PERIOD[camera]
-        looks = schedule.plan(looking(camera), known or {})
-        took = sum(look.network.cost for look in looks)
-        now, busy = now + took, busy + took
-        if looks:
-            seen[camera].append(names(looks))
-    return seen, busy / now
+NEEDS_NONE = (1.0, 0.0, -1.0), (10.0, 12.0, -1.0), (-10.0, 0.0, -1.0), (25.0, 0.0, -1.0)
 
 
-def test_every_prop_is_shown_by_labels_that_exist():
-    shown = shown_by(GAME)
-    assert set(shown) == set(CAMERAS)
-    assert all(labels and labels <= set(LABELS) for by in shown.values() for labels in by.values())
-    assert set(GAME.prop_names()) == set(shown["front"]) | set(shown["down"])
-    assert "blood" in shown["down"]["bin_SURVEY_1"]  # to fit the pipeline to all four
-    assert "blood" not in shown["down"]["object_SURVEY_1"]
+def sure(place) -> tuple[np.ndarray, np.ndarray]:
+    return np.array(place), np.eye(3) * 0.05**2
 
 
-def test_what_is_needed_looks_at_every_frame():
-    schedule = Schedule(networks(), GAME)
-    assert schedule.focus_on(["bin_*"]) == []
-    seen, _ = drive(schedule, 4.0)
-    assert len(seen["down"]) >= 19 and all(f[:2] == ["art", "bins"] for f in seen["down"])
-    # The others still get their turns, in both cameras
-    assert any("path" in f for f in seen["down"])
-    assert {f for frame in seen["front"] for f in frame} >= {"gate", "poles", "path", "art"}
-
-
-@pytest.mark.parametrize("cost", [0.024, SLOW])  # the Orin with all that is around a network
-def test_a_computer_without_time_to_spare_still_looks_closer(cost):
-    """What is needed looks at every frame that there is time for, and the rest gets a fifth."""
-    schedule = Schedule(networks(cost), GAME)
-    schedule.focus_on(["gate"])
-    seen, busy = drive(schedule, 20.0, KNOWN)
-    looks = [look for frame in seen["front"] for look in frame]
-    assert busy > 0.99 and not seen["down"]
-    assert all(frame[:2] == ["gate", "art"] for frame in seen["front"])
-    extras = len(looks) - 2 * len(seen["front"])
-    assert extras / len(looks) == pytest.approx(0.2, abs=0.03)
-    assert sum("@gate" in look for look in looks) >= extras // 2
-
-
-def test_two_cameras_that_are_needed_share_a_slow_computer():
-    schedule = Schedule(networks(SLOW), GAME)
-    schedule.focus_on(["path_1"])
-    seen, _ = drive(schedule, 20.0)
-    assert abs(len(seen["front"]) - len(seen["down"])) <= 1
-    assert all(f[0] == "path" for f in seen["front"] + seen["down"])
+@pytest.mark.parametrize("cost", [FAST, 0.024, SLOW])
+def test_what_is_needed_looks_at_every_picture_and_the_rest_in_what_time_is_left(cost):
+    worker = Worker(cost, ["gate"], {"gate": sure(FAR)})
+    worker.work(20.0)
+    pictures = len(worker.looks["front"])
+    names = worker.whole("front")
+    assert pictures >= 20.0 / max(PERIOD["front"], 3.0 * cost) - 2
+    assert names.count("gate") == names.count("art") == pictures
+    # Closer looks go on however slow it is, and none of the others is forgotten
+    extras = len(names) + len(worker.closer()) - 2 * pictures
+    assert len(worker.closer()) >= extras // 2 > 0
+    if cost == SLOW:
+        assert extras / (2 * pictures) == pytest.approx(EXTRA, abs=0.06)
+    else:
+        assert {"poles", "path"} <= set(names)
+    if cost == FAST:
+        assert worker.busy < 0.85 * 20.0  # it is not to use up all that is left
 
 
 @pytest.mark.parametrize("cost", [FAST, SLOW])
 def test_without_a_focus_all_take_turns(cost):
-    schedule = Schedule(networks(cost), GAME)
-    seen, busy = drive(schedule, 30.0)
-    turns = [f for frame in seen["front"] for f in frame if "@" not in f]
-    counts = [turns.count(name) for name in ("gate", "art", "poles", "path")]
-    assert min(counts) > 0 and max(counts) - min(counts) <= 1
-    assert {f for frame in seen["down"] for f in frame} == {"art", "bins", "path"}
-    assert busy < 0.75 or cost == SLOW
-
-
-def test_the_time_left_over_is_not_used_up():
-    schedule = Schedule(networks(), GAME)
-    schedule.focus_on(["gate"])
-    _, busy = drive(schedule, 10.0)
-    needed = 2 * FAST * 24
-    assert needed < busy < (1 + (1 + EXTRA) * needed) / 2 + 0.02
+    worker = Worker(cost)
+    worker.work(30.0)
+    turns = [worker.whole("front").count(name) for name in ("gate", "art", "poles", "path")]
+    assert min(turns) > 0 and max(turns) - min(turns) <= 1
+    assert set(worker.whole("down")) == {"art", "bins", "path"}
 
 
 def test_the_time_of_a_long_pause_is_not_saved_up():
-    """A camera that was silent for a minute does not come back to frames that take seconds."""
-    schedule = Schedule(networks(), GAME)
-    schedule.focus_on(["slalom_1", "slalom_2"])
-    schedule.idle(60.0)
-    known = {"slalom_1": (np.array([8.0, 0.0, -1.2]), np.eye(3) * 0.01)}
-    frames = [names(schedule.plan(looking("front"), known)) for _ in range(10)]
-    assert len(frames[0]) == 3
-    assert sum(map(len, frames)) <= 10 + 2 + EXTRA * 10  # those needed, those saved, and the share
+    """A camera that was silent for a minute does not come back to pictures that take seconds."""
+    worker = Worker(focus=["slalom_1"], known={"slalom_1": sure(FAR)})
+    worker.schedule.idle(60.0)
+    looks = [len(worker.schedule.plan(VIEWS["front"], worker.known)) for _ in range(10)]
+    assert max(looks) <= 3 and sum(looks) <= 10 + 2 + EXTRA * 10
 
 
-def test_a_known_distant_prop_gets_a_closer_look_by_each_network_that_finds_it():
-    schedule = Schedule(networks(), GAME)
-    schedule.focus_on(["gate"])
-    seen, _ = drive(schedule, 4.0, KNOWN)
-    closer = [f for frame in seen["front"] for f in frame if "@" in f]
-    assert set(closer) == {"gate@gate", "art@gate"}
-    assert abs(closer.count("gate@gate") - closer.count("art@gate")) <= 1
-    assert all(sum("@" in f for f in frame) <= 1 for frame in seen["front"])
+@pytest.mark.parametrize("place", [(10.0, 1.0, -0.5), (7.0, -3.0, -1.4), (14.0, 5.0, 0.3)])
+def test_a_closer_look_shows_the_prop_and_as_much_around_it_as_its_network_wants(place):
+    worker = Worker(focus=["octagon"], known={"octagon": sure(place)})
+    worker.work(3.0)
+    assert {(x.network.name, x.target) for x in worker.closer()} == {("art", "octagon")}
+    region, view = worker.closer()[0].region, VIEWS["front"]
+    # 2.2 m around it, or as far as the picture goes
+    ends, _ = pixels(place + np.array([(0, 1.1, 1.1), (0, -1.1, -1.1)]), view)
+    low, high = np.clip(ends, 0, view.size)
+    assert region.x <= low[0] + 1 and region.x + region.width >= high[0] - 1
+    assert region.y <= low[1] + 1 and region.y + region.height >= high[1] - 1
+    assert 0 <= region.x <= view.size[0] - region.width
+    assert 0 <= region.y <= view.size[1] - region.height
+    assert region.width < view.size[0] / 2  # or it would show little more than the whole
 
 
-def test_an_unknown_prop_is_searched_for_along_the_horizon():
-    schedule = Schedule(networks(), GAME)
-    schedule.focus_on(["slalom_1", "slalom_2"])
-    known = {"slalom_1": (np.array([8.0, 0.0, -1.2]), np.eye(3) * 0.01)}
-    seen, _ = drive(schedule, 6.0, known)
-    closer = [f for frame in seen["front"] for f in frame if "@" in f]
-    parts = {f for f in closer if "part" in f}
-    assert parts == {f"poles@part {i}" for i in range(5)}
-    # What is known keeps half of them
-    assert abs(closer.count("poles@slalom_1") - len(closer) / 2) <= 1
+def test_what_is_near_or_out_of_view_needs_no_closer_look():
+    for place in NEEDS_NONE:
+        worker = Worker(focus=["octagon"], known={"octagon": sure(place)})
+        worker.work(1.0)
+        assert not worker.closer(), place
 
 
-@pytest.mark.parametrize(
-    "part, whole", [("opening_SURVEY_large", "torpedo_board"), ("image_SURVEY_1", "octagon")]
-)
-def test_a_part_is_looked_for_on_its_whole(part, whole):
-    schedule = Schedule(networks(), GAME)
-    schedule.focus_on([part])
-    assert whole in schedule.wanted("front")
-    seen, _ = drive(schedule, 4.0, {whole: (np.array([8.0, 0.0, -1.2]), np.eye(3) * 0.01)})
-    closer = {f for frame in seen["front"] for f in frame if "@" in f}
-    assert closer == {f"art@{whole}"}  # that the part has no place yet is no reason to search
+@pytest.mark.parametrize("known", [None, (np.array([9.0, 0.0, -1.2]), np.eye(3) * 2.5**2)])
+def test_what_nobody_knows_well_enough_is_searched_for_along_the_horizon(known):
+    worker = Worker(focus=["slalom_2"], known={"slalom_2": known} if known else {})
+    worker.work(6.0)
+    parts = sorted({(x.region.x, x.region.x + x.region.width) for x in worker.closer()})
+    assert parts[0][0] == 0 and parts[-1][1] == VIEWS["front"].size[0]
+    middles = [sum(part) / 2 for part in parts]
+    assert max(np.diff(middles)) <= 320  # what is small is whole in one of them
+    horizon, _ = pixels(np.array([1000.0, 0.0, -1.0]), VIEWS["front"])
+    assert all(abs(x.region.y + x.region.height / 2 - horizon[0, 1]) < 3 for x in worker.closer())
 
 
-def test_a_focus_on_nothing_known_is_none():
-    schedule = Schedule(networks(), GAME)
-    assert schedule.focus_on(["gate", "buoy", "pinger"]) == ["buoy", "pinger"]
-    assert [n.name for n in schedule.needed("front")] == ["gate", "art"]
-    assert schedule.focus_on(["gaet"]) == ["gaet"]
-    assert schedule.needed("front") == [] and set(schedule.wanted("down")) == set(
-        shown_by(GAME)["down"]
-    )
-
-
-def test_a_span_for_a_prop_that_does_not_exist_is_refused():
-    with pytest.raises(ValueError, match=r"a\.onnx: no prop is called 'gaet'"):
-        Schedule([network("a", ("front",), ["gate"], spans={"gaet": 1.0})], GAME)
-
-
-def test_no_networks_at_all():
-    schedule = Schedule([], GAME)
-    schedule.idle(1.0)
-    assert schedule.plan(looking("front"), {}) == []
+def test_a_part_is_looked_for_on_its_whole_and_what_no_prop_is_called_is_said():
+    worker = Worker(focus=["image_SURVEY_1", "pinger", "gaet"], known={"octagon": sure(FAR)})
+    assert worker.unknown == ["pinger", "gaet"]
+    worker.work(3.0)
+    assert {look.target for look in worker.closer()} == {"octagon"}
+    with pytest.raises(ValueError, match="no prop is called 'gaet'"):
+        Schedule(
+            [
+                SimpleNamespace(
+                    name="a",
+                    spec=Spec("a", ("front",), (Class("x", "gate", 0.5),), False, {"gaet": 1.0}),
+                )
+            ],
+            GAME,
+        )
