@@ -71,7 +71,8 @@ void MissionParameters::validate() const {
     require(role == "SURVEY" || role == "SEARCH", "role must be SURVEY or SEARCH");
     require(left_role.empty() || left_role == "SURVEY" || left_role == "SEARCH",
             "left_role must be SURVEY, SEARCH or empty");
-    require(!std::isinf(start_heading), "start_heading must be an angle [rad], or nan if it is not known");
+    // More are degrees that somebody took for radians.
+    require(!(std::abs(start_heading) > 3.15), "start_heading must be -3.15 to 3.15 rad, or nan if it is not known");
     require(std::isfinite(run_time) && run_time > 0.0, "run_time must be above 0 s");
     require(std::isfinite(start_delay) && start_delay >= 0.0, "start_delay must be 0 s or more");
     require(std::isfinite(floor) && floor < ceiling && ceiling < 0.0, "needs floor < ceiling < 0 [m, up]");
