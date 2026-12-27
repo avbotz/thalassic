@@ -468,8 +468,10 @@ class SimulatedDetector:
         if lost < quality.lost or rng.random() >= clear:
             return None
         label = thing.label
-        if mistaken < quality.mistaken * (1.0 + 4.0 * away):
-            label = self._mistaken.get(label, label)
+        other = self._mistaken.get(label, label)
+        # Only for one that this camera's networks know
+        if mistaken < quality.mistaken * (1.0 + 4.0 * away) and other in self.finds[camera.name]:
+            label = other
 
         keypoints = None
         if thing.keypoints is not None and self.finds[camera.name][thing.label]:
