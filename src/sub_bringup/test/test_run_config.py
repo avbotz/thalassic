@@ -1,110 +1,288 @@
+"""run_config, the whole command: what the crew says is what the running stack has, what its next start
+gets, and what is read back to them. What is not clear changes nothing."""
+
 import math
-import os
-import time
-from datetime import datetime
+import random
+import re
+import shutil
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+import rclpy
 from launch import LaunchContext
 from launch.launch_description_sources import get_launch_description_from_python_launch_file
 from launch_ros.actions import Node
 from launch_ros.utilities import evaluate_parameters
+from rclpy.parameter import Parameter
+from vehicle import PACKAGE, Vehicle, of_simulator, write
 
-from sub_bringup import entities, run_config
-from sub_bringup.run_config import DEFAULTS, Stack, parse, report
+from sub_bringup import entities, host, run_config
+from sub_description.game import load_game
+from sub_mission_interfaces.msg import MissionStatus
 
-VEHICLE_LAUNCH = Path(__file__).resolve().parents[1] / "launch" / "pool_test_launch.py"
-MISSIONS = ["competition", "gate", "pid_tuning"]
-LEFT, RIGHT = math.pi / 2, -math.pi / 2
-
-
+pytestmark = pytest.mark.usefixtures("own_domain")  # nor is a stack already running changed
+SUPERVISOR = "sub_mission_restart"
+LEFT, RIGHT, BEHIND = math.pi / 2, -math.pi / 2, math.pi
 MAP = "sigma: 0.5\nprops:\n  slalom_1: {x: 3.4, y: 0.1, z: -1.2, yaw: 0.0}\n"
+# What the parts of a stack that take the crew's words have, by their name for it
+TAKES = {
+    "mission": [SUPERVISOR],
+    "role": [SUPERVISOR],
+    "start_heading": [SUPERVISOR, "sub_vision"],
+    "left_role": [SUPERVISOR],
+    "run_time": [SUPERVISOR],
+    "course_map": ["sub_vision"],
+    "record": ["recorder"],
+}
+DEFAULTS = {
+    "mission": "competition",
+    "role": "SURVEY",
+    "start_heading": 0.0,
+    "left_role": "",
+    "run_time": 900.0,
+    "course_map": "",
+    "record": True,
+}
 
 
 @pytest.fixture
-def maps(tmp_path, monkeypatch):
-    """Those of a workspace in which somebody made a map, and no run has written one."""
-    monkeypatch.setenv("PIXI_PROJECT_ROOT", str(tmp_path))
-    (tmp_path / "maps").mkdir()
-    (tmp_path / "maps" / "Woollett_D1.yaml").write_text(MAP)
-    return run_config.course_maps()
+def vehicle(tmp_path, monkeypatch):
+    """Whose stack is not running yet."""
+    vehicle = Vehicle(tmp_path, monkeypatch)
+    vehicle.topics.streams.clear()
+    shutil.rmtree(vehicle.computer / "proc")
+    write(vehicle.workspace / "maps" / "Woollett_D1.yaml", MAP)
+    yield vehicle
+    vehicle.stop()
 
 
-def written_by_a_run(folder, ago: float) -> Path:
-    """`ago` [s], as sub_vision names it. Its file is new: somebody copied it."""
-    path = folder / "maps" / f"{datetime.fromtimestamp(time.time() - ago):%Y-%m-%d_%H-%M-%S}.yaml"
-    path.write_text(MAP)
-    return path
+@pytest.fixture
+def say(vehicle, capsys, monkeypatch):
+    """Types words after run_config: gives its exit status and all that it prints. Its calls share one
+    DDS participant, which is there while a node is: a process's fourth is met only after 3 s."""
+    rclpy.init(args=[])
+    kept = rclpy.create_node("kept")
+    monkeypatch.setattr(rclpy, "init", lambda args: None)
+    leave = rclpy.shutdown
+    monkeypatch.setattr(rclpy, "shutdown", lambda: None)
+
+    def say(words: str) -> tuple[int, str]:
+        # Nobody is there to be waited for
+        patience = run_config.DISCOVERY if vehicle.is_up else 0.3
+        monkeypatch.setattr(run_config.ask_stack, "__defaults__", (patience,))
+        status = run_config.main([*words.split(), "--file", str(vehicle.run_env)])
+        out, err = capsys.readouterr()
+        return status, out + err
+
+    yield say
+    kept.destroy_node()
+    leave()
 
 
-@pytest.mark.parametrize(
-    "words, asked",
-    [
-        ("search tails", {"role": "SEARCH", "start_heading": math.pi}),
-        (
-            "Competition SURVEY Heads Left",
-            {"mission": "competition", "role": "SURVEY", "start_heading": LEFT},
-        ),
-        ("right heads rescue", {"start_heading": RIGHT, "role": "SEARCH"}),
-        ("heads gate=-75", {"start_heading": math.radians(-75)}),
-        ("ahead", {"start_heading": 0.0}),
-        ("unknown", {"start_heading": math.nan}),
-        ("repair 12:30 no-record", {"role": "SURVEY", "run_time": 750.0, "record": False}),
-        ("map=none mission=gate", {"course_map": "", "mission": "gate"}),
-        ("mission=none", {"mission": ""}),
-        ("gate tails", {"mission": "gate", "start_heading": math.pi}),
-        ("mission=gate heads left", {"mission": "gate", "start_heading": LEFT}),
-        ("left-role=survey search", {"left_role": "SURVEY", "role": "SEARCH"}),
-        ("LEFT_ROLE=Rescue", {"left_role": "SEARCH"}),
-        ("left-role=unknown", {"left_role": ""}),
-        ("tails behind search rescue", {"start_heading": math.pi, "role": "SEARCH"}),
-        ("pinger=30k", {"pinger_frequency": 30000.0}),
-        ("pinger=37500Hz", {"pinger_frequency": 37500.0}),
-        ("pinger=off", {"pinger_frequency": 0.0}),
-        ("", {}),
-    ],
-)
-def test_words(words, asked, maps):
-    assert parse(words.split(), MISSIONS, maps) == pytest.approx(asked, nan_ok=True)
+def in_stack(vehicle: Vehicle) -> dict:
+    """What it has; its nodes agree."""
+    found = {}
+    for name, nodes in TAKES.items():
+        found[name], *others = [vehicle.has(node, name) for node in nodes]
+        assert all(run_config.same(other, found[name]) for other in others), name
+    return found
 
 
-@pytest.mark.parametrize("name", ["woollett_d1", "Woollett_D1.yaml", "SIM_M1"])
-def test_a_map_by_name(maps, name):
-    """In any case, as --help says."""
-    found = Path(parse([f"map={name}"], MISSIONS, maps)["course_map"])
-    assert found.is_file() and found.name.lower() == f"{name.lower().removesuffix('.yaml')}.yaml"
+def saved(vehicle: Vehicle) -> dict[str, str]:
+    """As scripts/stack.sh reads it."""
+    lines = vehicle.run_env.read_text().splitlines()
+    return dict(line.split("=", 1) for line in lines if not line.startswith("#"))
 
 
-def test_a_copy_that_was_measured_anew_is_the_one(maps, tmp_path):
-    copy = tmp_path / "maps" / "sim_M1.yaml"
-    copy.write_text(MAP)
-    asked = parse(["map=sim_M1"], MISSIONS, run_config.course_maps())
-    assert asked == {"course_map": str(copy.resolve())}
+# What the crew says
 
 
-def test_the_last_map_is_a_runs_and_todays(maps, tmp_path):
-    """A run that never saw its gate writes none, and what lies there is another day's."""
-    with pytest.raises(ValueError, match="no run has written a map yet"):
-        parse(["map=last"], MISSIONS, maps)
-    old = written_by_a_run(tmp_path, 40 * 3600.0)
-    with pytest.raises(ValueError, match=rf"40.0 h old, NOT FROM TODAY.*map={old.stem}; else map="):
-        parse(["map=last"], MISSIONS, run_config.course_maps())
-    # Somebody who says which one it is has looked.
-    assert parse([f"map={old.stem}"], MISSIONS, run_config.course_maps())
-    new = written_by_a_run(tmp_path, 1.0)
-    os.utime(new, (1e9, 1e9))
-    maps = run_config.course_maps()
-    assert parse(["map=last"], MISSIONS, maps) == {"course_map": str(new.resolve())}
+@dataclass(frozen=True)
+class Phrase:
+    words: str
+    sets: dict
+    read_out: tuple[str, ...]
 
 
-def test_a_map_is_read_out(maps, tmp_path):
-    written = written_by_a_run(tmp_path, 3 * 86400.0)
-    assert run_config.about_map(written) == f"{written.stem}, 72.0 h old, NOT FROM TODAY, 1 prop"
-    # The clock of a vehicle without a battery for it may have gone back
-    assert "NOT FROM TODAY" in run_config.about_map(written_by_a_run(tmp_path, -2 * 86400.0))
-    assert run_config.about_map(maps["Woollett_D1"]) == "Woollett_D1, 1 prop"
-    written.unlink()
-    assert "CANNOT BE READ" in run_config.about_map(written)
+PHRASES = [
+    Phrase(
+        "search tails",
+        {"role": "SEARCH", "start_heading": BEHIND},
+        ("role +SEARCH & Rescue", r"gate +BEHIND the vehicle \(tails\)"),
+    ),
+    Phrase(
+        "Competition SURVEY Heads Left",
+        {"mission": "competition", "role": "SURVEY", "start_heading": LEFT},
+        ("mission +competition", r"to the vehicle's LEFT \(heads\)", "SURVEY & Repair"),
+    ),
+    Phrase(
+        "right heads rescue",
+        {"start_heading": RIGHT, "role": "SEARCH"},
+        (r"gate +to the vehicle's RIGHT \(heads\)",),
+    ),
+    Phrase("heads gate=-75", {"start_heading": math.radians(-75)}, ("75 degrees to .* RIGHT",)),
+    Phrase("gate=20", {"start_heading": math.radians(20)}, ("20 degrees to .* LEFT",)),
+    Phrase("ahead", {"start_heading": 0.0}, ("gate +AHEAD of the vehicle",)),
+    Phrase("unknown", {"start_heading": math.nan}, ("gate +UNKNOWN: it searches all around",)),
+    Phrase(
+        "repair 12:30 no-record",
+        {"role": "SURVEY", "run_time": 750.0, "record": False},
+        (r"run time +12:30 \(NOT THE WHOLE 15:00\)", "recording +OFF"),
+    ),
+    Phrase("20:00", {"run_time": 1200.0}, (r"20:00 \(MORE THAN A RUN'S 15:00\)",)),
+    Phrase("15:00 record", {"run_time": 900.0, "record": True}, ("15:00$", "recording +ON")),
+    # The words "gate" and "left" may each be two things: these are not
+    Phrase(
+        "gate tails",
+        {"mission": "gate", "start_heading": BEHIND},
+        ("mission +gate$", "gate +BEHIND"),
+    ),
+    Phrase(
+        "mission=gate heads left",
+        {"mission": "gate", "start_heading": LEFT},
+        ("mission +gate$", "gate +to the vehicle's LEFT"),
+    ),
+    Phrase(
+        "left-role=survey search",
+        {"left_role": "SURVEY", "role": "SEARCH"},
+        ("role +SEARCH", "gate's left +SURVEY & Repair"),
+    ),
+    Phrase("LEFT_ROLE=Rescue", {"left_role": "SEARCH"}, ("gate's left +SEARCH & Rescue",)),
+    Phrase("left-role=unknown", {"left_role": ""}, ()),
+    # In any case, as --help says, and with or without its ending
+    Phrase("map=woollett_d1", {"course_map": "Woollett_D1"}, ("map +Woollett_D1, 1 prop$",)),
+    Phrase("map=SIM_M1.yaml", {"course_map": "sim_M1"}, (r"map +sim_M1, \d+ props$",)),
+    Phrase("map=none", {"course_map": ""}, ("course map +none$",)),
+    # Of the same day's run, by its name: copying a file changes its time
+    Phrase("map=last", {"course_map": "LAST"}, (r"map +\S+, 0.0 h old, 1 prop$",)),
+    Phrase("mission=none", {"mission": ""}, ("NEXT RELEASE DOES NOTHING",)),
+    Phrase("tails behind", {"start_heading": BEHIND}, ("gate +BEHIND",)),
+]
+SEEDS = 3
+TYPOS = ("serach", "tails left", "0:00", "map=wollett", "pinger=30k")
+
+
+@pytest.mark.parametrize("seed", range(SEEDS))
+def test_what_was_said_is_what_runs_next(vehicle, say, seed):
+    """Whatever was said before, whether the stack runs, is started again, or its mission runs: all of
+    its nodes, its next start and what is read out agree with the crew's last words."""
+    chance = random.Random(seed)
+    last = write(
+        vehicle.workspace / "maps" / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.yaml", MAP, ago=1e8
+    )
+    # Whether a start records if nobody has said so is still to be decided (DEFAULTS, and launch's)
+    added = {"record": "true", "gains": "control/gains_pool_2026.yaml"}
+    vehicle.runs({"mission": "competition", "start_heading": 0.0} | added)
+    start_as_saved(vehicle)
+    model, up, story = dict(DEFAULTS), True, []
+
+    everything = [*PHRASES, *TYPOS, "restart", "stop", "start", "run"]
+    chance.shuffle(everything)
+    for what in everything[seed::SEEDS] + chance.sample(everything, 15):
+        story.append(what.words if isinstance(what, Phrase) else what)
+        if isinstance(what, Phrase):
+            asked = {n: last.stem if v == "LAST" else v for n, v in what.sets.items()}
+            model |= asked
+            status, text = say(what.words)
+            # Somebody who asks for no mission, as to try the kill switch, has got it
+            assert (status == 0) == bool(model["mission"] or "mission" in asked), text
+            for line in what.read_out if up else ():
+                assert re.search(line, text, re.M), f"{line}\n{text}"
+            head = "THE NEXT RELEASE" if up else "THE STACK IS NOT RUNNING"
+            assert text.startswith(head) and "SOMETHING ELSE" not in text.upper(), text
+            assert ("for the release after it" in text) == (up and "run" in story[-2:-1])
+        elif what in TYPOS:
+            before = vehicle.run_env.read_text()
+            status, text = say(f"search {what}")
+            assert status == 2 and "Nothing was changed." in text
+            assert vehicle.run_env.read_text() == before
+        elif what == "run" and up:
+            vehicle.mission_is(MissionStatus.RUNNING)
+            continue
+        elif what in ("restart", "stop", "start"):
+            vehicle.stop()
+            up = what != "stop"
+            if up:
+                start_as_saved(vehicle)
+        if up:
+            vehicle.mission_is(MissionStatus.STOPPED)
+            for name, value in in_stack(vehicle).items():
+                has = Path(value).stem if name == "course_map" else value
+                assert run_config.same(has, model[name]), (name, has, story)
+        assert saved(vehicle)["GAINS"] == "control/gains_pool_2026.yaml", story
+
+
+def start_as_saved(vehicle: Vehicle) -> None:
+    given = as_launched(saved(vehicle))
+    for name, nodes in TAKES.items():
+        for node in nodes:
+            vehicle.topics.parameters[node][name] = given[node][name]
+    vehicle.start()
+
+
+def as_launched(settings: dict[str, str], **unlike_the_vehicle: str) -> dict[str, dict]:
+    """What the vehicle's own launch file, which refuses what it does not know, makes of a run.env: the
+    parameters of the nodes that take the crew's words."""
+    given = {name.lower(): value for name, value in settings.items() if value}
+    context = LaunchContext(argv=[f"{name}:={value}" for name, value in given.items()])
+    context.launch_configurations.update(given | unlike_the_vehicle)
+    launch_file = str(PACKAGE / "launch" / "pool_test_launch.py")
+    try:
+        description = get_launch_description_from_python_launch_file(launch_file)
+        nodes = {node._Node__node_name: node for node in nodes_of(description, context)}
+    finally:
+        for lock in entities._stack_locks:
+            lock.close()
+            Path(lock.name).unlink()
+        entities._stack_locks.clear()
+    found: dict[str, dict] = {}
+    for name in {SUPERVISOR, "sub_vision", "recorder", "ping_detector"} & nodes.keys():
+        found[name] = {}
+        for part in evaluate_parameters(context, nodes[name]._Node__parameters):
+            found[name] |= part if isinstance(part, dict) else {}
+    return found
+
+
+def nodes_of(entity, context) -> list[Node]:
+    """The nodes that launch would start."""
+    if isinstance(entity, Node):
+        return [entity]
+    return [node for part in entity.visit(context) or () for node in nodes_of(part, context)]
+
+
+@pytest.fixture(autouse=True)
+def quiet_launch(monkeypatch):
+    monkeypatch.setenv("OMP_WAIT_POLICY", "")  # which the launch file sets, here for good
+
+
+def test_a_vehicle_with_hydrophones_is_told_the_pingers_frequency(vehicle, say, monkeypatch):
+    """Only one of the season's band, and only such a vehicle: another's stack would not start."""
+    lowest, highest = load_game().pinger["frequencies"]
+    before = vehicle.run_env.read_text()
+    status, text = say("pinger=30k")
+    assert status == 2 and "no hydrophones" in text and vehicle.run_env.read_text() == before
+
+    monkeypatch.setattr(run_config, "_has_hydrophones", lambda _: True)
+    vehicle.topics.parameters["ping_detector"] = {"frequency": 0.0}
+    vehicle.start()
+    for words, frequency in (
+        (f"pinger={lowest / 1e3:g}k", lowest),
+        (f"pinger={highest:g}Hz", highest),
+        ("pinger=37.5kHz", 37500.0),
+        ("pinger=off", 0.0),
+    ):
+        status, text = say(words)
+        assert status == 0 and vehicle.has("ping_detector", "frequency") == frequency
+        assert (f"{frequency / 1e3:g} kHz" in text) == ("pinger" in text) == (frequency > 0.0)
+        detector = as_launched(saved(vehicle), hydrophones="samples").get("ping_detector")
+        assert frequency == (detector["frequency"] if detector else 0.0)
+    for wrong in (f"{lowest - 1:g}", f"{highest + 1:g}", "30", "many"):
+        status, text = say(f"pinger={wrong}")
+        assert status == 2 and "25k to 40k, or off" in text
 
 
 @pytest.mark.parametrize(
@@ -112,12 +290,13 @@ def test_a_map_is_read_out(maps, tmp_path):
     [
         ("serach tails", "Did you mean search"),
         ("gaet", "Did you mean gate"),
-        # Both of the handbook's roles are "S&R", and two of the words start alike.
+        # Both of the handbook's roles are "S&R", and two of the words start alike
         ("sr", "what is sr"),
         ("se", "what is se"),
         ("facing", "There is survey, search; tails, heads left"),
         ("heads", "left, or to its right"),
         ("heads ahead", "left, or to its right"),
+        ("heads gate=40", "left, or to its right"),
         ("heads tails", "not both"),
         ("tails left", "say only tails"),
         ("tails ahead", "twice: BEHIND .* and AHEAD"),
@@ -137,255 +316,228 @@ def test_a_map_is_read_out(maps, tmp_path):
         ("map=wollett_d1", "Did you mean Woollett_D1"),
         ("map=M1", "Did you mean .*sim_M1"),
         ("map M1", "map=last, map=NAME"),
-        ("pinger=30", "25k to 40k"),
+        ("map=last", "no run has written a map yet"),
+        ("map=/etc/hostname", "is not a course map"),
         ("0:00", "is none"),
         *((time, "such as 8:00") for time in ("12:75", "8", "15m")),
     ],
 )
-def test_what_is_not_clear_is_refused(words, complaint, maps):
-    """And the crew told what to type."""
-    with pytest.raises(ValueError, match=complaint):
-        parse(words.split(), MISSIONS, maps)
+def test_what_is_not_clear_is_refused(vehicle, say, monkeypatch, words, complaint):
+    """And the crew told what to type. The stack is not even asked."""
+    monkeypatch.setattr(run_config, "ask_stack", lambda *_: pytest.fail("the stack was asked"))
+    before = vehicle.run_env.read_text()
+    status, text = say(f"no-record {words}")
+    assert status == 2 and re.search(complaint, text) and "Nothing was changed" in text
+    assert vehicle.run_env.read_text() == before
 
 
-def test_a_file_that_is_no_course_map_is_refused(tmp_path):
-    path = tmp_path / "ekf.yaml"
-    path.write_text("frequency: 50.0\n")
-    with pytest.raises(ValueError, match="not a course map"):
-        parse([f"map={path}"], MISSIONS, {})
+def test_the_last_map_is_the_last_runs_and_todays(vehicle, say):
+    """A run that never saw its gate writes none, and what lies there is another day's."""
+
+    def written(ago: timedelta) -> Path:
+        name = f"{datetime.now() - ago:%Y-%m-%d_%H-%M-%S}.yaml"
+        return write(vehicle.workspace / "maps" / name, MAP)
+
+    old = written(timedelta(hours=40))
+    status, text = say("map=last")
+    assert status == 2 and f"map={old.stem}; else map=none" in text
+    assert "40.0 h old, NOT FROM TODAY" in text
+    # Somebody who says which one it is has looked. A run's map does not hide the crew's own
+    assert say(f"map={old.stem}")[0] == 0
+    assert saved(vehicle)["COURSE_MAP"] == str(old)
+    assert "NOT FROM TODAY" in say("")[1]
+    # The clock of a vehicle without a battery for it may have gone back
+    ahead = written(timedelta(days=-2))
+    assert "NOT FROM TODAY" in say(f"map={ahead.stem}")[1]
+    ahead.unlink()
+    assert "CANNOT BE READ ANY MORE" in say("")[1]
+
+    # A copy in maps/ that was measured anew goes before the installed one
+    copy = write(vehicle.workspace / "maps" / "sim_M1.yaml", MAP)
+    assert say("map=sim_M1")[0] == 0 and saved(vehicle)["COURSE_MAP"] == str(copy)
 
 
-def test_run_env_keeps_what_was_added_by_hand(tmp_path):
-    path = tmp_path / "thalassic" / "run.env"
-    values = {name: run_config.to_text(name, value) for name, value in DEFAULTS.items()}
-    run_config.save(path, {**values, "role": "SEARCH", "gains": "control/gains_pool_2026.yaml"})
-    text = run_config.load(path)
-    assert text["gains"] == "control/gains_pool_2026.yaml"
-    read = {name: run_config.from_text(name, text[name]) for name in DEFAULTS}
-    assert all(
-        run_config.same(read[name], (DEFAULTS | {"role": "SEARCH"})[name]) for name in DEFAULTS
-    )
-    assert not list(path.parent.glob("*.part"))
+# What may be wrong with the stack
 
 
-def nodes_of(entity, context) -> list[Node]:
-    """The nodes that launch would start."""
-    if isinstance(entity, Node):
-        return [entity]
-    return [node for part in entity.visit(context) or () for node in nodes_of(part, context)]
+@dataclass(frozen=True)
+class Trouble:
+    happens: Callable[[Vehicle, pytest.MonkeyPatch], object]
+    words: str  # with "search" among them, unless the stack has that role
+    status: int
+    has_role: bool  # the stack has SEARCH in the end
+    kept: bool  # and its next start
+    says: tuple[str, ...]  # regular expressions
+    never: str = "NEVER"  # what it does not say
 
 
-def test_none_is_not_the_launch_files_own_choice():
-    """The simulator's launch has a course map of its own if it is given nothing."""
-    for name in run_config.NONE:
-        assert run_config.to_text(name, "") == "none"
-        assert run_config.from_text(name, "none") == ""
-    # As files have it that were written before, or by hand
-    assert run_config.from_text("course_map", "") == "" and run_config.from_text("role", "")
-    assert run_config.to_text("left_role", "") == ""
+def without(*names: str):
+    return lambda v, _: [v.topics.parameters.pop(name) for name in names]
+
+
+def refuses(node: str, why: str):
+    return lambda v, _: v.topics.refuses.update({node: why})
+
+
+def has(node: str, **values):
+    return lambda v, _: v.topics.parameters[node].update(values)
+
+
+def launched_once(v: Vehicle, _) -> None:
+    v.topics.parameters["sub_mission"] = v.topics.parameters.pop(SUPERVISOR)
+
+
+def heard_from_a_laptop(v: Vehicle, patch: pytest.MonkeyPatch) -> None:
+    """In a shell that was opened to the vehicle's network."""
+    patch.setattr(host, "hears_others", lambda: True)
+    shutil.rmtree(v.computer / "etc")
+
+
+def of_a_simulator(v: Vehicle, _) -> None:
+    supervisor = v.topics.parameters[SUPERVISOR]
+    v.topics.parameters = of_simulator().parameters
+    v.topics.parameters |= {SUPERVISOR: supervisor, "sim_kill_switch": {}}
+
+
+NO_BAGS = "not recording: 4.2 GB free, a bag needs 10"
+# fmt: off
+TROUBLES = {
+    # What is asked of one node is taken as a whole or not at all
+    "a mission that does not load": Trouble(
+        refuses(SUPERVISOR, "its log says why"), "mission={workspace}/broken.xml search", 1, False, False,
+        ("REFUSED, and not changed: mission .*broken.xml does not load: .*Mvoe", "role +SEARCH"),
+        never="its log|NOT TAKEN UP"),
+    "a node that takes nothing, and need not": Trouble(
+        refuses("recorder", "read only"), "search", 0, True, True, ("SEARCH & Rescue", "The same is saved")),
+    "one of two that need it takes nothing": Trouble(
+        refuses("sub_vision", "it hangs"), "search tails", 1, True, True,
+        ("REFUSED, and not changed: it hangs", "BUT sub_vision has the gate AHEAD")),
+    "no recorder": Trouble(
+        without("recorder"), "search no-record", 1, True, True, ("ONLY AFTER A RESTART: recording",)),
+    "a recorder that cannot": Trouble(
+        has("recorder", problem=NO_BAGS), "search", 1, True, True, (f"BUT NOTHING IS RECORDED: {NO_BAGS}",)),
+    "a recorder that cannot, and need not": Trouble(
+        has("recorder", problem=NO_BAGS), "search no-record", 0, True, True, ("recording +OFF",)),
+    "no supervisor": Trouble(
+        without(SUPERVISOR), "search", 1, False, True, ("NO MISSION: there is no sub_mission_restart",)),
+    "a stack for one run": Trouble(
+        launched_once, "search", 1, False, True,
+        ("restart:=false: it runs this once", "NOT TAKEN UP", "Rescue, but the stack has SURVEY"),
+        never="NO MISSION"),
+    "no mission chosen": Trouble(
+        has(SUPERVISOR, mission=""), "search", 1, True, True,
+        ("NEXT RELEASE DOES NOTHING", "NO MISSION IS CHOSEN: .*run_config competition"), never="RESTART"),
+    "a stack started by hand": Trouble(
+        has(SUPERVISOR, role="SEARCH"), "tails", 0, True, False,
+        ("something else", "role +SURVEY .* but the stack has SEARCH", "run_config --apply"),
+        never="The same is saved"),
+    "a stack that does not answer yet": Trouble(
+        lambda v, _: [v.topics.parameters.clear(), v.launch(13, 1)], "search", 1, False, True,
+        (r"STACK DOES NOT ANSWER \(yet\?\)", "role +SEARCH")),
+    # It has turned the vehicle as the coin fell, and runs its mission once
+    "a simulator": Trouble(
+        of_a_simulator, "search", 1, False, True,
+        ("NEXT RELEASE OF THE SIMULATOR", "role +SURVEY", "takes what is saved when it starts")),
+    # Whose next start would not know of a change
+    "the vehicle's stack, heard from a laptop": Trouble(
+        heard_from_a_laptop, "search tails", 2, False, False,
+        ("runs on another computer", "role +SURVEY", "nothing was changed",
+         "THIS IS NOT THE VEHICLE. .*ssh avbotz@.*-e jetson run_config search tails")),
+}
+# fmt: on
+
+
+@pytest.mark.parametrize("what", TROUBLES)
+def test_what_a_stack_does_not_take_up_is_not_said_to_run(vehicle, say, monkeypatch, what):
+    trouble = TROUBLES[what]
+    tree = '<root BTCPP_format="4"><BehaviorTree ID="M"><Mvoe/></BehaviorTree></root>'
+    write(vehicle.workspace / "broken.xml", tree)
+    trouble.happens(vehicle, monkeypatch)
+    monkeypatch.setattr(run_config, "DISCOVERY", 2.0)  # [s] that it looks for what is not there
+    if vehicle.topics.parameters:
+        vehicle.start()
+    before = vehicle.run_env.read_text()
+    status, text = say(trouble.words.format(workspace=vehicle.workspace))
+    assert status == trouble.status, text
+    for line in trouble.says:
+        assert re.search(line, text), f"{line}\n{text}"
+    assert not re.search(trouble.never, text), text
+    takes_roles = SUPERVISOR in vehicle.nodes
+    has_role = takes_roles and vehicle.has(SUPERVISOR, "role") == "SEARCH"
+    assert has_role == trouble.has_role
+    after = vehicle.run_env.read_text()
+    assert ("ROLE=SEARCH" in after) == trouble.kept and (status != 2 or after == before)
+
+
+def test_what_is_saved_can_be_applied_to_a_stack_that_has_something_else(vehicle, say):
+    vehicle.runs({"mission": "gate", "role": "SEARCH", "start_heading": ".nan"})
+    vehicle.start()
+    vehicle.nodes["sub_vision"].set_parameters([Parameter("start_heading", value=1.0)])
+    status, text = say("")
+    assert status == 1 and "BUT sub_vision has the gate 57 degrees to the vehicle's LEFT" in text
+    status, text = say("--apply 10:00")
+    assert status == 0 and "The same is saved" in text
+    expected = {"mission": "gate", "role": "SEARCH", "start_heading": math.nan, "run_time": 600.0}
+    for name, value in (DEFAULTS | expected).items():
+        assert run_config.same(in_stack(vehicle)[name], value), name
+
+
+def test_a_node_that_is_found_late_takes_the_change_too(vehicle, say):
+    """On a busy computer the last ones turn up seconds after the others."""
+    settings = {"recorder": vehicle.topics.parameters.pop("recorder")}
+    vehicle.start()
+
+    def appear() -> None:
+        vehicle.topics.parameters |= settings
+        vehicle.add("recorder")
+
+    late = threading.Timer(run_config.SETTLE + 1.0, appear)
+    late.start()
+    status, text = say("no-record")
+    late.join()
+    assert status == 0 and "ONLY AFTER" not in text
+    assert vehicle.has("recorder", "record") is False
 
 
 @pytest.mark.parametrize(
-    "words",
+    "line, mended_by",
     [
-        "competition search heads left left-role=survey 12:30 record pinger=30k map=woollett_d1",
-        "mission=none survey tails left-role=search 15:00 no-record pinger=35k map=none",
+        ("ROLE=search", "search"),
+        ("RUN_TIME=15:00", "15:00"),
+        ("RUN_TIME=inf", "15:00"),
+        ("RUN_TIME=nan", "15:00"),
+        ("START_HEADING=-90", "tails"),  # degrees
+        ("RECORD=yes", "record"),
     ],
 )
-def test_the_next_start_takes_what_was_saved(maps, own_domain, monkeypatch, words):
-    """Each value ends up in the parameters that run_config sets in a running stack."""
-    monkeypatch.setenv("OMP_WAIT_POLICY", "")  # which the launch file sets, here for good
-    asked = parse(words.split(), MISSIONS, maps)
-    assert set(asked) == set(DEFAULTS)
-    assert {name for takes in run_config.NODES.values() for name in takes} == set(DEFAULTS)
-    saved = {name: run_config.to_text(name, value) for name, value in asked.items()}
-    # As stack.sh hands them on; launch refuses the names it does not declare.
-    context = LaunchContext(argv=[f"{name}:={text}" for name, text in saved.items()])
-    # The vehicle has no hydrophones yet.
-    context.launch_configurations.update(saved | {"hydrophones": "samples"})
-    try:
-        description = get_launch_description_from_python_launch_file(str(VEHICLE_LAUNCH))
-        nodes = {node._Node__node_name: node for node in nodes_of(description, context)}
-    finally:
-        for lock in entities._stack_locks:
-            lock.close()
-            Path(lock.name).unlink()
-        entities._stack_locks.clear()
-
-    for name, takes in run_config.NODES.items():
-        parameters = {}
-        for given in evaluate_parameters(context, nodes[name]._Node__parameters):
-            parameters |= given if isinstance(given, dict) else {}
-        for argument, parameter in takes.items():
-            assert run_config.same(parameters[parameter], asked[argument]), (name, parameter)
+def test_a_run_env_that_somebody_got_wrong_is_mended_by_the_right_word(
+    vehicle, say, line, mended_by
+):
+    """And until then nothing else is changed beside it."""
+    text = f"# by hand\n mission = gate\n{line}\nGAINS=control/x.yaml\n"
+    write(vehicle.run_env, text)
+    status, said = say("map=none")
+    name, _, value = line.partition("=")
+    assert status == 2 and name.lower() in said and value in said and "Nothing was changed" in said
+    assert vehicle.run_env.read_text() == text
+    assert say(mended_by)[0] == 0
+    after = saved(vehicle)
+    assert (after["MISSION"], after["GAINS"]) == ("gate", "control/x.yaml")
+    assert after[name] != value
 
 
-@pytest.mark.parametrize(
-    "name, text",
-    [
-        ("role", "search"),
-        ("run_time", "15:00"),
-        ("run_time", "inf"),
-        ("run_time", "nan"),
-        ("start_heading", "-90"),
-        ("record", "yes"),
-    ],
-)
-def test_a_wrong_run_env_is_refused(name, text):
-    with pytest.raises(ValueError, match=text):
-        run_config.from_text(name, text)
+def test_a_mission_can_be_a_file(vehicle, say, monkeypatch):
+    """As somebody works at it: the next start finds it from anywhere."""
+    path = write(vehicle.workspace / "mine.xml", "<root/>")
+    monkeypatch.chdir(vehicle.workspace)
+    assert say("mine.xml")[0] == 0
+    assert saved(vehicle)["MISSION"] == str(path)
 
 
-def test_a_wrong_run_env_is_named_and_mended_by_the_right_word(tmp_path, capsys, monkeypatch):
-    path = tmp_path / "run.env"
-    path.write_text("ROLE=search\nMISSION=gate\nGAINS=control/x.yaml\n")
-    monkeypatch.setattr(run_config, "ask_stack", lambda *_: Stack())
-    assert run_config.main(["tails", "--file", str(path)]) == 2
-    said = capsys.readouterr().err
-    assert f"in {path}, role is SURVEY or SEARCH, not search" in said and "Nothing" in said
-    assert path.read_text().startswith("ROLE=search\n")
-    assert run_config.main(["search", "--file", str(path)]) == 0
-    text = run_config.load(path)
-    assert (text["mission"], text["role"], text["gains"]) == ("gate", "SEARCH", "control/x.yaml")
-
-
-def test_an_unknown_heading_survives_the_file():
-    """launch takes nan, and not YAML's .nan, which people write."""
-    text = run_config.to_text("start_heading", math.nan)
-    assert text == "nan" and math.isnan(run_config.from_text("start_heading", text))
-    assert math.isnan(run_config.from_text("start_heading", ".nan"))
-
-
-def test_what_the_crew_reads_out():
-    lines = "\n".join(
-        run_config.summary(
-            {
-                "mission": "competition",
-                "role": "SEARCH",
-                "start_heading": LEFT,
-                "left_role": "SURVEY",
-                "run_time": 750.0,
-                "record": True,
-            }
-        )
-    )
-    for said in (
-        "competition",
-        "SEARCH & Rescue",
-        "vehicle's LEFT (heads)",
-        "gate's left SURVEY & Repair",
-        "12:30",
-        "ON",
-    ):
-        assert said in lines
-    assert "BEHIND" in run_config.say("start_heading", -math.pi)
-    assert "20 degrees to the vehicle's RIGHT" in run_config.say("start_heading", math.radians(340))
-
-
-NODES = ["sub_mission_restart", "sub_vision", "recorder", "sub_control"]
-
-
-def told(asked, saved=None, more_nodes=(), **stack):
-    saved = DEFAULTS | {"mission": "gate"} | (saved or {}) | asked
-    values = saved | stack.pop("values", {})
-    stack = Stack(nodes=[*NODES, *more_nodes], values=values, **stack)
-    lines, good = report(asked, saved, stack, Path("run.env"))
-    return "\n".join(lines), good
-
-
-def test_the_stack_has_what_was_asked():
-    text, good = told({"role": "SEARCH"})
-    assert good and "as the stack itself says" in text and "SEARCH & Rescue" in text
-
-
-def test_a_stack_that_did_not_take_it_up_is_not_good():
-    text, good = told({"role": "SEARCH"}, values={"role": "SURVEY"})
-    assert not good
-    assert "NOT TAKEN UP" in text and "SEARCH & Rescue, but the stack has SURVEY & Repair" in text
-
-
-def test_a_refusal_says_why():
-    why = "mission 'gate' does not load: its log says why"
-    text, good = told(
-        {"mission": "gate"}, values={"mission": "pid_tuning"}, refused={"mission": why}
-    )
-    assert not good and why in text
-    # Said once, not again as a difference
-    assert "NOT TAKEN UP" not in text
-
-
-def test_recording_that_cannot_be_is_not_said_to_be_on():
-    text, good = told({}, unrecorded="not recording: 4.2 GB free, a bag needs 10")
-    assert not good and "NOTHING IS RECORDED: not recording: 4.2 GB free" in text
-
-
-def test_a_stack_launched_with_something_else_is_shown():
-    text, _ = told({}, values={"mission": "pid_tuning"})
-    assert "gate, but the stack has pid_tuning" in text and "--apply" in text
-
-
-def test_two_nodes_that_heard_different_things_are_not_good():
-    """sub_vision tells our gate from the neighbours' by the heading that the mission turns to."""
-    disagreement = "sub_vision has the gate AHEAD of the vehicle"
-    text, good = told({"start_heading": math.pi}, disagreements=[disagreement])
-    assert not good and disagreement in text
-
-
-def test_a_simulator_is_only_shown():
-    """It has turned the vehicle as the coin fell, and runs its mission once."""
-    text, good = told({}, more_nodes=["sim_referee"])
-    assert good and "THE NEXT RELEASE OF THE SIMULATOR RUNS" in text
-    text, good = told({"role": "SEARCH"}, values={"role": "SURVEY"}, more_nodes=["sim_referee"])
-    assert not good and "SURVEY & Repair" in text
-    assert "takes what is saved when it starts: Ctrl-C, then pixi run start" in text
-
-
-def test_a_pinger_is_only_for_a_vehicle_that_hears_it(tmp_path, capsys, monkeypatch):
-    """Its launch would refuse the argument, and the stack would not start."""
-    monkeypatch.setattr(run_config, "ask_stack", lambda *_: pytest.fail("the stack was asked"))
-    path = tmp_path / "run.env"
-    assert run_config.main(["pinger=30k", "--file", str(path)]) == 2
-    assert not path.exists() and "no hydrophones" in capsys.readouterr().err
-    assert "pinger" not in "\n".join(run_config.summary(DEFAULTS))
-    assert "30 kHz" in "\n".join(run_config.summary(DEFAULTS | {"pinger_frequency": 30e3}))
-
-
-def test_without_a_mission_nothing_is_good():
-    stack = Stack(nodes=["sub_control", "sub_vision"], values={"course_map": ""})
-    lines, good = report({"role": "SEARCH"}, DEFAULTS | {"mission": "gate"}, stack, Path("run.env"))
-    assert not good and "NO MISSION: there is no sub_mission_restart" in "\n".join(lines)
-    text, good = told({"role": "SEARCH"}, {"mission": ""})
-    assert not good and "RELEASE DOES NOTHING" in text and "run_config competition" in text
-    assert "restart" not in text  # the supervisor is there, and takes one at the next release
-
-
-def test_no_mission_can_be_chosen():
-    """To try the kill switch on the bench: a release then starts nothing."""
-    text, good = told({"mission": ""})
-    assert good and "THE NEXT RELEASE DOES NOTHING" in text and "NO MISSION" not in text
-    lines, good = report({"mission": ""}, DEFAULTS, Stack(), Path("run.env"))
-    assert good and "NONE: a release does nothing" in "\n".join(lines)
-
-
-def test_without_a_stack_it_says_so():
-    saved = DEFAULTS | {"mission": "gate"}
-    lines, good = report({}, saved, Stack(), Path("run.env"))
-    assert good and lines[0].startswith("THE STACK IS NOT RUNNING")
-    lines, good = report({}, saved, Stack(launched=True), Path("run.env"))
-    assert not good and "DOES NOT ANSWER" in lines[0]
-    _, good = report({}, DEFAULTS, Stack(), Path("run.env"))
-    assert not good  # its next start would run nothing
-
-
-def test_a_shortened_run_is_not_overlooked():
-    """Set for the second run of a slot, it would cost the next slot's first run its last tasks."""
-    assert run_config.say("run_time", 900.0) == "15:00"
-    assert run_config.say("run_time", 510.0) == "8:30 (NOT THE WHOLE 15:00)"
-    assert run_config.say("run_time", 1200.0) == "20:00 (MORE THAN A RUN'S 15:00)"
-
-
-def test_a_typo_changes_nothing(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(run_config, "ask_stack", lambda *_: pytest.fail("the stack was asked"))
-    path = tmp_path / "run.env"
-    assert run_config.main(["search", "tials", "--file", str(path)]) == 2
-    assert not path.exists() and "Nothing was changed" in capsys.readouterr().err
+def test_the_words_of_the_help_are_understood(vehicle, say):
+    """Its examples, as they stand there."""
+    write(vehicle.workspace / "maps" / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.yaml", MAP)
+    examples = re.findall(r"^    run_config (\S.*?)  ", run_config.__doc__, re.M)
+    assert len(examples) == 4
+    for words in examples:
+        assert say(words)[0] == 0, words
