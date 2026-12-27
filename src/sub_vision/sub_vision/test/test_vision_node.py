@@ -272,6 +272,7 @@ def test_a_missions_run_leaves_one_map_and_the_next_run_goes_by_it(aboard, tmp_p
     says(MissionStatus.WAITING)  # another one, for the release after this run
     assert not vehicle.maps()
     says(MissionStatus.SUCCEEDED)
+    vehicle.until(vehicle.maps)
     [path] = vehicle.maps()
     path.rename(tmp_path / "course.yaml")
     vehicle.kill_switch.publish(Bool(data=True))
@@ -322,6 +323,7 @@ def test_a_drive_by_hand_is_saved_at_the_kill_and_whenever_somebody_asks(aboard)
     kill(True, False)
     vehicle.swim(*course.way("gate"), rate=3.0, speed=0.8, cameras=[FRONT])
     kill(True, True)  # it is said again and again
+    vehicle.until(vehicle.maps)
     [path] = vehicle.maps()
     assert CourseMap.load(path).props.keys() <= FEW.keys()
 
