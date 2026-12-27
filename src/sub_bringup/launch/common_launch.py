@@ -5,7 +5,7 @@ from launch import LaunchDescription
 from launch.actions import OpaqueFunction, SetEnvironmentVariable
 from launch.conditions import IfCondition
 from launch.launch_context import LaunchContext
-from launch.substitutions import LaunchConfiguration, NotEqualsSubstitution
+from launch.substitutions import IfElseSubstitution, LaunchConfiguration, NotEqualsSubstitution
 from launch_ros.actions import ComposableNodeContainer, Node, SetParameter
 from launch_ros.descriptions import ComposableNode
 from launch_ros.parameter_descriptions import ParameterValue
@@ -118,16 +118,18 @@ def _vision(context: LaunchContext):
             name="sub_vision",
             namespace=vehicle.name,
             output="screen",
-            # It forgets the props it saw, but not the mission, which keeps the last it was told. The course map and the heading
-            # that the crew chose it finds again.
+            # A restart loses the props, which the mission keeps, and a course map that was set since
+            # the launch. The run's heading comes back with mission/status.
             respawn=True,
             respawn_delay=1.0,
             prefix=AFTER_CONTROL,
             parameters=[
                 FindPackageShare("sub_bringup") / "config" / "sub_vision.yaml",
                 {
-                    "device": LaunchConfiguration("vision_device"),
-                    "game": LaunchConfiguration("game"),
+                    # With gpu, a network that runs on the CPU is an error in /diagnostics
+                    "device": IfElseSubstitution(
+                        LaunchConfiguration("use_sim_time"), "auto", "gpu"
+                    ),
                     "course_map": find_course_map(
                         LaunchConfiguration("course_map").perform(context)
                     ),
@@ -173,7 +175,7 @@ def _acoustics(context: LaunchContext):
         Node(
             executable="pinger_locator",
             name="pinger_locator",
-            parameters=[{"game": LaunchConfiguration("game"), "use_sim_time": False}],
+            parameters=[{"use_sim_time": False}],
             **common,
         )
     ]
@@ -185,9 +187,6 @@ def _acoustics(context: LaunchContext):
                 parameters=[
                     {
                         "frequency": frequency,
-                        "period": ParameterValue(
-                            LaunchConfiguration("pinger_period"), value_type=float
-                        ),
                         "positions": [coordinate for place in positions for coordinate in place],
                         "calibration": str(calibration or ""),
                     }
@@ -203,9 +202,9 @@ def _mission(context: LaunchContext):
     mission = "" if mission == "none" else mission
     supervised = IfCondition(LaunchConfiguration("restart")).evaluate(context)
     if not mission and not supervised:
-        return []  # sub_mission_restart is there without one too, as run_config may name one
+        return []  # sub_mission_restart starts without one too, for the crew to set
     vehicle = load_vehicle(LaunchConfiguration("robot_name").perform(context))
-    game = load_game(LaunchConfiguration("game").perform(context))
+    game = load_game()
     run_time = LaunchConfiguration("run_time").perform(context) or game.limits["run_time"]
     simulated = LaunchConfiguration("simulated_capabilities", default="").perform(context)
     return [
@@ -226,9 +225,6 @@ def _mission(context: LaunchContext):
                         LaunchConfiguration("start_heading"), value_type=float
                     ),
                     "run_time": float(run_time),
-                    "start_delay": ParameterValue(
-                        LaunchConfiguration("start_delay"), value_type=float
-                    ),
                     "floor": round(FLOOR_CLEARANCE - game.pool_depth, 3),
                     # An empty list has no type, and launch refuses it
                     "capabilities": [*vehicle.capabilities, *simulated.split()] or [""],
@@ -296,9 +292,6 @@ def generate_launch_description():
         parameters=[
             {
                 "port": ParameterValue(LaunchConfiguration("foxglove_port"), value_type=int),
-                "use_compression": ParameterValue(
-                    LaunchConfiguration("foxglove_compression"), value_type=bool
-                ),
                 # The defaults take 11% of a core while idle.
                 "num_threads": 2,
             }

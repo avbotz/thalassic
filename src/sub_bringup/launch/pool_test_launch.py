@@ -146,7 +146,7 @@ def generate_launch_description():
     return known_arguments_only(
         LaunchDescription(
             [
-                *common_launch_arguments(restart="true", vision_device="gpu"),
+                *common_launch_arguments(restart="true"),
                 only_stack(),
                 IncludeLaunchDescription(
                     FindPackageShare("sub_bringup") / "launch" / "common_launch.py"

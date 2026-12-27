@@ -36,9 +36,7 @@ SETTABLE_WHILE_RUNNING = {
 
 def common_launch_arguments(
     use_sim_time: str = "false",
-    foxglove_compression: str = "true",
     restart: str = "false",
-    vision_device: str = "auto",
     gains: str = "control/gains.yaml",
     vision: str = "models",
     start_heading: str = "nan",
@@ -90,19 +88,6 @@ def common_launch_arguments(
             ),
         ),
         DeclareLaunchArgument(
-            "start_delay",
-            default_value="0.0",
-            description=(
-                "From the release, once the ESCs have started (3 s), to the first move [s]: for "
-                "the diver to let go. The run's time goes on meanwhile"
-            ),
-        ),
-        DeclareLaunchArgument(
-            "game",
-            default_value=DEFAULT_GAME,
-            description="The season's props, sizes and points: a file in sub_description/games",
-        ),
-        DeclareLaunchArgument(
             "course_map",
             default_value="",
             description=(
@@ -128,11 +113,6 @@ def common_launch_arguments(
             ),
         ),
         DeclareLaunchArgument(
-            "pinger_period",
-            default_value="2.0",
-            description="Time between its pings [s], which may change from day to day",
-        ),
-        DeclareLaunchArgument(
             "restart",
             default_value=restart,
             description="Restart the mission when the kill switch is cycled",
@@ -150,14 +130,6 @@ def common_launch_arguments(
             ),
         ),
         DeclareLaunchArgument(
-            "foxglove_compression",
-            default_value=foxglove_compression,
-            description=(
-                "Deflate the Foxglove bridge's messages, saving bandwidth but "
-                "increasing CPU usage and latency"
-            ),
-        ),
-        DeclareLaunchArgument(
             "use_sim_time",
             default_value=use_sim_time,
             description="Run every node on the simulator's /clock instead of the wall clock",
@@ -172,15 +144,6 @@ def common_launch_arguments(
             default_value=gains,
             description=(
                 "Control profile (gains, vehicle model, trajectory limits), in sub_bringup's config"
-            ),
-        ),
-        DeclareLaunchArgument(
-            "vision_device",
-            default_value=vision_device,
-            choices=["auto", "gpu", "cpu"],
-            description=(
-                "Where sub_vision runs its models; without a working GPU, gpu runs them on the CPU "
-                "as auto does, but as an error in /diagnostics"
             ),
         ),
         DeclareLaunchArgument(
@@ -247,7 +210,6 @@ def interrupted_in_order() -> OpaqueFunction:
 
 # Held until launch exits.
 _stack_locks = []
-        left_out = set() if sim else SETTABLE_WHILE_RUNNING
 
 
 def only_stack() -> OpaqueFunction:
@@ -285,6 +247,7 @@ def recorder(exclude: Sequence[str]) -> OpaqueFunction:
         # Not the mission on the vehicle: the crew may change it before the release.
         mission = "" if config["mission"] == "none" else Path(config["mission"]).stem
         label = ["sim", mission] if sim else [config["robot_name"]]
+        left_out = set() if sim else SETTABLE_WHILE_RUNNING
         return [
             Node(
                 package="sub_bringup",

@@ -34,7 +34,7 @@ from sub_description.vehicle import load_vehicle
 from sub_sim.conditions import Conditions, pretended
 from sub_sim.course_map import course_map as measured
 from sub_sim.generate_robot import render_robot_scenario
-from sub_sim.randomize_locs import randomize_scenario_locations, truth_file, vary_limited
+from sub_sim.randomize_locs import randomize_scenario_locations, truth_file
 from sub_sim.truth import EXACT, Truth
 
 # The scenario's docks: the eight of the finals' map, those of the semifinals' and practice courses,
@@ -60,25 +60,12 @@ def _render_scn(context: LaunchContext):
     conditions = Conditions.load(config["conditions"], config)
     errors = conditions.draw(f"{config['course']} {seed}")
     jitter = conditions.props.jitter
-    appearance = float(config["appearance"])
     vehicle = load_vehicle(config["robot_name"])
 
-    look_rng = random.Random(int(seed))
-    camera_look = {
-        "exposure_compensation": vary_limited(look_rng, -1.5, 0.2, -0.7, appearance),
-        "white_balance": (
-            (
-                vary_limited(look_rng, 0.8, 1.4, 1.0, appearance),
-                1.0,
-                vary_limited(look_rng, 0.75, 1.2, 1.0, appearance),
-            )
-            if appearance > 0.0
-            else None
-        ),
-    }
-
+    rng = random.Random(int(seed))
+    rng.random()  # not used: without it every seed would turn the vehicle another way than before
     # The handbook's coin flip: heads starts parallel to the gate (either way), tails facing away
-    start_turn = {"none": 0.0, "heads": look_rng.choice([-0.5, 0.5]) * math.pi, "tails": math.pi}[
+    start_turn = {"none": 0.0, "heads": rng.choice([-0.5, 0.5]) * math.pi, "tails": math.pi}[
         config["coin_flip"]
     ]
 
@@ -93,8 +80,6 @@ def _render_scn(context: LaunchContext):
                 segmentation_camera=flag("segmentation_camera"),
                 depth_camera=flag("depth_camera"),
                 cameras=not headless,
-                battery_voltage=float(config["battery_voltage"]),
-                camera_look=camera_look,
                 errors=errors,
             )
         )
@@ -103,12 +88,10 @@ def _render_scn(context: LaunchContext):
     scenario = randomize_scenario_locations(
         seed=int(seed),
         render_robot=render_robot,
-        appearance=appearance,
         course=config["course"],
         start_turn=start_turn,
         coin_flip=config["coin_flip"],
         pinger=config["pinger"],
-        game=config["game"],
         robot_name=vehicle.name,
         conditions=conditions.name,
         errors=errors,
@@ -419,19 +402,6 @@ def sim_launch_arguments() -> list[DeclareLaunchArgument]:
                 "a headless simulation gains from it"
             ),
         ),
-        DeclareLaunchArgument(
-            "appearance",
-            default_value="0.0",
-            description=(
-                "How far the scene's look and the front camera's exposure and colour balance "
-                "stray from the ones tuned to the pool footage, 0 to 1"
-            ),
-        ),
-        DeclareLaunchArgument(
-            "battery_voltage",
-            default_value="16.0",
-            description="Supply voltage of the simulated thrusters [V], 10 to 20",
-        ),
     ]
 
 
@@ -498,7 +468,6 @@ def generate_launch_description():
             [
                 *common_launch_arguments(
                     use_sim_time="true",
-                    foxglove_compression="false",
                     gains="control/gains_sim.yaml",
                     vision="auto",
                     start_heading="auto",

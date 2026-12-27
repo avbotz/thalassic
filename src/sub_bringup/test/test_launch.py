@@ -227,11 +227,41 @@ def test_the_recorder_builds(sim, label):
     parameters = parameters_of(node, context)
     assert parameters["label"] == label
     assert parameters["sim"] is (sim == "true") and parameters["use_sim_time"] is False
-    # What it was made with, or nobody can make the same course again
-    assert "mission=a/b.xml" in parameters["custom_data"]
     context.launch_configurations["mission"] = "none"
     [node] = entities.recorder([]).execute(context)
     assert parameters_of(node, context)["label"] == ("sim" if sim == "true" else "marlin_v3")
+
+
+def test_a_bag_of_the_vehicle_does_not_claim_what_the_crew_may_change():
+    """In the simulator it has all of them, or nobody could make the same course again."""
+    settable = {
+        "mission": "gate",
+        "role": "SEARCH",
+        "start_heading": "1.57",
+        "left_role": "SURVEY",
+        "course_map": "sim_M1",
+        "run_time": "720",
+        "pinger_frequency": "35000",
+        "record": "true",
+    }
+    said = {}
+    for sim in ("true", "false"):
+        context = configured(use_sim_time=sim, **settable)
+        [node] = entities.recorder([]).execute(context)
+        assert parameters_of(node, context)["record"] is True
+        pairs = parameters_of(node, context)["custom_data"]
+        said[sim] = dict(pair.split("=", 1) for pair in pairs)
+    assert said["false"]["gains"] == "control/gains.yaml"
+    assert not said["false"].keys() & settable.keys()
+    assert settable.items() <= said["true"].items()
+
+
+@pytest.mark.parametrize("sim, device", [("true", "auto"), ("false", "gpu")])
+def test_only_the_vehicles_vision_has_to_run_on_the_gpu(sim, device):
+    common = load_python_launch_file_as_module(str(LAUNCH_DIR / "common_launch.py"))
+    context = configured(use_sim_time=sim)
+    [node] = common._vision(context)
+    assert parameters_of(node, context)["device"] == device
 
 
 def test_course_maps_are_found_by_name_or_path(tmp_path):
