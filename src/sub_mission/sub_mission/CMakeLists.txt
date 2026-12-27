@@ -84,14 +84,17 @@ install(TARGETS
 
 if(BUILD_TESTING)
     find_package(ament_cmake_gtest REQUIRED)
-    foreach(test test_mission test_course test_restart)
-        # OFF: these nodes and a stack that is running are not to hear each other. test_course flies some 190 missions.
-        ament_add_gtest(${test} test/${test}.cpp TIMEOUT 600 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF)
-    endforeach()
-    foreach(test test_mission test_course)
-        target_link_libraries(${test} mission_core)
-        target_compile_definitions(${test} PRIVATE SUB_MISSION_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/resources")
-    endforeach()
+    find_package(yaml-cpp REQUIRED)
+    # OFF: these nodes and a stack that is running are not to hear each other.
+    ament_add_gtest(test_course
+        test/course.cpp test/fixture.cpp test/game.cpp test/hull.cpp test/referee.cpp test/scenario.cpp test/vision.cpp
+        test/test_course.cpp test/test_interruptions.cpp test/test_nodes.cpp test/test_route.cpp test/test_trees.cpp
+        TIMEOUT 600 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF)
+    target_link_libraries(test_course mission_core yaml-cpp::yaml-cpp)
+    target_compile_definitions(test_course PRIVATE
+        SUB_MISSION_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/resources"
+        GAME_FILE="${CMAKE_CURRENT_SOURCE_DIR}/../../sub_description/games/robosub_2026.yaml")
+    ament_add_gtest(test_restart test/test_restart.cpp TIMEOUT 120 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF)
     target_link_libraries(test_restart supervisor_core)
 endif()
 
