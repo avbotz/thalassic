@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -99,7 +100,7 @@ class MissionNode : public rclcpp::Node {
     // course map has it. Empty if none does.
     std::string leftRole() const;
     // The names either has heard of.
-    std::vector<std::string> prop_names() const;
+    std::set<std::string> prop_names() const;
     // What is known to stand in the water, and where moves got stuck, with `room` around it, and up to `doubt` more
     // where its place is uncertain, m.
     std::vector<Obstacle> obstacles(double room, double doubt) const;
@@ -169,11 +170,15 @@ class MissionNode : public rclcpp::Node {
     // The last pose reset.
     std::optional<rclcpp::Time> zeroed;
     // Props in the old frame may still be on their way: none are taken for a moment.
-    MissionClock::time_point rebased = MissionClock::time_point::min();
+    std::optional<MissionClock::time_point> rebased;
     // What the run, or its beginning, waits for.
     std::string paused;
-    // Payload and whether it is gone, once its driver has said so.
-    std::vector<std::pair<std::string, std::function<std::optional<bool>()>>> expected;
+    struct Asked {
+        std::string payload;
+        // Whether it is gone, once its driver has said so.
+        std::function<std::optional<bool>()> gone;
+    };
+    std::vector<Asked> expected;
     MissionClock::time_point began;
     std::atomic<bool> interrupted{false};
 

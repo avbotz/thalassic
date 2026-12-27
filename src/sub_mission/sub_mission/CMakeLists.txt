@@ -11,6 +11,7 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rmw REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 find_package(behaviortree_cpp REQUIRED)
 find_package(nav_msgs REQUIRED)
@@ -43,6 +44,7 @@ target_include_directories(mission_core PUBLIC include)
 target_link_libraries(mission_core PUBLIC nlohmann_json::nlohmann_json)
 ament_target_dependencies(mission_core PUBLIC
     "rclcpp"
+    "rmw"
     "ament_index_cpp"
     "behaviortree_cpp"
     "nav_msgs"

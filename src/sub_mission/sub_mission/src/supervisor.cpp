@@ -169,9 +169,8 @@ std::vector<std::string> Supervisor::command(const std::string &node, const std:
     if (const std::string space = get_namespace(); space != "/") {
         arguments.insert(arguments.end(), {"-r", "__ns:=" + space});
     }
-    for (const auto &list : {with, more}) {
-        arguments.insert(arguments.end(), list.begin(), list.end());
-    }
+    arguments.insert(arguments.end(), with.begin(), with.end());
+    arguments.insert(arguments.end(), more.begin(), more.end());
     return arguments;
 }
 

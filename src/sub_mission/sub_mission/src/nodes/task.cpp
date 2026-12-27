@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <format>
@@ -27,7 +26,8 @@ class Task : public MissionAction<BT::DecoratorNode> {
             BT::InputPort<double>("reserve_sec", 0.0,
                                   "Seconds of the run to keep for what comes after: cuts the budget, and skips the "
                                   "task if under a quarter of it is left"),
-            BT::InputPort<std::string>("props", "", "Props the models should look for, ; between: bin_*;path_2"),
+            BT::InputPort<std::vector<std::string>>("props", "",
+                                                    "Props the models should look for, ; between: bin_*;path_2"),
         };
     }
 
@@ -76,7 +76,7 @@ class Task : public MissionAction<BT::DecoratorNode> {
     static constexpr int MAX_CRASHES = 2;
 
     BT::NodeStatus start() {
-        std::string props;
+        std::vector<std::string> props;
         if (!read("budget_sec", budget) || !read("reserve_sec", reserve) || !read("props", props)) {
             return BT::NodeStatus::FAILURE;
         }
@@ -105,11 +105,7 @@ class Task : public MissionAction<BT::DecoratorNode> {
         began = MissionClock::now();
         record.state = TaskMsg::RUNNING;
         focus_before = mission.focused;
-        std::vector<std::string> wanted;
-        for (const auto &prop : BT::splitString(props, ';')) {
-            wanted.emplace_back(prop);
-        }
-        mission.focus(wanted);
+        mission.focus(props);
         mission.report();
         return BT::NodeStatus::RUNNING;
     }

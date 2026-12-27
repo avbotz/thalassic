@@ -139,43 +139,31 @@ class WaitForProp : public Sighting<BT::StatefulActionNode> {
     MissionClock::time_point deadline;
 };
 
-// Waits for sub_vision to read something off a prop, e.g. the gate's left_panel.
-class ReadLabel : public MissionAction<BT::StatefulActionNode> {
+// What sub_vision has read off a prop, e.g. the gate's left_panel. FAILURE if nothing yet.
+class ReadLabel : public MissionAction<BT::SyncActionNode> {
    public:
     using MissionAction::MissionAction;
 
     static BT::PortsList providedPorts() {
         return {BT::InputPort<std::string>("prop", "Prop name, as sub_vision publishes it"),
                 BT::InputPort<std::string>("label", "What to read, e.g. left_panel"),
-                BT::OutputPort<std::string>("value", "What it says"),
-                BT::InputPort<int>("timeout_msec", 0, "FAILURE after this long")};
+                BT::OutputPort<std::string>("value", "What it says")};
     }
 
-    BT::NodeStatus onStart() override {
-        int timeout_msec = 0;
-        if (!read("prop", prop) || !read("label", key) || !read("timeout_msec", timeout_msec)) {
+    BT::NodeStatus tick() override {
+        std::string prop, key;
+        if (!read("prop", prop) || !read("label", key)) {
             return BT::NodeStatus::FAILURE;
         }
-        deadline = MissionClock::now() + std::chrono::milliseconds(timeout_msec);
-        return onRunning();
-    }
-
-    BT::NodeStatus onRunning() override {
         const Prop *seen = mission.prop(prop);
-        if (const std::string value = seen != nullptr ? label(*seen, key) : ""; !value.empty()) {
-            RCLCPP_INFO(logger(), "%s: the %s's %s is %s.", name().c_str(), prop.c_str(), key.c_str(), value.c_str());
-            setOutput("value", value);
-            return BT::NodeStatus::SUCCESS;
+        const std::string value = seen != nullptr ? label(*seen, key) : "";
+        if (value.empty()) {
+            return BT::NodeStatus::FAILURE;
         }
-        return MissionClock::now() < deadline ? BT::NodeStatus::RUNNING : BT::NodeStatus::FAILURE;
+        RCLCPP_INFO(logger(), "%s: the %s's %s is %s.", name().c_str(), prop.c_str(), key.c_str(), value.c_str());
+        setOutput("value", value);
+        return BT::NodeStatus::SUCCESS;
     }
-
-    void onHalted() override {}
-
-   private:
-    std::string prop;
-    std::string key;
-    MissionClock::time_point deadline;
 };
 
 // Where a prop, or the vehicle, is in a frame: for a tree to choose a side by.

@@ -46,7 +46,7 @@
       <Sequence name="tell_them_apart">
         <PropSeen prop="bin_*" found="{first}"/>
         <ReactiveFallback name="until_known">
-          <ReadLabel prop="{first}" label="which" value="{which}"/>
+          <ReadLabel prop="{first}" label="which"/>
           <Sequence name="from_both_sides">
             <Script code="twin := first == 'bin_SURVEY_1' ? 'bin_SURVEY_2' : first == 'bin_SURVEY_2' ? 'bin_SURVEY_1' :
                                   first == 'bin_SEARCH_1' ? 'bin_SEARCH_2' : 'bin_SEARCH_1'"/>
