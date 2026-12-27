@@ -203,7 +203,7 @@ SubLow::SubLow(const rclcpp::NodeOptions& options)
       memory_(memory(get_parameter("device").as_string())) {
     recall();
     kill_pub_ = create_publisher<std_msgs::msg::Bool>("kill_switch", rclcpp::QoS(1).transient_local());
-    depth_pub_ = create_publisher<nav_msgs::msg::Odometry>("odometry/depth", rclcpp::SensorDataQoS());
+    depth_pub_ = create_publisher<nav_msgs::msg::Odometry>("odometry/depth", rclcpp::SystemDefaultsQoS());
     thruster_sub_ = create_subscription<sub_control_interfaces::msg::ThrusterCommand>(
         "control/thrusters", rclcpp::QoS(1).best_effort(),
         [this](const sub_control_interfaces::msg::ThrusterCommand& msg) { thrusters_callback(msg); });
@@ -413,10 +413,9 @@ double SubLow::sensor_height() const {
 }
 
 void SubLow::thrusters_callback(const sub_control_interfaces::msg::ThrusterCommand& msg) {
-    const rclcpp::Time now = this->now();
-    const rclcpp::Time stamp(msg.header.stamp, now.get_clock_type());
+    const rclcpp::Time stamp(msg.header.stamp);
     command_diagnostic_->tick(stamp);
-    const double age = (now - stamp).seconds();
+    const double age = (now() - stamp).seconds();
     if (age > params_.command_timeout) {
         // Delayed in the graph: acting on it would replay the past. The watchdog stops the thrusters if none follows.
         RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 1000, "ignoring a thruster command %.2f s old", age);

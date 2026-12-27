@@ -8,6 +8,8 @@
 #include <system_error>
 #include <type_traits>
 
+namespace sub_control {
+
 namespace {
 
 // [s] A vehicle whose thrusters stopped coasts about this long.
@@ -141,3 +143,5 @@ std::optional<RunState> RunMarker::find(double uptime, double max_age) const {
     const double age = uptime - mark.uptime;
     return age >= 0.0 && age < max_age ? std::optional(mark.run) : std::nullopt;
 }
+
+}  // namespace sub_control

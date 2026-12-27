@@ -56,11 +56,13 @@ ros-jazzy-image-transport = ">=5,<6"
 ros-jazzy-compressed-image-transport = ">=4,<5"       # off-board vision
 ros-jazzy-camera-info-manager = ">=5,<6"              # spinnaker_camera_driver
 ros-jazzy-usb-cam = ">=0.8,<0.9"                      # Logitech C922 front camera
+ros-jazzy-rclcpp-components = ">=28,<29"              # sub_control, sub_serial_drivers, sub_sim_sensors
+ros2-tf2-eigen = ">=0.36,<0.37"                       # sub_control
 ros2-domain-coordinator = ">=0.12,<0.13"              # sub_description, for tests and sub_sim's score
 
 # Native libraries
-eigen = ">=5,<6"                                      # libwaterlinked
-nlohmann_json = ">=3,<4"                              # libwaterlinked
+eigen = ">=5,<6"                                      # sub_control, libwaterlinked
+nlohmann_json = ">=3,<4"                              # sub_mission, libwaterlinked
 yaml-cpp = ">=0.8,<0.9"                               # spinnaker_camera_driver
 libusb = ">=1,<2"                                     # Spinnaker SDK runtime
 ffmpeg = ">=9,<10"                                    # Spinnaker SDK runtime
@@ -82,7 +84,6 @@ ros2-tf-transformations = ">=1.1.1,<2"
 ros-jazzy-tf2-tools = ">=0.36,<0.37"                  # view_frames
 ros-jazzy-ament-cmake-vendor-package = ">=2,<3"       # stonefish_vendor
 ros-jazzy-pcl-conversions = ">=2,<3"                  # stonefish_ros2
-ros-jazzy-rclcpp-components = ">=28,<29"              # sub_sim_sensors
 
 # Native libraries needed by Stonefish
 pcl = ">=1,<2"

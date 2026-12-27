@@ -9,6 +9,8 @@
 #include <numbers>
 #include <random>
 
+using namespace sub_control;
+
 using Eigen::AngleAxisd;
 using Eigen::Vector3d;
 

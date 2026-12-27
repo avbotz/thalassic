@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 
+namespace sub_control {
+
 // Online jerk-limited shaping of a target that may jump (every frame, when visual servoing) into a smooth position,
 // velocity and acceleration reference. ArduPilot's laws (AP_Math/control.cpp): a square-root position controller
 // braking at half the acceleration limit, then a jerk-limited acceleration slew. Unlike ArduPilot (damping 0.7,
@@ -95,5 +97,7 @@ class KinematicShaper {
     Vector velocity_{Vector::Zero()};
     Vector acceleration_{Vector::Zero()};
 };
+
+}  // namespace sub_control
 
 #endif  // SUB_CONTROL_TRAJECTORY_HPP_
