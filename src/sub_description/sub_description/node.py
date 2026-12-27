@@ -1,4 +1,4 @@
-"""A Python node's main()."""
+"""What the Python nodes have in common."""
 
 import signal
 from collections.abc import Callable
@@ -6,11 +6,15 @@ from collections.abc import Callable
 import rclpy
 from rclpy.experimental import EventsExecutor
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
+
+# Deep enough that two in a row both arrive
+LATCHED = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
 
 def spin(make: Callable[[], Node], args=None) -> None:
-    """Until the shutdown. An exception ends the node: launch starts it again, or in the simulator
-    ends the run."""
+    """A node's main(), until the shutdown. An exception ends the node: launch starts it again, or in
+    the simulator ends the run."""
     # rclpy's handler ends spin(). Python's would raise KeyboardInterrupt in the middle of anything
     signal.signal(signal.SIGINT, lambda *_: None)
     rclpy.init(args=args)

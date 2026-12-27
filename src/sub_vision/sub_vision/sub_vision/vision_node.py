@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import os
-import signal
 import threading
 import time
 import traceback
@@ -13,16 +12,14 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
-import rclpy
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from diagnostic_msgs.msg import DiagnosticStatus
 from diagnostic_updater import DiagnosticStatusWrapper, Updater
 from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.executors import ExternalShutdownException
-from rclpy.experimental import EventsExecutor
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image, Range
 from std_msgs.msg import Bool
@@ -32,6 +29,7 @@ from tf2_ros import Buffer, TransformListener
 from sub_control_interfaces.msg import PoseReset
 from sub_description.floor import Floor
 from sub_description.game import DEFAULT_GAME, load_game
+from sub_description.node import LATCHED, spin
 from sub_mission_interfaces.msg import MissionStatus
 from sub_vision import detector, look
 from sub_vision.camera import MAX_CLOCK_ERROR, Camera
@@ -45,8 +43,6 @@ from sub_vision_interfaces.msg import DetectionArray, Focus, PropArray
 
 # Newest frame only: with sensor-data QoS's depth of 5 a slow node works through a stale backlog.
 FRAME_QOS = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
-# Deep enough that two in a row both arrive
-LATCHED = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 # vision/props goes out this often [s] without frames, and never less than twice a second
 PROPS_PERIOD = 0.3
 # Odometry between the last sample of the old frame and the first of the new one means nothing [s]
@@ -184,7 +180,7 @@ class VisionNode(Node):
         self._props = blank.props(self._now() * 1e-9)
 
     def _guarded(self, callback):
-        """An exception escaping a callback would end spin() and the node, or the worker's thread."""
+        """An exception escaping a callback would end the node, or the worker's thread."""
 
         def guarded(*args):
             try:
@@ -507,35 +503,8 @@ class VisionNode(Node):
         super().destroy_node()
 
 
-def spin(node: Node) -> None:
-    """Until the shutdown. No exception ends a run, not even one from inside rclpy."""
-    # To wait for a hundred poses a second costs the default one the most
-    executor = EventsExecutor()
-    executor.add_node(node)
-    while node.context.ok():
-        try:
-            executor.spin()
-        except Exception:
-            if node.context.ok():
-                node.get_logger().error(traceback.format_exc(), throttle_duration_sec=5.0)
-
-
-def main(args=None):
-    # rclpy's handler ends spin(). Python's would raise KeyboardInterrupt wherever it is, such as in
-    # taking an image from rclpy, which makes another error of it
-    signal.signal(signal.SIGINT, lambda *_: None)
-    rclpy.init(args=args)
-    node = None
-    try:
-        node = VisionNode()
-        spin(node)
-    except Exception:
-        if rclpy.ok():  # else it was told to end while it started, which stops it anywhere
-            raise
-    finally:
-        if node is not None:
-            node.destroy_node()
-        rclpy.try_shutdown()
+def main():
+    spin(VisionNode)
 
 
 if __name__ == "__main__":

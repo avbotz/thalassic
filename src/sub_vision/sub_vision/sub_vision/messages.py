@@ -7,6 +7,7 @@ from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
+import tf_transformations as tft
 from diagnostic_msgs.msg import KeyValue
 from geometry_msgs.msg import PoseWithCovariance, Quaternion
 from rclpy.time import Time
@@ -24,31 +25,14 @@ if TYPE_CHECKING:
 
 
 def quaternion(rotation: np.ndarray) -> Quaternion:
-    (a, b, c), (d, e, f), (g, h, i) = rotation
-    # Each row is x, y, z, w times four times one of them. That one is not near zero in the largest:
-    # w is for a camera that looks straight down, which is half a turn
-    rows = np.array(
-        [
-            [1 + a - e - i, b + d, c + g, h - f],
-            [b + d, 1 - a + e - i, f + h, c - g],
-            [c + g, f + h, 1 - a - e + i, d - b],
-            [h - f, c - g, d - b, 1 + a + e + i],
-        ]
-    )
-    q = rows[np.argmax(np.diag(rows))]
-    x, y, z, w = (q / np.linalg.norm(q)).tolist()
+    matrix = np.identity(4)
+    matrix[:3, :3] = rotation
+    x, y, z, w = tft.quaternion_from_matrix(matrix)
     return Quaternion(x=x, y=y, z=z, w=w)
 
 
 def rotation_matrix(q: Quaternion) -> np.ndarray:
-    x, y, z, w = q.x, q.y, q.z, q.w
-    return np.array(
-        [
-            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-        ]
-    )
+    return tft.quaternion_matrix((q.x, q.y, q.z, q.w))[:3, :3]
 
 
 # The rows and columns of a message's covariance

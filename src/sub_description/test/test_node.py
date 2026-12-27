@@ -1,32 +1,6 @@
-"""What sub_sim's nodes have in common: how they read the simulator's odometry, and how they end."""
-
 import subprocess
 import sys
 import textwrap
-
-import pytest
-import tf_transformations as tft
-from nav_msgs.msg import Odometry
-from rclpy.serialization import serialize_message
-from rclpy.time import Time
-
-from sub_sim.ros import sample
-
-
-def test_an_odometry_is_read_as_rclpy_reads_it():
-    """Whatever the length of the frames' names, which come before the numbers."""
-    message = Odometry()
-    message.header.stamp = Time(nanoseconds=437_020_000_001).to_msg()
-    p, q, w = message.pose.pose.position, message.pose.pose.orientation, message.twist.twist.angular
-    p.x, p.y, p.z, w.x, w.y, w.z = 1.5, -2.25, 3.125, 0.3, 0.0, -0.4
-    q.x, q.y, q.z, q.w = tft.quaternion_from_euler(0.1, -0.2, 2.5)
-    for length in range(9):
-        message.header.frame_id, message.child_frame_id = "f" * length, "c" * (length // 2)
-        t, pose, turning = sample(serialize_message(message))
-        assert t == pytest.approx(437.020000001, abs=1e-9)
-        assert pose.xyz == (1.5, -2.25, 3.125)
-        assert pose.rpy == pytest.approx((0.1, -0.2, 2.5))
-        assert turning == pytest.approx(0.5)
 
 
 def test_a_signal_ends_a_node_between_two_messages():
@@ -35,7 +9,7 @@ def test_a_signal_ends_a_node_between_two_messages():
         import os, signal, time
         from rclpy.node import Node
         from std_msgs.msg import String
-        from sub_sim.ros import spin
+        from sub_description.node import spin
 
         class Busy(Node):
             def __init__(self):
