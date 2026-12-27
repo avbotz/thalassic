@@ -789,9 +789,9 @@ class PropTracker:
     def _unite(self, frame: Frame) -> None:
         """Two tracks may turn out to be of one prop, when one started from a view that misled. The
         older keeps its number."""
-        for seen in [t for t in self.tracks if t.stamp == frame.stamp]:
+        for seen in [t for t in self.tracks if t.moment is frame.moment]:
             for other in self.tracks:
-                if other.stamp == frame.stamp or apart(other.mean, seen.mean) >= self.spacing:
+                if other.moment is frame.moment or apart(other.mean, seen.mean) >= self.spacing:
                     continue
                 other.passed_over += 1
                 if other.passed_over >= PASSED_OVER:
@@ -993,7 +993,7 @@ class PropTracker:
         states = self._both_ways(state, frame)
         track = min(self.tracks, key=lambda t: apart(t.mean, state), default=None)
         if track is not None and apart(track.mean, state) < self.spacing:
-            made, taken = None, track.stamp == frame.stamp
+            made, taken = None, track.moment is frame.moment
             if not taken:
                 if not self.turns:
                     track.mean[3] = state[3]
