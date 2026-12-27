@@ -18,6 +18,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import signal
 import statistics
@@ -41,7 +42,8 @@ from sub_sim.referee import BLEW_UP
 
 START_TIMEOUT = 90.0  # [s] for the simulator's first odometry
 STALL_TIMEOUT = 30.0  # [s] without simulated progress
-DIED = "process has died"  # what ros2 launch says of a node that did
+# What ros2 launch says of a node that died, and sub_mission_restart of a mission that died in a run
+DIED = re.compile("process has died|Starting the mission again")
 MARK = "SUB_SIM_SCORE_RUN"  # in the environment of all that a run starts
 TASKS = ("gate", "slalom", "bins", "torpedoes", "octagon", "home", "pinger", "time")
 ENOUGH = 24  # runs, before their mean and their worst say what to expect
@@ -156,7 +158,7 @@ def watch(
         with open(log, errors="replace") as lines:
             lines.seek(read)
             for line in lines:
-                if DIED in line:
+                if DIED.search(line):
                     raise Broken(line.strip())
             read = lines.tell()
         report = json.loads(scores.read_text()) if scores.exists() else None
@@ -207,7 +209,6 @@ class Batch:
             "seed": run.seed,
             "coin_flip": run.coin_flip,
             "pinger": args.pinger,
-            "hydrophones": "pings",  # finding them in samples takes as much CPU as the mission
             "conditions": args.conditions,
             "realtime_factor": args.realtime_factor,
             "score_dir": folder,
@@ -219,7 +220,7 @@ class Batch:
         return [
             "ros2",
             "launch",
-            "sub_bringup",
+            "sub_sim",
             "sim_launch.py",
             *arguments,
             *args.launch_arguments,
@@ -389,7 +390,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--roles", type=_list, default=["SURVEY"], help="SURVEY,SEARCH")
     parser.add_argument("--coin-flip", default="none", choices=["none", "heads", "tails", "random"])
     parser.add_argument(
-        "--pinger", default="off", choices=["off", "torpedo_board", "octagon", "random"]
+        "--pinger", default="off", choices=["off", "random"], help="as sim_launch.py's argument"
     )
     parser.add_argument(
         "--conditions",
@@ -435,20 +436,18 @@ def settings(args: argparse.Namespace) -> dict:
     """What a score is made with besides the runs themselves, as JSON gives it back. Two scores compare
     if they have the same."""
     given = dict(argument.split(":=", 1) for argument in args.launch_arguments)
-    vehicle = load_vehicle(given.get("robot_name", "marlin_v3"))
+    vehicle = load_vehicle()
     conditions = Conditions.load(args.conditions, given)
     told = {
         "mission": args.mission,
         "pinger": args.pinger,
         # Recorded or not, a run is the same
         "launch_arguments": [
-            argument
-            for argument in args.launch_arguments
-            if not argument.startswith(("record:=", "bag_dir:="))
+            argument for argument in args.launch_arguments if not argument.startswith("record:=")
         ],
         "vehicle": vehicle.name,
         "fitted": vehicle.capabilities,
-        "pretended": pretended(vehicle, given.get("grabber", "auto"), args.pinger),
+        "pretended": pretended(vehicle, given.get("grabber", "auto")),
         "conditions": asdict(conditions),
     }
     return json.loads(json.dumps(told))

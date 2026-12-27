@@ -10,7 +10,7 @@ from jinja2 import StrictUndefined, Template
 from sub_description.game import DEFAULT_GAME
 from sub_sim.truth import EXACT, PINGER_TASKS, Errors, Placed, Truth
 
-PINGERS = ("off", *PINGER_TASKS, "random")
+PINGERS = ("off", "random")
 
 
 def vary_limited(rng, low, high, base, vary_factor):

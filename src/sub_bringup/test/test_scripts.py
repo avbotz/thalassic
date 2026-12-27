@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from sub_bringup import run_config, workspace
+from sub_bringup import version
 
 REPO = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location("bags", REPO / "scripts" / "bags.py")
@@ -139,6 +139,7 @@ class Checkout:
             "PATH": f"{bin}:{environment / 'bin'}:{os.environ['PATH']}",
             "HOME": str(root),
             "CHECKOUT": str(root),
+            "TEGRA_RELEASE": str(root / "none"),  # a laptop, also where these run on the vehicle
             # As in a pixi task
             "PIXI_PROJECT_ROOT": str(root),
             "PIXI_ENVIRONMENT_NAME": "default",
@@ -154,9 +155,9 @@ class Checkout:
     def stack(self, *words) -> subprocess.CompletedProcess:
         return run(self.root / "scripts/stack.sh", *words, env=self.env)
 
-    def launch(self, *words) -> str:
+    def launch(self) -> str:
         """What `stack.sh run` launches, interrupted as systemd does it."""
-        running = self.start(self.root / "scripts/stack.sh", "run", *words)
+        running = self.start(self.root / "scripts/stack.sh", "run")
         wait_until(lambda: len(self.processes()) == 3)
         running.send_signal(signal.SIGINT)
         assert running.wait(timeout=5) == 0 and self.processes() == []
@@ -200,43 +201,19 @@ def alive(process: subprocess.Popen) -> bool:
 
 
 def test_the_stack_is_launched_with_what_was_saved(checkout):
-    text = "# comment\nMISSION=gate\nROLE=SEARCH\nCOURSE_MAP=/gone.yaml\nGAINS=\nRUN_TIME=750"
-    fill(checkout.root, {".config/thalassic/run.env": text})
-    choices = "mission:=gate role:=SEARCH course_map:=none run_time:=750"
-    launched = checkout.launch("sim", "seed:=3")
-    assert launched == f"launch sub_bringup sim_launch.py {choices} seed:=3\n"
+    assert checkout.launch() == "launch sub_bringup vehicle_launch.py\n"
+    text = "# mission:=bins\n\nmission:=competition\r\n  role:=SEARCH "
+    fill(checkout.root, {".config/thalassic/launch_arguments": text})
+    arguments = "mission:=competition role:=SEARCH"
+    assert checkout.launch() == f"launch sub_bringup vehicle_launch.py {arguments}\n"
 
 
-def test_run_config_and_the_next_start_read_the_same(checkout):
-    """Also what people wrote in there by hand. What one skips, the other does not promise."""
-    path = checkout.root / ".config/thalassic/run.env"
-    text = "# MISSION=bins\n Role = SEARCH \ngains=control/x.yaml\r\nBAG_DIR=/a disk/b=c\nRECORD=\ntodo: ask"
-    fill(checkout.root, {".config/thalassic/run.env": text})
-    found = {name: value for name, value in run_config.load(path).items() if value}
-    assert found == {"role": "SEARCH", "gains": "control/x.yaml", "bag_dir": "/a disk/b=c"}
-    starts = " ".join(f"{name}:={value}" for name, value in found.items())
-    assert checkout.launch() == f"launch sub_bringup sim_launch.py {starts}\n"
-
-
-@pytest.mark.parametrize(
-    "heading, simulated",
-    [
-        ("3.14159", "coin_flip:=tails"),
-        ("1.5708", "coin_flip:=heads"),
-        ("-1.309", "coin_flip:=heads"),
-        ("0", "coin_flip:=none"),
-        ("nan", "start_heading:=nan"),  # not known: then nobody tells the mission
-    ],
-)
-def test_the_simulator_turns_the_vehicle_as_the_coin_fell(checkout, heading, simulated):
-    """Told only where the gate is, the mission turns its back on it: nobody has turned the vehicle."""
-    fill(checkout.root, {".config/thalassic/run.env": f"MISSION=gate\nSTART_HEADING={heading}\n"})
-    assert checkout.launch().endswith(f"sim_launch.py mission:=gate {simulated}\n")
-    checkout.env["TEGRA_RELEASE"] = str(checkout.root / "deploy")  # any file: this is the vehicle
-    checkout.env["PIXI_ENVIRONMENT_NAME"] = "jetson"
-    assert checkout.launch().endswith(
-        f"pool_test_launch.py mission:=gate start_heading:={heading}\n"
-    )
+def test_the_bench_takes_no_saved_mission():
+    """Hands are near the propellers there. Nor does it start beside another stack."""
+    tasks = tomllib.loads((REPO / "pixi.toml").read_text())["feature"]["jetson"]["tasks"]
+    guard, launch = tasks["up"]["cmd"].split(" && ")
+    assert guard == "scripts/stack.sh idle"
+    assert launch == "ros2 launch sub_bringup vehicle_launch.py"
 
 
 def test_half_a_deploy_does_not_start(checkout):
@@ -288,7 +265,7 @@ def test_reset_ends_this_checkouts_stack_and_nothing_else(checkout, tmp_path):
     other = Checkout(tmp_path / "thalassic2")  # begins with the same path
     try:
         stubborn = program(checkout.root / "install/lib/sub_vision/sub_vision", STUBBORN)
-        launch = checkout.start(checkout.ros2, "launch", "sub_bringup", "sim_launch.py")
+        launch = checkout.start(checkout.ros2, "launch", "sub_sim", "sim_launch.py")
         wait_until(lambda: len(checkout.processes()) == 3)
         ours = [
             launch,
@@ -302,7 +279,7 @@ def test_reset_ends_this_checkouts_stack_and_nothing_else(checkout, tmp_path):
             checkout.start(compiler, "-quiet"),
             checkout.start("python3", "-c", "import time; time.sleep(60)"),
             other.start(other.node, "--ros-args"),
-            other.start(other.ros2, "launch", "sub_bringup", "sim_launch.py"),
+            other.start(other.ros2, "launch", "sub_sim", "sim_launch.py"),
         ]
         wait_until(lambda: len(other.processes()) == 4)
 
@@ -463,19 +440,19 @@ def test_deploy_copies_and_builds(laptop):
 @needs_rsync
 def test_the_bags_know_what_was_deployed(laptop):
     assert laptop.deploy().returncode == 0
-    version = workspace.describe(laptop.vehicle)
-    assert version.startswith(git(laptop.root, "describe", "--always", "--dirty") + ".")
-    changes = workspace.changes(laptop.vehicle)
+    deployed = version.describe(laptop.vehicle)
+    assert deployed.startswith(git(laptop.root, "describe", "--always", "--dirty") + ".")
+    changes = version.changes(laptop.vehicle)
     assert "+two" in changes and "+new" in changes and "+dvl two" in changes
 
     fill(laptop.root, {"src/a.cpp": "three\n", "maps/yesterday.yaml": "props: {}\n"})
     assert laptop.deploy().returncode == 0
-    assert workspace.describe(laptop.vehicle) != version  # though of the same commit
-    assert "yesterday" not in workspace.changes(laptop.vehicle)
+    assert version.describe(laptop.vehicle) != deployed  # though of the same commit
+    assert "yesterday" not in version.changes(laptop.vehicle)
     # Somebody checks out something else there.
     git(laptop.vehicle, "commit", "-q", "--allow-empty", "-m", "at the pool")
     head = git(laptop.vehicle, "describe", "--always", "--dirty")
-    assert workspace.describe(laptop.vehicle) == head
+    assert version.describe(laptop.vehicle) == head
 
 
 @needs_rsync
@@ -647,25 +624,6 @@ def test_fetch_copies_the_last_finished_run(tmp_path, monkeypatch, capfd):
     assert run("diff", "-r", there / "older", here / "older").stdout == ""
 
 
-@needs_rsync
-def test_bags_are_where_run_env_says(tmp_path, monkeypatch, capfd):
-    """Each computer's own, written by hand as stack.sh takes it."""
-    vehicle, laptop = tmp_path / "vehicle", tmp_path / "laptop"
-    fill(vehicle, {".config/thalassic/run.env": "ROLE=SEARCH\r\n bag_dir = ~/disk\r\n"})
-    fill(vehicle, {"thalassic/bags/a/a_0.mcap": "a", "thalassic/bags/a/metadata.yaml": ""})
-    fill(vehicle, {"disk/b/b_0.mcap": "b", "disk/b/metadata.yaml": "", "disk/b/released": ""})
-    fill(laptop, {".config/thalassic/run.env": f"BAG_DIR=\nBAG_DIR={tmp_path / 'other disk'}\n"})
-    program(tmp_path / "bin/ssh", SSH)
-    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
-    monkeypatch.setenv("VEHICLE_HOME", str(vehicle))
-    monkeypatch.setenv("HOME", str(laptop))
-    assert bags.main(["fetch", "avbotz@vehicle"]) == 0
-    assert (tmp_path / "other disk/b/b_0.mcap").read_text() == "b"
-    capfd.readouterr()
-    assert bags.main([]) == 0
-    assert f"1 bags in {tmp_path / 'other disk'}" in capfd.readouterr().out
-
-
 def test_prune_only_deletes_bags(tmp_path):
     fill(tmp_path, {"bag/x_0.mcap": "x", "bag/metadata.yaml": "", "photos/dive.png": "png"})
     unreadable = tmp_path / "lost+found"  # root's, on a disk of its own
@@ -817,7 +775,7 @@ def test_setup_leaves_a_running_stack_alone(jetson):
     ros2 = program(
         home / ".pixi/envs/jetson/bin/ros2", "#!/bin/bash\nwhile :; do sleep 0.1; done\n"
     )
-    launch = subprocess.Popen([ros2, "launch", "sub_bringup", "pool_test_launch.py"])
+    launch = subprocess.Popen([ros2, "launch", "sub_bringup", "vehicle_launch.py"])
     try:
         done = run(home / "deploy/jetson/setup.sh", env=env)
         assert done.returncode == 1 and "from under a running stack" in done.stdout

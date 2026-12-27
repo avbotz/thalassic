@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 import yaml
 from pilot import GAME, VEHICLE, Pilot
-from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data as IMAGES
 from sensor_msgs.msg import CameraInfo, Range
 from std_msgs.msg import Header
@@ -181,41 +180,37 @@ def mapped(world, tmp_path):
     """Nothing is recognised: what is known of the props is the course map's."""
     (tmp_path / "map.yaml").write_text(yaml.safe_dump(course_map("D1")))
     told = {"conditions": "dark", "course_map": tmp_path / "map.yaml"}
-    return lambda heading: Vision(world, **told, start_heading=heading)
+    return Vision(world, **told)
 
 
 def test_the_start_heading_says_where_the_gate_is(mapped):
-    """The mission's if it has one, else the parameter's, which during a run is for the next."""
-    vision = mapped(2.0)
+    """By mission/status: a running mission's for this run, and WAITING for the next."""
+    vision = mapped
 
-    def bearing(at_the_release=True) -> float:
+    def bearing(at_the_release=False) -> float:
         if at_the_release:
             vision.world.pose_reset()
         x, y, _ = vision.place("gate").xyz
         return math.atan2(y, x)
 
-    def tell(heading: float) -> None:
-        [result] = vision.world.under_test.set_parameters(
-            [Parameter("start_heading", value=heading)]
-        )
-        assert result.successful
+    def tell(state: int, heading: float) -> None:
+        vision.world.mission(state, start_heading=heading)
         vision.pilot.wait(0.4)
 
-    assert bearing() == pytest.approx(2.0)
-    tell(1.0)
-    assert bearing(at_the_release=False) == pytest.approx(1.0)
-    vision.world.mission(RUNNING, start_heading=math.nan)
-    tell(0.5)
-    assert bearing(at_the_release=False) == pytest.approx(1.0)
-    vision.world.mission(RUNNING, start_heading=0.25)
-    vision.world.mission(WAITING, start_heading=3.0)  # which is about the next release
-    vision.pilot.wait(0.4)
-    assert bearing(at_the_release=False) == pytest.approx(0.25)
-    assert bearing() == pytest.approx(0.5)
+    tell(WAITING, 2.0)
+    assert bearing(at_the_release=True) == pytest.approx(2.0)
+    tell(WAITING, 1.0)
+    assert bearing() == pytest.approx(1.0)
+    tell(RUNNING, 0.25)
+    tell(WAITING, 3.0)
+    assert bearing() == pytest.approx(0.25)
+    assert bearing(at_the_release=True) == pytest.approx(3.0)
 
 
 def test_props_become_unsure_while_the_dvl_is_silent(mapped):
-    vision = mapped(0.0)
+    vision = mapped
+    vision.world.mission(WAITING, start_heading=0.0)
+    vision.pilot.wait(0.4)
 
     def grown(seconds: float, dvl: bool) -> float:
         """By how much the variance of the octagon's place grows meanwhile."""

@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -108,8 +109,9 @@ def test_the_cameras_take_turns_when_there_is_too_much_to_look_at(aboard, monkey
     detect = vision_node.look.detect
 
     def slowly(view, *more):
-        order.append(view.camera)
-        done.acquire()
+        if order or view.camera == FRONT:  # one of the other's may still wait from the start
+            order.append(view.camera)
+            done.acquire()
         return detect(view, *more)
 
     monkeypatch.setattr(vision_node.look, "detect", slowly)
@@ -194,7 +196,7 @@ def test_what_the_mission_needs_is_looked_for_in_every_picture(aboard):
         return found / 8
 
     assert finds_the_gate() == 1.0
-    vehicle.need("bin_*", "pinger")
+    vehicle.need("bin_*")
     vehicle.wait(0.5)
     assert finds_the_gate() < 0.5
 
@@ -270,6 +272,7 @@ def test_a_missions_run_leaves_one_map_and_the_next_run_goes_by_it(aboard, tmp_p
     says(MissionStatus.WAITING)  # another one, for the release after this run
     assert not vehicle.maps()
     says(MissionStatus.SUCCEEDED)
+    vehicle.until(vehicle.maps)
     [path] = vehicle.maps()
     path.rename(tmp_path / "course.yaml")
     vehicle.kill_switch.publish(Bool(data=True))
@@ -277,7 +280,8 @@ def test_a_missions_run_leaves_one_map_and_the_next_run_goes_by_it(aboard, tmp_p
     assert not vehicle.maps()
     # For the next run, which begins with the release
     path = str(tmp_path / "course.yaml")
-    assert vehicle.set(course_map=path, start_heading=course.bearing).successful
+    assert vehicle.set(course_map=path).successful
+    vehicle.expect_run(course.bearing)
     vehicle.odometry = Odometry()
     vehicle.begin_at(0.0, 0.0, 0.0, new_run=True)
     vehicle.wait(1.0)
@@ -293,8 +297,9 @@ def test_what_the_crew_chooses_during_a_run_is_for_the_next(aboard, tmp_path):
     path.write_text("{sigma: 0.3, gate: {x: 4.0, y: 0.0, yaw: 0.0}, props: {}}")
     vehicle.mission.publish(MissionStatus(state=MissionStatus.RUNNING, start_heading=math.nan))
     vehicle.wait(0.5)
-    assert vehicle.set(course_map=str(path), start_heading=0.5).successful
-    refused = vehicle.set(course_map="none.yaml", start_heading=0.0)
+    assert vehicle.set(course_map=str(path)).successful
+    vehicle.expect_run(0.5)
+    refused = vehicle.set(course_map="none.yaml")
     assert not refused.successful and "none.yaml" in refused.reason
     vehicle.wait(1.0)
     assert not vehicle.told()
@@ -318,6 +323,7 @@ def test_a_drive_by_hand_is_saved_at_the_kill_and_whenever_somebody_asks(aboard)
     kill(True, False)
     vehicle.swim(*course.way("gate"), rate=3.0, speed=0.8, cameras=[FRONT])
     kill(True, True)  # it is said again and again
+    vehicle.until(vehicle.maps)
     [path] = vehicle.maps()
     assert CourseMap.load(path).props.keys() <= FEW.keys()
 
@@ -361,20 +367,20 @@ def test_without_its_networks_it_runs_and_says_so_until_it_is_interrupted(tmp_pa
     """The whole program, as launch starts it."""
     code = "from sub_vision.vision_node import main; main()"
     arguments = ["--ros-args", "-r", f"__ns:=/{NAMESPACE}", "-p", f"model_dir:={tmp_path}"]
-    program = subprocess.Popen(
-        [sys.executable, "-c", code, *arguments], stderr=subprocess.PIPE, text=True
-    )
-    rclpy.init()
-    try:
-        crew, props = rclpy.create_node("crew", namespace=NAMESPACE), []
-        crew.create_subscription(PropArray, "vision/props", props.append, 10)
-        while not props:
-            assert program.poll() is None
-            rclpy.spin_once(crew, timeout_sec=0.1)
-        program.send_signal(signal.SIGINT)
-        _, said = program.communicate(timeout=15.0)
-    finally:
-        program.kill()
-        rclpy.shutdown()
+    words = [sys.executable, "-c", code, *arguments]
+    with subprocess.Popen(words, stderr=subprocess.PIPE, text=True) as program:
+        try:
+            rclpy.init()
+            crew, props = rclpy.create_node("crew", namespace=NAMESPACE), []
+            crew.create_subscription(PropArray, "vision/props", props.append, 10)
+            deadline = time.monotonic() + 30.0
+            while not props:
+                assert program.poll() is None and time.monotonic() < deadline
+                rclpy.spin_once(crew, timeout_sec=0.1)
+            program.send_signal(signal.SIGINT)
+            _, said = program.communicate(timeout=15.0)
+        finally:
+            program.kill()  # one that is left behind is heard by whoever comes to its domain
+            rclpy.try_shutdown()
     assert program.returncode == 0 and "Traceback" not in said
     assert "gate_pose.onnx" in said and "fetch-weights" in said

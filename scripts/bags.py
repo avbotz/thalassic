@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The recorded bags in bags/ or run.env's BAG_DIR, one per run: list them, make room, fetch one.
+"""The recorded bags in bags/, one per run: list them, make room, fetch one.
 
     bags.py                       list them: size, name, and which hold a run or are not finished
     bags.py fetch                 on a laptop: copy the vehicle's last finished run into bags/
@@ -13,7 +13,6 @@ for --keep. Nothing is ever deleted but by prune.
 
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -25,17 +24,9 @@ from pathlib import Path
 
 WORKSPACE = Path(__file__).resolve().parent.parent
 VEHICLE = os.environ.get("THALASSIC_VEHICLE", "avbotz@192.168.5.245")
-RUN_ENV = ".config/thalassic/run.env"  # in the home folder
 GB = 1e9
 # A bag without metadata.yaml, which comes last, is being recorded if written to this lately [s]
 RECORDING = 30.0
-
-
-def bag_dir(run_env: str) -> str:
-    """The folder that a stack with this run.env records into, relative to its workspace."""
-    line = r"^[ \t]*BAG_DIR[ \t]*=[ \t]*(\S.*?)\s*$"  # as stack.sh reads it
-    found = re.findall(line, run_env, re.MULTILINE | re.IGNORECASE)
-    return found[-1] if found else "bags"
 
 
 @dataclass(frozen=True)
@@ -54,7 +45,7 @@ class Bag:
 
 
 def bags(folder: Path) -> list[Bag]:
-    """Oldest first. Folders without recordings are none: BAG_DIR may be a whole disk."""
+    """Oldest first. Folders without recordings are none: bags/ may be a link to a whole disk."""
     found = []
     for path in folder.iterdir() if folder.is_dir() else ():
         if any(path.glob("*.mcap")):
@@ -132,8 +123,7 @@ def fetch(folder: Path, vehicle: str, name: str | None) -> int:
             return run.stdout
 
         try:
-            configured = bag_dir(there(f"cat {RUN_ENV} 2>/dev/null || true"))
-            remote = there(f"cd thalassic && cd {configured} && pwd").strip()
+            remote = "thalassic/bags"
             # metadata.yaml is written last, and released only into a bag with a run
             marks = f"cd {remote} && ls -t */metadata.yaml */released 2>/dev/null || true"
             listed = [mark.split("/") for mark in there(marks).splitlines()]
@@ -177,9 +167,7 @@ def main(argv=None) -> int:
     fetching.add_argument("vehicle", nargs="?", default=VEHICLE, metavar="USER@HOST")
     fetching.add_argument("--bag", metavar="NAME", help="this one, not the last run")
     args = parser.parse_args(argv)
-    run_env = Path.home() / RUN_ENV
-    saved = run_env.read_text() if run_env.exists() else ""
-    folder = args.dir or WORKSPACE / Path(bag_dir(saved)).expanduser()
+    folder = args.dir or WORKSPACE / "bags"
 
     if args.command == "prune":
         if args.keep is not None and (args.keep < 0 or args.names):

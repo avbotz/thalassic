@@ -22,12 +22,11 @@ from sub_sim.truth import EXACT, POOL, Errors, at
 from sub_sim.truth import bodies as named_bodies
 from sub_vision.course import CourseMap
 
-EXAMPLE = Path(__file__).parents[3] / "sub_bringup" / "config" / "courses" / "sim_M1.yaml"
 QUARTER = math.pi / 2
 
 
 HEADS = {"start_turn": -QUARTER, "coin_flip": "heads", "pinger": "random"}
-TAILS = {"start_turn": math.pi, "coin_flip": "tails", "pinger": "octagon", "appearance": 0.5}
+TAILS = {"start_turn": math.pi, "coin_flip": "tails", "appearance": 0.5}
 
 
 @pytest.mark.parametrize(
@@ -36,7 +35,7 @@ TAILS = {"start_turn": math.pi, "coin_flip": "tails", "pinger": "octagon", "appe
         ("D1", 0, "b7127f45335b983a", {}),
         ("practice_B1", 3, "7cfbf948204f6997", {}),
         ("M2", 22, "fe98b3b0652f4ef2", HEADS),
-        ("C2", 5, "ece3fb2838ad1fd8", TAILS),
+        ("C2", 5, "c0cf84be8bb56194", TAILS),
     ],
 )
 def test_a_seed_is_the_course_that_it_always_was(course, seed, digest, options):
@@ -259,8 +258,6 @@ def test_a_course_map_puts_the_props_where_the_course_has_them(
     monkeypatch.setattr("sys.argv", ["course_map", course])
     sub_sim.course_map.main()
     written = capsys.readouterr().out
-    if course == "M1":
-        assert written == EXAMPLE.read_text(), "make the example again: course_map.py"
     assert yaml.safe_load(written) == sub_sim.course_map.course_map(course)
     (tmp_path / "map.yaml").write_text(written)
     course_map = CourseMap.load(tmp_path / "map.yaml")

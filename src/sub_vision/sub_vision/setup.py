@@ -25,6 +25,7 @@ setup(
         "console_scripts": [
             "sub_vision = sub_vision.vision_node:main",
             "benchmark = sub_vision.benchmark:main",
+            "calibrate = sub_vision.calibrate:main",
             "detect = sub_vision.detect:main",
         ],
     },

@@ -139,12 +139,10 @@ MissionNode::MissionNode() : rclcpp::Node("mission"), vehicle(*this) {
             const std::lock_guard<std::mutex> lock(state_mutex);
             vehicle.onOdometry(msg);
         }));
-    for (const auto &[topic, props] : {std::pair{"vision/props", &vision}, {"acoustics/props", &acoustics}}) {
-        subscriptions.push_back(create_subscription<PropArray>(
-            topic, 10, [this, props = props](const PropArray &msg, const rclcpp::MessageInfo &info) {
-                props_callback(*props, msg, std::to_array(info.get_rmw_message_info().publisher_gid.data));
-            }));
-    }
+    subscriptions.push_back(create_subscription<PropArray>(
+        "vision/props", 10, [this](const PropArray &msg, const rclcpp::MessageInfo &info) {
+            props_callback(msg, std::to_array(info.get_rmw_message_info().publisher_gid.data));
+        }));
     tf_listener = std::make_unique<tf2_ros::StaticTransformListener>(tf_buffer, this, false);
 
     launch_torpedo = create_client<LaunchTorpedo>("launch_torpedo");
@@ -223,7 +221,6 @@ void MissionNode::reset_callback(const PoseReset &msg) {
         vehicle.silent = vehicle.silent || state != StatusMsg::WAITING;
         vehicle.onNewRun();
         vision.clear();
-        acoustics.clear();
         return;
     }
     RCLCPP_WARN(get_logger(),
@@ -234,7 +231,7 @@ void MissionNode::reset_callback(const PoseReset &msg) {
     save_progress();
 }
 
-void MissionNode::props_callback(PropSet &props, const PropArray &msg, const PropSet::Publisher &publisher) {
+void MissionNode::props_callback(const PropArray &msg, const PropSet::Publisher &publisher) {
     const std::lock_guard<std::mutex> lock(state_mutex);
     if (rebased && MissionClock::unpaused() - *rebased < REBASE_SETTLE) {
         return;
@@ -252,12 +249,11 @@ void MissionNode::props_callback(PropSet &props, const PropArray &msg, const Pro
         prop.pose.pose.position.y = pose[Y];
         prop.pose.pose.orientation = tf2::toMsg(tf2::Quaternion(tf2::Vector3(0.0, 0.0, 1.0), pose[YAW]));
     }
-    props.update(in_run, publisher);
+    vision.update(in_run, publisher);
 }
 
 const Prop *MissionNode::prop(const std::string &name, const unsigned min_seen) const {
-    const Prop *seen = vision.find(name, min_seen);
-    return seen != nullptr ? seen : acoustics.find(name, min_seen);
+    return vision.find(name, min_seen);
 }
 
 std::string MissionNode::leftRole() const {
@@ -268,11 +264,7 @@ std::string MissionNode::leftRole() const {
     return !parameters.left_role.empty() ? parameters.left_role : gate != nullptr ? label(*gate, "left_role") : "";
 }
 
-std::set<std::string> MissionNode::prop_names() const {
-    std::set<std::string> names = vision.names();
-    names.merge(acoustics.names());
-    return names;
-}
+std::set<std::string> MissionNode::prop_names() const { return vision.names(); }
 
 std::vector<Obstacle> MissionNode::obstacles(const double room, const double doubt) const {
     // The hull reaches 0.21 m below base_link.

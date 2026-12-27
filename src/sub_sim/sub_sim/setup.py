@@ -1,4 +1,5 @@
 import os
+from glob import glob
 
 from setuptools import find_packages, setup
 
@@ -23,6 +24,7 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", [f"resource/{package_name}"]),
         (f"share/{package_name}", ["package.xml"]),
+        (f"share/{package_name}/launch", glob("launch/*_launch.py")),
         *generate_data_files("config"),
         *generate_data_files("scenarios"),
         *generate_data_files("data"),
@@ -37,8 +39,8 @@ setup(
     entry_points={
         "console_scripts": [
             "course_map = sub_sim.course_map:main",
+            "replay = sub_sim.replay:main",
             "score = sub_sim.score:main",
-            "sim_hydrophones = sub_sim.hydrophones_node:main",
             "sim_perception = sub_sim.perception_node:main",
             "sim_referee = sub_sim.referee_node:main",
         ],

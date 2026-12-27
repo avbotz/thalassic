@@ -31,7 +31,7 @@ gyro: {scale: 0.003, drift: 1.0}
 dvl: {scale: 0.01, turn: 1.0, gaps: 1.0, gap: 3.0}
 
 # A guess: neither camera is calibrated, their mounts are the drawings', and nobody has looked how late a frame's stamp is.
-# `ros2 run sub_bringup calibrate` measures the focal length.
+# `pixi run calibrate` measures the focal length.
 cameras: {turn: 1.0, focal: 0.02, late: 0.05}
 
 # A guess: nobody has measured where ours go. Fire ten at a sheet 0.6 m away.

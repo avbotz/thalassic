@@ -38,7 +38,7 @@ def test_the_map_shows_the_vehicle_and_all_that_is_found(path):
     out such a topic."""
     links = ElementTree.fromstring(urdf(load_vehicle("marlin_v3"))).iter("link")
     frames = {f"frame:marlin_v3/{name}" for name in ("odom", *(link.get("name") for link in links))}
-    found = ("vision/props", "acoustics/props", "vision/detections", "vision/detections_down")
+    found = ("vision/props", "vision/detections", "vision/detections_down")
     for name, panel in json.loads(path.read_text())["configById"].items():
         if name.startswith("3D!"):
             assert set(panel["transforms"]) == frames, name

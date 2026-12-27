@@ -224,7 +224,7 @@ TEST_F(Restart, WhatNoMissionCanRunWithIsRefusedAndNamed) {
     EXPECT_TRUE(refuses("mission", "broken")) << "it was tried";
     EXPECT_TRUE(refuses("run_time", -5.0));
     EXPECT_TRUE(refuses("start_delay", NAN));
-    EXPECT_TRUE(refuses("start_heading", INFINITY));
+    EXPECT_TRUE(refuses("start_heading", 180.0)) << "degrees that somebody took for radians";
     EXPECT_TRUE(refuses("floor", -0.3));
     EXPECT_TRUE(refuses("ceiling", 0.5));
     EXPECT_TRUE(refuses("groot_port", 65535));
@@ -327,7 +327,7 @@ TEST_F(Restart, ASupervisorThatDiesLeavesTheRunAndWhatWasSetToTheNextOne) {
                                          rclcpp::Parameter("left_role", "SURVEY")})
             .successful);
     respawn();
-    EXPECT_EQ(supervisor->get_parameter("role").as_string(), "SEARCH") << "as run_config reads it back";
+    EXPECT_EQ(supervisor->get_parameter("role").as_string(), "SEARCH") << "as ros2 param get reads it back";
     release(100);
     ASSERT_TRUE(started(1));
     EXPECT_TRUE(started_with("role:=SEARCH") && started_with("run_time:=720") && started_with("left_role:=SURVEY"));

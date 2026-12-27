@@ -144,7 +144,7 @@ class Game:
         return self.props["torpedo_board"]["layouts"][layout]
 
     def prop_names(self) -> tuple[str, ...]:
-        """Every prop a mission may move to, but the pinger (sub_acoustics' own)."""
+        """Every prop a mission may move to."""
         rows = len(self.props["slalom"]["rows"])
         names = ["gate", "path_1", "path_2", *(f"slalom_{i + 1}" for i in range(rows))]
         for role in self.roles:

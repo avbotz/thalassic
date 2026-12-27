@@ -218,7 +218,7 @@ def test_a_run_is_worth_the_best_of_its_deeds(seed):
     """In any order, on any course, for either role, however often and late the samples come, and
     whatever was done in the run before. After its end nothing is earned."""
     chance = random.Random(seed)
-    pinger = chance.choice(("random", "random", "off", "octagon"))
+    pinger = chance.choice(("random", "off"))
     _, truth = render(chance.choice(COURSES), seed, "pool", pinger=pinger)
     samples = {"dt": chance.choice((0.02, 0.03, 0.04)), "late": chance.choice((0, 1))}
     samples |= {"lost": chance.choice((0.0, 0.05)), "swing": 0.08}

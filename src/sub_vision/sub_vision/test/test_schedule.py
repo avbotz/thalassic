@@ -148,8 +148,8 @@ def test_what_nobody_knows_well_enough_is_searched_for_along_the_horizon(known):
 
 
 def test_a_part_is_looked_for_on_its_whole_and_what_no_prop_is_called_is_said():
-    worker = Worker(focus=["image_SURVEY_1", "pinger", "gaet"], known={"octagon": sure(FAR)})
-    assert worker.unknown == ["pinger", "gaet"]
+    worker = Worker(focus=["image_SURVEY_1", "gaet"], known={"octagon": sure(FAR)})
+    assert worker.unknown == ["gaet"]
     worker.work(3.0)
     assert {look.target for look in worker.closer()} == {"octagon"}
     with pytest.raises(ValueError, match="no prop is called 'gaet'"):

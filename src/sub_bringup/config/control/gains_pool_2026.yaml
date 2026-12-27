@@ -1,4 +1,4 @@
-# The 2026 season's pool-tuned cascade in this controller's form (gains:=control/gains_pool_2026.yaml). In simulation it
+# The 2026 season's pool-tuned cascade in this controller's form (gains:=gains_pool_2026.yaml). In simulation it
 # rocks the vehicle by about 10 cm at 0.8 Hz: too stiff in x and y for a DVL velocity that is 0.1-0.2 s old.
 /**:
   ros__parameters:
