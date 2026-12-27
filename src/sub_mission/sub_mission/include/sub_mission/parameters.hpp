@@ -28,8 +28,7 @@ struct MissionParameters {
     std::string left_role;
     // The gate's bearing from the heading at the release, rad, counter-clockwise; nan if unknown.
     double start_heading = std::numeric_limits<double>::quiet_NaN();
-    double run_time = 900.0;   // s of the run
-    double start_delay = 0.0;  // from the release to the first move, for the diver to let go, s
+    double run_time = 900.0;  // s of the run
     // Where base_link's z must stay, except to surface in the octagon, m.
     double ceiling = -0.55;
     double floor = -1.75;

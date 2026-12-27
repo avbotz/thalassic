@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cmath>
 #include <csignal>
 #include <filesystem>
 #include <format>
@@ -223,7 +222,6 @@ TEST_F(Restart, WhatNoMissionCanRunWithIsRefusedAndNamed) {
     EXPECT_TRUE(refuses("left_role", "LEFT"));
     EXPECT_TRUE(refuses("mission", "broken")) << "it was tried";
     EXPECT_TRUE(refuses("run_time", -5.0));
-    EXPECT_TRUE(refuses("start_delay", NAN));
     EXPECT_TRUE(refuses("start_heading", 180.0)) << "degrees that somebody took for radians";
     EXPECT_TRUE(refuses("floor", -0.3));
     EXPECT_TRUE(refuses("ceiling", 0.5));

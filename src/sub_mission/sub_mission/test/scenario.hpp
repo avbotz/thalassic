@@ -66,7 +66,6 @@ struct Scenario {
     std::string left_role;  // whose pictures hang on the gate's left, if the crew says so
     bool heading_known = true;
     double run_time = game_number("limits.run_time");  // s
-    double start_delay = 0.0;                          // s
     // Where base_link's z has to stay, m: the floor as launch works it out.
     double ceiling = -0.55;
     double floor = 0.4 - game_number("pool.depth");

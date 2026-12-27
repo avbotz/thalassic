@@ -230,20 +230,19 @@ TEST_P(Beginnings, WaitAndSayWhatFor) {
     EXPECT_NEAR(status.elapsed, 0.0, 0.1) << "and only now the run's time begins";
 }
 
-TEST_F(MissionTest, TheDiverHasTimeToLetGo) {
-    Scenario scenario = scenario_of("mission=gate");
-    scenario.start_delay = 5.0;
-    start(scenario);
+TEST_F(MissionTest, AKillBeforeTheRunBeganLeavesItToTheNextRelease) {
+    silent = {"control/status"};
+    start(scenario_of("mission=gate"));
     release();
     pass(4.0);
     kill();
     pass(3.0);
-    release();  // from the beginning
-    pass(4.8);
+    silent.clear();
     EXPECT_TRUE(commands.empty());
-    pass(0.5);
-    EXPECT_FALSE(commands.empty());
-    EXPECT_NEAR(status.elapsed, 5.0, 0.3) << "the officials' clock runs meanwhile";
+    release();
+    EXPECT_TRUE(until([this] { return !commands.empty(); }, 2.0));
+    EXPECT_EQ(status.state, MissionStatus::RUNNING);
+    EXPECT_NEAR(status.elapsed, 0.0, 0.1) << "from the beginning";
 }
 
 TEST_F(MissionTest, AMissionThatDoesNotLoadIsNotFlown) {
@@ -292,7 +291,6 @@ TEST_F(MissionTest, OneThatTakesOverAfterAnotherReleaseBeginsAnew) {
     Scenario scenario = scenario_of("drift=0 unseen=ALL gate_x=3 gate_y=6");
     scenario.mission = R"(<Sequence><Task name="ahead"><Move frame="start" x="2.0" y="0.0" tolerance="0.05"/></Task>
                                     <Wait msec="60000"/></Sequence>)";
-    scenario.start_delay = 5.0;
     start(scenario);
     release();
     ASSERT_TRUE(until([this] { return task("ahead") == TaskStatus::SUCCEEDED; }));
@@ -304,9 +302,8 @@ TEST_F(MissionTest, OneThatTakesOverAfterAnotherReleaseBeginsAnew) {
     replace();
     pass(1.0);
     release();
-    pass(4.8);
-    EXPECT_TRUE(commands.empty()) << "the diver has the time to let go that every release has";
-    EXPECT_LT(status.elapsed, 6.0);
+    pass(1.0);
+    EXPECT_LT(status.elapsed, 1.5) << "the time of the first run is not taken off";
     pass(15.0);
     EXPECT_EQ(task("ahead"), TaskStatus::SUCCEEDED);
     EXPECT_NEAR(course->hull.pose.x, 4.0, 0.1);

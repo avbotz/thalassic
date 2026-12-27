@@ -540,15 +540,11 @@ std::string MissionNode::missing() const {
 
 bool MissionNode::activate() {
     const auto asked = std::chrono::steady_clock::now();
-    rclcpp::Clock steady(RCL_STEADY_TIME);          // the simulator's may not have started yet
-    std::optional<MissionClock::time_point> ready;  // since when nothing is missing
+    rclcpp::Clock steady(RCL_STEADY_TIME);  // the simulator's may not have started yet
     while (rclcpp::ok() && !interrupted) {
         std::string waiting;
-        std::chrono::duration<double> delay{};
         {
             const std::lock_guard<std::mutex> lock(state_mutex);
-            // A pose reset may make this a new run at any time.
-            delay = std::chrono::duration<double>(resume ? 0.0 : parameters.start_delay);
             waiting = missing();
             if (waiting.empty() && now().nanoseconds() == 0) {
                 waiting = "the simulator's time (/clock)";
@@ -565,14 +561,9 @@ bool MissionNode::activate() {
             paused = waiting;
         }
         if (waiting.empty()) {
-            ready = ready.value_or(MissionClock::now());
-            if (MissionClock::now() - *ready >= delay) {
-                return true;
-            }
-        } else {
-            ready.reset();
-            RCLCPP_INFO_THROTTLE(get_logger(), steady, 5000, "Waiting for %s...", waiting.c_str());
+            return true;
         }
+        RCLCPP_INFO_THROTTLE(get_logger(), steady, 5000, "Waiting for %s...", waiting.c_str());
         std::this_thread::sleep_for(20ms);
     }
     return false;
@@ -602,8 +593,7 @@ void MissionNode::begin() {
         progress = {};
         progress.run = zeroed ? zeroed->nanoseconds() : 0;
         progress.arguments = parameters.arguments();
-        // The officials' clock runs while the diver lets go.
-        progress.started = (now() - rclcpp::Duration::from_seconds(parameters.start_delay)).nanoseconds();
+        progress.started = now().nanoseconds();
         progress.resets = known;
     }
     began = MissionClock::unpaused() - MissionClock::duration(now().nanoseconds() - progress.started);

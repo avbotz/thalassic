@@ -16,7 +16,6 @@ void each(Parameters &parameters, const Visit &visit) {
     visit("left_role", parameters.left_role);
     visit("start_heading", parameters.start_heading);
     visit("run_time", parameters.run_time);
-    visit("start_delay", parameters.start_delay);
     visit("ceiling", parameters.ceiling);
     visit("floor", parameters.floor);
     visit("capabilities", parameters.capabilities);
@@ -74,7 +73,6 @@ void MissionParameters::validate() const {
     // More are degrees that somebody took for radians.
     require(!(std::abs(start_heading) > 3.15), "start_heading must be -3.15 to 3.15 rad, or nan if it is not known");
     require(std::isfinite(run_time) && run_time > 0.0, "run_time must be above 0 s");
-    require(std::isfinite(start_delay) && start_delay >= 0.0, "start_delay must be 0 s or more");
     require(std::isfinite(floor) && floor < ceiling && ceiling < 0.0, "needs floor < ceiling < 0 [m, up]");
     solids();
     measures();

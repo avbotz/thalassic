@@ -474,7 +474,6 @@ void MissionTest::launch(const bool resume) {
         scenario.mirrored && !scenario.left_role.empty() ? other(scenario.left_role) : scenario.left_role;
     parameters.start_heading = !scenario.heading_known ? NAN : scenario.mirrored ? -course->bearing : course->bearing;
     parameters.run_time = scenario.run_time;
-    parameters.start_delay = scenario.start_delay;
     parameters.capabilities = scenario.capabilities;
     parameters.ceiling = scenario.ceiling;
     parameters.floor = scenario.floor;
