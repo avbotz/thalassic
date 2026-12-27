@@ -82,7 +82,7 @@ def test_every_error_reaches_what_it_is_an_error_of():
 
     # And the networks go by the same conditions
     perception = nodes["sim_perception"]
-    assert [perception[name] for name in ("conditions", "quality", "networks")] == ["pool", "", ""]
+    assert perception["conditions"] == "pool"
     assert yaml.safe_load(Path(perception["course_map"]).read_text()) == course_map("M1")
 
 
@@ -108,6 +108,11 @@ def test_another_seed_is_another_run_and_the_crew_says_whose_pictures_hang_on_th
     assert other.nodes["sim_dvl_remapper"]["seed"] not in seeds
     assert other.settings["left_role"] == ""  # in the dark nobody can see them
     assert Started(left_role="SEARCH").settings["left_role"] == "SEARCH"
+
+
+def test_a_seed_always_turns_the_vehicle_the_same_way_at_heads():
+    turns = [Started(coin_flip="heads", seed=seed).truth.start["turn"] for seed in "0178"]
+    assert turns == [math.pi / 2, -math.pi / 2, -math.pi / 2, math.pi / 2]
 
 
 def test_nothing_of_the_simulators_leaves_the_computer():

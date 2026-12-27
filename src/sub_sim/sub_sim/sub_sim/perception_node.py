@@ -77,8 +77,7 @@ class SimPerception(Node):
         self._vehicle = load_vehicle(fixed("robot_name", "marlin_v3"))
         self._base_link = self._vehicle.pose("base_link", "base_link_ned").M
         game = load_game(truth.game)
-        given = {name: fixed(name, "") for name in ("quality", "networks")}
-        networks = Conditions.load(fixed("conditions", "ideal"), given).networks
+        networks = Conditions.load(fixed("conditions", "ideal")).networks
         finds, self._quality = networks.labels(), networks.quality
         self._detector = SimulatedDetector(truth, game, self._quality, truth.seed or 0, finds)
         self._looked_for = {camera: frozenset(labels) for camera, labels in finds.items()}

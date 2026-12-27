@@ -38,7 +38,6 @@ from sub_description.domain import NoDomain, own_domain
 from sub_description.vehicle import load_vehicle
 from sub_sim.conditions import Conditions, pretended
 from sub_sim.referee import BLEW_UP
-from sub_sim.simulated_detector import QUALITIES
 
 START_TIMEOUT = 90.0  # [s] for the simulator's first odometry
 STALL_TIMEOUT = 30.0  # [s] without simulated progress
@@ -210,7 +209,6 @@ class Batch:
             "pinger": args.pinger,
             "hydrophones": "pings",  # finding them in samples takes as much CPU as the mission
             "conditions": args.conditions,
-            **({"quality": args.quality} if args.quality else {}),
             "realtime_factor": args.realtime_factor,
             "score_dir": folder,
             # Nobody watches
@@ -396,10 +394,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--conditions",
         default="pool",
-        help="what is off: pool, ideal, dark (config/conditions), or a file of your own",
-    )
-    parser.add_argument(
-        "--quality", choices=[*QUALITIES], help="of the networks, if not the conditions'"
+        help="what is off, and what the networks find: pool, ideal, dark (config/conditions), or a "
+        "file of your own",
     )
     parser.add_argument(
         "--jobs", type=int, default=1, help="runs at a time: each takes some 3 cores"
@@ -426,7 +422,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     if bad := [argument for argument in args.launch_arguments if ":=" not in argument]:
         parser.error(f"not name:=value: {' '.join(bad)}")
     # They would be told to the launch, and not to who reads the table
-    for name in ("mission", "pinger", "conditions", "quality"):
+    for name in ("mission", "pinger", "conditions"):
         if any(argument.startswith(f"{name}:=") for argument in args.launch_arguments):
             parser.error(f"say --{name} instead of {name}:=")
     if args.out is None:
@@ -440,7 +436,7 @@ def settings(args: argparse.Namespace) -> dict:
     if they have the same."""
     given = dict(argument.split(":=", 1) for argument in args.launch_arguments)
     vehicle = load_vehicle(given.get("robot_name", "marlin_v3"))
-    conditions = Conditions.load(args.conditions, {**given, "quality": args.quality or ""})
+    conditions = Conditions.load(args.conditions, given)
     told = {
         "mission": args.mission,
         "pinger": args.pinger,

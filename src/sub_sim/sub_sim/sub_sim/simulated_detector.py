@@ -1,8 +1,8 @@
 """What sub_vision's networks would find in a camera's image, from the ground truth. No ROS here.
 
 Which props are in view is geometry; what the networks are off by, miss and mix up comes from a
-`Quality`. As with real ones, most of that lasts: a corner's error wanders over seconds, and a thing is
-lost or mistaken for up to two.
+`Quality`. Half of the variance of a corner's error is constant for a thing for the whole run, and the
+other half is new in each frame. A thing is lost or mistaken for up to two seconds.
 """
 
 from __future__ import annotations
@@ -15,22 +15,11 @@ from functools import cached_property, lru_cache
 
 import numpy as np
 
-from sub_description.game import Game, Role, art_on, hanging, lying
+from sub_description.game import Game, Role
 from sub_description.vehicle import Transform, Vehicle
-from sub_sim.truth import (
-    BOARD_HEIGHT,
-    GATE_ROLES,
-    Placed,
-    Truth,
-    at,
-    basket_poses,
-    board_layout,
-    crates_by_name,
-    object_height,
-    octagon_pictures,
-    turned,
-)
-from sub_vision.detection import CORNERS, KEYPOINTS, Detection
+from sub_sim.truth import Truth, at, turned
+from sub_sim.visible_things import BEHIND, ON, Thing, Window, transform_points
+from sub_vision.detection import KEYPOINTS, Detection
 from sub_vision.models import Spec
 
 # How far away the released networks still found a thing in renders of clear water [m], front camera
@@ -43,16 +32,11 @@ RANGES = {
     "path": 5.0,
 }
 PICTURE_RANGE = 7.0  # and everything else
-FLAT_LIMIT = math.cos(math.radians(70.0))  # the most oblique view a flat thing is found in
-PATH_LIMIT = math.cos(math.radians(80.0))
 SMALL, SMALL_SLOPE = 20.0, 4.0  # [px] the side of a square as large as what is found half the time
 BLUR = 12.0  # [px] of motion that hides two things out of three
 EXPOSURE = {"front": 0.010, "down": 0.002}  # [s], as in the vehicle's layout.scn.j2
 NEAREST = 0.15  # [m] from the lens
 EPISODE = 2.0  # [s] a thing stays lost or mistaken
-# One in this many things that are not there lasts for so long [s], the others for a frame. They are
-# found with this chance, whatever the networks find of what is there
-GHOSTS_PER_LASTING, GHOST_TIME, GHOST_RECALL = 200, 2.0, 0.9
 
 # What the down camera finds. The front one finds everything but the crates' rims
 DOWN = {"path", "table", "crate", "fire", "blood", "nut_bolt", "plug", "pill", "bandage"}
@@ -68,15 +52,15 @@ Recalls = Sequence[tuple[float, float]]
 
 @dataclass(frozen=True)
 class Quality:
-    """How well the networks do. `good` and `poor` are guesses at what networks would do that were
-    trained for these props; `measured` is what the released ones did."""
+    """How well the networks do. `good` is a guess at what networks would do that were trained for
+    these props; `measured` is what the released ones did."""
 
     recall: float  # chance of finding what is in plain view, within RANGES
     lost: float  # chance of losing it for a while
-    pixels: float  # sigma of a corner or an edge, half of its variance constant for seconds [px]
+    pixels: float  # sigma of a corner or an edge, half of its variance constant for the run [px]
     fraction: float  # the same in sizes of the thing, whichever is more
     mistaken: float  # chance of the wrong label up close; five times that at the end of its range
-    ghosts: float  # things found that are not there [1/min], per camera
+    ghosts: float  # things found for one frame that are not there [1/min], per camera
     clarity: float  # of the water: how much of RANGES it leaves
     latency: float  # [s] from the image to its detections
     # What is known better than by `recall` and RANGES, by camera and label
@@ -104,7 +88,6 @@ class Quality:
 QUALITIES = {
     "perfect": Quality(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0),
     "good": Quality(0.9, 0.03, 4.0, 0.01, 0.01, 8.0, 1.0, 0.08),
-    "poor": Quality(0.7, 0.10, 7.0, 0.02, 0.03, 25.0, 0.5, 0.20),
     # The released networks in photographs of the 2026 finals (pose/README.md in remora, column
     # `real`): openings and the board as below, the bins' pictures once in 16, and nothing else of 97.
     # As most of those are small and drawn on, 0.02 is a guess, and the other numbers are `good`'s.
@@ -142,183 +125,6 @@ class Camera:
     def matrix(self) -> np.ndarray:
         x, y = self.width / 2, self.height / 2
         return np.array([[self.focal, 0.0, x], [0.0, self.focal, y], [0.0, 0.0, 1.0]])
-
-
-@dataclass(frozen=True)
-class Window:
-    """An opening above what lies in a crate or a basket: its middle, half its sides, its height."""
-
-    middle: tuple[float, float]
-    half: tuple[float, float]
-    height: float
-
-
-@dataclass(frozen=True)
-class Thing:
-    """Something a network finds, in the frame of the prop it is on (x ahead, y left, z up)."""
-
-    name: str  # its own among the prop's, for its random numbers
-    label: str
-    outline: np.ndarray  # (N, 3) points its box goes around
-    keypoints: np.ndarray | None = None  # (K, 3) in KEYPOINTS[label]'s order
-    normal: tuple[float, float, float] | None = None  # out of the side that shows it
-    limit: float = FLAT_LIMIT  # cosine of the most oblique view
-    window: Window | None = None
-    mistake: bool = False  # it is not one, and only a perfect network knows
-
-
-def drawn(corners: np.ndarray) -> np.ndarray:
-    """The outline of a picture that reaches the sides of this rectangle: without its corners, as a
-    network's box of a turned drop is much smaller than that of the rectangle around the drop."""
-    along = np.roll(corners, -1, axis=0) - corners
-    return np.concatenate([corners + CUT * along, corners + (1.0 - CUT) * along])
-
-
-# What there is to find on each kind of prop
-
-FRONT, BEHIND, ABOVE = (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)
-# How much of a side a picture does not reach at each end: the boxes are then those that training
-# takes from the pictures themselves (pose/props.py in remora, whose tests compare the two), to 15 %
-CUT = 0.35
-# The width and height of the art as a share of the object's side, and the baskets' sheets [m], as in the
-# textures
-OBJECT_ART = {
-    "nut_bolt": (0.62, 0.62),
-    "plug": (0.33, 0.72),
-    "pill": (0.62, 0.62),
-    "bandage": (0.72, 0.72),
-}
-SHEET, SHEET_ART = (0.26, 0.178), (0.15, 0.15)
-
-
-def _on_gate(prop: Placed, game: Game) -> list[Thing]:
-    points, names = game.gate_keypoints, KEYPOINTS["gate"]
-    corners = np.array([points[name] for name in names])
-    # From behind left is right, a network names what it sees, and the panels are blank
-    mirror = {"left": "right", "right": "left"}
-    seen = ["_".join(mirror.get(word, word) for word in name.split("_")) for name in names]
-    behind = np.array([points[name] for name in seen])
-    things = [
-        Thing("gate", "gate", corners[:4], corners, FRONT),
-        Thing("gate behind", "gate", corners[:4], behind, BEHIND),
-    ]
-    for side, role in zip(("left", "right"), GATE_ROLES[prop.args["visual"]], strict=True):
-        panel = np.array([points[f"{side}_panel_{corner}"] for corner in CORNERS])
-        for art in game.roles[role].images:
-            things.append(
-                Thing(art, art, drawn(art_on(panel, game.art["gate"][art])), panel, FRONT)
-            )
-    # Red and upright: ffc_rs_26 and slalom_redpoles_osu both take these for a slalom's poles
-    divider = ((0.0, 0.0, 0.0), (0.0, 0.0, -game.props["gate"]["divider"]))
-    legs = [(points[f"upper_{side}"], points[f"lower_{side}"]) for side in ("left", "right")]
-    for name, ends in zip(("divider", "left leg", "right leg"), (divider, *legs), strict=True):
-        outline = _pole(np.array(ends), game.props["slalom"]["pole_diameter"] / 2)
-        things.append(Thing(name, "red_pole", outline, np.array(ends), mistake=True))
-    return things
-
-
-def _on_path(prop: Placed, game: Game) -> list[Thing]:
-    path = game.props["path"]
-    corners = lying((0.0, 0.0, path["height"]), path["width"], path["length"])
-    return [Thing("path", "path", corners, corners, ABOVE, PATH_LIMIT)]
-
-
-def _on_slalom(prop: Placed, game: Game) -> list[Thing]:
-    slalom, things = game.props["slalom"], []
-    half = slalom["pole_height"] / 2
-    for label, side in (("white_pole", 1), ("red_pole", 0), ("white_pole", -1)):
-        ends = np.array([(0.0, side * slalom["spacing"], z) for z in (half, -half)])
-        outline = _pole(ends, slalom["pole_diameter"] / 2)
-        things.append(Thing(f"{label} {side}", label, outline, ends))
-    return things
-
-
-def _pole(ends: np.ndarray, radius: float) -> np.ndarray:
-    turns = np.arange(8) * math.tau / 8
-    ring = np.stack([radius * np.cos(turns), radius * np.sin(turns), 0.0 * turns], axis=1)
-    return np.concatenate([ring + end for end in ends])
-
-
-def _on_bins(prop: Placed, game: Game) -> list[Thing]:
-    bins, things = game.props["bins"], []
-    side = bins["opening"]
-    for name, crate in crates_by_name(game).items():
-        rim = lying((*crate.at, crate.rim), side, side)
-        sheet = lying((*crate.at, crate.picture), bins["image"], bins["image"], crate.up)
-        art = drawn(art_on(sheet, game.art["bins"][crate.art]))
-        window = Window(crate.at, (side / 2, side / 2), crate.rim)
-        things.append(Thing(f"{name} rim", "crate", rim, rim, ABOVE))
-        things.append(Thing(name, crate.art, art, sheet, ABOVE, window=window))
-    return things
-
-
-def _on_board(prop: Placed, game: Game) -> list[Thing]:
-    size, layout = game.props["torpedo_board"]["size"], board_layout(prop)
-    sheet = hanging((0.0, 0.0, BOARD_HEIGHT), size, size)
-    things = [Thing("board", "torpedo_board", sheet, sheet, FRONT)]
-    turns = np.arange(16) * math.tau / 16
-    ring = np.stack([0.0 * turns, np.cos(turns), np.sin(turns)], axis=1)
-    for opening in game.openings(layout):
-        middle = (0.0, opening.at[0], opening.at[1] + BOARD_HEIGHT)
-        outline = opening.ring / 2 * ring + middle
-        things.append(Thing(f"{opening.role} {opening.size}", "opening", outline, normal=FRONT))
-    for art, picture in game.pictures(layout).items():
-        middle = (0.0, picture.at[0], picture.at[1] + BOARD_HEIGHT)
-        things.append(Thing(art, art, drawn(hanging(middle, *picture.size)), normal=FRONT))
-    return things
-
-
-def _on_octagon(prop: Placed, game: Game) -> list[Thing]:
-    size, things = game.props["octagon"]["picture"]["size"], []
-    for art, pose in octagon_pictures(game).items():
-        square = _moved(pose.M, hanging((0.0, 0.0, 0.0), size, size))
-        outline = drawn(art_on(square, game.art["octagon"][art]))
-        things.append(Thing(art, art, outline, square, pose.rotate(FRONT)))
-    return things
-
-
-def _on_table(prop: Placed, game: Game) -> list[Thing]:
-    table = game.props["table"]
-    top = lying((0.0, 0.0, table["height"]), table["size"], table["size"])
-    things = [Thing("table", "table", top, top, ABOVE)]
-    baskets = table["baskets"]
-    half = (baskets["size"][0] / 2, baskets["size"][1] / 2)
-    for art, pose in basket_poses(game).items():
-        x, y, rim = pose.xyz
-        rim += table["height"]
-        floor = (x, y, rim - baskets["depth"])
-        window = Window((x, y), half, rim)
-        outline, sheet = drawn(lying(floor, *SHEET_ART)), lying(floor, *SHEET)
-        things.append(Thing(art, art, outline, sheet, ABOVE, window=window))
-    return things
-
-
-def _object(art: str, game: Game) -> Thing:
-    """The picture on an object's top, in the frame of its middle."""
-    table = game.props["table"]
-    shape = table["object_shapes"][art]
-    size = table["objects"][shape]
-    side = size.get("diameter") or size["side"]
-    top = (0.0, 0.0, object_height(game, art) / 2)
-    width, height = OBJECT_ART[art]
-    printed = drawn(lying(top, width * side, height * side))
-    return Thing(art, art, printed, lying(top, side, side), ABOVE)
-
-
-ON = {
-    "gate": _on_gate,
-    "path": _on_path,
-    "slalom": _on_slalom,
-    "bin": _on_bins,
-    "torpedo": _on_board,
-    "octagon": _on_octagon,
-    "table": _on_table,
-    "object": lambda prop, game: [_object(prop.name, game)],
-}
-
-
-def _moved(pose: np.ndarray, points: np.ndarray) -> np.ndarray:
-    return points @ pose[:3, :3].T + pose[:3, 3]
 
 
 def _pictures(role: Role) -> tuple[str, ...]:
@@ -361,7 +167,9 @@ class SimulatedDetector:
                 self._keys.append(zlib.crc32(f"{i} {thing.name}".encode()))
                 poses.append(prop.pose.M)
         self._poses = np.array(poses)
-        self._middles = np.array([_moved(p, t.outline).mean(axis=0) for p, t in self._placed()])
+        self._middles = np.array(
+            [transform_points(p, t.outline).mean(axis=0) for p, t in self._placed()]
+        )
         self._normals = np.array(
             [p[:3, :3] @ (t.normal or (0.0, 0.0, 0.0)) for p, t in self._placed()]
         )
@@ -375,12 +183,11 @@ class SimulatedDetector:
             camera: np.array([recalls[-1][0] for recalls in of_things])
             for camera, of_things in self._recalls.items()
         }
-        # Things that are not there: what they may look like, and which, where and until when
+        # Things that are not there: what they may look like, and when each camera last looked
         self._looks = {
             camera: [thing for thing in self._things if thing.label in labels]
             for camera, labels in self.finds.items()
         }
-        self._ghosts: dict[str, list[tuple[Thing, np.ndarray, float]]] = {}
         self._last: dict[str, float] = {}
 
     def _placed(self):
@@ -394,7 +201,7 @@ class SimulatedDetector:
         """An object, by its middle, in the pool frame."""
         i = self._objects[name]
         self._poses[i] = pose.M
-        self._middles[i] = _moved(pose.M, self._things[i].outline).mean(axis=0)
+        self._middles[i] = transform_points(pose.M, self._things[i].outline).mean(axis=0)
         self._normals[i] = pose.M[:3, :3] @ self._things[i].normal
 
     def detect(
@@ -418,11 +225,8 @@ class SimulatedDetector:
             found = self._find(camera, optical, thing, self._poses[i], t, blur, key, away, recall)
             if found is not None:
                 detections.append(found)
-        for thing, pose, until in self._haunt(camera, optical, t):
-            key = zlib.crc32(f"{thing.name} {until}".encode())
-            found = self._find(camera, optical, thing, pose, t, 0.0, key, 0.0, GHOST_RECALL)
-            if found is not None:
-                detections.append(replace(found, score=0.5 + 0.3 * (found.score - 0.5)))
+        if (found := self._false_detection(camera, optical, t)) is not None:
+            detections.append(found)
         return detections
 
     def _find(
@@ -444,7 +248,7 @@ class SimulatedDetector:
             outline = _through(thing.window, outline, pose, optical[:3, 3])
             if outline is None:
                 return None
-        points = (_moved(pose, outline) - optical[:3, 3]) @ optical[:3, :3]
+        points = (transform_points(pose, outline) - optical[:3, 3]) @ optical[:3, :3]
         if points[:, 2].min() < NEAREST:
             return None
         middle = np.array([camera.width, camera.height]) / 2
@@ -475,9 +279,9 @@ class SimulatedDetector:
 
         keypoints = None
         if thing.keypoints is not None and self.finds[camera.name][thing.label]:
-            keypoints = (_moved(pose, thing.keypoints) - optical[:3, 3]) @ optical[:3, :3]
+            keypoints = (transform_points(pose, thing.keypoints) - optical[:3, 3]) @ optical[:3, :3]
         sigma = max(quality.pixels, quality.fraction * float(size.max()))
-        constant = _wander(self.seed, key, t, 4 + (0 if keypoints is None else keypoints.size))
+        constant = _constant_error(self.seed, key, 4 + (0 if keypoints is None else keypoints.size))
         noise = (constant + rng.standard_normal(len(constant))) * sigma / math.sqrt(2.0)
         # A thin thing's edges are off by a part of its width, and one the image cuts is the image's
         edges = noise[:4] / sigma if sigma else noise[:4]
@@ -508,29 +312,26 @@ class SimulatedDetector:
                     at_edge[list(side)] = part
         return np.column_stack([at_edge, np.where(inside, 0.9, 0.05)])
 
-    def _haunt(
-        self, camera: Camera, optical: np.ndarray, t: float
-    ) -> list[tuple[Thing, np.ndarray, float]]:
-        """The things that are not there, now: each a real one's looks at a place of its own."""
-        ghosts = [ghost for ghost in self._ghosts.get(camera.name, []) if ghost[2] >= t]
+    def _false_detection(self, camera: Camera, optical: np.ndarray, t: float) -> Detection | None:
+        """At the rate of `ghosts`, a random thing at a random place in view; else none."""
         since = min(max(t - self._last.get(camera.name, t), 0.0), 1.0)
         self._last[camera.name] = t
         rng = np.random.default_rng((self.seed, zlib.crc32(camera.name.encode()), round(t * 1000)))
         looks = self._looks[camera.name]
-        if looks and rng.random() < self.quality.ghosts / 60.0 * since:
-            thing = looks[rng.integers(len(looks))]
-            away = rng.uniform(1.5, 6.0) if camera.name == "front" else rng.uniform(0.8, 1.6)
-            ray = rng.uniform(-0.4, 0.4, 2) * [camera.width, camera.height] / camera.focal
-            place = optical[:3, 3] + optical[:3, :3] @ np.array([*ray, 1.0]) * away
-            yaw = math.atan2(optical[1, 2], optical[0, 2]) + rng.uniform(-0.5, 0.5)
-            if thing.normal == BEHIND:
-                yaw += math.pi
-            pose = at(0.0, 0.0, 0.0, yaw).M
-            pose[:3, 3] = place - pose[:3, :3] @ thing.outline.mean(axis=0)
-            lasts = GHOST_TIME if rng.random() * GHOSTS_PER_LASTING < 1.0 else 0.0
-            ghosts.append((replace(thing, window=None), pose, t + lasts))
-        self._ghosts[camera.name] = ghosts
-        return ghosts
+        if not looks or rng.random() >= self.quality.ghosts / 60.0 * since:
+            return None
+        thing = replace(looks[rng.integers(len(looks))], window=None)
+        away = rng.uniform(1.5, 6.0) if camera.name == "front" else rng.uniform(0.8, 1.6)
+        ray = rng.uniform(-0.4, 0.4, 2) * [camera.width, camera.height] / camera.focal
+        place = optical[:3, 3] + optical[:3, :3] @ np.array([*ray, 1.0]) * away
+        yaw = math.atan2(optical[1, 2], optical[0, 2]) + rng.uniform(-0.5, 0.5)
+        if thing.normal == BEHIND:
+            yaw += math.pi
+        pose = at(0.0, 0.0, 0.0, yaw).M
+        pose[:3, 3] = place - pose[:3, :3] @ thing.outline.mean(axis=0)
+        key = zlib.crc32(f"{thing.name} {t}".encode())
+        found = self._find(camera, optical, thing, pose, t, blur=0.0, key=key, away=0.0, recall=1.0)
+        return None if found is None else replace(found, score=0.5 + 0.3 * (found.score - 0.5))
 
 
 def _part_within(line: np.ndarray, size: np.ndarray) -> np.ndarray | None:
@@ -596,12 +397,6 @@ def _episode(seed: int, key: int, camera: int, number: int) -> tuple[float, floa
 
 
 @lru_cache(4096)
-def _waves(seed: int, key: int, count: int) -> tuple[np.ndarray, np.ndarray]:
-    rng = np.random.default_rng((seed, key, 2))
-    return rng.uniform(6.0, 25.0, (3, count)), rng.uniform(0.0, math.tau, (3, count))
-
-
-def _wander(seed: int, key: int, t: float, count: int) -> np.ndarray:
-    """`count` numbers of unit variance that change over 6 to 25 s, the same for the same time."""
-    periods, phases = _waves(seed, key, count)
-    return math.sqrt(2.0 / 3.0) * np.sin(math.tau * t / periods + phases).sum(axis=0)
+def _constant_error(seed: int, key: int, count: int) -> np.ndarray:
+    """The part of a thing's errors that stays for the whole run, of unit variance."""
+    return np.random.default_rng((seed, key, 2)).standard_normal(count)

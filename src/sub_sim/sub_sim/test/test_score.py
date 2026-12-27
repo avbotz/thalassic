@@ -158,7 +158,6 @@ def test_who_asks_for_nothing_gets_a_pool_and_is_told_what_it_assumes(batch, tmp
     expected = {"headless": "true", "mission": "competition", "course": "D1", "seed": "0"}
     expected |= {"conditions": "pool", "pinger": "random", "grabber": "true"}
     assert expected.items() <= arguments.items()
-    assert "quality" not in arguments  # which would win over the conditions
     shown = capsys.readouterr().out
     for part in shown.split("runs to go"):  # what people copy is the table at the end
         assert "  name: pool\n" in part

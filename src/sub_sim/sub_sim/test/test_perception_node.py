@@ -71,6 +71,13 @@ class Vision:
         return tuple(np.subtract(seen, min(true, key=lambda place: math.dist(place, seen))))
 
 
+@pytest.fixture
+def perfect(tmp_path):
+    """Conditions in which the networks make no mistakes."""
+    (tmp_path / "perfect.yaml").write_text("like: ideal\nnetworks: {quality: perfect}")
+    return tmp_path / "perfect.yaml"
+
+
 def everywhere(places) -> list:
     """From where all of the course can be seen."""
     octagon, bins = places["octagon"], [places[f"bin_{role}_1"] for role in GAME.roles]
@@ -86,9 +93,9 @@ def everywhere(places) -> list:
     ]
 
 
-def test_every_prop_is_where_the_vehicle_believes_it_to_be(world):
+def test_every_prop_is_where_the_vehicle_believes_it_to_be(world, perfect):
     """The mission is not given the truth: odometry that is wrong puts the props just as wrong."""
-    vision = Vision(world, quality="perfect")
+    vision = Vision(world, conditions=perfect)
     vision.world.odom = at(0.4, -0.2, 0.0, 0.1) @ vision.world.odom
     moved = vision.places["object_SEARCH_1"] = vision.places["object_SEARCH_1"] @ at(0.05, 0.1)
     height = GAME.props["table"]["objects"]["jar"]["height"]
@@ -114,8 +121,10 @@ ASIDE = FROM_LENS * math.tan(math.radians(2.0))
         ({"front_late": 0.4}, (0.12, 0.0, 0.0)),  # it has gone on by then, at 0.3 m/s
     ],
 )
-def test_a_camera_unlike_its_description_puts_props_beside_where_they_are(world, wrong, off):
-    vision = Vision(world, errors=Errors(**wrong), quality="perfect")
+def test_a_camera_unlike_its_description_puts_props_beside_where_they_are(
+    world, perfect, wrong, off
+):
+    vision = Vision(world, errors=Errors(**wrong), conditions=perfect)
     vision.look_at_the_board()
     assert vision.off("opening_SURVEY_large") == pytest.approx(off, abs=0.025)
 
@@ -135,10 +144,10 @@ def test_detections_come_as_from_the_vehicles_networks(world):
     assert {"torpedo_board", "opening"} <= found
 
 
-def test_with_rendered_cameras_detections_are_of_their_images(world):
+def test_with_rendered_cameras_detections_are_of_their_images(world, perfect):
     """A viewer draws them on the image with the same stamp. One is taken between two samples of the
     vehicle's pose."""
-    vision = Vision(world, quality="perfect", rendered="true")
+    vision = Vision(world, conditions=perfect, rendered="true")
     images, tell = [], vision.world.vehicle
 
     def image_and_pose(t: float, pose) -> None:
@@ -156,8 +165,8 @@ def test_with_rendered_cameras_detections_are_of_their_images(world):
     assert vision.off("opening_SURVEY_large") == pytest.approx((0.0, 0.0, 0.0), abs=0.004)
 
 
-def test_a_pose_reset_carries_the_props_over_and_a_new_run_forgets_them(world):
-    vision = Vision(world, quality="perfect")
+def test_a_pose_reset_carries_the_props_over_and_a_new_run_forgets_them(world, perfect):
+    vision = Vision(world, conditions=perfect)
     vision.look_at_the_board()
     vision.world.pose_reset(at(1.0, 0.5, 0.0, 0.3))
     assert vision.off("torpedo_board") == pytest.approx((0.0, 0.0, 0.0), abs=0.02)

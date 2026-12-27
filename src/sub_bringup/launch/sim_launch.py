@@ -31,11 +31,10 @@ from sub_bringup.entities import (
     recorder,
 )
 from sub_description.vehicle import load_vehicle
-from sub_sim.conditions import FINDS, Conditions, pretended
+from sub_sim.conditions import Conditions, pretended
 from sub_sim.course_map import course_map as measured
 from sub_sim.generate_robot import render_robot_scenario
 from sub_sim.randomize_locs import randomize_scenario_locations, truth_file, vary_limited
-from sub_sim.simulated_detector import QUALITIES
 from sub_sim.truth import EXACT, Truth
 
 # The scenario's docks: the eight of the finals' map, those of the semifinals' and practice courses,
@@ -218,8 +217,6 @@ def _ground_truth(context: LaunchContext):
                         "course_map": config["course_map"],
                         "start_heading": float(config["start_heading"]),
                         "conditions": config["conditions"],
-                        "quality": config["quality"],
-                        "networks": config["networks"],
                         "rendered": not headless,
                     },
                 ],
@@ -325,8 +322,8 @@ def sim_launch_arguments() -> list[DeclareLaunchArgument]:
             default_value="ideal",
             description=(
                 "What is off, and what the networks find: ideal, pool or dark (sub_sim's "
-                "config/conditions), or a file of your own. DX to DYAW, quality, networks and "
-                "course_map go by it unless they are given"
+                "config/conditions), or a file of your own. DX to DYAW and course_map go by it unless "
+                "they are given"
             ),
         ),
         *(
@@ -369,25 +366,6 @@ def sim_launch_arguments() -> list[DeclareLaunchArgument]:
             description=(
                 "The vehicle has a gripper that works and reaches the table's objects: auto if its "
                 "description says that one is fitted, true to see what one would be worth"
-            ),
-        ),
-        DeclareLaunchArgument(
-            "quality",
-            default_value="",
-            choices=["", *QUALITIES],
-            description=(
-                "How well simulated vision sees; measured is how the released networks did on real "
-                "pictures"
-            ),
-        ),
-        DeclareLaunchArgument(
-            "networks",
-            default_value="",
-            choices=["", *FINDS],
-            description=(
-                "What simulated vision looks for: all, as networks trained for it would, only what "
-                "those configured in sub_vision's models.yaml know, by themselves as well as they "
-                "were measured, or nothing"
             ),
         ),
         DeclareLaunchArgument(
