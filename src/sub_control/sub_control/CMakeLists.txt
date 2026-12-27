@@ -67,19 +67,17 @@ install(DIRECTORY data DESTINATION share/${PROJECT_NAME})
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_cmake_pytest REQUIRED)
-  ament_add_gtest(${PROJECT_NAME}_test
-    test/test_allocator.cpp
-    test/test_controller.cpp
-    test/test_reference_generator.cpp
-    test/test_safety.cpp
-    test/test_trajectory.cpp
-    test/test_utils.cpp)
+  ament_add_gtest(${PROJECT_NAME}_test test/test_thrust.cpp test/test_motion_math.cpp)
   target_link_libraries(${PROJECT_NAME}_test ${PROJECT_NAME}_core)
   # OFF: this node and a stack that is running are not to hear each other.
-  ament_add_gtest(${PROJECT_NAME}_node_test test/test_sub_control.cpp
+  ament_add_gtest(${PROJECT_NAME}_pool_test
+    test/pool.cpp test/test_flight.cpp test/test_stopping.cpp test/test_new_frames.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF
-    TIMEOUT 120)
-  target_link_libraries(${PROJECT_NAME}_node_test ${PROJECT_NAME}_node)
+    TIMEOUT 300)
+  target_link_libraries(${PROJECT_NAME}_pool_test ${PROJECT_NAME}_node)
+  # The settings that the vehicle flies with, which are in a package that needs this one.
+  target_compile_definitions(${PROJECT_NAME}_pool_test PRIVATE
+    CONTROL_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/../../sub_bringup/config/control")
   ament_add_pytest_test(identify_model_test test/test_identify_model.py
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF
     TIMEOUT 60)
