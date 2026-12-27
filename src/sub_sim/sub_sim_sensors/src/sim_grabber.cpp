@@ -8,7 +8,7 @@
 namespace sub_sim_sensors {
 
 namespace {
-constexpr double CLOSED_ANGLE = 0.8;  // [rad] of the left jaw, the right one's is the negative
+constexpr double CLOSED_ANGLE = 1.45;  // [rad] of the left jaw, the right one's is the negative: where the claws meet
 }  // anonymous namespace
 
 SimGrabber::SimGrabber(const rclcpp::NodeOptions& options)

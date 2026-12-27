@@ -103,7 +103,7 @@ TEST_F(Stonefish, TheJawsCloseTowardsEachOther) {
         EXPECT_NEAR(answer.after, SERVO_TIME, 0.03);
         ASSERT_EQ(jaws->size(), 1U);
         EXPECT_EQ(jaws->front().name, (std::vector<std::string>{"left", "right"}));
-        const double angle = open ? 0.0 : 0.8;
+        const double angle = open ? 0.0 : 1.45;
         EXPECT_EQ(std::vector<double>(jaws->front().position), (std::vector<double>{angle, -angle}));
     }
 }

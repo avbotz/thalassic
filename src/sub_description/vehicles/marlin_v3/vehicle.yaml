@@ -10,12 +10,12 @@ transforms:
   - {parent: base_link_ned, child: dropper_link, x: -0.19074, y: 0.40252, z: 0.15565, yaw: -26}
   - {parent: base_link_ned, child: dropper_0_link, x: -0.193, y: 0.3575, z: 0.137}
   - {parent: base_link_ned, child: dropper_1_link, x: -0.225, y: 0.3575, z: 0.137}
-  # The jaws' hinges, and the point 7 cm below the middle between them, where they grasp. Closing, the jaws reach 4 cm further
-  # down. With the frame resting on the rail of the 2026 table, that is 1 cm above its top; the objects are 3 to 5 cm tall.
-  # TODO: Build the gripper this long before `grabber` below becomes true, or measure the one that is. In the drawings these
-  # three are 3.5 cm higher (z 0.13631, 0.13636 and 0.206335), and the jaws just touch the tops of the taller objects.
-  - {parent: base_link_ned, child: left_grabber_link, x: 0.056319, y: 0.3506, z: 0.17131}
-  - {parent: base_link_ned, child: right_grabber_link, x: 0.091319, y: 0.35087, z: 0.17136}
+  # The jaws' hinges as in the drawings, and the point between their claws when they have closed on something. With the frame
+  # resting on the rail of the 2026 table, that is 1 cm above its top; the objects are 3 to 5 cm tall. By the drawings' meshes
+  # the jaws meet them at 1.0 to 1.1 rad, with their tips level with the table's top to 1 cm.
+  # TODO: Measure the gripper that is built before `grabber` below becomes true.
+  - {parent: base_link_ned, child: left_grabber_link, x: 0.056319, y: 0.3506, z: 0.13631}
+  - {parent: base_link_ned, child: right_grabber_link, x: 0.091319, y: 0.35087, z: 0.13636}
   - {parent: base_link_ned, child: grasp_link, x: 0.073819, y: 0.350735, z: 0.241335}
   - {parent: base_link_ned, child: torpedo_0_link, x: 0.009676, y: -0.35, z: 0.05146, yaw: -90}
   - {parent: base_link_ned, child: torpedo_1_link, x: -0.010095, y: -0.35, z: 0.05146, yaw: -90}

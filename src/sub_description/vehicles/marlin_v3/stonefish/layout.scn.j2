@@ -476,7 +476,7 @@
     <!-- Just before the servo's 0.61 rad for tube 0 and its 1.57 for tube 1 -->
     <release joint="{{ vehicle.name }}/shooter_joint" angle="{{ [0.5, 1.4][loop.index0] }}" />
     <!-- TODO: Measure the spring: its stiffness [N/m], and how far a loaded torpedo compresses it [m]. This is a guess, which
-         lets go of one at 3.4 m/s -->
+         lets go of one at 3.5 m/s -->
     <spring axis="0.0 -1.0 0.0" stiffness="100.0" compression="0.05" />
   </glue>
   {% endfor %}
