@@ -20,7 +20,9 @@ find_package(geometry_msgs REQUIRED)
 find_package(sub_driver_interfaces REQUIRED)
 find_package(sub_control_interfaces REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 find_package(tf2 REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
 
 add_library(${PROJECT_NAME}_components SHARED
   src/sim_dvl_remapper.cpp
@@ -44,7 +46,9 @@ ament_target_dependencies(${PROJECT_NAME}_components
   sub_control_interfaces
   sub_driver_interfaces
   nav_msgs
+  rcl_interfaces
   tf2
+  tf2_geometry_msgs
 )
 
 rclcpp_components_register_nodes(${PROJECT_NAME}_components

@@ -7,6 +7,7 @@
 #include <tf2/LinearMath/Matrix3x3.hpp>
 #include <tf2/LinearMath/Quaternion.hpp>
 #include <tf2/LinearMath/Vector3.hpp>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
 #include <cmath>
 #include <stdexcept>
@@ -50,32 +51,24 @@ void SimIMURemapper::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg_ned
     static const tf2::Matrix3x3 T_body(0.0, -1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, -1.0);
 
     // Body-fixed vectors need only T_body.
-    tf2::Vector3 accel_ned(msg_ned->linear_acceleration.x, msg_ned->linear_acceleration.y,
-                           msg_ned->linear_acceleration.z);
-    tf2::Vector3 accel_flu = T_body * accel_ned;
-    msg_enu.linear_acceleration.x = accel_flu.x();
-    msg_enu.linear_acceleration.y = accel_flu.y();
-    msg_enu.linear_acceleration.z = accel_flu.z();
+    tf2::Vector3 accel_ned;
+    tf2::fromMsg(msg_ned->linear_acceleration, accel_ned);
+    msg_enu.linear_acceleration = tf2::toMsg(T_body * accel_ned);
 
-    tf2::Vector3 gyro_ned(msg_ned->angular_velocity.x, msg_ned->angular_velocity.y, msg_ned->angular_velocity.z);
-    tf2::Vector3 gyro_flu = T_body * gyro_ned;
-    msg_enu.angular_velocity.x = gyro_flu.x();
-    msg_enu.angular_velocity.y = gyro_flu.y();
-    msg_enu.angular_velocity.z = (1.0 + gyro_scale_) * gyro_flu.z() + gyro_drift_;
+    tf2::Vector3 gyro_ned;
+    tf2::fromMsg(msg_ned->angular_velocity, gyro_ned);
+    msg_enu.angular_velocity = tf2::toMsg(T_body * gyro_ned);
+    msg_enu.angular_velocity.z = (1.0 + gyro_scale_) * msg_enu.angular_velocity.z + gyro_drift_;
 
-    tf2::Quaternion q_ned(msg_ned->orientation.x, msg_ned->orientation.y, msg_ned->orientation.z,
-                          msg_ned->orientation.w);
-
+    tf2::Quaternion q_ned;
+    tf2::fromMsg(msg_ned->orientation, q_ned);
     const tf2::Matrix3x3 R_enu = T_world * tf2::Matrix3x3(q_ned) * T_body;
     tf2::Quaternion q_enu;
     R_enu.getRotation(q_enu);
     q_enu.normalize();
     const double yaw = std::atan2(R_enu[1][0], R_enu[0][0]);
     q_enu = tf2::Quaternion(tf2::Vector3(0.0, 0.0, 1.0), heading_error(yaw, msg_ned->header.stamp)) * q_enu;
-    msg_enu.orientation.x = q_enu.x();
-    msg_enu.orientation.y = q_enu.y();
-    msg_enu.orientation.z = q_enu.z();
-    msg_enu.orientation.w = q_enu.w();
+    msg_enu.orientation = tf2::toMsg(q_enu);
 
     // The scenario's noise is the same on all three axes, however they are turned.
     msg_enu.linear_acceleration_covariance = msg_ned->linear_acceleration_covariance;
