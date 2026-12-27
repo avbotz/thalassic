@@ -1,5 +1,5 @@
-#ifndef SERVO_HPP_
-#define SERVO_HPP_
+#ifndef SUB_SIM_SENSORS_SERVO_HPP_
+#define SUB_SIM_SENSORS_SERVO_HPP_
 
 #include <rmw/types.h>
 #include <chrono>
@@ -9,6 +9,8 @@
 #include <string>
 
 #include <rclcpp/rclcpp.hpp>
+
+namespace sub_sim_sensors {
 
 // What the services of the simulated actuators share with sub_low's: the servo takes a moment, and the answer comes
 // once it has had time to move, SERVO_TIME after the request. On the node's clock, without holding up its executor.
@@ -42,4 +44,6 @@ class Servo {
     std::list<rclcpp::TimerBase::SharedPtr> timers_;
 };
 
-#endif  // SERVO_HPP_
+}  // namespace sub_sim_sensors
+
+#endif  // SUB_SIM_SENSORS_SERVO_HPP_

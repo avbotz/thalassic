@@ -11,6 +11,7 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rmw REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 find_package(behaviortree_cpp REQUIRED)
 find_package(nav_msgs REQUIRED)
@@ -21,6 +22,7 @@ find_package(sub_driver_interfaces REQUIRED)
 find_package(sub_mission_interfaces REQUIRED)
 find_package(sub_vision_interfaces REQUIRED)
 find_package(tf2 REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 
 # Everything but main(): the mission executable and the tests link it.
@@ -42,6 +44,7 @@ target_include_directories(mission_core PUBLIC include)
 target_link_libraries(mission_core PUBLIC nlohmann_json::nlohmann_json)
 ament_target_dependencies(mission_core PUBLIC
     "rclcpp"
+    "rmw"
     "ament_index_cpp"
     "behaviortree_cpp"
     "nav_msgs"
@@ -51,6 +54,7 @@ ament_target_dependencies(mission_core PUBLIC
     "sub_mission_interfaces"
     "sub_vision_interfaces"
     "tf2"
+    "tf2_geometry_msgs"
     "tf2_ros"
 )
 

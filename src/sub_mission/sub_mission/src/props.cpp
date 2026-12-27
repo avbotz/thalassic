@@ -2,12 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
-#include <set>
-#include <tuple>
 
 Pose origin(const Prop &prop) {
-    const auto &[position, orientation] = std::tie(prop.pose.pose.position, prop.pose.pose.orientation);
-    return {position.x, position.y, position.z, 0.0, 0.0, 2.0 * std::atan2(orientation.z, orientation.w)};
+    const auto &pose = prop.pose.pose;
+    const double yaw = 2.0 * std::atan2(pose.orientation.z, pose.orientation.w);
+    return {pose.position.x, pose.position.y, pose.position.z, 0.0, 0.0, yaw};
 }
 
 double sigma(const Prop &prop) {
@@ -65,12 +64,12 @@ const Prop *PropSet::find(const std::string &name, const unsigned min_seen) cons
     return best != nullptr && best->times_seen >= min_seen ? best : nullptr;
 }
 
-std::vector<std::string> PropSet::names() const {
+std::set<std::string> PropSet::names() const {
     std::set<std::string> names;
     for (const auto *props : {&latest, &remembered}) {
         for (const auto &[name, prop] : *props) {
             names.insert(name);
         }
     }
-    return {names.begin(), names.end()};
+    return names;
 }

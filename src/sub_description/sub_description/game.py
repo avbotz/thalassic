@@ -128,8 +128,8 @@ class Game:
                 max((o.at for o in self.openings(layout) if o.size == size), key=lambda at: at[1])
                 for layout in self.layouts
             ]
-            for axis, places in zip("yz", zip(*upper, strict=True), strict=True):
-                sizes[f"hole_{size}_{axis}"] = sum(places) / len(places)
+            y, z = np.mean(upper, axis=0)
+            sizes |= {f"hole_{size}_y": y, f"hole_{size}_z": z}
         length, width = baskets["size"]
         sizes |= {
             # A basket's middle and its inner edge along the table, from its middle; and across it

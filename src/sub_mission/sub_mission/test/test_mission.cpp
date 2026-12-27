@@ -1365,8 +1365,8 @@ TEST_F(MissionTest, WhatWasReadOffTheGateGoesBeforeAnybodysWord) {
 TEST_F(MissionTest, ReadLabelWritesWhatItSays) {
     Prop gate = makeProp("gate", 5.0, 0.0, -0.2);
     see(gate);
-    auto t = tree(R"(<ReadLabel prop="gate" label="left_panel" value="{@role}" timeout_msec="2000"/>)");
-    EXPECT_EQ(t.tickExactlyOnce(), Status::RUNNING);
+    auto t = tree(R"(<ReadLabel prop="gate" label="left_panel" value="{@role}"/>)");
+    EXPECT_EQ(t.tickExactlyOnce(), Status::FAILURE);
     addLabel(gate, "left_panel", "SEARCH");
     see(gate);
     EXPECT_EQ(t.tickExactlyOnce(), Status::SUCCESS);

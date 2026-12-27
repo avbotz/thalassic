@@ -33,7 +33,6 @@ DOUBT = 2.6
 
 
 class Poles(PropTracker):
-    name = "pole"
     labels = frozenset(("red_pole", "white_pole"))
     spacing = 0.5
     # Under water from end to end: the red divider of a gate that nobody knows yet would reach up to
@@ -44,7 +43,6 @@ class Poles(PropTracker):
     votes_by_label = True
     stretch = (0.25, 0.015)  # models draw thin things wider
     cut = 1.0
-    offsets = 4
     most = 32
     views = True
 
@@ -133,6 +131,16 @@ def _drifted(one: Track, other: Track) -> float:
     return spread(later.drift(earlier, one.mean))
 
 
+@dataclass(frozen=True)
+class _White:
+    """A white pole beside a red one, and how badly it fits there."""
+
+    cost: float
+    at: np.ndarray
+    covariance: np.ndarray
+    yaw: float  # of the row, by the two
+
+
 def row(red: Track, whites: list[Track], way: tuple[float, float], spacing: float) -> Row:
     """The row that ``red`` stands in, ``whites`` being all that are not red. ``way`` is the yaw
     expected of it and its sigma. The rows are 2 m apart and set off sideways: a white pole is this
@@ -143,7 +151,7 @@ def row(red: Track, whites: list[Track], way: tuple[float, float], spacing: floa
     whites = [w for w in whites if _drifted(w, red) <= MAX_OFF]
     moment = latest(t.moment for t in (red, *whites))
     covariance = red.covariance(moment)[:3, :3]
-    beside: dict[int, tuple[float, np.ndarray, np.ndarray, float]] = {}
+    beside: dict[int, _White] = {}  # by the side: 1 left, -1 right
     for white in whites:
         at = white.mean
         x, y = float(at[0] - middle[0]), float(at[1] - middle[1])
@@ -158,18 +166,19 @@ def row(red: Track, whites: list[Track], way: tuple[float, float], spacing: floa
         if off > 3.0 * sigma or abs(askew) > MAX_TURN:
             continue
         cost = (off / sigma) ** 2 + (askew / way[1]) ** 2
-        if side not in beside or cost < beside[side][0]:
-            beside[side] = cost, at, own, yaw
-    if len(beside) == 2 and abs(wrap(beside[1][3] - beside[-1][3])) > IN_LINE:
+        if side not in beside or cost < beside[side].cost:
+            beside[side] = _White(cost, at, own, yaw)
+    if len(beside) == 2 and abs(wrap(beside[1].yaw - beside[-1].yaw)) > IN_LINE:
         # They do not stand in one line with it: one is another row's
-        beside.pop(max(beside, key=lambda side: beside[side][0]))
+        beside.pop(max(beside, key=lambda side: beside[side].cost))
 
     # Least squares over x, y and yaw. Where each pole is, how far to the left of the red one, and
     # the inverse of its covariance
     poles = [(middle, 0.0, np.linalg.inv(covariance[:2, :2]))]
-    for side, (_, at, own, _) in beside.items():
-        poles.append((at, side * spacing, np.linalg.inv(own + ROW_SIGMA**2 * np.eye(2))))
-    state = np.array([*middle[:2], next(iter(beside.values()))[3] if beside else way[0]])
+    for side, white in beside.items():
+        weight = np.linalg.inv(white.covariance + ROW_SIGMA**2 * np.eye(2))
+        poles.append((white.at, side * spacing, weight))
+    state = np.array([*middle[:2], next(iter(beside.values())).yaw if beside else way[0]])
     for _ in range(2):
         x, y, yaw = state.tolist()
         c, s = math.cos(yaw), math.sin(yaw)

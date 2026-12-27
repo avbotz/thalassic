@@ -8,9 +8,9 @@ the RMS velocity error per axis and writes the velocities to <out>.csv.
 """
 
 import argparse
-import csv
 import math
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -157,12 +157,13 @@ def simulate(
     attitude = Transform(tft.quaternion_matrix(state[4:8]))
     roll, pitch, yaw = (ENU_TO_NED @ attitude @ vehicle.pose("base_link_ned")).rpy
     pose = {"z": max(-state[3], 0.3), "roll": roll, "pitch": pitch, "yaw": yaw}
-    model = render_robot_scenario(
-        vehicle, **pose, cameras=False, battery_voltage=args.battery_voltage
-    )
     program = f"{get_package_prefix('stonefish_ros2')}/lib/stonefish_ros2/stonefish_simulator_nogpu"
     data = f"{get_package_share_directory('sub_sim')}/data"
     with tempfile.TemporaryDirectory() as folder:
+        model = render_robot_scenario(
+            vehicle, **pose, cameras=False, battery_voltage=args.battery_voltage
+        )
+        model = Path(shutil.move(model, folder))
         scenario = Path(folder, "water.scn")
         scenario.write_text(SCENARIO.format(robot=model.as_posix()))
         command = [program, data, str(scenario), str(SIMULATION_RATE), "--ros-args"]
@@ -176,7 +177,6 @@ def simulate(
             for _ in range(20):
                 rclpy.spin_once(node, timeout_sec=0.01)
             simulator.close()
-    model.unlink()
     velocities = np.array(simulator.velocities)
     return velocities - [velocities[0, 0], *np.zeros(6)]
 
@@ -238,12 +238,8 @@ def main():
         print(f"{axis:<11}{error:>7.3f} {unit:<5}{size:>8.3f} {unit:<5}{ratio:>12}")
 
     csv_path = args.out.with_suffix(".csv")
-    with open(csv_path, "w", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(
-            ["time", "scored"] + [f"recorded {a}" for a in AXES] + [f"simulated {a}" for a in AXES]
-        )
-        writer.writerows(data.tolist())
+    names = ["time", "scored", *(f"recorded {a}" for a in AXES), *(f"simulated {a}" for a in AXES)]
+    np.savetxt(csv_path, data, fmt="%.9g", delimiter=",", header=",".join(names), comments="")
     print(f"\nvelocities: {csv_path}")
 
 

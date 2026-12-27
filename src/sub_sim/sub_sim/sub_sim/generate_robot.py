@@ -2,7 +2,6 @@
 
 import csv
 import math
-import os
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -69,28 +68,21 @@ def render_robot_scenario(
     depth_camera: bool = False,
     cameras: bool = True,
     battery_voltage: float = 16.0,
-    camera_look: Mapping | None = None,
+    camera_look: Mapping = DEFAULT_CAMERA_LOOK,
     errors: Errors = EXACT,
 ) -> Path:
     """The vehicle's Stonefish model at a pose (in the world, NED).
 
     Stonefish without a GPU takes no scenario with `cameras`. `camera_look` is the front camera's
     `exposure_compensation` [EV] and `white_balance` gains (red, green, blue; None: as rendered). The
-    template's world_pose() places a free body that starts attached to the robot: `poses` in
-    base_link_ned, then `offset` and `rpy` in its own frame.
+    template's world_pose() places a free body that starts attached to the robot: `pose` in
+    base_link_ned, then turned by `rpy` in its own frame.
     """
     robot_template_file = vehicle.directory / "stonefish" / "layout.scn.j2"
     robot = Transform.from_xyz_rpy((x, y, z), (roll, pitch, yaw))
 
-    def world_pose(
-        *poses: Transform,
-        offset: Sequence[float] = (0.0, 0.0, 0.0),
-        rpy: Sequence[float] = (0.0, 0.0, 0.0),
-    ) -> Transform:
-        transform = robot
-        for pose in (*poses, Transform.from_xyz_rpy(tuple(offset), tuple(rpy))):
-            transform = transform @ pose
-        return transform
+    def world_pose(pose: Transform, rpy: Sequence[float] = (0.0, 0.0, 0.0)) -> Transform:
+        return robot @ pose @ Transform.from_xyz_rpy((0.0, 0.0, 0.0), tuple(rpy))
 
     template = Environment(undefined=StrictUndefined).from_string(robot_template_file.read_text())
 
@@ -111,14 +103,11 @@ def render_robot_scenario(
         cameras=cameras,
         thrust=thrust_curve(),
         battery_voltage=battery_voltage,
-        camera_look={**DEFAULT_CAMERA_LOOK, **(camera_look or {})},
+        camera_look=camera_look,
     )
 
-    fd, temp_path = tempfile.mkstemp(
-        prefix=f"{vehicle.name}_",
-        suffix=".scn",
-    )
-    with os.fdopen(fd, "w") as f:
+    with tempfile.NamedTemporaryFile(
+        "w", prefix=f"{vehicle.name}_", suffix=".scn", delete=False
+    ) as f:
         f.write(rendered)
-
-    return Path(temp_path)
+    return Path(f.name)

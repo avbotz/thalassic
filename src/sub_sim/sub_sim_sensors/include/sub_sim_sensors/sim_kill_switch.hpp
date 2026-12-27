@@ -1,10 +1,12 @@
-#ifndef SIM_KILL_SWITCH_HPP_
-#define SIM_KILL_SWITCH_HPP_
+#ifndef SUB_SIM_SENSORS_SIM_KILL_SWITCH_HPP_
+#define SUB_SIM_SENSORS_SIM_KILL_SWITCH_HPP_
 
 #include <chrono>
 
 #include "rclcpp/rclcpp.hpp"
 #include "std_msgs/msg/bool.hpp"
+
+namespace sub_sim_sensors {
 
 // Kills for the first seconds, then releases. After that, sim/kill_switch is forwarded to kill_switch, a release late,
 // as the ESCs take a while to start.
@@ -23,4 +25,6 @@ class SimKillSwitch : public rclcpp::Node {
     bool startup_done_{false};
 };
 
-#endif  // SIM_KILL_SWITCH_HPP_
+}  // namespace sub_sim_sensors
+
+#endif  // SUB_SIM_SENSORS_SIM_KILL_SWITCH_HPP_

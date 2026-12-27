@@ -787,6 +787,7 @@ class Referee:
         self.run = Run(t, self._torpedoes, self._markers, first)
         self.runs += 1
         self._before = None
+        self._touched = set(self._touches)
         if self.gate_passed:
             self.run.taken = self.role
             self.run.left_lane = self.truth.gate[1]["left"] == self.role

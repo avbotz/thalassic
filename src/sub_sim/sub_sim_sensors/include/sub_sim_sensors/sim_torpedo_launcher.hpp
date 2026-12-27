@@ -1,5 +1,5 @@
-#ifndef SIM_TORPEDO_LAUNCHER_HPP_
-#define SIM_TORPEDO_LAUNCHER_HPP_
+#ifndef SUB_SIM_SENSORS_SIM_TORPEDO_LAUNCHER_HPP_
+#define SUB_SIM_SENSORS_SIM_TORPEDO_LAUNCHER_HPP_
 
 #include <array>
 #include <memory>
@@ -10,6 +10,8 @@
 #include <sub_driver_interfaces/srv/launch_torpedo.hpp>
 
 #include "sub_sim_sensors/servo.hpp"
+
+namespace sub_sim_sensors {
 
 // launch_torpedo as sub_low serves it. Each torpedo (layout.scn.j2) is glued in its tube; opening the tube lets go of
 // it and pushes it out in place of the spring. The simulator cannot reload.
@@ -35,4 +37,6 @@ class SimTorpedoLauncher : public rclcpp::Node {
     rclcpp::Service<LaunchTorpedo>::SharedPtr launch_srv_;
 };
 
-#endif  // SIM_TORPEDO_LAUNCHER_HPP_
+}  // namespace sub_sim_sensors
+
+#endif  // SUB_SIM_SENSORS_SIM_TORPEDO_LAUNCHER_HPP_

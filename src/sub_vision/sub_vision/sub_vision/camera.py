@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 from cv_bridge import CvBridge
+from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
 
 # How long a frame may wait for odometry to reach its stamp, and a camera for its first
@@ -85,9 +86,8 @@ class Camera:
 
     def __init__(self, name: str, horizontal_fov: float, simulated: bool = False):
         self.name = name
-        self._simulated = (
-            simulated  # its stamps are right, and a second of them may be over at once
-        )
+        # Its stamps are right, and a second of them may be over at once
+        self._simulated = simulated
         self.info: CameraInfo | None = None
         self.clock = Clock()
         self.problem = ""  # with its calibration
@@ -115,7 +115,7 @@ class Camera:
             self.appeared = arrived
         self.last_received = arrived
         self.received += 1
-        stamp = message.header.stamp.sec * 1_000_000_000 + message.header.stamp.nanosec
+        stamp = Time.from_msg(message.header.stamp).nanoseconds
         if len(self._waiting) == WAITING:
             self._waiting.popleft()
             self.drop("newer came")

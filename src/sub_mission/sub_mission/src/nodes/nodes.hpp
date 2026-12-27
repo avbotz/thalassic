@@ -22,13 +22,11 @@ class MissionAction : public Base {
     // becoming a move to zero.
     template <typename T>
     bool read(const char *port, T &value) const {
-        const BT::Expected<T> result = this->template getInput<T>(port);
+        const BT::Result result = this->getInput(port, value);
         if (!result) {
             RCLCPP_ERROR(logger(), "%s: %s", this->name().c_str(), result.error().c_str());
-            return false;
         }
-        value = result.value();
-        return true;
+        return result.has_value();
     }
 
     // Why a node that was asked for something impossible fails.

@@ -549,9 +549,8 @@ class VisionNode(Node):
 
 def spin(node: Node) -> None:
     """Until the shutdown. No exception ends a run, not even one from inside rclpy."""
-    executor = (
-        EventsExecutor()
-    )  # to wait for a hundred poses a second costs the default one the most
+    # To wait for a hundred poses a second costs the default one the most
+    executor = EventsExecutor()
     executor.add_node(node)
     while node.context.ok():
         try:

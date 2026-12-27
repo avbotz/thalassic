@@ -170,5 +170,6 @@ points:
   random_pinger_first: 500
   random_pinger_second: 1500
   minute_left: 100
-# markers and torpedoes here, light above and the pinger's ping_rate are the handbook's too, but nothing reads them yet.
+# markers and torpedoes here, light and random_role above, and the pinger's ping_rate are the handbook's too, but nothing
+# reads them yet.
 limits: {run_time: 900.0, far: 0.30, farther: 0.46, markers: 2, torpedoes: 2}

@@ -1,20 +1,23 @@
 #include "sub_mission/mission_node.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <exception>
 #include <filesystem>
 #include <map>
 #include <regex>
-#include <stdexcept>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 
 #include "nodes/nodes.hpp"
 #include "sub_mission/resources.hpp"
 #include "tf2/LinearMath/Quaternion.hpp"
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 
 using namespace std::chrono_literals;
 
@@ -139,15 +142,10 @@ MissionNode::MissionNode() : rclcpp::Node("mission"), vehicle(*this) {
     for (const auto &[topic, props] : {std::pair{"vision/props", &vision}, {"acoustics/props", &acoustics}}) {
         subscriptions.push_back(create_subscription<PropArray>(
             topic, 10, [this, props = props](const PropArray &msg, const rclcpp::MessageInfo &info) {
-                PropSet::Publisher publisher;
-                std::ranges::copy(info.get_rmw_message_info().publisher_gid.data, publisher.begin());
-                props_callback(*props, msg, publisher);
+                props_callback(*props, msg, std::to_array(info.get_rmw_message_info().publisher_gid.data));
             }));
     }
-    tf_listener = std::make_unique<tf2_ros::TransformListener>(
-        tf_buffer, this, false, tf2_ros::DynamicListenerQoS(), tf2_ros::StaticListenerQoS(),
-        tf2_ros::detail::get_default_transform_listener_sub_options(),
-        tf2_ros::detail::get_default_transform_listener_static_sub_options(), true);
+    tf_listener = std::make_unique<tf2_ros::StaticTransformListener>(tf_buffer, this, false);
 
     launch_torpedo = create_client<LaunchTorpedo>("launch_torpedo");
     set_dropper = create_client<SetDropper>("set_dropper");
@@ -238,7 +236,7 @@ void MissionNode::reset_callback(const PoseReset &msg) {
 
 void MissionNode::props_callback(PropSet &props, const PropArray &msg, const PropSet::Publisher &publisher) {
     const std::lock_guard<std::mutex> lock(state_mutex);
-    if (rebased != MissionClock::time_point::min() && MissionClock::unpaused() - rebased < REBASE_SETTLE) {
+    if (rebased && MissionClock::unpaused() - *rebased < REBASE_SETTLE) {
         return;
     }
     std::vector<Prop> in_run = msg.props;
@@ -246,8 +244,10 @@ void MissionNode::props_callback(PropSet &props, const PropArray &msg, const Pro
         const Pose pose = origin(prop);
         return !std::isfinite(pose[X] + pose[Y] + pose[Z] + pose[YAW]);
     });
+    const tf2::Transform turn(tf2::Quaternion(tf2::Vector3(0.0, 0.0, 1.0), vehicle.origin[YAW]));
     for (Prop &prop : in_run) {
         const Pose pose = vehicle.inRun(origin(prop));
+        prop.pose.covariance = tf2::transformCovariance(prop.pose.covariance, turn);
         prop.pose.pose.position.x = pose[X];
         prop.pose.pose.position.y = pose[Y];
         prop.pose.pose.orientation.z = std::sin(pose[YAW] / 2.0);
@@ -269,9 +269,9 @@ std::string MissionNode::leftRole() const {
     return !parameters.left_role.empty() ? parameters.left_role : gate != nullptr ? label(*gate, "left_role") : "";
 }
 
-std::vector<std::string> MissionNode::prop_names() const {
-    std::vector<std::string> names = vision.names();
-    std::ranges::copy(acoustics.names(), std::back_inserter(names));
+std::set<std::string> MissionNode::prop_names() const {
+    std::set<std::string> names = vision.names();
+    names.merge(acoustics.names());
     return names;
 }
 
@@ -280,7 +280,7 @@ std::vector<Obstacle> MissionNode::obstacles(const double room, const double dou
     constexpr double BENEATH = 0.3;  // m
     const double lowest = std::min(vehicle.measured()[Z], vehicle.target(Z));
     std::vector<Obstacle> found;
-    const std::vector<std::string> names = prop_names();
+    const std::set<std::string> names = prop_names();
     for (const Solid &solid : parameters.solids()) {
         for (const std::string &name : names) {
             const Prop *known = matches(solid.prop, name) ? prop(name) : nullptr;
@@ -345,14 +345,14 @@ void MissionNode::use(const std::string &payload) {
 }
 
 void MissionNode::expect(const std::string &payload, std::function<std::optional<bool>()> gone) {
-    expected.emplace_back(payload, std::move(gone));
+    expected.push_back({payload, std::move(gone)});
 }
 
 void MissionNode::collect() {
     std::erase_if(expected, [this](const auto &asked) {
-        const std::optional<bool> gone = asked.second();
+        const std::optional<bool> gone = asked.gone();
         if (gone.value_or(false)) {
-            use(asked.first);
+            use(asked.payload);
         }
         return gone.has_value();
     });
@@ -552,12 +552,14 @@ std::string MissionNode::missing() const {
 bool MissionNode::activate() {
     const auto asked = std::chrono::steady_clock::now();
     auto next_log = asked;
-    const std::chrono::milliseconds delay(resume ? 0 : std::lround(parameters.start_delay * 1000.0));
     std::optional<MissionClock::time_point> ready;  // since when nothing is missing
     while (rclcpp::ok() && !interrupted) {
         std::string waiting;
+        std::chrono::duration<double> delay{};
         {
             const std::lock_guard<std::mutex> lock(state_mutex);
+            // A pose reset may make this a new run at any time.
+            delay = std::chrono::duration<double>(resume ? 0.0 : parameters.start_delay);
             waiting = missing();
             if (waiting.empty() && now().nanoseconds() == 0) {
                 waiting = "the simulator's time (/clock)";
@@ -737,10 +739,6 @@ bool MissionNode::lettingGo() {
 }
 
 void MissionNode::execute() {
-    if (!tree) {
-        RCLCPP_ERROR(get_logger(), "No mission tree loaded.");
-        return;
-    }
     begin();
     while (rclcpp::ok() && !interrupted && step()) {
         // Unlocked, so the callbacks get in.

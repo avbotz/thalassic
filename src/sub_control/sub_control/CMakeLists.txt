@@ -22,6 +22,7 @@ find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(robot_localization REQUIRED)
 find_package(tf2 REQUIRED)
+find_package(tf2_eigen REQUIRED)
 find_package(tf2_ros REQUIRED)
 
 # Thrust and current tables generated from the CSVs, the thrust one the simulator's too.
@@ -53,7 +54,7 @@ generate_parameter_library(${PROJECT_NAME}_parameters src/sub_control_parameters
 add_library(${PROJECT_NAME}_node STATIC src/sub_control.cpp)
 target_link_libraries(${PROJECT_NAME}_node PUBLIC ${PROJECT_NAME}_core ${PROJECT_NAME}_parameters)
 ament_target_dependencies(${PROJECT_NAME}_node PUBLIC rclcpp sub_control_interfaces geometry_msgs nav_msgs sensor_msgs
-  std_msgs std_srvs robot_localization tf2 tf2_ros diagnostic_updater)
+  std_msgs std_srvs robot_localization tf2 tf2_eigen tf2_ros diagnostic_updater)
 
 add_executable(${PROJECT_NAME} src/main.cpp)
 target_link_libraries(${PROJECT_NAME} ${PROJECT_NAME}_node)

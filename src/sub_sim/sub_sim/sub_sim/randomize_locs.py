@@ -1,5 +1,4 @@
 import math
-import os
 import random
 import tempfile
 from collections.abc import Callable
@@ -169,10 +168,9 @@ def randomize_scenario_locations(
     # A draw of its own, so that asking for a random pinger moves no prop
     first = random.Random(f"pinger {seed}").choice(PINGER_TASKS) if pinger == "random" else pinger
 
-    fd, temp_path = tempfile.mkstemp(prefix="woollett", suffix=".scn")
-    with os.fdopen(fd, "w") as f:
+    with tempfile.NamedTemporaryFile("w", prefix="woollett", suffix=".scn", delete=False) as f:
         f.write(rendered)
-    scenario = Path(temp_path)
+    scenario = Path(f.name)
     Truth(
         game=game,
         seed=seed,

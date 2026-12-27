@@ -246,6 +246,7 @@ class Bins:
                 # Where it was seen beats where it should be
                 pose[:2], covariance[:2], covariance[:, :2] = track.mean[:2], 0.0, 0.0
                 covariance[:2, :2] = track.covariance(now)[:2, :2]
-            number = self._ids.setdefault(i, track.id if track is not None else next(self._numbers))
-            placed.append(Placed(crate, number, pose, covariance, track))
+            if i not in self._ids:
+                self._ids[i] = track.id if track is not None else next(self._numbers)
+            placed.append(Placed(crate, self._ids[i], pose, covariance, track))
         return placed

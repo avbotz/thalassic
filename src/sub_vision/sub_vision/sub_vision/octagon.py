@@ -34,7 +34,6 @@ GRID = np.stack(np.meshgrid(STEPS, STEPS), axis=2).reshape(-1, 2) / STEPS[-1]
 class Hangings(PropTracker):
     """The same pictures as the gate's, printed larger, one to a square, just under the surface."""
 
-    name = "image"
     spacing = 1.0
     limits = (-0.6, 0.0)
     reach = 3.0
@@ -124,14 +123,14 @@ def fit_octagon(
     table: Pose | None,
     radius: float,
     now: Moment | None = None,
-) -> Pose | None:
+) -> Pose:
     """The octagon's middle, ``[x, y]`` and covariance, by weighing the places it may be: every
     picture is ``radius`` from it and faces it, and the table stands under it. ``shapes`` are the
-    pictures' widths by their heights. How narrow one looked tells how far it faces past where it was
+    pictures' widths by their heights; without any there is the table. How narrow one looked tells how far it faces past where it was
     seen from, though not to which side: that shows from another place, or by another picture. All is
     as of ``now``, None: as of when each picture was last seen."""
     if not pictures:
-        return None if table is None else (table[0][:2], _around(table))
+        return table[0][:2], _around(table)
     middle, reach = np.mean([p.mean[:2] for p in pictures], axis=0), 1.3 * radius
     for _ in range(2):
         places = middle + reach * GRID
@@ -211,10 +210,10 @@ def last_picture(
 def octagon_yaw(middle: np.ndarray, pictures: dict[str, np.ndarray], order: list[str]) -> float:
     """The octagon's yaw by the ``pictures`` seen, if they hang in the game's ``order``; else by the
     first of them that was."""
-    turns = [
-        math.atan2(*(pictures[art][1::-1] - middle[1::-1])) - i * 2.0 * math.pi / len(order)
-        for i, art in enumerate(order)
-        if art in pictures
-    ]
+    turns = []
+    for i, art in enumerate(order):
+        if art in pictures:
+            x, y = pictures[art][:2] - middle[:2]
+            turns.append(math.atan2(y, x) - i * 2.0 * math.pi / len(order))
     mean = math.atan2(np.sin(turns).sum(), np.cos(turns).sum())
     return wrap(mean if np.abs(wrap(np.array(turns) - mean)).max() < 0.4 else turns[0])

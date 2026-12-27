@@ -3,8 +3,6 @@
 #include <string>
 #include <vector>
 
-std::string missionsDirectory();
-
 // Accepts a mission name ("gate") or a file path.
 std::string resolveMissionPath(const std::string &name_or_path);
 

@@ -17,9 +17,9 @@ std::string resourcesDirectory() {
     }
 }
 
-}  // namespace
-
 std::string missionsDirectory() { return resourcesDirectory() + "/missions"; }
+
+}  // namespace
 
 std::string projectFile() { return resourcesDirectory() + "/Project.btproj"; }
 

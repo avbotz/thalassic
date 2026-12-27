@@ -8,10 +8,12 @@
 
 using namespace std::chrono_literals;
 
+namespace sub_sim_sensors {
+
 namespace {
 constexpr double OPEN_ANGLE = 1.5;    // [rad]
 constexpr auto OPENING_TIME = 200ms;  // until the gate has turned past the ball
-}  // anonymous namespace
+}  // namespace
 
 SimDropper::SimDropper(const rclcpp::NodeOptions& options) : Node("sim_dropper", options) {
     joint_name_ = this->declare_parameter<std::string>("joint_name", "dropper_joint");
@@ -67,4 +69,6 @@ void SimDropper::release(size_t id, const rmw_request_id_t& header) {
     });
 }
 
-RCLCPP_COMPONENTS_REGISTER_NODE(SimDropper)
+}  // namespace sub_sim_sensors
+
+RCLCPP_COMPONENTS_REGISTER_NODE(sub_sim_sensors::SimDropper)

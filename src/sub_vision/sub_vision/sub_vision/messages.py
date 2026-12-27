@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from diagnostic_msgs.msg import KeyValue
 from geometry_msgs.msg import PoseWithCovariance, Quaternion
+from rclpy.time import Time
 from std_msgs.msg import Header
 from vision_msgs.msg import ObjectHypothesisWithPose, Point2D
 
@@ -18,7 +19,8 @@ from sub_vision_interfaces.msg import Detection as DetectionMsg
 from sub_vision_interfaces.msg import DetectionArray, Prop, PropArray
 
 if TYPE_CHECKING:
-    from sub_vision.perception import Measurement, PropEstimate
+    from sub_vision.perception import PropEstimate
+    from sub_vision.tracker import Measurement
 
 
 def quaternion(rotation: np.ndarray) -> Quaternion:
@@ -49,16 +51,17 @@ def rotation_matrix(q: Quaternion) -> np.ndarray:
     )
 
 
-# Where the covariance of x, y, z and that of x, y, z and yaw are in a message's
-XYZ, XYZ_YAW = (
-    np.add.outer(6 * np.array(axes), axes).ravel() for axes in ((0, 1, 2), (0, 1, 2, 5))
-)
+# The rows and columns of a message's covariance
+XYZ = [0, 1, 2]
+XYZ_YAW = [0, 1, 2, 5]
 
 
-def _place(msg: PoseWithCovariance, at: np.ndarray, covariance: np.ndarray, where) -> None:
+def _place(
+    msg: PoseWithCovariance, at: np.ndarray, covariance: np.ndarray, axes: list[int]
+) -> None:
     point = msg.pose.position
     point.x, point.y, point.z = at.tolist()
-    msg.covariance[where] = covariance.ravel()
+    msg.covariance.reshape(6, 6)[np.ix_(axes, axes)] = covariance
 
 
 def detection_array(
@@ -97,8 +100,8 @@ def prop_array(odom_frame: str, props: Iterable[PropEstimate]) -> PropArray:
     for prop in props:
         msg = Prop(name=prop.name, id=int(prop.id), times_seen=int(prop.times_seen))
         msg.header.frame_id = odom_frame
-        stamp, turned = msg.header.stamp, msg.pose.pose.orientation
-        stamp.sec, stamp.nanosec = divmod(int(prop.stamp * 1e9), 1_000_000_000)
+        msg.header.stamp = Time(seconds=prop.stamp).to_msg()
+        turned = msg.pose.pose.orientation
         _place(msg.pose, prop.pose[:3], prop.covariance, XYZ_YAW)
         turned.z, turned.w = math.sin(prop.pose[3] / 2.0), math.cos(prop.pose[3] / 2.0)
         msg.labels = [KeyValue(key=k, value=str(v)) for k, v in prop.labels.items()]

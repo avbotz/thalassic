@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,7 +42,7 @@ class PropSet {
     // The best known, seen at least `min_seen` times; 0 takes one that is only on the course map.
     const Prop *find(const std::string &name, unsigned min_seen) const;
     // The name of every prop heard of.
-    std::vector<std::string> names() const;
+    std::set<std::string> names() const;
 
     // When the last message came, on MissionClock::unpaused().
     std::optional<MissionClock::time_point> heard;

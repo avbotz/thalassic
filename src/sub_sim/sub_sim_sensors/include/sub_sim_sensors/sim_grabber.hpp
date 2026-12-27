@@ -1,5 +1,5 @@
-#ifndef SIM_GRABBER_HPP_
-#define SIM_GRABBER_HPP_
+#ifndef SUB_SIM_SENSORS_SIM_GRABBER_HPP_
+#define SUB_SIM_SENSORS_SIM_GRABBER_HPP_
 
 #include <map>
 #include <optional>
@@ -16,6 +16,8 @@
 #include <tf2/LinearMath/Vector3.hpp>
 
 #include "sub_sim_sensors/servo.hpp"
+
+namespace sub_sim_sensors {
 
 // set_grabber as sub_low serves it. Stonefish cannot grip reliably by friction, so jaws that have closed on an object
 // glue it to the robot where it is, and opening them lets go. Positions are ground truth: sim/odometry and
@@ -59,4 +61,6 @@ class SimGrabber : public rclcpp::Node {
     bool busy_ = false;
 };
 
-#endif  // SIM_GRABBER_HPP_
+}  // namespace sub_sim_sensors
+
+#endif  // SUB_SIM_SENSORS_SIM_GRABBER_HPP_

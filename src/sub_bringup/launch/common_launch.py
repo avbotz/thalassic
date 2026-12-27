@@ -108,7 +108,7 @@ def _sub_control(context: LaunchContext):
 
 
 def _vision(context: LaunchContext):
-    if LaunchConfiguration("vision").perform(context) != "models":
+    if LaunchConfiguration("vision").perform(context) == "simulated":
         return []  # sim_launch.py's sim_perception publishes the props
     vehicle = load_vehicle(LaunchConfiguration("robot_name").perform(context))
     return [
@@ -221,7 +221,7 @@ def _mission(context: LaunchContext):
                 {
                     "mission": mission,
                     "role": LaunchConfiguration("role"),
-                    "left_role": LaunchConfiguration("left_role", default=""),
+                    "left_role": LaunchConfiguration("left_role"),
                     "start_heading": ParameterValue(
                         LaunchConfiguration("start_heading"), value_type=float
                     ),

@@ -10,8 +10,10 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 find_package(ament_cmake REQUIRED)
+find_package(generate_parameter_library REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
+find_package(rmw REQUIRED)
 find_package(stonefish_ros2 REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
@@ -21,6 +23,7 @@ find_package(sub_driver_interfaces REQUIRED)
 find_package(sub_control_interfaces REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(tf2 REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
 
 add_library(${PROJECT_NAME}_components SHARED
   src/sim_dvl_remapper.cpp
@@ -32,24 +35,34 @@ add_library(${PROJECT_NAME}_components SHARED
   src/sim_grabber.cpp
   src/sim_thrusters.cpp
 )
-target_include_directories(${PROJECT_NAME}_components PRIVATE include)
-ament_target_dependencies(${PROJECT_NAME}_components
-  rclcpp
-  rclcpp_components
-  stonefish_ros2
-  std_msgs
-  std_srvs
-  sensor_msgs
-  geometry_msgs
-  sub_control_interfaces
-  sub_driver_interfaces
-  nav_msgs
-  tf2
-)
+target_include_directories(${PROJECT_NAME}_components PUBLIC include)
+generate_parameter_library(sim_thrusters_parameters src/sim_thrusters_parameters.yaml)
+# Of stonefish_ros2 only its messages: its other target is the whole simulator.
+target_link_libraries(${PROJECT_NAME}_components PUBLIC
+  geometry_msgs::geometry_msgs
+  nav_msgs::nav_msgs
+  rclcpp::rclcpp
+  rclcpp_components::component
+  rmw::rmw
+  sensor_msgs::sensor_msgs
+  sim_thrusters_parameters
+  std_msgs::std_msgs
+  std_srvs::std_srvs
+  stonefish_ros2::stonefish_ros2__rosidl_typesupport_cpp
+  sub_control_interfaces::sub_control_interfaces
+  sub_driver_interfaces::sub_driver_interfaces
+  tf2::tf2
+  tf2_geometry_msgs::tf2_geometry_msgs)
 
 rclcpp_components_register_nodes(${PROJECT_NAME}_components
-  "SimDVLRemapper" "SimIMURemapper" "SimPressureToDepth" "SimKillSwitch"
-  "SimTorpedoLauncher" "SimDropper" "SimGrabber" "SimThrusters")
+  "sub_sim_sensors::SimDVLRemapper"
+  "sub_sim_sensors::SimIMURemapper"
+  "sub_sim_sensors::SimPressureToDepth"
+  "sub_sim_sensors::SimKillSwitch"
+  "sub_sim_sensors::SimTorpedoLauncher"
+  "sub_sim_sensors::SimDropper"
+  "sub_sim_sensors::SimGrabber"
+  "sub_sim_sensors::SimThrusters")
 
 install(TARGETS ${PROJECT_NAME}_components
   ARCHIVE DESTINATION lib
@@ -66,21 +79,7 @@ if(BUILD_TESTING)
     test/test_actuators.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF
     TIMEOUT 120)
-  target_include_directories(${PROJECT_NAME}_test PRIVATE include)
-  target_link_libraries(${PROJECT_NAME}_test ${PROJECT_NAME}_components Eigen3::Eigen)
-  ament_target_dependencies(${PROJECT_NAME}_test
-    geometry_msgs
-    nav_msgs
-    rclcpp
-    rosgraph_msgs
-    sensor_msgs
-    std_msgs
-    std_srvs
-    stonefish_ros2
-    sub_control_interfaces
-    sub_driver_interfaces
-    tf2
-  )
+  target_link_libraries(${PROJECT_NAME}_test ${PROJECT_NAME}_components Eigen3::Eigen rosgraph_msgs::rosgraph_msgs)
 endif()
 
 ament_package()

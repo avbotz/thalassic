@@ -86,8 +86,6 @@ class Measurement:
     alone, staying at the track's where the frame does not tell; ``detections`` index what the frame
     was processed with."""
 
-    name: str
-    track: int
     pose: np.ndarray
     covariance: np.ndarray
     detections: tuple[int, ...]
@@ -315,9 +313,8 @@ class Track:
         self.kept = False  # it is there whether it is seen or not
         self.expected = False  # the course map has one here
         self.unseen = 0.0  # for how much of the time that it takes to lose it, it was not found
-        self.against = (
-            0  # image coordinates that were seen near it and do not fit it, less those that do
-        )
+        # Image coordinates that were seen near it and do not fit it, less those that do
+        self.against = 0
         self.shown: frozenset[int] = frozenset()  # things on it seen while it is not confirmed
         self.explained = 0  # image coordinates in the last frame that it was seen in
         self.labels: set[str] = set()  # by which it was found
@@ -533,13 +530,12 @@ Found = list[tuple[int, Features, int]]  # detections, each with the thing it is
 class PropTracker:
     """The tracks of one kind of prop. Subclasses say what it shows and how a new one is found."""
 
-    name = ""
     labels: frozenset[str]  # that show it
-    spacing = 1.0  # [m] two of them are never nearer
-    height = (-1.1, 0.7)  # [m] of its origin: expected, and the sigma of that
-    limits = (-2.3, 0.2)
+    spacing: float  # [m] two of them are never nearer
+    height: tuple[float, float]  # [m] of its origin: expected, and the sigma of that
+    limits: tuple[float, float]  # [m] of its height
     stands = False  # on the floor: its heights are from there, not from the surface
-    reach = 4.0  # [m] from where its model does not miss it
+    reach: float  # [m] from where its model does not miss it
     farthest = 20.0
     size = 0.0  # [m] how large the thing is that has keypoints
     turns = True  # it has a yaw
@@ -789,9 +785,9 @@ class PropTracker:
     def _unite(self, frame: Frame) -> None:
         """Two tracks may turn out to be of one prop, when one started from a view that misled. The
         older keeps its number."""
-        for seen in [t for t in self.tracks if t.stamp == frame.stamp]:
+        for seen in [t for t in self.tracks if t.moment is frame.moment]:
             for other in self.tracks:
-                if other.stamp == frame.stamp or apart(other.mean, seen.mean) >= self.spacing:
+                if other.moment is frame.moment or apart(other.mean, seen.mean) >= self.spacing:
                     continue
                 other.passed_over += 1
                 if other.passed_over >= PASSED_OVER:
@@ -976,7 +972,7 @@ class PropTracker:
         track.labels.update(frame.detections[d].label for d in its)
         if self.views:
             self._remember(track, frame, its[0])
-        return Measurement(self.name, track.id, *alone, tuple(frame.index[d] for d in its))
+        return Measurement(*alone, tuple(frame.index[d] for d in its))
 
     def _remember(self, track: Track, frame: Frame, d: int) -> None:
         at = frame.camera.position
@@ -993,7 +989,7 @@ class PropTracker:
         states = self._both_ways(state, frame)
         track = min(self.tracks, key=lambda t: apart(t.mean, state), default=None)
         if track is not None and apart(track.mean, state) < self.spacing:
-            made, taken = None, track.stamp == frame.stamp
+            made, taken = None, track.moment is frame.moment
             if not taken:
                 if not self.turns:
                     track.mean[3] = state[3]

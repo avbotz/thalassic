@@ -168,7 +168,6 @@
             <input_port name="prop">Prop name, as sub_vision publishes it</input_port>
             <input_port name="label">What to read, e.g. left_panel</input_port>
             <output_port name="value">What it says</output_port>
-            <input_port name="timeout_msec" default="0">FAILURE after this long</input_port>
         </Action>
         <SubTree ID="RoleByTheLane"/>
         <SubTree ID="Row">

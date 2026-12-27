@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -36,10 +35,6 @@ constexpr auto STUCK_AFTER = 8s;
 constexpr double NARROW = 0.8;  // m
 // Well before a streamed velocity runs out.
 constexpr auto RESEND = std::chrono::milliseconds(static_cast<int>(Vehicle::STREAM_TIMEOUT * 250));
-
-BT::PortsList::value_type timeoutPort(const int default_msec, const char *description) {
-    return BT::InputPort<int>("timeout_msec", default_msec, description);
-}
 
 Point here(const Vehicle &vehicle) { return {vehicle.measured()[X], vehicle.measured()[Y]}; }
 
@@ -93,7 +88,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
                 "FAILURE if the prop turns out to be this far from where it was; 0 follows it anywhere"),
             BT::InputPort<bool>("blind", false,
                                 "Without the DVL, go on by dead reckoning, and let being there by it do"),
-            timeoutPort(0, "FAILURE after this long; 0 scales it with the move"),
+            BT::InputPort<int>("timeout_msec", 0, "FAILURE after this long; 0 scales it with the move"),
             BT::InputPort<bool>("optional", false, "SUCCESS whatever comes of it"),
         };
     }
@@ -643,7 +638,7 @@ class Spiral : public MissionAction<BT::StatefulActionNode> {
             BT::InputPort<std::string>("over", "",
                                        "What to stay over for a while once sub_vision has seen it: maybe_bin"),
             BT::InputPort<std::string>("tool", "", "Frame of the vehicle to bring there in place of base_link"),
-            timeoutPort(45000, "FAILURE after this long"),
+            BT::InputPort<int>("timeout_msec", 45000, "FAILURE after this long"),
         };
     }
 

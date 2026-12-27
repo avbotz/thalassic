@@ -11,7 +11,6 @@
 #include <string_view>
 #include <system_error>
 #include <type_traits>
-#include <vector>
 
 #include <diagnostic_updater/diagnostic_updater.hpp>
 #include <diagnostic_updater/update_functions.hpp>
@@ -78,9 +77,6 @@ std::string since(std::optional<SteadyTime> time);
 
 // `text` without the spaces and line endings around it.
 std::string_view trim(std::string_view text);
-
-// `text` cut at each `delimiter`, empty fields included.
-std::vector<std::string_view> split(std::string_view text, char delimiter);
 
 // `text` (surrounding spaces allowed) as a number, if it is exactly one and finite.
 template <class T>

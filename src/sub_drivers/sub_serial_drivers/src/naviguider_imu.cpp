@@ -5,6 +5,7 @@
 #include <cmath>
 #include <format>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -17,12 +18,18 @@ namespace sub_serial_drivers {
 namespace naviguider {
 
 std::optional<Sample> parse_line(std::string_view line) {
-    const std::vector<std::string_view> fields = split(line, ',');
+    std::vector<std::string_view> fields;
+    for (const auto field : std::views::split(line, ',')) {
+        fields.emplace_back(field.begin(), field.end());
+    }
     const auto sensor = fields.size() > 1 ? parse_number<int>(fields[1]) : std::nullopt;
     // Values after the timestamp and the sensor ID (manual, "Payload size").
     const size_t size = sensor == GYROSCOPE ? 4 : sensor == GAME_ROTATION_VECTOR ? 5 : 0;
+    if (size == 0 || fields.size() != 2 + size) {
+        return std::nullopt;
+    }
     const auto ticks = parse_number<double>(fields[0]);
-    if (size == 0 || fields.size() != 2 + size || !ticks) {
+    if (!ticks) {
         return std::nullopt;
     }
     Sample sample{*sensor, *ticks, {}, 0.0};

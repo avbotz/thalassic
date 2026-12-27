@@ -180,7 +180,7 @@ def pictures(
         if kind is CompressedImage:
             image = cv2.imdecode(np.frombuffer(message.data, np.uint8), cv2.IMREAD_GRAYSCALE)
         else:
-            image = cv2.cvtColor(bridge.imgmsg_to_cv2(message, "bgr8"), cv2.COLOR_BGR2GRAY)
+            image = bridge.imgmsg_to_cv2(message, "mono8")
         if image is not None:
             yield image
 

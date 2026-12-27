@@ -69,7 +69,6 @@ class Lying(PropTracker):
 class Crates(Lying):
     """The pictures in the crates' bottoms. The origin is the picture's middle."""
 
-    name = "crate"
     spacing = 0.3
     limits = (-0.15, 1.35)
     reach = 1.5
@@ -114,7 +113,6 @@ class Crates(Lying):
 class Paths(Lying):
     """The markers. Their ends look the same: a yaw is one of two."""
 
-    name = "path"
     labels = frozenset(("path",))
     spacing = 1.5
     limits = (-0.15, 0.95)
@@ -181,7 +179,6 @@ class Paths(Lying):
 class Tables(Lying):
     """The table's top and the pictures in the two baskets, which tell how it is turned."""
 
-    name = "table"
     spacing = 2.0
     limits = (0.15, 1.55)
     reach = 2.0
@@ -254,7 +251,6 @@ class Objects(Lying):
     """The objects on the table, by the pictures on them. One in the gripper or in a basket is not on
     the table any more."""
 
-    name = "object"
     spacing = 0.08
     limits = (0.15, 1.55)
     reach = 1.2
