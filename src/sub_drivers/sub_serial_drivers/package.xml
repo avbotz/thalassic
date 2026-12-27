@@ -19,6 +19,7 @@
   <depend>std_msgs</depend>
   <depend>sub_control_interfaces</depend>
   <depend>sub_driver_interfaces</depend>
+  <depend>tf2</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
 

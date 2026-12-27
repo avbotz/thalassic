@@ -15,6 +15,7 @@
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <diagnostic_updater/update_functions.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
+#include <tf2/LinearMath/Quaternion.hpp>
 
 using namespace std::chrono_literals;
 
@@ -399,18 +400,16 @@ void SubLow::publish_depth(double depth) {
 }
 
 double SubLow::sensor_height() const {
-    const std::vector<double>& position = params_.depth_sensor_position;
+    const std::vector<double>& xyz = params_.depth_sensor_position;
+    const tf2::Vector3 position(xyz[0], xyz[1], xyz[2]);
     if (odometry_ && std::abs((now() - rclcpp::Time(odometry_->header.stamp)).seconds()) < ATTITUDE_LIFETIME) {
         const auto& q = odometry_->pose.pose.orientation;
-        // z of the position turned by the attitude.
-        const double height = 2.0 * (q.x * q.z - q.w * q.y) * position[0] +
-                              2.0 * (q.y * q.z + q.w * q.x) * position[1] +
-                              (1.0 - 2.0 * (q.x * q.x + q.y * q.y)) * position[2];
+        const double height = tf2::quatRotate(tf2::Quaternion(q.x, q.y, q.z, q.w), position).z();
         if (std::isfinite(height)) {
             return height;
         }
     }
-    return position[2];
+    return position.z();
 }
 
 void SubLow::thrusters_callback(const sub_control_interfaces::msg::ThrusterCommand& msg) {

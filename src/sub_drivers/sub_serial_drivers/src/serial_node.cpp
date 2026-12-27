@@ -138,14 +138,4 @@ std::string_view trim(std::string_view text) {
     return text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
 }
 
-std::vector<std::string_view> split(std::string_view text, char delimiter) {
-    std::vector<std::string_view> fields;
-    size_t start = 0;
-    for (size_t end; (end = text.find(delimiter, start)) != std::string_view::npos; start = end + 1) {
-        fields.push_back(text.substr(start, end - start));
-    }
-    fields.push_back(text.substr(start));
-    return fields;
-}
-
 }  // namespace sub_serial_drivers

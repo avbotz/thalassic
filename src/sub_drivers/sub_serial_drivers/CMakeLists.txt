@@ -20,6 +20,7 @@ find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(sub_control_interfaces REQUIRED)
 find_package(sub_driver_interfaces REQUIRED)
+find_package(tf2 REQUIRED)
 
 # Each generates sub_serial_drivers/<name>.hpp from its YAML.
 foreach(parameters serial_node_parameters sub_low_parameters)
@@ -34,7 +35,7 @@ add_library(${PROJECT_NAME} SHARED
 target_include_directories(${PROJECT_NAME} PUBLIC include)
 target_link_libraries(${PROJECT_NAME} serial_node_parameters sub_low_parameters)
 ament_target_dependencies(${PROJECT_NAME} diagnostic_msgs diagnostic_updater nav_msgs rclcpp rclcpp_components
-  sensor_msgs std_msgs sub_control_interfaces sub_driver_interfaces)
+  sensor_msgs std_msgs sub_control_interfaces sub_driver_interfaces tf2)
 
 rclcpp_components_register_node(${PROJECT_NAME}
   PLUGIN "sub_serial_drivers::SubLow" EXECUTABLE sub_low)
