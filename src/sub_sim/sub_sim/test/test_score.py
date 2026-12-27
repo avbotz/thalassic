@@ -48,9 +48,11 @@ FAKE_ROS2 = """
 
     if how == "a node dies":
         print("[ERROR] [sub_control-4]: process has died [pid 7, exit code -11]", flush=True)
+    if how == "the mission dies":
+        print("[restart-8] [ERROR] [1.2]: Mission process 7 was killed by signal 11", flush=True)
     if how == "exits":
         sys.exit(3)
-    if how in ("a node dies", "is silent"):
+    if how in ("a node dies", "the mission dies", "is silent"):
         time.sleep(600)
     report(1.0, "running")
     if how == "hangs":
@@ -72,7 +74,7 @@ def batch(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
     # Whatever is fitted to the real one by now
     vehicle = replace(VEHICLE, devices={}, actuators=Actuators(2, 2, False))
-    monkeypatch.setattr(score, "load_vehicle", lambda _: vehicle)
+    monkeypatch.setattr(score, "load_vehicle", lambda: vehicle)
 
     def run(*arguments: str, out=tmp_path / "out", **courses: list[str]) -> int | str | None:
         monkeypatch.setenv("FAKE", json.dumps(courses))
@@ -100,6 +102,7 @@ def results(out: Path) -> dict[str, dict]:
 
 
 BROKEN = {
+    "A1": (["the mission dies"], "Mission process 7 was killed"),
     "A2": (["a node dies"], "[sub_control-4]: process has died"),
     "B2": (["exits"], "the launch ended by itself (3)"),
     "C1": (["blows up"], "the simulation blew up after 61 s"),
@@ -111,7 +114,7 @@ def test_a_batch_counts_the_runs_that_say_something_about_the_mission(batch, out
     fine = {"C2": ["a node dies", "ends"], "D1": ["is held"], "D2": ["is cut short"]}
     courses = {**{course: tries for course, (tries, _) in BROKEN.items()}, **fine}
     named = ",".join(courses)
-    status = batch("--courses", named, "--seeds", "3,", "--jobs", "6", "rate:=3", **courses)
+    status = batch("--courses", named, "--seeds", "3,", "--jobs", "7", "rate:=3", **courses)
     assert status == 2
     found = results(out)
     for course, (_, why) in BROKEN.items():

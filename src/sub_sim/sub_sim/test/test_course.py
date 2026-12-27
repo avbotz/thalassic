@@ -22,7 +22,6 @@ from sub_sim.truth import EXACT, POOL, Errors, at
 from sub_sim.truth import bodies as named_bodies
 from sub_vision.course import CourseMap
 
-EXAMPLE = Path(__file__).parents[3] / "sub_bringup" / "config" / "courses" / "sim_M1.yaml"
 QUARTER = math.pi / 2
 
 
@@ -259,8 +258,6 @@ def test_a_course_map_puts_the_props_where_the_course_has_them(
     monkeypatch.setattr("sys.argv", ["course_map", course])
     sub_sim.course_map.main()
     written = capsys.readouterr().out
-    if course == "M1":
-        assert written == EXAMPLE.read_text(), "make the example again: course_map.py"
     assert yaml.safe_load(written) == sub_sim.course_map.course_map(course)
     (tmp_path / "map.yaml").write_text(written)
     course_map = CourseMap.load(tmp_path / "map.yaml")

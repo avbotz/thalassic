@@ -1,6 +1,6 @@
 """Replay a recorded run's thruster commands through the simulator and compare the motion.
 
-    ros2 run sub_bringup replay <bag> [--out replay]
+    ros2 run sub_sim replay <bag> [--out replay]
 
 Feeds the bag's control/thrusters to the simulated vehicle, open loop, and compares its velocity
 with the bag's odometry/filtered. The two drift apart, so the run is cut into short windows. Prints
@@ -30,16 +30,15 @@ from rosgraph_msgs.msg import Clock
 from std_msgs.msg import Float64MultiArray
 from stonefish_ros2.srv import Step
 
-from sub_bringup.bag import open_bag
 from sub_control_interfaces.msg import ThrusterCommand
 from sub_description.domain import own_domain
 from sub_description.vehicle import Transform, load_vehicle
 from sub_sim.generate_robot import render_robot_scenario
 from sub_sim.ros import seconds
+from sub_sim.scenario import SIMULATION_RATE
 from sub_sim.score import launched
 
 AXES = ["surge", "sway", "heave", "roll rate", "pitch rate", "yaw rate"]
-SIMULATION_RATE = 500.0  # [Hz], as in sim_launch.py
 MAX_COMMAND = 1.0  # the ESCs' clamp
 # [s] of a window, and of its start, which does not count
 WINDOW, WARMUP = 10.0, 3.0
@@ -72,10 +71,8 @@ SCENARIO = """<?xml version="1.0"?>
 
 def read_bag(bag: Path, robot: str) -> tuple[np.ndarray, np.ndarray]:
     """Commands [t, 8 commands] and odometry [t, x, y, z, qx, qy, qz, qw, u, v, w, p, q, r]."""
-    try:
-        reader = open_bag(bag)
-    except ValueError as error:
-        raise SystemExit(f"replay: {error}") from error
+    reader = rosbag2_py.SequentialReader()
+    reader.open_uri(str(bag))
     command_topic, odometry_topic = f"/{robot}/control/thrusters", f"/{robot}/odometry/filtered"
     reader.set_filter(rosbag2_py.StorageFilter(topics=[command_topic, odometry_topic]))
     commands, odometry = [], []

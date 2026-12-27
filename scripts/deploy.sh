@@ -23,7 +23,7 @@ EOF
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 PACKAGES="$ROOT/.cache/jetson"
 SOURCES=(src scripts deploy weights/manifest.toml colcon.meta colcon_defaults.yaml pixi.lock pixi.toml)
-DEPLOYED=install/deployed # notes about the deploy, which sub_bringup's workspace.py reads there
+DEPLOYED=install/deployed # notes about the deploy, which sub_bringup's version.py reads there
 # Has the vehicle's address, and connect, there and die
 # shellcheck source=scripts/vehicle.sh
 . "$ROOT/scripts/vehicle.sh"
@@ -85,10 +85,9 @@ copy() {
     "${SOURCES[@]}" weights/*.onnx "$VEHICLE:$REMOTE/"
 }
 
-record_version() { # for the bags and preflight, into the folder $1
+record_version() { # for the bags, into the folder $1
   local version
   mkdir "$1"
-  date +%s >"$1/date"
   uncommitted "${SOURCES[@]}" >"$1/changes.diff"
   version=$(git describe --always)
   # The hash tells several uncommitted versions of one commit apart.

@@ -1,385 +1,146 @@
-"""Checks the stack before it goes in the water: one screen, and exit status 1 if anything failed.
+"""Says what to mend before the vehicle goes into the water.
 
-    pixi run -e jetson preflight          the vehicle, on the bench, killed
-    pixi run -e jetson preflight --wet    in the water, killed: the DVL has to measure too
-    pixi run preflight --sim              the simulator (pixi run up)
+    pixi run -e jetson preflight
 
-Listens for 5 s and changes nothing. Whatever is missing fails its own check, and the others still
-run. See https://sw.avbotz.com/thalassic/deployment/.
+Lists what the nodes report on /diagnostics_agg; config/diagnostics.yaml names what has to be there.
+Then it checks what no node knows: the next run, a second stack, the disk, and the Jetson's power mode
+and heat. The exit status is 1 if anything failed.
 """
 
 import argparse
-import functools
+import math
 import shutil
-import struct
 import sys
 import time
-from collections.abc import Callable, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from collections import Counter
 from pathlib import Path
 
 import rclpy
-from ament_index_python.packages import get_package_share_directory
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
-from geometry_msgs.msg import PoseWithCovarianceStamped, TwistWithCovarianceStamped
-from nav_msgs.msg import Odometry
 from rclpy.node import Node
-from rclpy.parameter import (
-    Parameter,
-    parameter_dict_from_yaml_file,
-    parameter_value_to_python,
-)
-from rclpy.parameter_client import AsyncParameterClient
-from rclpy.qos import QoSDurabilityPolicy, QoSProfile, qos_profile_sensor_data
-from sensor_msgs.msg import CameraInfo, Imu
-from std_msgs.msg import Bool
+from rclpy.qos import QoSDurabilityPolicy, QoSProfile
+from rclpy.wait_for_message import wait_for_message
 
-from sub_bringup import checks, host, workspace
-from sub_bringup.checks import FAIL, OK, WARN, Result, Stream
-from sub_bringup.run_config import RUN_ENV, Stack, ask_stack, from_text, load, read_parameters
-from sub_control_interfaces.msg import ControllerStatus, ThrusterCommand
-from sub_description.vehicle import Vehicle, load_vehicle
-from sub_vision_interfaces.msg import PropArray
+from sub_description.vehicle import DEFAULT_VEHICLE
+from sub_mission_interfaces.msg import MissionStatus
 
-CAMERAS = ("front_camera", "down_camera")
-TYPES = {
-    "imu/data": Imu,
-    "odometry/depth": Odometry,
-    "waterlinked_dvl_driver/dead_reckoning_report": PoseWithCovarianceStamped,
-    "dvl/velocity": TwistWithCovarianceStamped,
-    "odometry/filtered": Odometry,
-    "control/thrusters": ThrusterCommand,
-    "vision/props": PropArray,
-    **{f"{camera}/camera_info": CameraInfo for camera in CAMERAS},
+ROOT = Path("/")
+OK, WARN = DiagnosticStatus.OK, DiagnosticStatus.WARN
+ERROR, STALE = DiagnosticStatus.ERROR, DiagnosticStatus.STALE
+LABELS = {OK: "ok", WARN: "WARN", ERROR: "FAIL", STALE: "FAIL"}
+
+DISCOVERY = 2.0  # [s] for DDS to find the nodes
+TIMEOUT = 3.0  # [s] for a message
+MIN_FREE_DISK = 20e9  # [bytes] what the bags of a time slot take
+MAX_TEMPERATURE = 85.0  # [C] the Jetson slows down at 99
+
+# What to do about an error, by a part of the item's name
+HINTS = {
+    "sub_low": "is the thruster board on? ls -l /dev/maritime",
+    "naviguider_imu_driver": "plug the NaviGuider in again: ls -l /dev/naviguider_imu",
+    "waterlinked_dvl_driver": "it takes 30 s to start: ping 192.168.5.250",
+    "front_camera": "plug it in again: ls -l /dev/front_camera",
+    "down_camera": "is its network cable in? ping 192.168.5.249",
+    "nodes": "end every stack, then start one: pixi run -e jetson reset",
+    "disk": "pixi run -e jetson bags prune --keep 5",
+    "power mode": "sudo systemctl restart thalassic-power-mode",
+    "temperature": "let it cool, or put it into the water",
 }
-RECORDER = "recorder: bag"  # its diagnostic
-# Two publishers on one of these are two stacks. What only one node of a healthy stack may send.
-CRITICAL = (
-    "imu/data",
-    "odometry/depth",
-    "dvl/velocity",
-    "odometry/filtered",
-    "kill_switch",
-    "control/thrusters",
-    "control/error",
-    "vision/props",
-    *(f"{camera}/camera_info" for camera in CAMERAS),
-)
+LOGS = "pixi run -e jetson logs"
 
 
-def streams(vehicle: Vehicle, sim: bool) -> list[Stream]:
-    """What a stack that is well publishes while killed, and how often."""
-    # The gyro's rate, the board's, the DVL's; the simulator's from its scenario
-    imu, depth = (50.0, 5.0) if sim else (100.0, 10.0)
-    log = checks.LOGS
+def reported_items(node: Node) -> list[DiagnosticStatus]:
+    _, report = wait_for_message(DiagnosticArray, node, "/diagnostics_agg", time_to_wait=TIMEOUT)
+    if report is None:
+        return [DiagnosticStatus(level=ERROR, name="stack", message="nothing on /diagnostics_agg")]
+    # "<node>: <task>"; the others are the groups that these are in.
+    items = [status for status in report.status if ": " in status.name]
+    for item in items:
+        if item.level == STALE:  # whose message is its last one
+            item.message = "silent: its node died, or has not started"
+    return items
 
-    def fix(plug: str) -> str:
-        return log if sim else plug
 
-    if sim:
-        dvl = Stream("sensors", "dvl/velocity", 10.0, log, minimum=0.3, late=0.5)
+def next_run(node: Node) -> DiagnosticStatus:
+    latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
+    _, run = wait_for_message(
+        MissionStatus, node, "mission/status", qos_profile=latched, time_to_wait=TIMEOUT
+    )
+    if run is None:
+        level, message = ERROR, "sub_mission_restart does not answer"
+    elif not run.mission:
+        level = ERROR
+        message = "none: ros2 param set /marlin_v3/sub_mission_restart mission competition"
+    elif math.isnan(run.start_heading):
+        level, message = WARN, f"{run.mission} as {run.role}, start_heading is not known"
     else:
-        # Sent with or without a bottom lock, so in air too
-        topic = "waterlinked_dvl_driver/dead_reckoning_report"
-        ping = "is it on (it takes 30 s to start)? ping 192.168.5.250"
-        dvl = Stream("sensors", topic, 5.0, ping, minimum=0.6, late=0.5)
-    camera_fixes = {
-        "front_camera": "plug it in again: ls -l /dev/front_camera",
-        "down_camera": "ping 192.168.5.249, and its network cable",
-    }
-    naviguider = fix("plug the NaviGuider in again: ls -l /dev/naviguider_imu")
-    board = fix("the board sends it: ls -l /dev/maritime, its power")
-    return [
-        Stream("sensors", "imu/data", imu, naviguider),
-        Stream("sensors", "odometry/depth", depth, board),
-        dvl,
-        Stream("control", "odometry/filtered", 50.0, f"the EKF needs imu/data and depth; {log}"),
-        Stream("control", "control/thrusters", 50.0, f"sub_control: {log}"),
-        *(
-            Stream(
-                "cameras",
-                f"{camera}/camera_info",
-                vehicle.devices[camera].camera.rate,
-                "it has none if it is headless" if sim else camera_fixes[camera],
-                late=0.5,
-                required=not sim,
-            )
-            for camera in CAMERAS
-        ),
-        # Without a camera too
-        Stream("vision", "vision/props", 2.0, f"sub_vision: {log}", stamped=False),
-    ]
+        bearing = math.degrees(run.start_heading)
+        level = OK
+        message = f"{run.mission} as {run.role}, the gate at {bearing:.0f} deg to the left"
+    return DiagnosticStatus(level=level, name="next run", message=message)
 
 
-class Listener(Node):
-    def __init__(self, robot: str, sim: bool, streams: Sequence[Stream]):
-        # Counts on the stack's clock.
-        super().__init__(
-            "preflight",
-            namespace=f"/{robot}",
-            parameter_overrides=[Parameter("use_sim_time", value=sim)],
-        )
-        self.streams = streams
-        self.found: set[str] = set()
-        self.counting = False
-        for stream in streams:
-            # Raw: counting needs no deserialising.
-            self.create_subscription(
-                TYPES[stream.topic],
-                stream.topic,
-                functools.partial(self._count, stream),
-                qos_profile_sensor_data,
-                raw=True,
-            )
-        self.killed: bool | None = None
-        self.armed: bool | None = None
-        self.status: ControllerStatus | None = None
-        self.camera_info: dict[str, CameraInfo] = {}
-        self.diagnostics: dict[str, DiagnosticStatus] = {}
-        latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
-        for topic in ("kill_switch", "control/armed"):
-            name = "killed" if topic == "kill_switch" else "armed"
-            self.create_subscription(Bool, topic, functools.partial(self._on_flag, name), latched)
-        self.create_subscription(ControllerStatus, "control/status", self._on_status, 1)
-        for camera in CAMERAS:
-            self.create_subscription(
-                CameraInfo,
-                f"{camera}/camera_info",
-                functools.partial(self.camera_info.__setitem__, camera),
-                qos_profile_sensor_data,
-            )
-        self.create_subscription(DiagnosticArray, "/diagnostics_agg", self._on_diagnostics, 10)
-
-    def now(self) -> float:
-        return self.get_clock().now().nanoseconds * 1e-9
-
-    def _count(self, stream: Stream, msg: bytes) -> None:
-        self.found.add(stream.topic)
-        if not self.counting:
-            return
-        stream.count += 1
-        if stream.stamped:
-            # Its Header's stamp comes first, after the 4 bytes of the encapsulation.
-            seconds, nanoseconds = struct.unpack_from("<iI" if msg[1] & 1 else ">iI", msg, 4)
-            stamp = seconds + nanoseconds * 1e-9
-            stream.stamps.append(stamp)
-            stream.ages.append(self.now() - stamp)
-
-    def _on_flag(self, name: str, msg: Bool) -> None:
-        setattr(self, name, msg.data)
-
-    def _on_status(self, msg: ControllerStatus) -> None:
-        self.status = msg
-
-    def _on_diagnostics(self, msg: DiagnosticArray) -> None:
-        for status in msg.status:
-            self.diagnostics[status.name] = status
-
-    def listen(self, seconds: float) -> float:
-        """For so long, once the topics are found. Returns how long that was by the stack's clock, 0
-        if it was not heard."""
-        # A simulator's clock is 0 before that.
-        self._spin(5.0, until=self.now)
-        # Discovery takes a moment, which is not the streams' fault.
-        awaited = {stream.topic for stream in self.streams if stream.required}
-        self._spin(2.0, until=lambda: awaited <= self.found)
-        self.counting, began = True, self.now()
-        self._spin(seconds)
-        self.counting = False
-        return self.now() - began if began else 0.0
-
-    def _spin(self, seconds: float, until: Callable[[], object] = lambda: False) -> None:
-        end = time.monotonic() + seconds
-        while time.monotonic() < end and not until():
-            rclpy.spin_once(self, timeout_sec=0.05)
-
-    def critical_publishers(self) -> dict[str, list[str]]:
-        return {
-            topic: [
-                info.node_name
-                for info in self.get_publishers_info_by_topic(self.resolve_topic_name(topic))
-            ]
-            for topic in CRITICAL
-        }
-
-    def offered_services(self) -> list[str]:
-        prefix = self.get_namespace() + "/"
-        return [name.removeprefix(prefix) for name, _ in self.get_service_names_and_types()]
+def duplicate_nodes(node: Node) -> DiagnosticStatus:
+    names = Counter(node.get_fully_qualified_node_names())
+    twice = sorted(name for name, count in names.items() if count > 1)
+    if twice:
+        level, message = ERROR, f"a second stack runs: two of {', '.join(twice)}"
+    else:
+        level, message = OK, "one of each"
+    return DiagnosticStatus(level=level, name="nodes", message=message)
 
 
-def control_files() -> dict[str, dict]:
-    """What is in each of sub_control's, by its name: the profiles, and the vehicle's own."""
-    folder = Path(get_package_share_directory("sub_bringup")) / "config" / "control"
-    return {
-        path.name: {
-            name: parameter_value_to_python(parameter.value)
-            for name, parameter in parameter_dict_from_yaml_file(
-                str(path), use_wildcard=True
-            ).items()
-        }
-        for path in sorted(folder.glob("*.yaml"))
-    }
+def disk() -> DiagnosticStatus:
+    free = shutil.disk_usage(".").free
+    level = OK if free > MIN_FREE_DISK else ERROR
+    return DiagnosticStatus(level=level, name="disk", message=f"{free / 1e9:.0f} GB free")
 
 
-def written(root: Path) -> float | None:
-    """When the code was, by the clock of the computer it was written on: it cannot be earlier now."""
-    deployed = host.read(root / workspace.DEPLOYED / "date")
-    committed = host.output("git", "-C", str(root), "log", "-1", "--format=%ct")
-    times = [float(text) for text in (deployed, committed) if text and text.strip().isdigit()]
-    return max(*times, workspace.last_build(root)) if times else None
+def power_mode() -> DiagnosticStatus:
+    mode = (ROOT / "var/lib/nvpmodel/status").read_text().split()[0]
+    level = OK if mode == "pmode:0000" else WARN  # MAXN
+    return DiagnosticStatus(level=level, name="power mode", message=mode)
 
 
-def recorder_report(diagnostics: dict[str, DiagnosticStatus]) -> dict[str, str] | None:
-    """What it says and its values."""
-    for name, status in diagnostics.items():
-        if name.endswith("/" + RECORDER):
-            return {"says": status.message} | {pair.key: pair.value for pair in status.values}
-    return None
+def temperature() -> DiagnosticStatus:
+    zones = (ROOT / "sys/class/thermal").glob("thermal_zone*")
+    [junction] = [zone for zone in zones if (zone / "type").read_text().strip() == "tj-thermal"]
+    celsius = int((junction / "temp").read_text()) / 1000
+    level = OK if celsius < MAX_TEMPERATURE else ERROR
+    return DiagnosticStatus(level=level, name="temperature", message=f"{celsius:.0f} C")
 
 
-def host_checks(root: Path, sim: bool) -> list[Result]:
-    """Of this computer. They take a second or two, while the node listens."""
-    results = checks.check_code(
-        workspace.describe(root),
-        workspace.unbuilt(root),
-        (root / workspace.UNFINISHED).exists(),
-        sim,
-    )
-    if sim:
-        return results
-    vehicle = host.jetson()
-    results += checks.check_clock(host.clock(), time.time(), written(root), vehicle is not None)
-    results += checks.check_jetson(vehicle, host.removes_shared_memory())
-    if vehicle:
-        launches = host.launches(root)
-        results += checks.check_launch(launches)
-        newer = workspace.newer(root, launches[0].started) if launches else []
-        results += checks.check_running(host.replaced(root), newer)
-    return results
+def hint(status: DiagnosticStatus) -> str:
+    if status.level == ERROR:
+        return next((hint for part, hint in HINTS.items() if part in status.name), LOGS)
+    return LOGS if status.level == STALE else ""
 
 
-def stack_checks(node: Listener, stack: Stack, seconds: float, error: Future, args) -> list[Result]:
-    """`error`: the mission's, or empty."""
-    vehicle = load_vehicle(args.robot)
-    status = node.status
-    supervisor = AsyncParameterClient(node, "sub_mission_restart")
-    capabilities = vehicle.capabilities
-    if supervisor.services_are_ready():
-        told = read_parameters(node, supervisor, ["capabilities"])
-        capabilities = told.get("capabilities", capabilities)
-    results = [
-        *checks.check_kill_switch(node.killed, node.armed, args.sim),
-        *checks.check_publishers(node.critical_publishers(), stack.nodes),
-        *checks.check_streams(node.streams, seconds),
-    ]
-    if not args.sim:  # whose clock ticks
-        thrusters = next(s for s in node.streams if s.topic == "control/thrusters")
-        results += checks.check_timing(thrusters)
-    if args.wet:
-        results += checks.check_wet(status and status.dvl_ok, status and status.depth_ok)
-    for camera in CAMERAS:
-        described = vehicle.devices[camera].camera
-        size = (described.width, described.height)
-        info = node.camera_info.get(camera)
-        results += checks.check_calibration(camera, info, size, described.horizontal_fov)
-
-    controller = AsyncParameterClient(node, "sub_control")
-    if controller.wait_for_services(timeout_sec=1.0):
-        files = control_files()
-        names = sorted({name for values in files.values() for name in values})
-        live = read_parameters(node, controller, names)
-        results += checks.check_gains(live, files, args.sim)
-    if needs_networks(stack, args.sim):
-        results += checks.check_vision(node.diagnostics, on_gpu=host.jetson() is not None)
-    results += checks.check_services(node.offered_services(), capabilities)
-    # Groups of config/diagnostics.yaml; the recorder has a check of its own.
-    apart = {"Recording", RECORDER} | ({"Drivers", "Vision"} if args.sim else set())
-    if "hydrophones" not in capabilities:
-        apart.add("Acoustics")
-    results += checks.check_diagnostics(node.diagnostics, apart)
-
-    saved, age = {}, 0.0
-    if not args.sim:  # whose choices are its launch arguments
-        path = args.file.expanduser()
-        text = load(path)
-        age = time.time() - path.stat().st_mtime if text else 0.0
-        try:
-            saved = {name: from_text(name, text[name]) for name in stack.values if name in text}
-        except ValueError as wrong:
-            results.append(Result(FAIL, "mission", f"{args.file}: {wrong}", checks.CHOOSE))
-    mission = checks.check_mission(
-        stack.values,
-        saved,
-        stack.running,
-        capabilities,
-        stack.disagreements,
-        error.result(),
-        age,
-    )
-    return [*mission, *results]
+def print_report(report: list[DiagnosticStatus]) -> None:
+    """The worst last, nearest to the prompt."""
+    for status in sorted(report, key=lambda status: status.level):
+        print(f"{LABELS[status.level]:<5}{status.name.removeprefix('/Vehicle/')}: {status.message}")
+        if to_do := hint(status):
+            print(f"{'':<5}-> {to_do}")
 
 
-def needs_networks(stack: Stack, sim: bool) -> bool:
-    """A simulator without cameras tells the props from its truth."""
-    return not sim or "sub_vision" in stack.nodes
-
-
-def check(node: Listener, args) -> list[Result]:
-    with ThreadPoolExecutor(1) as pool:
-        of_host = pool.submit(host_checks, args.root, args.sim)
-        weights = pool.submit(checks.check_weights, args.root)
-        seconds = node.listen(args.seconds)
-        # By now it has found all there is.
-        stack = ask_stack(node, args.robot, {}, discovery=0.0)
-        stack.nodes = [name for name in stack.nodes if name != node.get_name()]
-        if stack.nodes:
-            saved = "" if args.sim else load(args.file.expanduser()).get("mission", "")
-            mission = stack.values.get("mission") or from_text("mission", saved)
-            error = pool.submit(workspace.mission_error, mission)
-            results = stack_checks(node, stack, seconds, error, args)
-        else:
-            results = checks.check_nothing(args.robot, stack.launched, host.is_vehicle(), args.sim)
-        results += of_host.result()
-        if needs_networks(stack, args.sim):
-            results += weights.result()
-    if not args.sim:
-        text = load(args.file.expanduser())
-        disk = Path(text.get("bag_dir") or args.root / "bags").expanduser()
-        disk = next(path for path in (disk, *disk.absolute().parents) if path.exists())
-        results += checks.check_recording(
-            recorder_report(node.diagnostics),
-            stack.values.get("record"),
-            shutil.disk_usage(disk).free,
-            required=bool(stack.nodes),
-        )
-    return results
-
-
-def main(argv=None) -> int:
+def main() -> int:
     parser = argparse.ArgumentParser(
-        prog="preflight", description=(__doc__ or "").partition("\n\n")[0]
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--sim", action="store_true", help="check the simulator's stack")
-    parser.add_argument("--wet", action="store_true", help="the vehicle is in the water")
-    parser.add_argument("--robot", default="marlin_v3", help="robot_name (the namespace)")
-    parser.add_argument("--seconds", type=float, default=5.0, help="how long to listen")
-    parser.add_argument("--root", type=Path, default=workspace.root(), help="the workspace")
-    parser.add_argument("--file", type=Path, default=RUN_ENV, help=argparse.SUPPRESS)
-    args = parser.parse_args(argv)
+    parser.parse_args()
 
-    rclpy.init(args=[])
-    node = Listener(args.robot, args.sim, streams(load_vehicle(args.robot), args.sim))
-    try:
-        results = check(node, args)
-    finally:
-        node.destroy_node()
-        rclpy.shutdown()
+    rclpy.init()
+    node = rclpy.create_node("preflight", namespace=DEFAULT_VEHICLE)
+    time.sleep(DISCOVERY)
+    report = [*reported_items(node), next_run(node), duplicate_nodes(node)]
+    report += [disk(), power_mode(), temperature()]
+    rclpy.shutdown()
 
-    print("\n".join(checks.render(results)))
-    count = {level: sum(result.level == level for result in results) for level in (OK, WARN, FAIL)}
-    verdict = "FAILED" if count[FAIL] else "PASSED"
-    print(f"PREFLIGHT {verdict}: {count[FAIL]} failed, {count[WARN]} to look at, {count[OK]} good")
-    return 1 if count[FAIL] else 0
+    print_report(report)
+    failed = sum(LABELS[status.level] == "FAIL" for status in report)
+    print(f"PREFLIGHT {'FAILED' if failed else 'PASSED'}: {failed} of {len(report)} failed")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

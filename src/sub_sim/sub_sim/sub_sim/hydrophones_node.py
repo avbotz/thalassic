@@ -29,7 +29,7 @@ class SimHydrophones(Node):
         super().__init__("sim_hydrophones")
         self._truth = Truth.load(self.declare_parameter("truth_file", "").value)
         self._height = load_game(self._truth.game).pinger["height"]
-        vehicle = load_vehicle(self.declare_parameter("robot_name", "marlin_v3").value)
+        vehicle = load_vehicle()
         samples = self.declare_parameter("samples", True).value  # else pings
         # A vehicle without an array gets one at base_link
         device = vehicle.devices.get("hydrophones")

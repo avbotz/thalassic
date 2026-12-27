@@ -9,6 +9,7 @@ import os
 import re
 import signal
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -22,12 +23,29 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from std_msgs.msg import Bool
 
 from sub_control_interfaces.msg import Error, MotionSetpoint, PoseReset, ThrusterCommand
+from sub_description.domain import own_domain
 from sub_description.vehicle import load_vehicle
+from sub_sim import score
 
 ROBOT = "marlin_v3"
 # A slow computer runs the simulation this many times slower than real time at worst.
 WALL_LIMIT = 6.0
 DEPTH = 1.4  # [m] deep enough to rise for some seconds without thrust
+
+
+@pytest.fixture(scope="module")
+def log(tmp_path_factory) -> Iterator[Path]:
+    """What the stack writes in the headless simulator, without a mission."""
+    command = ["ros2", "launch", "sub_sim", "sim_launch.py"]
+    command += ["headless:=true", "seed:=3", "groot_port:=0", "foxglove_port:=0"]
+    with (
+        own_domain() as domain,
+        pytest.MonkeyPatch.context() as patch,
+        score.launched(command, tmp_path_factory.mktemp("simulation"), domain) as (_, log),
+    ):
+        patch.setenv("ROS_DOMAIN_ID", str(domain))
+        patch.setenv("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST")
+        yield log
 
 
 class Pilot(Node):
@@ -176,7 +194,7 @@ def crash(executable: str) -> None:
 
 
 @pytest.fixture(scope="module")
-def ros(simulation):
+def ros(log):
     rclpy.init()
     pilot = Pilot()
     yield pilot
@@ -185,11 +203,11 @@ def ros(simulation):
 
 
 @pytest.fixture
-def pilot(ros, simulation) -> Pilot:
-    before = len(simulation.said())
+def pilot(ros, log) -> Pilot:
+    before = len(log.read_text())
     ros.begin()
     yield ros
-    print(simulation.said()[before:])  # which pytest shows of a test that failed
+    print(log.read_text()[before:])  # which pytest shows of a test that failed
 
 
 @pytest.mark.parametrize("process", ["ekf_node", "sub_control"])
@@ -248,7 +266,7 @@ def test_either_of_depth_and_dvl_will_do(pilot):
     assert np.linalg.norm(pilot.place() - [2.5, 0.0, -DEPTH]) < 1.0, f"at {pilot.place()}"
 
 
-def test_without_depth_and_dvl_it_floats_up_and_without_the_imu_it_stops(pilot, simulation):
+def test_without_depth_and_dvl_it_floats_up_and_without_the_imu_it_stops(pilot):
     unload(pilot, "sim_dvl_remapper")
     unload(pilot, "sim_pressure_to_depth")
     assert pilot.wait(20.0, lambda: not pilot.error.z_measured), "it still trusts its depth"

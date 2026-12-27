@@ -9,6 +9,7 @@ import tf_transformations as tft
 import yaml
 from ament_index_python.packages import get_package_share_directory
 
+DEFAULT_VEHICLE = "marlin_v3"
 Vec3 = tuple[float, float, float]
 
 
@@ -248,7 +249,7 @@ class Vehicle:
             raise ValueError(f"{path}: {e}") from e
 
 
-def load_vehicle(robot_name: str) -> Vehicle:
+def load_vehicle(robot_name: str = DEFAULT_VEHICLE) -> Vehicle:
     share = Path(get_package_share_directory("sub_description"))
     path = share / "vehicles" / robot_name / "vehicle.yaml"
     if not path.is_file():

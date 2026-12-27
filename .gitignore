@@ -17,7 +17,7 @@
 weights/*
 !weights/manifest.toml
 bags/*
-# Course maps that runs write; one worth keeping goes into src/sub_bringup/config/courses
+# Course maps that runs write
 /maps/
 
 *.log

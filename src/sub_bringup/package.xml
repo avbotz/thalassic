@@ -3,56 +3,37 @@
 <package format="3">
   <name>sub_bringup</name>
   <version>0.0.0</version>
-  <description>Launch and configuration files</description>
+  <description>Launch files and settings of the vehicle's stack, its recorder and the checks before a dive</description>
   <maintainer email="software@avbotz.com">AVBotz</maintainer>
   <license>MIT</license>
 
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>compressed_image_transport</exec_depend>
-  <exec_depend>cv_bridge</exec_depend>
   <exec_depend>diagnostic_aggregator</exec_depend>
   <exec_depend>diagnostic_msgs</exec_depend>
   <exec_depend>diagnostic_updater</exec_depend>
   <exec_depend>foxglove_bridge</exec_depend>
-  <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
-  <exec_depend>nav_msgs</exec_depend>
-  <exec_depend>python3-numpy</exec_depend>
-  <exec_depend>python3-opencv</exec_depend>
-  <exec_depend>python3-yaml</exec_depend>
-  <exec_depend>rcl_interfaces</exec_depend>
   <exec_depend>rclpy</exec_depend>
-  <exec_depend>rclcpp_components</exec_depend>
   <exec_depend>robot_localization</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>ros2bag</exec_depend>
-  <exec_depend>rosbag2_py</exec_depend>
   <exec_depend>rosbag2_storage_mcap</exec_depend>
-  <exec_depend>rosgraph_msgs</exec_depend>
-  <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>spinnaker_camera_driver</exec_depend>
   <exec_depend>std_msgs</exec_depend>
-  <exec_depend>stonefish_ros2</exec_depend>
-  <exec_depend>sub_acoustics</exec_depend>
   <exec_depend>sub_control</exec_depend>
-  <exec_depend>sub_control_interfaces</exec_depend>
   <exec_depend>sub_description</exec_depend>
   <exec_depend>sub_mission</exec_depend>
   <exec_depend>sub_mission_interfaces</exec_depend>
   <exec_depend>sub_serial_drivers</exec_depend>
-  <exec_depend>sub_sim</exec_depend>
-  <exec_depend>sub_sim_sensors</exec_depend>
   <exec_depend>sub_vision</exec_depend>
-  <exec_depend>sub_vision_interfaces</exec_depend>
-  <exec_depend>tf2_ros</exec_depend>
-  <exec_depend>tf_transformations</exec_depend>
   <exec_depend>usb_cam</exec_depend>
   <exec_depend>waterlinked_dvl_driver</exec_depend>
 
-  <test_depend>composition_interfaces</test_depend>
   <test_depend>python3-pytest</test_depend>
-  <test_depend>sub_driver_interfaces</test_depend>
+  <test_depend>python3-yaml</test_depend>
+  <test_depend>rosbag2_py</test_depend>
 
   <export>
     <build_type>ament_python</build_type>
