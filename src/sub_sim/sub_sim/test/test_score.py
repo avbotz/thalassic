@@ -164,7 +164,7 @@ def test_who_asks_for_nothing_gets_a_pool_and_is_told_what_it_assumes(batch, tmp
     shown = capsys.readouterr().out
     for part in shown.split("runs to go"):  # what people copy is the table at the end
         assert "  name: pool\n" in part
-        assert "as if it had grabber, hydrophones, WHICH IS NOT FITTED" in part
+        assert "as if it had grabber, WHICH IS NOT FITTED" in part
 
 
 def test_it_carries_on_where_it_stopped_and_compares(batch, out, tmp_path, capsys):

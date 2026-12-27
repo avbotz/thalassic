@@ -31,19 +31,11 @@
           <SubTree ID="Bins"/>
         </Sequence>
       </ForceSuccess>
-      <!-- A random pinger pays 500 for doing the task it marks first, and 1500 for the other one after. -->
-      <Fallback name="first">
-        <ReadLabel prop="pinger" label="at" value="{first}"/>
-        <Script code="first := 'torpedo_board'"/>
-      </Fallback>
-      <ForceSuccess _skipIf="first != 'octagon'">
-        <SubTree ID="Octagon"/>
-      </ForceSuccess>
       <ForceSuccess _skipIf="@torpedo &gt; 1">
         <SubTree ID="Torpedoes"/>
       </ForceSuccess>
-      <!-- These pass at once if they came first. If the board was not found, the markers are kept until it has been looked
-           for once more. -->
+      <!-- Passes at once if it is done. If the board was not found, the markers are kept until it has been looked for once
+           more. -->
       <ForceSuccess _skipIf="@marker &gt; 1">
         <Sequence name="with_markers">
           <SubTree ID="AsSureAsItGets" prop="bin_*"/>

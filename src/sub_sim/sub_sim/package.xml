@@ -4,7 +4,7 @@
   <name>sub_sim</name>
   <version>0.0.0</version>
   <description>The simulated pool: the course and its props, their ground truth, the referee that
-    scores a run by it, and stand-ins for the cameras' networks and the hydrophones.</description>
+    scores a run by it, and a stand-in for the cameras' networks.</description>
   <maintainer email="software@avbotz.com">AVBotz</maintainer>
   <license>MIT</license>
 
@@ -19,8 +19,6 @@
   <depend>rclpy</depend>
   <depend>sensor_msgs</depend>
   <depend>std_msgs</depend>
-  <depend>sub_acoustics</depend>
-  <depend>sub_acoustics_interfaces</depend>
   <depend>sub_control_interfaces</depend>
   <!-- The game, and the vehicles' Stonefish models and their descriptions -->
   <depend>sub_description</depend>

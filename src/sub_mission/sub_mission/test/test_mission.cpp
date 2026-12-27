@@ -144,7 +144,7 @@ class MissionTest : public ::testing::Test {
     void see(const std::vector<Prop> &props) {
         MissionNode::PropArray message;
         message.props = props;
-        node->props_callback(node->vision, message);
+        node->props_callback(message);
     }
     void see(const Prop &prop) { see(std::vector<Prop>{prop}); }
 
@@ -1313,33 +1313,24 @@ TEST_F(MissionTest, PropsOutliveTheVisionProcess) {
     MissionNode::PropArray message;
     message.props = {makeProp("gate", 5.0, 0.0, -0.2), makeProp("path_1", 7.0, 0.0, -1.7),
                      makeProp("octagon", 15.0, 0.0, 0.0, 0.0, 0)};
-    node->props_callback(node->vision, message, first);
+    node->props_callback(message, first);
     // It dropped the path marker itself, and is not sure of something.
     message.props = {makeProp("gate", 5.0, 0.0, -0.2), makeProp("maybe_bin", 9.0, 0.0, -1.7, 0.0, 3)};
-    node->props_callback(node->vision, message, first);
+    node->props_callback(message, first);
     EXPECT_EQ(node->prop("path_1"), nullptr);
     EXPECT_EQ(node->prop("octagon"), nullptr);
     // Back after a crash it knows only the map.
     message.props = {makeProp("gate", 5.5, 0.0, -0.2, 0.0, 0)};
-    node->props_callback(node->vision, message, second);
+    node->props_callback(message, second);
     ASSERT_NE(node->prop("gate", 5), nullptr);
     EXPECT_DOUBLE_EQ(node->prop("gate")->pose.pose.position.x, 5.0);
     EXPECT_EQ(node->prop("maybe_bin"), nullptr);
     message.props = {makeProp("gate", 5.1, 0.0, -0.2, 0.0, 2)};
-    node->props_callback(node->vision, message, second);
+    node->props_callback(message, second);
     EXPECT_DOUBLE_EQ(node->prop("gate")->pose.pose.position.x, 5.1);
     message.props.clear();
-    node->props_callback(node->vision, message, second);
+    node->props_callback(message, second);
     EXPECT_EQ(node->prop("gate"), nullptr);
-}
-
-TEST_F(MissionTest, VisionComesBeforeAcoustics) {
-    MissionNode::PropArray heard;
-    heard.props = {makeProp("pinger", 4.0, 0.0, -2.1), makeProp("octagon", 9.0, 9.0, 0.0)};
-    node->props_callback(node->acoustics, heard);
-    see(makeProp("octagon", 5.0, 0.0, 0.0));
-    EXPECT_DOUBLE_EQ(node->prop("octagon")->pose.pose.position.x, 5.0);
-    EXPECT_DOUBLE_EQ(node->prop("pinger")->pose.pose.position.x, 4.0);
 }
 
 TEST_F(MissionTest, WhatWasReadOffTheGateGoesBeforeAnybodysWord) {
@@ -2072,7 +2063,7 @@ TEST_F(ExecuteTest, EndlessRetryLetsTheCallbacksIn) {
     wait([&] { return ++spins > 40; });
     MissionNode::PropArray props;
     props.props = {makeProp("path_1", 1.0, 0.0, -1.7)};
-    node->props_callback(node->vision, props);
+    node->props_callback(props);
     wait([&] { return node->state != StatusMsg::RUNNING; });
     EXPECT_EQ(node->state, StatusMsg::SUCCEEDED);
     node->interrupt();

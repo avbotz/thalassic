@@ -9,7 +9,6 @@ import pytest
 from course import DATA, vertices
 from pilot import GAME
 
-from sub_acoustics.simulate import SECTIONS
 from sub_sim.randomize_locs import nominal_truth
 from sub_sim.truth import BOARD_HEIGHT, POOL
 
@@ -164,7 +163,5 @@ def test_the_simulators_own_numbers_are_the_seasons():
     first, *others = (row.pose for row in nominal_truth("D1").of("slalom"))
     rows = [(0.0, 0.0), *((first.inverse() @ row).xyz[:2] for row in others)]
     assert np.array(rows) == pytest.approx(np.array(GAME.props["slalom"]["rows"]), abs=0.01)
-    lowest, highest = GAME.pinger["frequencies"]
-    assert all(lowest <= frequency <= highest for frequency, _ in SECTIONS.values())
     post = ET.parse(TASKS / "pinger" / "pinger.scn").find("static/dimensions")
     assert 0.0 <= float(post.get("height")) - GAME.pinger["height"] < 0.1

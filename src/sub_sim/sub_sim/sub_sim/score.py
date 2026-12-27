@@ -209,7 +209,6 @@ class Batch:
             "seed": run.seed,
             "coin_flip": run.coin_flip,
             "pinger": args.pinger,
-            "hydrophones": "pings",  # finding them in samples takes as much CPU as the mission
             "conditions": args.conditions,
             "realtime_factor": args.realtime_factor,
             "score_dir": folder,
@@ -391,7 +390,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--roles", type=_list, default=["SURVEY"], help="SURVEY,SEARCH")
     parser.add_argument("--coin-flip", default="none", choices=["none", "heads", "tails", "random"])
     parser.add_argument(
-        "--pinger", default="off", choices=["off", "torpedo_board", "octagon", "random"]
+        "--pinger", default="off", choices=["off", "random"], help="as sim_launch.py's argument"
     )
     parser.add_argument(
         "--conditions",
@@ -448,7 +447,7 @@ def settings(args: argparse.Namespace) -> dict:
         ],
         "vehicle": vehicle.name,
         "fitted": vehicle.capabilities,
-        "pretended": pretended(vehicle, given.get("grabber", "auto"), args.pinger),
+        "pretended": pretended(vehicle, given.get("grabber", "auto")),
         "conditions": asdict(conditions),
     }
     return json.loads(json.dumps(told))

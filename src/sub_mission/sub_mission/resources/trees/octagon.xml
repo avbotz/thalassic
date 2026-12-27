@@ -40,12 +40,6 @@
           <!-- What looked like it in passing may be nothing from up close. -->
           <PropSeen name="still_known" prop="octagon" min_seen="0"/>
         </Sequence>
-        <Sequence name="by_the_pinger">
-          <ReadLabel prop="pinger" label="at" value="{by}"/>
-          <ScriptCondition code="by == 'octagon'"/>
-          <SubTree ID="GoTo" prop="pinger" x="0.0" y="0.0"/>
-          <SubTree ID="Find" prop="octagon" view_z="-0.75" steps="0"/>
-        </Sequence>
         <!-- Without a map. In every course of 2026 it was 4 to 6 m to the right of the torpedo board or 3 to 10 m to the
              left, and 12 to 21 m past the gate. In murky water only the places closest to it will do. -->
         <ReactiveFallback name="search">

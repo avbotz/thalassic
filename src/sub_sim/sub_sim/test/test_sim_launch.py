@@ -130,7 +130,8 @@ def test_a_seed_always_turns_the_vehicle_the_same_way_at_heads():
 def test_nothing_of_the_simulators_leaves_the_computer():
     """Its kill switch would release a vehicle on the same network."""
     started = Started(pinger="random")
-    assert {"sim_kill_switch", "sim_referee", "sim_hydrophones"} < set(started.nodes)
+    assert started.truth.random_pinger
+    assert {"sim_kill_switch", "sim_referee"} < set(started.nodes)
     ranges = {e["ROS_AUTOMATIC_DISCOVERY_RANGE"] for e in started.environments.values()}
     assert ranges == {"LOCALHOST"}
 

@@ -217,7 +217,7 @@ class VisionNode(Node):
     def _on_focus(self, msg: Focus) -> None:
         with self._lock:
             unknown = self._schedule.focus_on(msg.props)
-        if unknown := [name for name in unknown if name != "pinger"]:  # sub_acoustics finds that
+        if unknown:
             self.get_logger().warn(f"vision/focus names no prop of the game: {unknown}")
 
     def _on_pose_reset(self, msg: PoseReset) -> None:

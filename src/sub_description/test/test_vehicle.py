@@ -80,14 +80,9 @@ def test_capabilities_are_what_is_fitted():
         MINIMAL
         + """
 actuators: {torpedoes: 2, droppers: 0, grabber: true}
-devices:
-  hydrophones:
-    mount: {parent: base_link, child: hydrophone_link}
-    positions: [[0.01, 0, 0], [0, 0.01, 0], [0, 0, 0]]
 """
     )
-    assert fitted.capabilities == ("torpedoes", "grabber", "hydrophones")
-    assert fitted.devices["hydrophones"].positions[0] == (0.01, 0.0, 0.0)
+    assert fitted.capabilities == ("torpedoes", "grabber")
 
 
 @pytest.mark.parametrize(

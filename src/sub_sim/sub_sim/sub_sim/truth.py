@@ -138,7 +138,7 @@ class Truth:
     course: str
     area: str
     coin_flip: str  # none: not asked for
-    pinger: str  # which one is on at the start, or off
+    pinger: str  # the task whose random pinger is on first, or off
     random_pinger: bool
     start: dict[str, float]  # base_link_ned's x, y, z, yaw, and the `turn` the coin flip put in yaw
     props: list[Placed]
@@ -155,10 +155,9 @@ class Truth:
     def save(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self), indent=1))
 
-    def of(self, kind: str, area: str | None = None) -> list[Placed]:
-        """An area's props of a kind (the run's own by default), in the order the vehicle meets
-        them."""
-        return [p for p in self.props if p.kind == kind and p.area == (area or self.area)]
+    def of(self, kind: str) -> list[Placed]:
+        """The run's own props of a kind, in the order the vehicle meets them."""
+        return [p for p in self.props if p.kind == kind and p.area == self.area]
 
     @cached_property
     def start_frame(self) -> Transform:
@@ -194,11 +193,6 @@ class Truth:
     def layout(self) -> str | None:
         """Of the run's torpedo board, if the course has one."""
         return next((board_layout(board) for board in self.of("torpedo")), None)
-
-    def pinger_poses(self, area: str | None = None) -> dict[str, Transform]:
-        """The pinger beside each task."""
-        pingers = self.of("pinger", area)
-        return {task: p.pose for task, p in zip(PINGER_TASKS, pingers, strict=False)}
 
     def named(self, game: Game) -> dict[str, Transform]:
         """The run's own props by the names missions use, objects where they started. The partial

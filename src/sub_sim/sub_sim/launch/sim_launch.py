@@ -23,7 +23,6 @@ from launch_ros.actions import ComposableNodeContainer, Node, PushROSNamespace, 
 from launch_ros.descriptions import ComposableNode
 from launch_ros.substitutions import FindPackageShare
 
-from sub_acoustics.simulate import SECTIONS, SQUARE
 from sub_bringup.launch_arguments import refuse_unknown_arguments
 from sub_description.vehicle import load_vehicle
 from sub_sim.scenario import SIMULATION_RATE, Scenario, prepare
@@ -37,7 +36,7 @@ AFTER_THE_GATE = ("slalom", "bins", "torpedoes", "octagon", "home")
 BOOLEAN = ["true", "false"]
 # Keeps all images compressed but the depth camera's: JPEG cannot hold its floats.
 BAG_EXCLUDE = (
-    "/(compressedDepth|theora|zstd|hydrophones/samples|clock|(front|down)_camera/image_raw"
+    "/(compressedDepth|theora|zstd|clock|(front|down)_camera/image_raw"
     "|sim/depth_camera/image_depth/compressed|sim/segment/image_(raw|color.*))$"
 )
 
@@ -102,14 +101,8 @@ ARGUMENTS = [
     DeclareLaunchArgument(
         "pinger",
         default_value="off",
-        choices=["off", "torpedo_board", "octagon", "random"],
-        description="The pinger that is on; with one, the vehicle has hydrophones",
-    ),
-    DeclareLaunchArgument(
-        "hydrophones",
-        default_value="samples",
-        choices=["samples", "pings"],
-        description="What they give: samples for ping_detector, or the pings that it would find",
+        choices=["off", "random"],
+        description="Whether the referee gives the points for a random pinger",
     ),
     DeclareLaunchArgument(
         "grabber",
@@ -294,46 +287,6 @@ def perception(config: dict, scenario: Scenario) -> Node:
     )
 
 
-def acoustics(config: dict, scenario: Scenario) -> list[Node]:
-    """The vehicle has no hydrophones yet, so vehicle_launch.py starts none of these."""
-    simulates_samples = config["hydrophones"] == "samples"
-    hydrophones = Node(
-        package="sub_sim",
-        executable="sim_hydrophones",
-        name="sim_hydrophones",
-        output="both",
-        parameters=[{"truth_file": str(scenario.truth_file), "samples": simulates_samples}],
-    )
-    # numpy would take every core for matrices of a few numbers.
-    one_thread = {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"}
-    locator = Node(
-        package="sub_acoustics",
-        executable="pinger_locator",
-        name="pinger_locator",
-        output="both",
-        parameters=[{"use_sim_time": False}],
-        additional_env=one_thread,
-    )
-    if not simulates_samples:  # but the pings that the detector would find in them
-        return [hydrophones, locator]
-    frequency, _ = SECTIONS[scenario.truth.area[0]]
-    detector = Node(
-        package="sub_acoustics",
-        executable="ping_detector",
-        name="ping_detector",
-        output="both",
-        parameters=[
-            {
-                "frequency": float(frequency),
-                # x, y, z of the four simulated hydrophones, one after another
-                "positions": [coordinate for place in SQUARE for coordinate in place],
-            }
-        ],
-        additional_env=one_thread,
-    )
-    return [hydrophones, locator, detector]
-
-
 def prepare_scenario(context: LaunchContext) -> list:
     """The scenario depends on the arguments, and what the vehicle is told depends on the scenario."""
     config = context.launch_configurations
@@ -362,7 +315,6 @@ def start_simulator(context: LaunchContext) -> list:
         sensors(config, scenario),
         referee(config, scenario),
         *([perception(config, scenario)] if config["vision"] == "simulated" else []),
-        *(acoustics(config, scenario) if config["pinger"] != "off" else []),
     ]
 
 

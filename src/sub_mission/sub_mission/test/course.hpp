@@ -162,7 +162,6 @@ struct Scenario {
     double speed = 0.55;        // m/s; and the other axes in proportion
     double run_time = 900.0;
     std::vector<std::string> capabilities = {"torpedoes", "droppers"};
-    std::string pinger;  // which of torpedo_board and octagon it is by
     // What vision takes for a prop until it looks from close by: x and y past the gate, z, and the way it faces.
     std::map<std::string, Pose> ghosts;
     Errors errors;
@@ -460,7 +459,6 @@ class Course {
     std::string lost_in;  // the task that a breach put an end to; none if it was over and done
     bool dvl = true;
     bool blind = false;                // sub_vision has died
-    bool deaf = false;                 // and sub_acoustics hears nothing
     std::set<std::string> overlooked;  // prefixes of what it does not see now
     double time = 0.0;
     std::set<std::string> passed;  // rows, by either gap
@@ -1067,15 +1065,7 @@ class Course {
         if (!blind) {
             MissionNode::PropArray array;
             array.props = message;
-            node->props_callback(node->vision, array);
-        }
-        if (!scenario.pinger.empty() && !deaf) {
-            MissionNode::PropArray heard;
-            const Pose by = toOdom(props.at(scenario.pinger));
-            // Its bearings tell which task it is at long before where it is.
-            heard.props = {makeProp("pinger", by[X] - 4.0, by[Y] + 3.0, -2.1, 0.0, 3)};
-            addLabel(heard.props[0], "at", scenario.pinger);
-            node->props_callback(node->acoustics, heard);
+            node->props_callback(array);
         }
     }
 
@@ -1263,20 +1253,6 @@ class Course {
         if (had == awards.end() || had->second.points < points) {
             awards[key] = {what, points, time};
         }
-        // A random pinger: what it is by has to score first, and then the other.
-        const std::string by = key.starts_with("torpedo") ? "torpedo_board" : key == "surface" ? "octagon" : "";
-        if (scenario.pinger.empty() || by.empty() || points <= 0.0 || pinger_missed) {
-            return;
-        }
-        if (awards.contains("pinger, first")) {
-            if (by != scenario.pinger) {
-                awards.try_emplace("pinger, second", Award{by, 1500.0, time});
-            }
-        } else if (by == scenario.pinger) {
-            awards["pinger, first"] = {by, 500.0, time};
-        } else {
-            pinger_missed = true;
-        }
     }
 
     void judge(const Pose &before) {
@@ -1415,5 +1391,4 @@ class Course {
     std::set<std::string> in_baskets;
     double turned_since = 0.0;
     std::map<std::string, double> faced_for;
-    bool pinger_missed = false;
 };

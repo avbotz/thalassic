@@ -271,7 +271,6 @@ class Referee:
         self._touched: set[str] = set()  # and what it has since that was last looked at
         self.role = role
         self.gate_passed = gate_passed
-        self.pinger = truth.pinger  # the one that is on
         self.run: Run | None = None
         self.runs = 0
         self.events: list[Event] = []
@@ -321,17 +320,6 @@ class Referee:
         """All that the vehicle touches from now on."""
         self._touches = names
         self._touched |= names
-
-    def switch_pinger(self, t: float, pinger: str) -> None:
-        """As the team lead may ask at any time. Before the first task has scored, that gives up the
-        random pinger's points (4.2.1)."""
-        if pinger == self.pinger:
-            return
-        run = self._running()
-        if run and run.pinger_first and "random_pinger_first" not in run.awards:
-            run.pinger_first = None
-            self._note(t, "pinger switched before its task scored: no points for a random one")
-        self.pinger = pinger
 
     def vehicle(self, t: float, pose: Transform) -> None:
         self._vehicle = t, pose.M
@@ -753,8 +741,7 @@ class Referee:
         self._score_pinger(self.run, task, t)
 
     def _score_pinger(self, run: Run, task: str, t: float) -> None:
-        """The task whose pinger was on first has to score first; then the pinger is switched to the
-        other one."""
+        """The task whose pinger is on first has to score first; then the other one's is on."""
         scored = {"torpedoes": "torpedo_board", "octagon": "octagon"}.get(task)
         if run.pinger_first is None or scored is None:
             return
@@ -764,7 +751,6 @@ class Referee:
                 self._give("random_pinger_second", "pinger", "random_pinger_second", what, t)
         elif scored == run.pinger_first:
             self._give("random_pinger_first", "pinger", "random_pinger_first", what, t)
-            self.pinger = "octagon" if scored == "torpedo_board" else "torpedo_board"
         else:
             other = f"the {scored} scored before the {run.pinger_first}, whose pinger was on"
             run.pinger_first = None
@@ -781,9 +767,7 @@ class Referee:
         self._torpedoes = [Torpedo(torpedo.aboard) for torpedo in self._torpedoes]
         self._markers = [Marker(marker.aboard) for marker in self._markers]
         self._objects = {name: Object(o.still, o.height) for name, o in self._objects.items()}
-        first = None
-        if self.truth.random_pinger:  # else the one last asked for stays on
-            first = self.pinger = self.truth.pinger
+        first = self.truth.pinger if self.truth.random_pinger else None
         self.run = Run(t, self._torpedoes, self._markers, first)
         self.runs += 1
         self._before = None
@@ -848,7 +832,7 @@ class Referee:
             "course": self.truth.course,
             "seed": self.truth.seed,
             "coin_flip": self.truth.coin_flip,
-            "pinger": self.pinger,
+            "pinger": self.truth.pinger,
             "conditions": self.truth.conditions,
             "start": self.truth.start,
             "errors": asdict(self.truth.errors),
