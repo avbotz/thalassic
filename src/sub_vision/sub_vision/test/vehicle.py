@@ -5,6 +5,7 @@ parameters, as the crew and the mission do."""
 from __future__ import annotations
 
 import array
+import contextlib
 import math
 import threading
 import time
@@ -22,7 +23,8 @@ from geometry_msgs.msg import Quaternion, TransformStamped
 from pool import CAMERAS, MARLIN, Course, pixels
 from rcl_interfaces.msg import SetParametersResult
 from rcl_interfaces.srv import SetParametersAtomically
-from rclpy.executors import SingleThreadedExecutor
+from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
+from rclpy.experimental import EventsExecutor
 from rclpy.parameter import (
     Parameter,
     parameter_dict_from_yaml_file,
@@ -39,12 +41,13 @@ from tf2_ros import TransformBroadcaster
 from tf_transformations import quaternion_from_matrix, quaternion_matrix
 
 from sub_control_interfaces.msg import PoseReset
+from sub_description.node import LATCHED
 from sub_mission_interfaces.msg import MissionStatus
 from sub_vision import detector
 from sub_vision.detection import Detection, View
 from sub_vision.models import Config
 from sub_vision.perception import PropEstimate
-from sub_vision.vision_node import LATCHED, VisionNode, spin
+from sub_vision.vision_node import VisionNode
 from sub_vision_interfaces.msg import DetectionArray, Focus, PropArray
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -164,7 +167,7 @@ class Vehicle(Swim):
         overrides = [Parameter(name, value=value) for name, value in values.items()]
         rclpy.init()
         self.node = VisionNode(namespace=NAMESPACE, parameter_overrides=overrides)
-        self._spinning = threading.Thread(target=spin, args=(self.node,), daemon=True)
+        self._spinning = threading.Thread(target=self._spin, daemon=True)
         self._spinning.start()
         self.laws = Laws()
         self.until(lambda: self.setter.service_is_ready() and self.save_map.service_is_ready())
@@ -175,6 +178,12 @@ class Vehicle(Swim):
                 lambda view=view: self.is_answered(view), partial(self.expose, view, []), 0.1
             )
             self.time += 0.1
+
+    def _spin(self) -> None:
+        executor = EventsExecutor()
+        executor.add_node(self.node)
+        with contextlib.suppress(ExternalShutdownException):
+            executor.spin()
 
     def stop(self) -> None:
         rclpy.try_shutdown()  # which the node may have done
