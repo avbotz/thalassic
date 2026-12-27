@@ -16,7 +16,6 @@ find_package(rclcpp_components REQUIRED)
 find_package(rmw REQUIRED)
 find_package(stonefish_ros2 REQUIRED)
 find_package(std_msgs REQUIRED)
-find_package(std_srvs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(sub_driver_interfaces REQUIRED)
@@ -47,7 +46,6 @@ target_link_libraries(${PROJECT_NAME}_components PUBLIC
   sensor_msgs::sensor_msgs
   sim_thrusters_parameters
   std_msgs::std_msgs
-  std_srvs::std_srvs
   stonefish_ros2::stonefish_ros2__rosidl_typesupport_cpp
   sub_control_interfaces::sub_control_interfaces
   sub_driver_interfaces::sub_driver_interfaces

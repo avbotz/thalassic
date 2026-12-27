@@ -1,5 +1,5 @@
-// The simulated kill switch, thrusters, torpedoes, markers and gripper, used in any order: what leaves the vehicle and
-// when, and that they answer as sub_low does.
+// The simulated kill switch, thrusters and servos, used in any order: what they do to the simulator, and that they
+// answer as sub_low does. What a servo lets go of or grips is Stonefish's: sub_sim's test_mechanisms.py.
 
 #include "stonefish.hpp"
 
@@ -7,11 +7,12 @@
 #include <array>
 #include <limits>
 #include <random>
+#include <string>
+#include <tuple>
+#include <vector>
 
-#include <nav_msgs/msg/odometry.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <std_msgs/msg/bool.hpp>
-#include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
 #include <sub_control_interfaces/msg/thruster_command.hpp>
 #include <sub_driver_interfaces/srv/launch_torpedo.hpp>
@@ -26,8 +27,8 @@
 
 using namespace sub_sim_sensors;
 
+using sensor_msgs::msg::JointState;
 using std_msgs::msg::Bool;
-using std_msgs::msg::Float64;
 using std_msgs::msg::Float64MultiArray;
 using sub_control_interfaces::msg::ThrusterCommand;
 using sub_driver_interfaces::srv::LaunchTorpedo;
@@ -36,8 +37,7 @@ using sub_driver_interfaces::srv::SetGrabber;
 
 namespace {
 
-constexpr double SERVO_TIME = 1.0;    // [s] sub_low's, from a request to its answer
-constexpr double OPENING_TIME = 0.2;  // [s] until it has turned as far as what it lets go of
+constexpr double SERVO_TIME = 1.0;  // [s] sub_low's, from a request to its answer
 
 LaunchTorpedo::Request torpedo(int id, bool open = true) {
     return LaunchTorpedo::Request().set__torpedo_id(id).set__open(open);
@@ -47,99 +47,65 @@ SetDropper::Request dropper(int id, bool open = true) {
     return SetDropper::Request().set__dropper_id(id).set__open(open);
 }
 
-std::string glue_of(const std::string& body, int id) { return "sim/" + body + "_" + std::to_string(id) + "/glue"; }
-
 }  // namespace
 
-// Whatever is asked for: a torpedo leaves once, pushed once, and never the second before the first, as one servo passes
-// both tubes on its way.
-TEST_F(Stonefish, TorpedoesLeaveOnceAndInTheServosOrder) {
+// Whatever is asked for: the servo never passes tube 0 on its way to tube 1 while torpedo 0 is in there.
+TEST_F(Stonefish, TheShooterOpensTheTubesInTheirOrder) {
     std::mt19937 random(1);
     for (int round = 0; round < 6; ++round) {
-        glues.clear();
-        std::array<bool, 2> loaded{true, true};
-        std::array<Glue*, 2> held{&glue(glue_of("torpedo", 0)), &glue(glue_of("torpedo", 1))};
-        start<SimTorpedoLauncher>();
-        const std::array pushes{hear<Float64>("sim/torpedo_0/force"), hear<Float64>("sim/torpedo_1/force")};
+        bool torpedo_0_loaded = true;
+        start<SimTorpedoLauncher>({{"joint_name", "shooter"}});
+        const auto servo = hear<JointState>("sim/joint_setpoints");
         std::string story;
         for (int k = 0; k < 8; ++k) {
             const int id = static_cast<int>(random() % 3);
             const bool open = random() % 4 != 0;
             story += (open ? " open " : " close ") + std::to_string(id);
-            const double asked = now().seconds();
+            servo->clear();
             const Answer answer = ask<LaunchTorpedo>("launch_torpedo", torpedo(id, open));
-            const bool refused = id == 2 || (open && id == 1 && loaded[0]);
+            const bool refused = id == 2 || (open && id == 1 && torpedo_0_loaded);
             EXPECT_EQ(answer.success, !refused) << story << ": " << answer.message;
             EXPECT_NEAR(answer.after, refused ? 0.0 : SERVO_TIME, 0.03) << story;
-            if (open && !refused && loaded[id]) {
-                loaded[id] = false;
-                EXPECT_NEAR(held[id]->asked_at - asked, OPENING_TIME, 0.03) << story;
-            }
-            for (const int i : {0, 1}) {
-                ASSERT_EQ(held[i]->holds, loaded[i]) << story;
-                ASSERT_EQ(held[i]->asked, loaded[i] ? 0 : 1) << story;
-                ASSERT_EQ(pushes[i]->size(), loaded[i] ? 0U : 1U) << story;
-                EXPECT_TRUE(loaded[i] || pushes[i]->front().data > 0.0) << story;
+            ASSERT_EQ(servo->size(), refused ? 0U : 1U) << story;
+            if (!refused) {
+                EXPECT_EQ(servo->front().name, std::vector<std::string>{"shooter"});
+                EXPECT_NEAR(servo->front().position.at(0), !open ? 0.0 : id == 0 ? 0.61 : 1.57, 1e-9) << story;
+                torpedo_0_loaded = torpedo_0_loaded && !open;
             }
         }
     }
 }
 
-// The gate turns first, and lets go of the one marker above it.
-TEST_F(Stonefish, AMarkerFallsOnceItsGateHasTurned) {
-    std::mt19937 random(2);
-    for (int round = 0; round < 6; ++round) {
-        glues.clear();
-        std::array<Glue*, 2> held{&glue(glue_of("dropper_ball", 0)), &glue(glue_of("dropper_ball", 1))};
-        std::array<bool, 2> loaded{true, true};
-        start<SimDropper>({{"joint_name", "gate"}});
-        const auto gate = hear<sensor_msgs::msg::JointState>("sim/joint_setpoints");
-        for (int k = 0; k < 8; ++k) {
-            const int id = static_cast<int>(random() % 3);
-            const bool open = random() % 4 != 0;
-            gate->clear();
-            const double asked = now().seconds();
-            const Answer answer = ask<SetDropper>("set_dropper", dropper(id, open));
-            EXPECT_EQ(answer.success, id < 2) << answer.message;
-            EXPECT_NEAR(answer.after, id < 2 ? SERVO_TIME : 0.0, 0.03);
-            ASSERT_EQ(gate->size(), id < 2 ? 1U : 0U);
-            if (id < 2) {
-                EXPECT_EQ(gate->front().name, std::vector<std::string>{"gate"});
-                EXPECT_NEAR(gate->front().position.at(0), open ? 1.5 : 0.0, 1e-9);
-            }
-            if (open && id < 2 && loaded[id]) {
-                loaded[id] = false;
-                EXPECT_NEAR(held[id]->asked_at - asked, OPENING_TIME, 0.03);
-            }
-            for (const int i : {0, 1}) {
-                ASSERT_EQ(held[i]->holds, loaded[i]);
-                ASSERT_EQ(held[i]->asked, loaded[i] ? 0 : 1);
-            }
-        }
+TEST_F(Stonefish, TheGateTurnsOneWayForEachMarker) {
+    start<SimDropper>({{"joint_name", "gate"}});
+    const auto gate = hear<JointState>("sim/joint_setpoints");
+    for (const auto& [id, open, angle] : {std::tuple{0, true, -0.785}, {1, true, 0.785}, {1, false, 0.0}}) {
+        gate->clear();
+        const Answer answer = ask<SetDropper>("set_dropper", dropper(id, open));
+        EXPECT_TRUE(answer.success) << answer.message;
+        EXPECT_NEAR(answer.after, SERVO_TIME, 0.03);
+        ASSERT_EQ(gate->size(), 1U);
+        EXPECT_EQ(gate->front().name, std::vector<std::string>{"gate"});
+        EXPECT_NEAR(gate->front().position.at(0), angle, 1e-9) << id;
     }
+    gate->clear();
+    EXPECT_FALSE(ask<SetDropper>("set_dropper", dropper(2)).success);
+    EXPECT_TRUE(gate->empty());
 }
 
-TEST_F(Stonefish, WhatDoesNotLetGoIsNotAnsweredWithSuccess) {
-    Glue& ball = glue(glue_of("dropper_ball", 0));
-    ball.stuck = true;
-    start<SimDropper>();
-    const Answer refused = ask<SetDropper>("set_dropper", dropper(0));
-    EXPECT_FALSE(refused.success);
-    EXPECT_NE(refused.message.find("no such joint"), std::string::npos) << refused.message;
-    ball.stuck = false;
-    EXPECT_TRUE(ask<SetDropper>("set_dropper", dropper(0)).success);
-    EXPECT_FALSE(ball.holds);
-    EXPECT_FALSE(ask<SetDropper>("set_dropper", dropper(1)).success) << "nobody offers this one's glue";
-
-    start<SimTorpedoLauncher>();
-    EXPECT_FALSE(ask<LaunchTorpedo>("launch_torpedo", torpedo(0)).success) << "nobody offers this one's glue";
-    glue(glue_of("torpedo", 0)).stuck = true;
-    const auto pushes = hear<Float64>("sim/torpedo_0/force");
-    run(0.05);
-    const Answer stuck = ask<LaunchTorpedo>("launch_torpedo", torpedo(0));
-    EXPECT_FALSE(stuck.success);
-    EXPECT_NE(stuck.message.find("no such joint"), std::string::npos) << stuck.message;
-    EXPECT_TRUE(pushes->empty()) << "it is pushed though it is held";
+TEST_F(Stonefish, TheJawsCloseTowardsEachOther) {
+    start<SimGrabber>({{"left_joint", "left"}, {"right_joint", "right"}});
+    const auto jaws = hear<JointState>("sim/joint_setpoints");
+    for (const bool open : {false, true}) {
+        jaws->clear();
+        const Answer answer = ask<SetGrabber>("set_grabber", SetGrabber::Request().set__open(open));
+        EXPECT_TRUE(answer.success) << answer.message;
+        EXPECT_NEAR(answer.after, SERVO_TIME, 0.03);
+        ASSERT_EQ(jaws->size(), 1U);
+        EXPECT_EQ(jaws->front().name, (std::vector<std::string>{"left", "right"}));
+        const double angle = open ? 0.0 : 1.45;
+        EXPECT_EQ(std::vector<double>(jaws->front().position), (std::vector<double>{angle, -angle}));
+    }
 }
 
 // Killed while everything starts; then as it is told, but that a release takes the ESCs' three seconds, which a kill
@@ -225,46 +191,4 @@ TEST_F(Stonefish, ThrustersPushAsTheyAreToldUntilNobodyTellsThem) {
     tell({1, 1, 1, 1, 1, 1, 1, 1}, 0.55);
     run(1.0);
     EXPECT_TRUE(heard->empty()) << "it takes a command that is too old";
-}
-
-TEST_F(Stonefish, TheJawsHoldWhatIsBetweenThem) {
-    const Eigen::Vector3d grasp(0.07, 0.35, 0.24);  // base_link_ned
-    Glue& pill = glue("sim/grasp/pill/glue");
-    Glue& plug = glue("sim/grasp/plug/glue");
-    pill.holds = plug.holds = false;
-    start<SimGrabber>({{"grasp_point", std::vector<double>(grasp.begin(), grasp.end())},
-                       {"objects", std::vector<std::string>{"pill", "plug", ""}}});
-    const auto jaws = hear<sensor_msgs::msg::JointState>("sim/joint_setpoints");
-    const auto open = SetGrabber::Request().set__open(true);
-    const auto close = SetGrabber::Request().set__open(false);
-    EXPECT_NE(ask<SetGrabber>("set_grabber", close).message.find("nothing to grab"), std::string::npos);
-
-    const Eigen::Vector3d place(3.0, -2.0, 1.2);
-    const Eigen::Quaterniond attitude(Eigen::AngleAxisd(1.1, Eigen::Vector3d(0.2, -0.3, 0.9).normalized()));
-    const auto put = [&](const std::string& topic, const Eigen::Vector3d& where) {
-        nav_msgs::msg::Odometry msg;
-        msg.pose.pose.position.x = where.x();
-        msg.pose.pose.position.y = where.y();
-        msg.pose.pose.position.z = where.z();
-        msg.pose.pose.orientation = message(attitude);
-        say(topic, msg);
-    };
-    put("sim/odometry", place);
-    put("/sim/objects/plug/odometry", place + attitude * (grasp + Eigen::Vector3d(0.0, 0.0, 0.2)));
-    put("/sim/objects/pill/odometry", place + attitude * (grasp + Eigen::Vector3d(0.0, 0.1, 0.0)));
-    const Answer missed = ask<SetGrabber>("set_grabber", close);
-    EXPECT_TRUE(missed.success);
-    EXPECT_NEAR(missed.after, 1.3, 0.05);  // once the jaws have closed
-    EXPECT_NE(missed.message.find("closed on nothing: pill is 0.10 m"), std::string::npos) << missed.message;
-    EXPECT_NEAR(jaws->back().position.at(0), 0.8, 1e-9);
-    EXPECT_NEAR(jaws->back().position.at(1), -0.8, 1e-9);
-
-    put("/sim/objects/pill/odometry", place + attitude * (grasp + Eigen::Vector3d(0.02, 0.0, 0.03)));
-    EXPECT_EQ(ask<SetGrabber>("set_grabber", close).message, "grabber closed on pill");
-    EXPECT_TRUE(pill.holds);
-    EXPECT_FALSE(plug.holds);
-    EXPECT_EQ(ask<SetGrabber>("set_grabber", close).message, "grabber closed, still holding pill");
-    EXPECT_EQ(ask<SetGrabber>("set_grabber", open).message, "grabber opened, let go of pill");
-    EXPECT_FALSE(pill.holds);
-    EXPECT_NEAR(jaws->back().position.at(0), 0.0, 1e-9);
 }

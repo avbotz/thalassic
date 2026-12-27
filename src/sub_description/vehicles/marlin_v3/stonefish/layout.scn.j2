@@ -267,6 +267,28 @@
     </actuator>
     {% endfor %}
 
+    <!-- The servo that opens the torpedoes' tubes: inside the mounting, and not drawn -->
+    <link name="shooter_link" type="sphere" physics="surface">
+      <dimensions radius="0.01" />
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <mass value="0.01" />
+      <material name="plastic" />
+      <look name="invisible" />
+    </link>
+
+    <joint name="shooter_joint" type="revolute">
+      <parent name="base_link_ned" />
+      <child name="shooter_link" />
+      <origin xyz="0.0 -0.3 0.04" rpy="0.0 0.0 0.0" />
+      <axis xyz="0.0 1.0 0.0" />
+    </joint>
+
+    <actuator name="shooter_servo" type="servo">
+      <controller position_gain="1.0" velocity_gain="1.0" max_torque="2.5" max_velocity="6.0" />
+      <joint name="shooter_joint" />
+      <initial position="0.0" />
+    </actuator>
+
 
     <sensor name="dvl_link" rate="10.0" type="dvl">
       <link name="base_link_ned" />
@@ -413,7 +435,7 @@
     <world_transform xyz="{{ x }} {{ y }} {{ z }}" rpy="{{ roll }} {{ pitch }} {{ yaw }}" />
   </robot>
 
-  <!-- Free bodies glued to the robot until released -->
+  <!-- Free bodies glued to the robot until a servo has turned far enough -->
 
   <!-- Torpedo frame: origin at the tail, +X the launch direction. The mesh points along -Y and
        is 0.106 m long; Stonefish places a base link by its mesh's frame, so the robot is turned
@@ -443,17 +465,6 @@
       <ros_publisher topic="/{{ vehicle.name }}/sim/{{ name }}/odometry" />
     </sensor>
 
-    <!-- Along -Y, at mid-length -->
-    <actuator name="{{ name }}_push" type="push">
-      <link name="base_link" />
-      <specs inverted="false" />
-      <limits max_positive_force="5.0" max_negative_force="0.0" />
-      <!-- Ends the burst in physics time, so that its range does not depend on how fast the simulation runs -->
-      <watchdog timeout="0.1" />
-      <origin xyz="0.0 -0.053 0.0" rpy="0.0 0.0 {{ -PI / 2 }}" />
-      <ros_subscriber topic="/{{ vehicle.name }}/sim/{{ name }}/force" />
-    </actuator>
-
     {% set pose = world_pose(frames[name ~ "_link"], rpy=[0.0, 0.0, PI / 2]) %}
     <world_transform {{ at(pose) }} />
   </robot>
@@ -462,7 +473,11 @@
   <glue name="{{ name }}_glue" activated="true">
     <first_body name="{{ vehicle.name }}/base_link_ned" />
     <second_body name="{{ name }}/base_link" />
-    <ros_service topic="/{{ vehicle.name }}/sim/{{ name }}/glue" />
+    <!-- Just before the servo's 0.61 rad for tube 0 and its 1.57 for tube 1 -->
+    <release joint="{{ vehicle.name }}/shooter_joint" angle="{{ [0.5, 1.4][loop.index0] }}" />
+    <!-- TODO: Measure the spring: its stiffness [N/m], and how far a loaded torpedo compresses it [m]. This is a guess, which
+         lets go of one at 3.5 m/s -->
+    <spring axis="0.0 -1.0 0.0" stiffness="100.0" compression="0.05" />
   </glue>
   {% endfor %}
 
@@ -492,7 +507,8 @@
   <glue name="{{ name }}_glue" activated="true">
     <first_body name="{{ vehicle.name }}/base_link_ned" />
     <second_body name="{{ name }}/base_link" />
-    <ros_service topic="/{{ vehicle.name }}/sim/{{ name }}/glue" />
+    <!-- Where the gate's edge has passed the marker's middle -->
+    <release joint="{{ vehicle.name }}/dropper_joint" angle="{{ [-0.41, 0.41][loop.index0] }}" />
   </glue>
   {% endfor %}
 </scenario>

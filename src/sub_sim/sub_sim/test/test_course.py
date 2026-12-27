@@ -32,10 +32,10 @@ TAILS = {"start_turn": math.pi, "coin_flip": "tails", "appearance": 0.5}
 @pytest.mark.parametrize(
     "course, seed, digest, options",
     [
-        ("D1", 0, "b7127f45335b983a", {}),
+        ("D1", 0, "9aff7930d0753f1d", {}),
         ("practice_B1", 3, "7cfbf948204f6997", {}),
-        ("M2", 22, "fe98b3b0652f4ef2", HEADS),
-        ("C2", 5, "c0cf84be8bb56194", TAILS),
+        ("M2", 22, "07f69e10bad3cea2", HEADS),
+        ("C2", 5, "11e23f4489b10db8", TAILS),
     ],
 )
 def test_a_seed_is_the_course_that_it_always_was(course, seed, digest, options):

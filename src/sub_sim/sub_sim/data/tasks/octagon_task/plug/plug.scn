@@ -19,7 +19,7 @@
     <mass value="0.2317" />
     <look name="plug" />
 
-    <!-- Its middle, for sim_grabber, sim_perception and sim_referee -->
+    <!-- Its middle, for sim_perception and sim_referee -->
     <sensor name="odometry" rate="10.0" type="odometry">
       <origin xyz="0 0 0" rpy="0 0 0" />
       <ros_publisher topic="/sim/objects/plug/odometry" />
