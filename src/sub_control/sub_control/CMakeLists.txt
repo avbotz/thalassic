@@ -11,10 +11,13 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(Eigen3 REQUIRED)
+find_package(diagnostic_msgs REQUIRED)
 find_package(diagnostic_updater REQUIRED)
 find_package(generate_parameter_library REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rclcpp_components REQUIRED)
+find_package(rmw REQUIRED)
 find_package(sub_control_interfaces REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
@@ -50,18 +53,19 @@ set_target_properties(${PROJECT_NAME}_core PROPERTIES POSITION_INDEPENDENT_CODE 
 
 generate_parameter_library(${PROJECT_NAME}_parameters src/sub_control_parameters.yaml)
 
-# Everything but main(): the executable and the test link it.
-add_library(${PROJECT_NAME}_node STATIC src/sub_control.cpp)
+add_library(${PROJECT_NAME}_node SHARED src/sub_control.cpp)
 target_link_libraries(${PROJECT_NAME}_node PUBLIC ${PROJECT_NAME}_core ${PROJECT_NAME}_parameters)
-ament_target_dependencies(${PROJECT_NAME}_node PUBLIC rclcpp sub_control_interfaces geometry_msgs nav_msgs sensor_msgs
-  std_msgs std_srvs robot_localization tf2 tf2_eigen tf2_ros diagnostic_updater)
+ament_target_dependencies(${PROJECT_NAME}_node PUBLIC rclcpp rclcpp_components rmw sub_control_interfaces
+  geometry_msgs nav_msgs sensor_msgs std_msgs std_srvs robot_localization tf2 tf2_eigen tf2_ros diagnostic_msgs
+  diagnostic_updater)
 
-add_executable(${PROJECT_NAME} src/main.cpp)
-target_link_libraries(${PROJECT_NAME} ${PROJECT_NAME}_node)
+rclcpp_components_register_node(${PROJECT_NAME}_node
+  PLUGIN "sub_control::SubControl" EXECUTABLE ${PROJECT_NAME})
 
-install(TARGETS
-  ${PROJECT_NAME}
-  DESTINATION lib/${PROJECT_NAME})
+install(TARGETS ${PROJECT_NAME}_node
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin)
 install(PROGRAMS scripts/identify_model DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY data DESTINATION share/${PROJECT_NAME})
 

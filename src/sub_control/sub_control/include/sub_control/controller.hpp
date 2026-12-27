@@ -7,6 +7,8 @@
 
 #include <Eigen/Dense>
 
+namespace sub_control {
+
 // Low-speed 6-DOF Fossen model (diagonal mass and drag, moments about the CG), body FLU. Feedforward only: its
 // errors are a disturbance the feedback and integrators remove.
 struct VehicleModel {
@@ -104,5 +106,7 @@ class MotionController {
     Vector6d position_error_{Vector6d::Zero()};
     Vector6d velocity_error_{Vector6d::Zero()};
 };
+
+}  // namespace sub_control
 
 #endif  // SUB_CONTROL_CONTROLLER_HPP_

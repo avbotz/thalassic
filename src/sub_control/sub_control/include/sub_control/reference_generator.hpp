@@ -9,6 +9,8 @@
 #include <limits>
 #include <string>
 
+namespace sub_control {
+
 // Values match sub_control_interfaces/MotionSetpoint.
 enum class AxisMode : std::uint8_t { KEEP = 0, POSITION = 1, VELOCITY = 2, HOLD = 3, EFFORT = 4 };
 enum class VelocityFrame : std::uint8_t { HEADING = 0, WORLD = 1 };
@@ -122,5 +124,7 @@ class ReferenceGenerator {
     KinematicShaper<1> vertical_;
     std::array<KinematicShaper<1>, 3> rotation_;
 };
+
+}  // namespace sub_control
 
 #endif  // SUB_CONTROL_REFERENCE_GENERATOR_HPP_

@@ -4,6 +4,8 @@
 #include <array>
 #include <cmath>
 
+namespace sub_control {
+
 namespace {
 
 // Into [0, 1], NaN as 0 (off): std::clamp would pass it through to the bounds and force.
@@ -259,3 +261,5 @@ ThrusterOutput drive_thrusters(const ThrusterAllocator& allocator, const Vector6
     out.achieved = allocator.wrench_from_forces(out.force);
     return out;
 }
+
+}  // namespace sub_control

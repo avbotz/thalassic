@@ -4,6 +4,7 @@
 
 #include <rmw/types.h>
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
+#include <rclcpp_components/register_node_macro.hpp>
 #include <tf2/exceptions.hpp>
 #include <tf2/time.hpp>
 #include <tf2_eigen/tf2_eigen.hpp>
@@ -15,7 +16,6 @@
 #include <array>
 #include <chrono>
 #include <cmath>
-#include <cstdlib>
 #include <format>
 #include <limits>
 #include <numbers>
@@ -23,6 +23,8 @@
 
 using sub_control_interfaces::msg::MotionSetpoint;
 using sub_control_interfaces::msg::PoseReset;
+
+namespace sub_control {
 
 namespace {
 
@@ -77,10 +79,9 @@ double uptime() {
 }
 
 // One per user, ROS domain and namespace, so that simulations beside each other keep apart.
-std::string marker_path(std::string name) {
+std::string marker_path(std::string name, size_t domain) {
     std::ranges::replace(name, '/', '.');
-    const char* domain = std::getenv("ROS_DOMAIN_ID");
-    return std::format("/dev/shm/sub_control{}.{}.{}", name, getuid(), domain != nullptr ? domain : "0");
+    return std::format("/dev/shm/sub_control{}.{}.{}", name, getuid(), domain);
 }
 
 std::string join(const std::vector<std::string>& items, std::string_view separator) {
@@ -97,11 +98,11 @@ std::string join(const std::vector<std::string>& items, std::string_view separat
 }  // namespace
 
 SubControl::SubControl(const rclcpp::NodeOptions& options) : Node("sub_control", options) {
-    param_listener_ =
-        std::make_unique<sub_control::ParamListener>(this->get_node_parameters_interface(), this->get_logger());
+    param_listener_ = std::make_unique<ParamListener>(this->get_node_parameters_interface(), this->get_logger());
     apply_parameters(param_listener_->get_params());
 
-    marker_ = std::make_unique<RunMarker>(marker_path(this->get_effective_namespace()));
+    marker_ = std::make_unique<RunMarker>(
+        marker_path(this->get_effective_namespace(), this->get_node_base_interface()->get_context()->get_domain_id()));
     if (const auto run = marker_->find(uptime(), params_.safety.resume_after_crash)) {
         RCLCPP_ERROR(this->get_logger(), "the last sub_control died while armed: carrying on with its run");
         recovering_ = kill_seen_ = seeded_ = true;
@@ -120,26 +121,24 @@ SubControl::SubControl(const rclcpp::NodeOptions& options) : Node("sub_control",
     tf_listener_ = std::make_shared<tf2_ros::StaticTransformListener>(*tf_buffer_, this, false);
 
     odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
-        "odometry/filtered", 10, [this](const nav_msgs::msg::Odometry::SharedPtr msg, const rclcpp::MessageInfo& info) {
-            odom_callback(msg, info);
-        });
+        "odometry/filtered", 10,
+        [this](const nav_msgs::msg::Odometry& msg, const rclcpp::MessageInfo& info) { odom_callback(msg, info); });
     imu_sub_ = this->create_subscription<sensor_msgs::msg::Imu>(
-        "imu/data", rclcpp::SensorDataQoS(), [this](const sensor_msgs::msg::Imu::SharedPtr msg) { imu_callback(msg); });
+        "imu/data", rclcpp::SensorDataQoS(), [this](const sensor_msgs::msg::Imu& msg) { imu_callback(msg); });
     dvl_sub_ = this->create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
         "dvl/velocity", rclcpp::SensorDataQoS(),
-        [this](const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr msg) { dvl_callback(msg); });
+        [this](const geometry_msgs::msg::TwistWithCovarianceStamped& msg) { dvl_callback(msg); });
     depth_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
         "odometry/depth", rclcpp::SensorDataQoS(),
-        [this](const nav_msgs::msg::Odometry::SharedPtr msg) { depth_time_ = stamp_of(msg->header); });
+        [this](const nav_msgs::msg::Odometry& msg) { depth_time_ = stamp_of(msg.header); });
     altitude_sub_ = this->create_subscription<sensor_msgs::msg::Range>(
-        "altitude", rclcpp::SensorDataQoS(),
-        [this](const sensor_msgs::msg::Range::SharedPtr msg) { altitude_callback(msg); });
-    kill_sub_ = this->create_subscription<std_msgs::msg::Bool>(
-        "kill_switch", rclcpp::QoS(1).transient_local(),
-        [this](const std_msgs::msg::Bool::SharedPtr msg) { kill_callback(msg); });
+        "altitude", rclcpp::SensorDataQoS(), [this](const sensor_msgs::msg::Range& msg) { altitude_callback(msg); });
+    kill_sub_ =
+        this->create_subscription<std_msgs::msg::Bool>("kill_switch", rclcpp::QoS(1).transient_local(),
+                                                       [this](const std_msgs::msg::Bool& msg) { kill_callback(msg); });
 
     motion_setpoint_sub_ = this->create_subscription<MotionSetpoint>(
-        "motion_setpoint", 10, [this](const MotionSetpoint::SharedPtr msg) { motion_setpoint_callback(msg); });
+        "motion_setpoint", 10, [this](const MotionSetpoint& msg) { motion_setpoint_callback(msg); });
 
     thruster_pub_ = this->create_publisher<sub_control_interfaces::msg::ThrusterCommand>("control/thrusters", 10);
     error_pub_ = this->create_publisher<sub_control_interfaces::msg::Error>("control/error", 10);
@@ -164,7 +163,7 @@ SubControl::SubControl(const rclcpp::NodeOptions& options) : Node("sub_control",
     control_timer_ =
         this->create_timer(std::chrono::duration<double>(1.0 / params_.control_rate_hz), [this]() { run(); });
 
-    param_listener_->setUserCallback([this](const sub_control::Params& params) { apply_parameters(params); });
+    param_listener_->setUserCallback([this](const Params& params) { apply_parameters(params); });
 
     diagnostics_ = std::make_unique<diagnostic_updater::Updater>(this);
     diagnostics_->setHardwareID(this->get_namespace());
@@ -178,7 +177,7 @@ SubControl::~SubControl() {
     marker_->clear();
 }
 
-void SubControl::apply_parameters(const sub_control::Params& params) {
+void SubControl::apply_parameters(const Params& params) {
     // The layout is read-only, so after startup (params_ starts empty) only a new CG moves the thruster moments.
     const auto& layout = params.allocation;
     const bool geometry_changed = layout.thruster_positions != params_.allocation.thruster_positions ||
@@ -276,9 +275,9 @@ void SubControl::update_health() {
     straight_ = straight;
 }
 
-void SubControl::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, const rclcpp::MessageInfo& info) {
-    const auto& p = msg->pose.pose;
-    const auto& t = msg->twist.twist;
+void SubControl::odom_callback(const nav_msgs::msg::Odometry& msg, const rclcpp::MessageInfo& info) {
+    const auto& p = msg.pose.pose;
+    const auto& t = msg.twist.twist;
     const auto position = eigen<Eigen::Vector3d>(p.position);
     const auto orientation = eigen<Eigen::Quaterniond>(p.orientation);
     const auto velocity = eigen<Eigen::Vector3d>(t.linear);
@@ -288,8 +287,8 @@ void SubControl::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, con
                              "ignoring odometry with NaN/inf or no orientation in it");
         return;
     }
-    odom_frame_ = msg->header.frame_id;
-    base_frame_ = msg->child_frame_id;
+    odom_frame_ = msg.header.frame_id;
+    base_frame_ = msg.child_frame_id;
     VehicleState state = state_;
     state.position = position;
     state.orientation = orientation;
@@ -298,9 +297,9 @@ void SubControl::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, con
         state.angular_velocity = rates;
     }
     const auto variance = [](double v) { return std::isfinite(v) ? v : std::numeric_limits<double>::infinity(); };
-    xy_velocity_variance_ = std::max(variance(msg->twist.covariance[0]), variance(msg->twist.covariance[7]));
-    z_variance_ = variance(msg->pose.covariance[14]);
-    const rclcpp::Time stamp = stamp_of(msg->header);
+    xy_velocity_variance_ = std::max(variance(msg.twist.covariance[0]), variance(msg.twist.covariance[7]));
+    z_variance_ = variance(msg.pose.covariance[14]);
+    const rclcpp::Time stamp = stamp_of(msg.header);
     PublisherId ekf{};
     std::ranges::copy(info.get_rmw_message_info().publisher_gid.data, ekf.begin());
 
@@ -327,7 +326,7 @@ void SubControl::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, con
     }
     ekf_ = ekf;
     state_ = state;
-    x_variance_ = variance(msg->pose.covariance[0]);
+    x_variance_ = variance(msg.pose.covariance[0]);
     odom_time_ = stamp;
 }
 
@@ -339,28 +338,28 @@ double SubControl::imu_heading(const rclcpp::Time& stamp) const {
     return imu_yaw_ + elapsed * (state_.orientation * state_.angular_velocity).z();
 }
 
-void SubControl::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg) {
+void SubControl::imu_callback(const sensor_msgs::msg::Imu& msg) {
     // The gyro is the freshest, least filtered rate, so rate feedback uses it rather than the EKF's copy.
-    const auto rates = eigen<Eigen::Vector3d>(msg->angular_velocity);
-    const auto orientation = eigen<Eigen::Quaterniond>(msg->orientation);
+    const auto rates = eigen<Eigen::Vector3d>(msg.angular_velocity);
+    const auto orientation = eigen<Eigen::Quaterniond>(msg.orientation);
     if (!rates.allFinite() || !is_rotation(orientation)) {
         RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
                              "ignoring IMU data with NaN/inf or no orientation in it");
         return;
     }
     // Attitude is measured, whatever happens to the rates below.
-    imu_time_ = stamp_of(msg->header);
+    imu_time_ = stamp_of(msg.header);
     if (!imu_to_base_) {
         if (base_frame_.empty()) {
             return;  // odometry names base_link
         }
         try {
-            const auto tf = tf_buffer_->lookupTransform(base_frame_, msg->header.frame_id, tf2::TimePointZero);
+            const auto tf = tf_buffer_->lookupTransform(base_frame_, msg.header.frame_id, tf2::TimePointZero);
             imu_to_base_ = eigen<Eigen::Quaterniond>(tf.transform.rotation);
         } catch (const tf2::TransformException& e) {
             RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000,
                                  "no transform from %s to %s yet (%s); using the EKF's rates",
-                                 msg->header.frame_id.c_str(), base_frame_.c_str(), e.what());
+                                 msg.header.frame_id.c_str(), base_frame_.c_str(), e.what());
             return;
         }
     }
@@ -369,22 +368,22 @@ void SubControl::imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg) {
     imu_rate_time_ = imu_time_;
 }
 
-void SubControl::dvl_callback(const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr msg) {
-    dvl_time_ = stamp_of(msg->header);
-    const auto& velocity = msg->twist.twist.linear;
+void SubControl::dvl_callback(const geometry_msgs::msg::TwistWithCovarianceStamped& msg) {
+    dvl_time_ = stamp_of(msg.header);
+    const auto& velocity = msg.twist.twist.linear;
     hindrance_.measured(dvl_time_->seconds(), std::hypot(velocity.x, velocity.y), pull());
 }
 
-void SubControl::altitude_callback(const sensor_msgs::msg::Range::SharedPtr msg) {
-    if (!std::isfinite(msg->range) || msg->range < msg->min_range || msg->range > msg->max_range) {
+void SubControl::altitude_callback(const sensor_msgs::msg::Range& msg) {
+    if (!std::isfinite(msg.range) || msg.range < msg.min_range || msg.range > msg.max_range) {
         return;
     }
-    altitude_ = msg->range;
-    altitude_time_ = stamp_of(msg->header);
+    altitude_ = msg.range;
+    altitude_time_ = stamp_of(msg.header);
 }
 
-void SubControl::kill_callback(const std_msgs::msg::Bool::SharedPtr msg) {
-    if (msg->data) {
+void SubControl::kill_callback(const std_msgs::msg::Bool& msg) {
+    if (msg.data) {
         kill_seen_ = true;
         if (!killed_ || recovering_) {
             marker_->clear();
@@ -394,7 +393,7 @@ void SubControl::kill_callback(const std_msgs::msg::Bool::SharedPtr msg) {
         rebasing_ = false;
         publish_zero_thrusters(this->now());
     }
-    killed_ = msg->data;
+    killed_ = msg.data;
 }
 
 void SubControl::set_armed(bool armed) {
@@ -439,16 +438,13 @@ bool SubControl::try_arm(const rclcpp::Time& now) {
         }
         recovering_ = false;
         RCLCPP_INFO(this->get_logger(), "armed");
-        arming_logged_.reset();
         set_armed(true);
         return true;
     }
-    // Not throttled by the clock: a sim clock that has not started yet stands still.
-    if (!arming_logged_ || seconds_since(arming_logged_, now) >= 5.0) {
-        RCLCPP_ERROR(this->get_logger(), "released, but not arming (the thrusters stay off) until:\n  %s",
-                     join(arming_blockers_, "\n  ").c_str());
-        arming_logged_ = now;
-    }
+    // By a steady clock: the simulator's may not have started yet.
+    RCLCPP_ERROR_THROTTLE(this->get_logger(), steady_clock_, 5000,
+                          "released, but not arming (the thrusters stay off) until:\n  %s",
+                          join(arming_blockers_, "\n  ").c_str());
     return false;
 }
 
@@ -588,7 +584,7 @@ double SubControl::age(const std::optional<rclcpp::Time>& stamp, const rclcpp::T
 }
 
 rclcpp::Time SubControl::stamp_of(const std_msgs::msg::Header& header) const {
-    const rclcpp::Time stamp(header.stamp, this->get_clock()->get_clock_type());
+    const rclcpp::Time stamp(header.stamp);
     return stamp.nanoseconds() == 0 ? this->now() : stamp;
 }
 
@@ -649,62 +645,62 @@ void SubControl::acknowledge(std::uint64_t id, bool rejected) {
     }
 }
 
-void SubControl::motion_setpoint_callback(const MotionSetpoint::SharedPtr msg) {
+void SubControl::motion_setpoint_callback(const MotionSetpoint& msg) {
     const auto reject = [&](const std::string& reason) {
         RCLCPP_WARN(this->get_logger(), "motion_setpoint rejected: %s", reason.c_str());
-        acknowledge(msg->id, true);
+        acknowledge(msg.id, true);
     };
     MotionCommand command;
     for (int axis = 0; axis < NUM_DOF; ++axis) {
-        if (msg->mode[axis] > MotionSetpoint::EFFORT) {
-            reject(std::format("unknown mode {} on {}", msg->mode[axis], AXIS_NAMES[axis]));
+        if (msg.mode[axis] > MotionSetpoint::EFFORT) {
+            reject(std::format("unknown mode {} on {}", msg.mode[axis], AXIS_NAMES[axis]));
             return;
         }
-        command.mode[axis] = static_cast<AxisMode>(msg->mode[axis]);
-        command.position[axis] = msg->position[axis];
-        command.velocity[axis] = msg->velocity[axis];
-        command.effort[axis] = msg->effort[axis];
+        command.mode[axis] = static_cast<AxisMode>(msg.mode[axis]);
+        command.position[axis] = msg.position[axis];
+        command.velocity[axis] = msg.velocity[axis];
+        command.effort[axis] = msg.effort[axis];
     }
-    if (msg->velocity_frame > MotionSetpoint::WORLD) {
-        reject(std::format("unknown velocity_frame {}", msg->velocity_frame));
+    if (msg.velocity_frame > MotionSetpoint::WORLD) {
+        reject(std::format("unknown velocity_frame {}", msg.velocity_frame));
         return;
     }
     // NaN or inf would latch a stream that was meant to stop.
-    if (!std::isfinite(msg->timeout) || msg->timeout < 0.0) {
-        reject(std::format("timeout must be finite and non-negative, not {}", msg->timeout));
+    if (!std::isfinite(msg.timeout) || msg.timeout < 0.0) {
+        reject(std::format("timeout must be finite and non-negative, not {}", msg.timeout));
         return;
     }
-    if (!(msg->speed >= 0.0 && msg->speed <= 1.0)) {
-        reject(std::format("speed must be a fraction from 0 to 1, not {}", msg->speed));
+    if (!(msg.speed >= 0.0 && msg.speed <= 1.0)) {
+        reject(std::format("speed must be a fraction from 0 to 1, not {}", msg.speed));
         return;
     }
-    command.speed = msg->speed > 0.0 ? msg->speed : 1.0;
+    command.speed = msg.speed > 0.0 ? msg.speed : 1.0;
     command.velocity_frame =
-        msg->velocity_frame == MotionSetpoint::WORLD ? VelocityFrame::WORLD : VelocityFrame::HEADING;
-    command.altitude = msg->altitude;
-    command.surfacing = msg->surfacing;
+        msg.velocity_frame == MotionSetpoint::WORLD ? VelocityFrame::WORLD : VelocityFrame::HEADING;
+    command.altitude = msg.altitude;
+    command.surfacing = msg.surfacing;
     const double min_depth = params_.safety.min_depth;
     if (command.mode[Z] == AxisMode::POSITION && !command.altitude && !command.surfacing && min_depth > 0.0 &&
         command.position[Z] > -min_depth) {
         RCLCPP_WARN(this->get_logger(), "z = %.2f m is above safety.min_depth: stopping at %.2f m", command.position[Z],
                     -min_depth);
     }
-    if (msg->timeout > 0.0) {
+    if (msg.timeout > 0.0) {
         // From when it was sent, if known and earlier: a queued command has less time left, not more.
         const rclcpp::Time now = this->now();
-        const rclcpp::Time sent = stamp_of(msg->header);
+        const rclcpp::Time sent = stamp_of(msg.header);
         const double start = std::min(now.seconds(), sent.seconds());
         // Positive: 0 means latched.
-        command.expires = std::max(start + msg->timeout, std::numeric_limits<double>::min());
+        command.expires = std::max(start + msg.timeout, std::numeric_limits<double>::min());
     }
     if (command.lets_go()) {
         // At any time: it is in no frame, and whoever sent it may not be there to send it again.
         let_go();
-        acknowledge(msg->id);
+        acknowledge(msg.id);
         return;
     }
     if (killed_ || !armed_) {
-        acknowledge(msg->id, true);
+        acknowledge(msg.id, true);
         return;
     }
     if (!seeded_ || rebasing_) {
@@ -726,7 +722,7 @@ void SubControl::motion_setpoint_callback(const MotionSetpoint::SharedPtr msg) {
             generator_.restart(tracked_pose());
         }
     }
-    acknowledge(msg->id);
+    acknowledge(msg.id);
 }
 
 void SubControl::publish_thrusters(const rclcpp::Time& now, const ThrusterArray& command) {
@@ -983,6 +979,7 @@ void SubControl::publish_diagnostics(const rclcpp::Time& now) {
     // The mission's view: distance to the commanded target.
     sub_control_interfaces::msg::Error error;
     error.header.stamp = now;
+    error.header.frame_id = odom_frame_;
     error.command_id = command_id_;
     error.rejected_id = rejected_id_;
     error.altitude = generator_.altitude();
@@ -1009,6 +1006,7 @@ void SubControl::publish_diagnostics(const rclcpp::Time& now) {
 
     sub_control_interfaces::msg::ControllerStatus status;
     status.header.stamp = now;
+    status.header.frame_id = odom_frame_;
     status.let_go = armed_ && !commanded_;
     const auto put = [](std::array<double, NUM_DOF>& field, const Vector6d& v) {
         Eigen::Map<Vector6d>(field.data()) = v;
@@ -1135,3 +1133,7 @@ void SubControl::diagnose_thrusters(diagnostic_updater::DiagnosticStatusWrapper&
         status.summary(DiagnosticStatus::OK, "ok");
     }
 }
+
+}  // namespace sub_control
+
+RCLCPP_COMPONENTS_REGISTER_NODE(sub_control::SubControl)

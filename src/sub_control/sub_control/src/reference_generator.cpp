@@ -6,6 +6,8 @@
 
 #include <Eigen/Dense>
 
+namespace sub_control {
+
 namespace {
 
 // A HOLD latches its position once the reference is this still.
@@ -228,3 +230,5 @@ Vector6d ReferenceGenerator::target() const {
     }
     return target;
 }
+
+}  // namespace sub_control

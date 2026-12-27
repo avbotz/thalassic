@@ -41,6 +41,8 @@
 #include <utility>
 #include <vector>
 
+namespace sub_control {
+
 // Trajectory generator -> control law -> thrust allocation, plus arming and watchdogs.
 // See https://sw.avbotz.com/thalassic/control/.
 class SubControl : public rclcpp::Node {
@@ -49,14 +51,14 @@ class SubControl : public rclcpp::Node {
     ~SubControl() override;
 
    private:
-    void odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg, const rclcpp::MessageInfo& info);
-    void imu_callback(const sensor_msgs::msg::Imu::SharedPtr msg);
-    void dvl_callback(const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr msg);
-    void altitude_callback(const sensor_msgs::msg::Range::SharedPtr msg);
-    void kill_callback(const std_msgs::msg::Bool::SharedPtr msg);
+    void odom_callback(const nav_msgs::msg::Odometry& msg, const rclcpp::MessageInfo& info);
+    void imu_callback(const sensor_msgs::msg::Imu& msg);
+    void dvl_callback(const geometry_msgs::msg::TwistWithCovarianceStamped& msg);
+    void altitude_callback(const sensor_msgs::msg::Range& msg);
+    void kill_callback(const std_msgs::msg::Bool& msg);
 
     // Not acknowledged while the pose is being re-zeroed: its frame is about to end, and it has to be given again.
-    void motion_setpoint_callback(const sub_control_interfaces::msg::MotionSetpoint::SharedPtr msg);
+    void motion_setpoint_callback(const sub_control_interfaces::msg::MotionSetpoint& msg);
 
     void run();
     void update_measured(const rclcpp::Time& now);
@@ -110,11 +112,11 @@ class SubControl : public rclcpp::Node {
     ArmingInputs arming_inputs(const rclcpp::Time& now) const;
     ArmingLimits arming_limits() const;
 
-    void apply_parameters(const sub_control::Params& params);
+    void apply_parameters(const Params& params);
 
     // Parameters, as set and mapped onto the pipeline
-    std::unique_ptr<sub_control::ParamListener> param_listener_;
-    sub_control::Params params_;
+    std::unique_ptr<ParamListener> param_listener_;
+    Params params_;
     ControlGains gains_;
     VehicleModel model_;
     ReferenceLimits limits_;
@@ -155,7 +157,7 @@ class SubControl : public rclcpp::Node {
     bool kill_seen_{false};  // the kill switch has been engaged since startup
     bool armed_{false};
     std::vector<std::string> arming_blockers_;
-    std::optional<rclcpp::Time> arming_logged_;
+    rclcpp::Clock steady_clock_{RCL_STEADY_TIME};
     bool seeded_{false};
     std::optional<rclcpp::Time> reset_requested_;
     std::optional<rclcpp::Time> reset_done_;
@@ -210,5 +212,7 @@ class SubControl : public rclcpp::Node {
     // Last, so it is destroyed before what it reads.
     std::unique_ptr<diagnostic_updater::Updater> diagnostics_;
 };
+
+}  // namespace sub_control
 
 #endif  // SUB_CONTROL_SUB_CONTROL_HPP_
