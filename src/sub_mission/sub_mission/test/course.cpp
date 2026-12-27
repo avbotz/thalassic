@@ -122,7 +122,7 @@ double typed_bearing(const Scenario &scenario, const Place &gate) {
     const Place &start = scenario.errors.start;
     const Place on_drawing = layout_of(scenario).gate;
     const double aside = std::atan2(gate.y - start.y, gate.x - start.x) - std::atan2(on_drawing.y, on_drawing.x);
-    return wrap(aside + scenario.turned - start.yaw) + scenario.errors.bearing;
+    return wrap(aside + scenario.turned - start.yaw + scenario.errors.bearing);  // nobody says more than 180 degrees
 }
 
 }  // namespace
