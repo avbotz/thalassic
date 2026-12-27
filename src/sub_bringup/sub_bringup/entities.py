@@ -29,7 +29,6 @@ def common_launch_arguments(
     vision_device: str = "auto",
     gains: str = "control/gains.yaml",
     vision: str = "models",
-    course_map: str = "",
     start_heading: str = "nan",
     left_role: str = "",
 ) -> list[DeclareLaunchArgument]:
@@ -93,7 +92,7 @@ def common_launch_arguments(
         ),
         DeclareLaunchArgument(
             "course_map",
-            default_value=course_map,
+            default_value="",
             description=(
                 "Where the props are expected: a name in sub_bringup's config/courses, or a file "
                 "that vision/save_map wrote; or none"

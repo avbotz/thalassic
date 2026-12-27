@@ -53,8 +53,9 @@ def _render_scn(context: LaunchContext):
         return IfCondition(LaunchConfiguration(name)).evaluate(context)
 
     headless = flag("headless")
-    if headless and flag("segmentation_camera"):
-        raise ValueError("The segmentation camera needs cameras, which headless:=true has none of")
+    for camera in ("depth_camera", "segmentation_camera"):
+        if headless and flag(camera):
+            raise ValueError(f"{camera} needs cameras, which headless:=true has none of")
 
     seed = config["seed"] or str(random.randrange(2**31))
     conditions = Conditions.load(config["conditions"], config)
@@ -199,7 +200,7 @@ def _ground_truth(context: LaunchContext):
                 {
                     "role": config["role"],
                     # Nothing scores before the gate, which these missions leave out
-                    "gate_passed": config["mission"] in AFTER_THE_GATE,
+                    "gate_passed": Path(config["mission"]).stem in AFTER_THE_GATE,
                     "output_dir": config["score_dir"],
                 },
             ],
@@ -522,7 +523,6 @@ def generate_launch_description():
                     foxglove_compression="false",
                     gains="control/gains_sim.yaml",
                     vision="auto",
-                    course_map="",
                     start_heading="auto",
                     left_role="auto",
                 ),
