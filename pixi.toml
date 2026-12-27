@@ -108,7 +108,7 @@ onnxruntime = { version = ">=1.32,<2", build = "*cuda13*" }
 [tasks]
 build = { cmd = "colcon build", depends-on = ["_prune-symlinks"], description = "Build the workspace" }
 clean = { cmd = "rm -rf build install log", description = "Remove build, install, and log directories" }
-test = { cmd = "colcon test --return-code-on-test-failure && colcon test-result --verbose", description = "Run tests" }
+test = { cmd = "colcon test --return-code-on-test-failure || (colcon test-result --verbose; exit 1)", description = "Run tests" }
 fetch-weights = { cmd = "python scripts/fetch_weights.py", description = "Download the models in weights/manifest.toml into weights/ (--check only reports)" }
 up = { cmd = "ros2 launch sub_bringup {{ target }}_launch.py", args = [{ arg = "target", default = "sim"  }], description = "Launch the $arg_launch.py in this terminal" }
 
@@ -136,7 +136,7 @@ restart = { depends-on = ["stop", "start"], description = "Stop the stack and st
 status = { cmd = "systemctl status --no-pager thalassic", description = "Whether the stack that start started runs, since when, and its last words" }
 logs = { cmd = "journalctl --unit=thalassic --follow --lines=200 --output=cat", description = "Follow the log of the stack" }
 build = { cmd = "colcon build --packages-ignore-regex '^(stonefish_.*|sub_sim.*)$'", depends-on = ["_prune-symlinks"], description = "Build the workspace (skips the simulator)" }
-test = { cmd = "colcon test --return-code-on-test-failure --packages-ignore-regex '^(stonefish_.*|sub_sim.*|sub_bringup)$' && colcon test-result --verbose", description = "Run tests (skips the simulator, and sub_bringup, whose tests start it)" }
+test = { cmd = "colcon test --return-code-on-test-failure --packages-ignore-regex '^(stonefish_.*|sub_sim.*|sub_bringup)$' || (colcon test-result --verbose; exit 1)", description = "Run tests (skips the simulator, and sub_bringup, whose tests start it)" }
 clean = { cmd = "find build install log -mindepth 1 -maxdepth 1 -not -name spinnaker_camera_driver -not -name deployed -exec rm -rf {} + 2>/dev/null || true", description = "Remove what was built, but for the FLIR driver's SDK, which takes the internet" }
 
 [activation]
