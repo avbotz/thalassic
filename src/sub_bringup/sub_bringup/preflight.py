@@ -365,9 +365,9 @@ def main(argv=None) -> int:
     parser.add_argument("--seconds", type=float, default=5.0, help="how long to listen")
     parser.add_argument("--root", type=Path, default=workspace.root(), help="the workspace")
     parser.add_argument("--file", type=Path, default=RUN_ENV, help=argparse.SUPPRESS)
-    args, ros_args = parser.parse_known_args(argv)
+    args = parser.parse_args(argv)
 
-    rclpy.init(args=ros_args)
+    rclpy.init(args=[])
     node = Listener(args.robot, args.sim, streams(load_vehicle(args.robot), args.sim))
     try:
         results = check(node, args)
