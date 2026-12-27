@@ -7,12 +7,14 @@
 
 using namespace std::chrono_literals;
 
+namespace sub_sim_sensors {
+
 namespace {
 constexpr auto OPENING_TIME = 200ms;  // for the servo to turn as far as the tube
 // [N], for the 0.1 s after which the actuator's watchdog in layout.scn.j2 ends it. Drag stops the 16 g torpedo after
 // about 1.7 m, and range grows only with the log of the impulse.
 constexpr double LAUNCH_FORCE = 2.5;
-}  // anonymous namespace
+}  // namespace
 
 SimTorpedoLauncher::SimTorpedoLauncher(const rclcpp::NodeOptions& options) : Node("sim_torpedo_launcher", options) {
     for (size_t i = 0; i < tubes_.size(); ++i) {
@@ -74,4 +76,6 @@ void SimTorpedoLauncher::release(size_t id, const rmw_request_id_t& header) {
     });
 }
 
-RCLCPP_COMPONENTS_REGISTER_NODE(SimTorpedoLauncher)
+}  // namespace sub_sim_sensors
+
+RCLCPP_COMPONENTS_REGISTER_NODE(sub_sim_sensors::SimTorpedoLauncher)

@@ -1,5 +1,5 @@
-#ifndef SIM_DVL_REMAPPER_HPP_
-#define SIM_DVL_REMAPPER_HPP_
+#ifndef SUB_SIM_SENSORS_SIM_DVL_REMAPPER_HPP_
+#define SUB_SIM_SENSORS_SIM_DVL_REMAPPER_HPP_
 
 #include "geometry_msgs/msg/twist_with_covariance_stamped.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -10,12 +10,14 @@
 #include <random>
 #include <string>
 
+namespace sub_sim_sensors {
+
 // Stonefish DVL -> what the Water Linked driver publishes: dvl/velocity (EKF) and altitude (range to the bottom), off
 // as a run's errors have it. Readings without bottom lock are dropped, as on the vehicle.
 class SimDVLRemapper : public rclcpp::Node {
    public:
     explicit SimDVLRemapper(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
-    void dvl_callback(const stonefish_ros2::msg::DVL::SharedPtr msg);
+    void dvl_callback(const stonefish_ros2::msg::DVL& msg);
 
    private:
     bool in_gap(double t);
@@ -30,4 +32,6 @@ class SimDVLRemapper : public rclcpp::Node {
     rclcpp::Publisher<sensor_msgs::msg::Range>::SharedPtr altitude_publisher_;
 };
 
-#endif  // SIM_DVL_REMAPPER_HPP_
+}  // namespace sub_sim_sensors
+
+#endif  // SUB_SIM_SENSORS_SIM_DVL_REMAPPER_HPP_

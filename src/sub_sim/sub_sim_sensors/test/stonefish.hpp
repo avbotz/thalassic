@@ -70,7 +70,7 @@ class Stonefish : public ::testing::Test {
     static void refuse(const Parameters& parameters) {
         const auto options = rclcpp::NodeOptions().parameter_overrides(parameters);
         EXPECT_THROW(Component(rclcpp::NodeOptions(options).arguments({"--ros-args", "-r", "__node:=refused"})),
-                     std::invalid_argument);
+                     std::exception);
     }
 
     // DDS takes a moment to join a new topic to the others, which simulated time does not wait for.

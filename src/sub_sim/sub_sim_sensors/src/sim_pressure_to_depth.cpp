@@ -11,10 +11,12 @@
 #include <stdexcept>
 #include <vector>
 
+namespace sub_sim_sensors {
+
 namespace {
 constexpr double WATER = 1000.0 * 9.81;   // [Pa] a metre deep
 constexpr double ATTITUDE_TIMEOUT = 0.5;  // [s]
-}  // anonymous namespace
+}  // namespace
 
 SimPressureToDepth::SimPressureToDepth(const rclcpp::NodeOptions& options) : Node("sim_pressure_to_depth", options) {
     frame_id_ = this->declare_parameter("frame_id", "odom");
@@ -30,7 +32,7 @@ SimPressureToDepth::SimPressureToDepth(const rclcpp::NodeOptions& options) : Nod
         "odometry/filtered", 10, [this](const nav_msgs::msg::Odometry& msg) { odometry_ = msg; });
     pressure_sub_ = this->create_subscription<sensor_msgs::msg::FluidPressure>(
         "sim/pressure", 5, [this](const sensor_msgs::msg::FluidPressure& msg) { pressure_callback(msg); });
-    publisher_ = this->create_publisher<nav_msgs::msg::Odometry>("odometry/depth", rclcpp::SensorDataQoS());
+    publisher_ = this->create_publisher<nav_msgs::msg::Odometry>("odometry/depth", rclcpp::SystemDefaultsQoS());
 }
 
 double SimPressureToDepth::sensor_height(const rclcpp::Time& stamp) const {
@@ -58,4 +60,6 @@ void SimPressureToDepth::pressure_callback(const sensor_msgs::msg::FluidPressure
     publisher_->publish(odom);
 }
 
-RCLCPP_COMPONENTS_REGISTER_NODE(SimPressureToDepth)
+}  // namespace sub_sim_sensors
+
+RCLCPP_COMPONENTS_REGISTER_NODE(sub_sim_sensors::SimPressureToDepth)

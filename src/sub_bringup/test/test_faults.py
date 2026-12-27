@@ -292,7 +292,7 @@ def mend_sensors(node: Node) -> None:
             continue
         request = LoadNode.Request(
             package_name="sub_sim_sensors",
-            plugin_name=plugin,
+            plugin_name=f"sub_sim_sensors::{plugin}",
             node_name=name,
             node_namespace=f"/{ROBOT}",
             parameters=[Parameter(k, value=v).to_parameter_msg() for k, v in parameters.items()],

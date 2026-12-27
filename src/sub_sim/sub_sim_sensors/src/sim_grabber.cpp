@@ -5,23 +5,18 @@
 #include <limits>
 #include <vector>
 
-#include "geometry_msgs/msg/pose.hpp"
 #include "rclcpp_components/register_node_macro.hpp"
-#include "tf2/LinearMath/Quaternion.hpp"
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 
 using namespace std::chrono_literals;
+
+namespace sub_sim_sensors {
 
 namespace {
 constexpr auto JAW_TIME = 300ms;       // from open to closed
 constexpr double CLOSED_ANGLE = 0.8;   // [rad] of the left jaw, the right one's is the negative
 constexpr double GRASP_RADIUS = 0.05;  // [m] how far from the grasp point an object's middle may be
-
-tf2::Transform to_transform(const geometry_msgs::msg::Pose& pose) {
-    const auto& p = pose.position;
-    const auto& q = pose.orientation;
-    return tf2::Transform(tf2::Quaternion(q.x, q.y, q.z, q.w), tf2::Vector3(p.x, p.y, p.z));
-}
-}  // anonymous namespace
+}  // namespace
 
 SimGrabber::SimGrabber(const rclcpp::NodeOptions& options) : Node("sim_grabber", options) {
     joints_ = {this->declare_parameter<std::string>("left_joint", "left_grabber_joint"),
@@ -38,14 +33,14 @@ SimGrabber::SimGrabber(const rclcpp::NodeOptions& options) : Node("sim_grabber",
         graspable.glue = this->create_client<SetBool>(std::format("sim/grasp/{}/glue", name));
         graspable.odometry_sub = this->create_subscription<nav_msgs::msg::Odometry>(
             std::format("/sim/objects/{}/odometry", name), 10, [&graspable](const nav_msgs::msg::Odometry& msg) {
-                const auto& p = msg.pose.pose.position;
-                graspable.position = tf2::Vector3(p.x, p.y, p.z);
+                tf2::fromMsg(msg.pose.pose.position, graspable.position.emplace());
             });
     }
 
     joint_setpoint_pub_ = this->create_publisher<sensor_msgs::msg::JointState>("sim/joint_setpoints", 10);
     vehicle_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
-        "sim/odometry", 10, [this](const nav_msgs::msg::Odometry& msg) { vehicle_ = to_transform(msg.pose.pose); });
+        "sim/odometry", 10,
+        [this](const nav_msgs::msg::Odometry& msg) { tf2::fromMsg(msg.pose.pose, vehicle_.emplace()); });
 
     set_grabber_srv_ = this->create_service<SetGrabber>(
         "set_grabber",
@@ -143,4 +138,6 @@ void SimGrabber::answer(const rmw_request_id_t& header, bool success, const std:
     });
 }
 
-RCLCPP_COMPONENTS_REGISTER_NODE(SimGrabber)
+}  // namespace sub_sim_sensors
+
+RCLCPP_COMPONENTS_REGISTER_NODE(sub_sim_sensors::SimGrabber)

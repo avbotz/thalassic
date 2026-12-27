@@ -6,10 +6,12 @@
 
 using namespace std::chrono_literals;
 
+namespace sub_sim_sensors {
+
 namespace {
 constexpr auto STARTUP = 6s;      // killed at first, while the other nodes start
 constexpr auto ESC_STARTUP = 3s;  // from a release until the ESCs run
-}  // anonymous namespace
+}  // namespace
 
 SimKillSwitch::SimKillSwitch(const rclcpp::NodeOptions& options) : Node("sim_kill_switch", options) {
     // Latched so sub_control gets the current state even if it subscribes late.
@@ -50,4 +52,6 @@ void SimKillSwitch::publish(bool killed) {
     RCLCPP_INFO(this->get_logger(), "kill switch %s", killed ? "ON" : "OFF");
 }
 
-RCLCPP_COMPONENTS_REGISTER_NODE(SimKillSwitch)
+}  // namespace sub_sim_sensors
+
+RCLCPP_COMPONENTS_REGISTER_NODE(sub_sim_sensors::SimKillSwitch)
