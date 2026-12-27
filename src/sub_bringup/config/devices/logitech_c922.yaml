@@ -11,6 +11,7 @@
     # and clips what is beyond them.
     av_device_format: "YUVJ422P"
     io_method: "mmap"
+    .image_raw.compressed.jpeg_quality: 85  # compressed_image_transport's
     camera_name: "logitech_c922_webcam"
 
     # These leave the camera's controls as they are. Autofocus true would turn it on, whatever the rule says.

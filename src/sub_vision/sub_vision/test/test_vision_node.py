@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -15,7 +16,7 @@ from pool import DOWN, FRONT, PLACES, Course, Errors
 from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 from swim import Odometry
-from vehicle import NAMESPACE, Vehicle, matrix_of
+from vehicle import NAMESPACE, Vehicle, matrix_of, stamp_of
 
 from sub_description.domain import own_domain
 from sub_mission_interfaces.msg import MissionStatus
@@ -108,8 +109,9 @@ def test_the_cameras_take_turns_when_there_is_too_much_to_look_at(aboard, monkey
     detect = vision_node.look.detect
 
     def slowly(view, *more):
-        order.append(view.camera)
-        done.acquire()
+        if order or view.camera == FRONT:  # one of the other's may still wait from the start
+            order.append(view.camera)
+            done.acquire()
         return detect(view, *more)
 
     monkeypatch.setattr(vision_node.look, "detect", slowly)
@@ -144,10 +146,14 @@ def test_what_fails_costs_a_picture_and_not_the_node(aboard, monkeypatch):
     picture.encoding, encoding = "of no kind", picture.encoding
     vehicle.until(lambda: vehicle.dropped(FRONT, "failed"), show)
     picture.encoding, unread = encoding, vehicle.dropped(FRONT, "failed")
+
+    def network_failed() -> bool:
+        is_error = vehicle.diagnostics["gate_pose"].level == DiagnosticStatus.ERROR
+        return is_error and vehicle.dropped(FRONT, "failed") > unread
+
     with monkeypatch.context() as gpu:
         gpu.setattr(detector.Runner, "run", lambda *_: 1 / 0)
-        vehicle.until(lambda: vehicle.dropped(FRONT, "failed") > unread + 1, show)
-    assert vehicle.diagnostics["gate_pose"].level == DiagnosticStatus.ERROR
+        vehicle.until(network_failed, show)
     vehicle.look(base)
     assert vehicle.detections[FRONT].detections
     vehicle.wait(4.0)
@@ -215,6 +221,38 @@ def test_a_camera_that_nobody_calibrated_goes_by_its_field_of_view_and_says_so(a
     assert front.level == DiagnosticStatus.WARN and "no camera_info" in front.message
 
 
+@pytest.mark.parametrize(
+    ("off", "says"),
+    [(-45.0, "clock is -4"), (-3.0, "clock is -"), (45.0, "clock is +4")],
+)
+def test_a_camera_whose_stamps_are_off_is_an_error_that_says_to_restart_its_driver(
+    aboard, monkeypatch, off, says
+):
+    """Rather than that no frame is processed, which follows from it."""
+    monkeypatch.setattr("sub_vision.vision_node.BLIND_AFTER", 0.0)
+    vehicle = aboard(Course(FEW))
+    picture, _ = vehicle.pictures[FRONT]
+
+    def show() -> None:
+        picture.header.stamp = stamp_of(vehicle.time + off)
+        vehicle.images[FRONT].publish(picture)
+        vehicle.wait(2.5)
+
+    def report() -> DiagnosticStatus:
+        return vehicle.diagnostics.get("front_camera", DiagnosticStatus())
+
+    vehicle.until(lambda: says in report().message, show)
+    assert report().level == DiagnosticStatus.ERROR and "restart its driver" in report().message
+    # Nor is anything placed by the pose from another moment, of which there is one for 3 s ago
+
+    def count(key: str) -> int:
+        return next((int(value.value) for value in report().values if value.key == key), 0)
+
+    processed, dropped = count("processed"), count("dropped: clock off")
+    vehicle.until(lambda: count("dropped: clock off") >= dropped + 2, show)
+    assert count("processed") == processed
+
+
 # --- Course maps, and what the crew chooses
 
 
@@ -241,7 +279,8 @@ def test_a_missions_run_leaves_one_map_and_the_next_run_goes_by_it(aboard, tmp_p
     assert not vehicle.maps()
     # For the next run, which begins with the release
     path = str(tmp_path / "course.yaml")
-    assert vehicle.set(course_map=path, start_heading=course.bearing).successful
+    assert vehicle.set(course_map=path).successful
+    vehicle.expect_run(course.bearing)
     vehicle.odometry = Odometry()
     vehicle.begin_at(0.0, 0.0, 0.0, new_run=True)
     vehicle.wait(1.0)
@@ -257,8 +296,9 @@ def test_what_the_crew_chooses_during_a_run_is_for_the_next(aboard, tmp_path):
     path.write_text("{sigma: 0.3, gate: {x: 4.0, y: 0.0, yaw: 0.0}, props: {}}")
     vehicle.mission.publish(MissionStatus(state=MissionStatus.RUNNING, start_heading=math.nan))
     vehicle.wait(0.5)
-    assert vehicle.set(course_map=str(path), start_heading=0.5).successful
-    refused = vehicle.set(course_map="none.yaml", start_heading=0.0)
+    assert vehicle.set(course_map=str(path)).successful
+    vehicle.expect_run(0.5)
+    refused = vehicle.set(course_map="none.yaml")
     assert not refused.successful and "none.yaml" in refused.reason
     vehicle.wait(1.0)
     assert not vehicle.told()
@@ -302,24 +342,43 @@ def test_a_wrong_parameter_stops_it_at_the_start(name, value):
         rclpy.shutdown()
 
 
+def test_a_network_that_keeps_failing_ends_the_node_which_says_why(aboard, monkeypatch, capfd):
+    """Launch starts it again."""
+    vehicle, run = aboard(Course(FEW)), detector.Runner.run
+
+    def run_all_but_gate_pose(runner, blob):
+        if "gate" in runner.metadata["names"]:
+            raise RuntimeError("CUDA error 999")
+        return run(runner, blob)
+
+    def show() -> None:
+        vehicle.time += 0.2
+        vehicle.show(FRONT, np.array([0.0, 0.0, -1.1, 0.0]))
+
+    monkeypatch.setattr(detector.Runner, "run", run_all_but_gate_pose)
+    vehicle.until(lambda: not rclpy.ok(), show, every=0.2)
+    [why] = [line for line in capfd.readouterr().err.splitlines() if "FATAL" in line]
+    assert "gate_pose failed" in why and "CUDA error 999" in why
+
+
 def test_without_its_networks_it_runs_and_says_so_until_it_is_interrupted(tmp_path):
     """The whole program, as launch starts it."""
     code = "from sub_vision.vision_node import main; main()"
     arguments = ["--ros-args", "-r", f"__ns:=/{NAMESPACE}", "-p", f"model_dir:={tmp_path}"]
-    program = subprocess.Popen(
-        [sys.executable, "-c", code, *arguments], stderr=subprocess.PIPE, text=True
-    )
-    rclpy.init()
-    try:
-        crew, props = rclpy.create_node("crew", namespace=NAMESPACE), []
-        crew.create_subscription(PropArray, "vision/props", props.append, 10)
-        while not props:
-            assert program.poll() is None
-            rclpy.spin_once(crew, timeout_sec=0.1)
-        program.send_signal(signal.SIGINT)
-        _, said = program.communicate(timeout=15.0)
-    finally:
-        program.kill()
-        rclpy.shutdown()
+    words = [sys.executable, "-c", code, *arguments]
+    with subprocess.Popen(words, stderr=subprocess.PIPE, text=True) as program:
+        try:
+            rclpy.init()
+            crew, props = rclpy.create_node("crew", namespace=NAMESPACE), []
+            crew.create_subscription(PropArray, "vision/props", props.append, 10)
+            deadline = time.monotonic() + 30.0
+            while not props:
+                assert program.poll() is None and time.monotonic() < deadline
+                rclpy.spin_once(crew, timeout_sec=0.1)
+            program.send_signal(signal.SIGINT)
+            _, said = program.communicate(timeout=15.0)
+        finally:
+            program.kill()  # one that is left behind is heard by whoever comes to its domain
+            rclpy.try_shutdown()
     assert program.returncode == 0 and "Traceback" not in said
     assert "gate_pose.onnx" in said and "fetch-weights" in said

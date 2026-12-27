@@ -48,9 +48,11 @@ FAKE_ROS2 = """
 
     if how == "a node dies":
         print("[ERROR] [sub_control-4]: process has died [pid 7, exit code -11]", flush=True)
+    if how == "the mission dies":
+        print("[restart-8] [WARN] [1.2]: Starting the mission again (1 of 3).", flush=True)
     if how == "exits":
         sys.exit(3)
-    if how in ("a node dies", "is silent"):
+    if how in ("a node dies", "the mission dies", "is silent"):
         time.sleep(600)
     report(1.0, "running")
     if how == "hangs":
@@ -72,7 +74,7 @@ def batch(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
     # Whatever is fitted to the real one by now
     vehicle = replace(VEHICLE, devices={}, actuators=Actuators(2, 2, False))
-    monkeypatch.setattr(score, "load_vehicle", lambda _: vehicle)
+    monkeypatch.setattr(score, "load_vehicle", lambda: vehicle)
 
     def run(*arguments: str, out=tmp_path / "out", **courses: list[str]) -> int | str | None:
         monkeypatch.setenv("FAKE", json.dumps(courses))
@@ -100,6 +102,7 @@ def results(out: Path) -> dict[str, dict]:
 
 
 BROKEN = {
+    "A1": (["the mission dies"], "Starting the mission again"),
     "A2": (["a node dies"], "[sub_control-4]: process has died"),
     "B2": (["exits"], "the launch ended by itself (3)"),
     "C1": (["blows up"], "the simulation blew up after 61 s"),
@@ -111,7 +114,7 @@ def test_a_batch_counts_the_runs_that_say_something_about_the_mission(batch, out
     fine = {"C2": ["a node dies", "ends"], "D1": ["is held"], "D2": ["is cut short"]}
     courses = {**{course: tries for course, (tries, _) in BROKEN.items()}, **fine}
     named = ",".join(courses)
-    status = batch("--courses", named, "--seeds", "3,", "--jobs", "6", "rate:=3", **courses)
+    status = batch("--courses", named, "--seeds", "3,", "--jobs", "7", "rate:=3", **courses)
     assert status == 2
     found = results(out)
     for course, (_, why) in BROKEN.items():
@@ -158,7 +161,6 @@ def test_who_asks_for_nothing_gets_a_pool_and_is_told_what_it_assumes(batch, tmp
     expected = {"headless": "true", "mission": "competition", "course": "D1", "seed": "0"}
     expected |= {"conditions": "pool", "pinger": "random", "grabber": "true"}
     assert expected.items() <= arguments.items()
-    assert "quality" not in arguments  # which would win over the conditions
     shown = capsys.readouterr().out
     for part in shown.split("runs to go"):  # what people copy is the table at the end
         assert "  name: pool\n" in part

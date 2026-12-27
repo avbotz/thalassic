@@ -145,6 +145,7 @@ class Vehicle {
     std::function<void(const SetpointMsg &)> on_sent;
     // base_link's frame, from the odometry; the tools' frames share its prefix.
     std::string base_frame;
+    std::string odom_frame;
     rclcpp::Time odometry_stamp{0, 0, RCL_ROS_TIME};
 
    private:

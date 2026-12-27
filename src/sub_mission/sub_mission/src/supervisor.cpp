@@ -269,7 +269,6 @@ std::optional<Checkpoint> Supervisor::progress() const {
 void Supervisor::launch(const std::optional<Checkpoint> &from) {
     const std::string resume = from ? "true" : "false";
     const std::string sim_time = get_parameter("use_sim_time").as_bool() ? "true" : "false";
-    // Named as common_launch.py names `mission` when it runs it directly.
     child = spawn(command(
         "sub_mission", from ? from->arguments : parameters.arguments(),
         {"-p", "checkpoint:=" + checkpoint.string(), "-p", "resume:=" + resume, "-p", "use_sim_time:=" + sim_time}));

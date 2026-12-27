@@ -12,6 +12,8 @@
 
 #include "hull.hpp"
 
+using namespace sub_control;
+
 namespace {
 
 constexpr std::array<int, NUM_DOF> PRIORITY{Z, YAW, PITCH, X, Y, ROLL};

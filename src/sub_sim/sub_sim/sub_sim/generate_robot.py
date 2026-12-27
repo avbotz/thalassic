@@ -74,7 +74,8 @@ def render_robot_scenario(
     """The vehicle's Stonefish model at a pose (in the world, NED).
 
     Stonefish without a GPU takes no scenario with `cameras`. `camera_look` is the front camera's
-    `exposure_compensation` [EV] and `white_balance` gains (red, green, blue; None: as rendered). The
+    `exposure_compensation` [EV] and `white_balance` gains (red, green, blue; None: as rendered), which
+    remora varies for the pictures that it trains with. The
     template's world_pose() places a free body that starts attached to the robot: `pose` in
     base_link_ned, then turned by `rpy` in its own frame.
     """

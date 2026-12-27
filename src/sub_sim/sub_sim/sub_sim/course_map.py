@@ -1,9 +1,9 @@
 """The course map of a simulated course: what a team that measured it would write.
 
-    ros2 run sub_sim course_map M1 > src/sub_bringup/config/courses/sim_M1.yaml
+    ros2 run sub_sim course_map M1 > maps/M1.yaml
 
 The positions are the scenario template's, before the launch moves the props at random: a map is as
-far off as the real ones are. sim_launch.py makes the one of its course; M1's is there as an example.
+far off as the real ones are. sim_launch.py makes the one of its course.
 """
 
 import argparse

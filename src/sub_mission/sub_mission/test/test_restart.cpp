@@ -401,7 +401,7 @@ TEST_F(RestartTest, WhatWasSetOutlivesThisProcess) {
     setRole("PILOT");  // refused
     supervisor.reset();
     start();
-    EXPECT_EQ(role(), "SEARCH") << "as run_config reads it back";
+    EXPECT_EQ(role(), "SEARCH") << "as ros2 param get reads it back";
     release(100);
     ASSERT_TRUE(started(1));
     for (const char *said :
@@ -467,7 +467,7 @@ TEST(MissionParametersTest, NameWhatIsWrong) {
              {"groot_port", [](auto &parameters) { parameters.groot_port = 65535; }},
              {"floor", [](auto &parameters) { parameters.floor = -0.3; }},
              {"ceiling", [](auto &parameters) { parameters.ceiling = 0.5; }},
-             {"start_heading", [](auto &parameters) { parameters.start_heading = INFINITY; }},
+             {"start_heading", [](auto &parameters) { parameters.start_heading = 180.0; }},
              {"left_role", [](auto &parameters) { parameters.left_role = "LEFT"; }},
              {"sizes", [](auto &parameters) { parameters.sizes[0] = "gate_lane wide"; }},
              {"gate_lane", [](auto &parameters) { parameters.sizes.erase(parameters.sizes.begin()); }}}) {

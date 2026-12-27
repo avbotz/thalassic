@@ -98,7 +98,7 @@ def test_a_run_ends_with_its_mission(referee, states, silence, ended):
 
 
 def test_the_next_run_is_the_next_missions(referee):
-    """Whose role run_config may have changed, and which takes a while to start."""
+    """Whose role the crew may have changed, and which takes a while to start."""
     pilot = referee()
     pilot.judge.mission(WAITING, role="SEARCH")
     pilot.judge.mission(RUNNING, task="slalom")

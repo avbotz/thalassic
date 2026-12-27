@@ -14,6 +14,8 @@
 
 #include <Eigen/Geometry>
 
+namespace sub_control {
+
 // Clock seconds. Infinite if no stamp or more than `max_lead` ahead (clock went back, or an unsynced sender clock
 // like the DVL's), zero if slightly ahead.
 double message_age(const std::optional<double>& stamp, double now, double max_lead);
@@ -97,5 +99,7 @@ class RunMarker {
    private:
     std::filesystem::path path_;
 };
+
+}  // namespace sub_control
 
 #endif  // SUB_CONTROL_SAFETY_HPP_

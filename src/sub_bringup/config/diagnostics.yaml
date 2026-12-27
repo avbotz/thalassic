@@ -1,35 +1,36 @@
-# Groups /diagnostics into /diagnostics_agg. Items are named "<node name>: <task>".
+# Groups /diagnostics into /diagnostics_agg. Items are named "<node name>: <task>". One that is `expected` and was never
+# heard is reported as missing.
 /**:
   ros__parameters:
     path: Vehicle
     pub_rate: 1.0
-    control:
+    drivers:
       type: diagnostic_aggregator/GenericAnalyzer
-      path: Control
-      startswith: ["sub_control"]
+      path: Drivers
+      startswith: ["sub_low", "naviguider_imu_driver", "waterlinked_dvl_driver"]
+      expected: ["sub_low: board", "naviguider_imu_driver: imu", "waterlinked_dvl_driver: link"]
       timeout: 3.0
     estimation:
       type: diagnostic_aggregator/GenericAnalyzer
       path: Estimation
       startswith: ["ekf_filter_node"]
+      expected: ["ekf_filter_node: odometry/filtered topic status"]
+      timeout: 3.0
+    control:
+      type: diagnostic_aggregator/GenericAnalyzer
+      path: Control
+      startswith: ["sub_control"]
+      expected: ["sub_control: arming"]
       timeout: 3.0
     vision:
       type: diagnostic_aggregator/GenericAnalyzer
       path: Vision
       startswith: ["sub_vision"]
-      timeout: 5.0
-    acoustics:
-      type: diagnostic_aggregator/GenericAnalyzer
-      path: Acoustics
-      startswith: ["ping_detector", "pinger_locator"]
+      expected: ["sub_vision: front_camera", "sub_vision: down_camera", "sub_vision: networks"]
       timeout: 5.0
     recording:
       type: diagnostic_aggregator/GenericAnalyzer
       path: Recording
       startswith: ["recorder"]
+      expected: ["recorder: bag"]
       timeout: 5.0
-    drivers:
-      type: diagnostic_aggregator/GenericAnalyzer
-      path: Drivers
-      startswith: ["sub_low", "naviguider_imu", "waterlinked_dvl", "down_camera"]
-      timeout: 3.0

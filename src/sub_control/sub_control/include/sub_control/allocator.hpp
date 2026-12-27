@@ -7,6 +7,8 @@
 
 #include <Eigen/Dense>
 
+namespace sub_control {
+
 // In base_link (FLU).
 struct ThrusterGeometry {
     Eigen::Vector3d position{Eigen::Vector3d::Zero()};    // [m]
@@ -79,5 +81,7 @@ struct ThrusterOutput {
 // slew-limits from `previous`, and reports the wrench the commands really produce (for anti-windup).
 ThrusterOutput drive_thrusters(const ThrusterAllocator& allocator, const Vector6d& wrench,
                                const ThrusterSettings& settings, const ThrusterArray& previous, double dt);
+
+}  // namespace sub_control
 
 #endif  // SUB_CONTROL_ALLOCATOR_HPP_

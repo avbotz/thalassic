@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 import yaml
 from pilot import GAME, VEHICLE, Pilot
-from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data as IMAGES
 from sensor_msgs.msg import CameraInfo, Range
 from std_msgs.msg import Header
@@ -71,6 +70,13 @@ class Vision:
         return tuple(np.subtract(seen, min(true, key=lambda place: math.dist(place, seen))))
 
 
+@pytest.fixture
+def perfect(tmp_path):
+    """Conditions in which the networks make no mistakes."""
+    (tmp_path / "perfect.yaml").write_text("like: ideal\nnetworks: {quality: perfect}")
+    return tmp_path / "perfect.yaml"
+
+
 def everywhere(places) -> list:
     """From where all of the course can be seen."""
     octagon, bins = places["octagon"], [places[f"bin_{role}_1"] for role in GAME.roles]
@@ -86,9 +92,9 @@ def everywhere(places) -> list:
     ]
 
 
-def test_every_prop_is_where_the_vehicle_believes_it_to_be(world):
+def test_every_prop_is_where_the_vehicle_believes_it_to_be(world, perfect):
     """The mission is not given the truth: odometry that is wrong puts the props just as wrong."""
-    vision = Vision(world, quality="perfect")
+    vision = Vision(world, conditions=perfect)
     vision.world.odom = at(0.4, -0.2, 0.0, 0.1) @ vision.world.odom
     moved = vision.places["object_SEARCH_1"] = vision.places["object_SEARCH_1"] @ at(0.05, 0.1)
     height = GAME.props["table"]["objects"]["jar"]["height"]
@@ -114,8 +120,10 @@ ASIDE = FROM_LENS * math.tan(math.radians(2.0))
         ({"front_late": 0.4}, (0.12, 0.0, 0.0)),  # it has gone on by then, at 0.3 m/s
     ],
 )
-def test_a_camera_unlike_its_description_puts_props_beside_where_they_are(world, wrong, off):
-    vision = Vision(world, errors=Errors(**wrong), quality="perfect")
+def test_a_camera_unlike_its_description_puts_props_beside_where_they_are(
+    world, perfect, wrong, off
+):
+    vision = Vision(world, errors=Errors(**wrong), conditions=perfect)
     vision.look_at_the_board()
     assert vision.off("opening_SURVEY_large") == pytest.approx(off, abs=0.025)
 
@@ -135,10 +143,10 @@ def test_detections_come_as_from_the_vehicles_networks(world):
     assert {"torpedo_board", "opening"} <= found
 
 
-def test_with_rendered_cameras_detections_are_of_their_images(world):
+def test_with_rendered_cameras_detections_are_of_their_images(world, perfect):
     """A viewer draws them on the image with the same stamp. One is taken between two samples of the
     vehicle's pose."""
-    vision = Vision(world, quality="perfect", rendered="true")
+    vision = Vision(world, conditions=perfect, rendered="true")
     images, tell = [], vision.world.vehicle
 
     def image_and_pose(t: float, pose) -> None:
@@ -156,8 +164,8 @@ def test_with_rendered_cameras_detections_are_of_their_images(world):
     assert vision.off("opening_SURVEY_large") == pytest.approx((0.0, 0.0, 0.0), abs=0.004)
 
 
-def test_a_pose_reset_carries_the_props_over_and_a_new_run_forgets_them(world):
-    vision = Vision(world, quality="perfect")
+def test_a_pose_reset_carries_the_props_over_and_a_new_run_forgets_them(world, perfect):
+    vision = Vision(world, conditions=perfect)
     vision.look_at_the_board()
     vision.world.pose_reset(at(1.0, 0.5, 0.0, 0.3))
     assert vision.off("torpedo_board") == pytest.approx((0.0, 0.0, 0.0), abs=0.02)
@@ -172,41 +180,37 @@ def mapped(world, tmp_path):
     """Nothing is recognised: what is known of the props is the course map's."""
     (tmp_path / "map.yaml").write_text(yaml.safe_dump(course_map("D1")))
     told = {"conditions": "dark", "course_map": tmp_path / "map.yaml"}
-    return lambda heading: Vision(world, **told, start_heading=heading)
+    return Vision(world, **told)
 
 
 def test_the_start_heading_says_where_the_gate_is(mapped):
-    """The mission's if it has one, else the parameter's, which during a run is for the next."""
-    vision = mapped(2.0)
+    """By mission/status: a running mission's for this run, and WAITING for the next."""
+    vision = mapped
 
-    def bearing(at_the_release=True) -> float:
+    def bearing(at_the_release=False) -> float:
         if at_the_release:
             vision.world.pose_reset()
         x, y, _ = vision.place("gate").xyz
         return math.atan2(y, x)
 
-    def tell(heading: float) -> None:
-        [result] = vision.world.under_test.set_parameters(
-            [Parameter("start_heading", value=heading)]
-        )
-        assert result.successful
+    def tell(state: int, heading: float) -> None:
+        vision.world.mission(state, start_heading=heading)
         vision.pilot.wait(0.4)
 
-    assert bearing() == pytest.approx(2.0)
-    tell(1.0)
-    assert bearing(at_the_release=False) == pytest.approx(1.0)
-    vision.world.mission(RUNNING, start_heading=math.nan)
-    tell(0.5)
-    assert bearing(at_the_release=False) == pytest.approx(1.0)
-    vision.world.mission(RUNNING, start_heading=0.25)
-    vision.world.mission(WAITING, start_heading=3.0)  # which is about the next release
-    vision.pilot.wait(0.4)
-    assert bearing(at_the_release=False) == pytest.approx(0.25)
-    assert bearing() == pytest.approx(0.5)
+    tell(WAITING, 2.0)
+    assert bearing(at_the_release=True) == pytest.approx(2.0)
+    tell(WAITING, 1.0)
+    assert bearing() == pytest.approx(1.0)
+    tell(RUNNING, 0.25)
+    tell(WAITING, 3.0)
+    assert bearing() == pytest.approx(0.25)
+    assert bearing(at_the_release=True) == pytest.approx(3.0)
 
 
 def test_props_become_unsure_while_the_dvl_is_silent(mapped):
-    vision = mapped(0.0)
+    vision = mapped
+    vision.world.mission(WAITING, start_heading=0.0)
+    vision.pilot.wait(0.4)
 
     def grown(seconds: float, dvl: bool) -> float:
         """By how much the variance of the octagon's place grows meanwhile."""

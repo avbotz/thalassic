@@ -29,14 +29,21 @@
   <depend>sub_vision</depend>
   <depend>sub_vision_interfaces</depend>
   <depend>tf2_ros_py</depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>rclcpp_components</exec_depend>
+  <exec_depend>rosbag2_py</exec_depend>
+  <exec_depend>rosgraph_msgs</exec_depend>
+  <exec_depend>stonefish_ros2</exec_depend>
+  <!-- What the simulator and the vehicle both run -->
+  <exec_depend>sub_bringup</exec_depend>
   <!-- The thrusters' thrust curve (data/t200_thrust.csv) -->
   <exec_depend>sub_control</exec_depend>
-  <!-- `score` also launches sub_bringup, which depends on this package -->
+  <exec_depend>sub_sim_sensors</exec_depend>
+  <exec_depend>tf_transformations</exec_depend>
 
-  <test_depend>launch</test_depend>
-  <test_depend>launch_ros</test_depend>
+  <test_depend>composition_interfaces</test_depend>
   <test_depend>python3-pytest</test_depend>
-  <test_depend>tf_transformations</test_depend>
 
   <export>
     <build_type>ament_python</build_type>

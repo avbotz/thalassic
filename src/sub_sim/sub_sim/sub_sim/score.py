@@ -18,6 +18,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import signal
 import statistics
@@ -34,15 +35,15 @@ from pathlib import Path
 
 import yaml
 
-from sub_description.domain import NoDomain, own_domain
+from sub_description.domain import own_domain
 from sub_description.vehicle import load_vehicle
 from sub_sim.conditions import Conditions, pretended
 from sub_sim.referee import BLEW_UP
-from sub_sim.simulated_detector import QUALITIES
 
 START_TIMEOUT = 90.0  # [s] for the simulator's first odometry
 STALL_TIMEOUT = 30.0  # [s] without simulated progress
-DIED = "process has died"  # what ros2 launch says of a node that did
+# What ros2 launch says of a node that died, and sub_mission_restart of a mission that died in a run
+DIED = re.compile("process has died|Starting the mission again")
 MARK = "SUB_SIM_SCORE_RUN"  # in the environment of all that a run starts
 TASKS = ("gate", "slalom", "bins", "torpedoes", "octagon", "home", "pinger", "time")
 ENOUGH = 24  # runs, before their mean and their worst say what to expect
@@ -157,7 +158,7 @@ def watch(
         with open(log, errors="replace") as lines:
             lines.seek(read)
             for line in lines:
-                if DIED in line:
+                if DIED.search(line):
                     raise Broken(line.strip())
             read = lines.tell()
         report = json.loads(scores.read_text()) if scores.exists() else None
@@ -210,7 +211,6 @@ class Batch:
             "pinger": args.pinger,
             "hydrophones": "pings",  # finding them in samples takes as much CPU as the mission
             "conditions": args.conditions,
-            **({"quality": args.quality} if args.quality else {}),
             "realtime_factor": args.realtime_factor,
             "score_dir": folder,
             # Nobody watches
@@ -221,7 +221,7 @@ class Batch:
         return [
             "ros2",
             "launch",
-            "sub_bringup",
+            "sub_sim",
             "sim_launch.py",
             *arguments,
             *args.launch_arguments,
@@ -241,7 +241,7 @@ class Batch:
             folder = self.out / (run.name if attempt == 1 else f"{run.name}_again")
             try:
                 report = self.attempt(run, folder)
-            except (Broken, NoDomain) as why:
+            except Broken as why:
                 broken.append(str(why))
                 self.say(f"{run.name}: {why}" + (", trying again" if attempt == 1 else ""))
                 continue
@@ -396,10 +396,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--conditions",
         default="pool",
-        help="what is off: pool, ideal, dark (config/conditions), or a file of your own",
-    )
-    parser.add_argument(
-        "--quality", choices=[*QUALITIES], help="of the networks, if not the conditions'"
+        help="what is off, and what the networks find: pool, ideal, dark (config/conditions), or a "
+        "file of your own",
     )
     parser.add_argument(
         "--jobs", type=int, default=1, help="runs at a time: each takes some 3 cores"
@@ -426,7 +424,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     if bad := [argument for argument in args.launch_arguments if ":=" not in argument]:
         parser.error(f"not name:=value: {' '.join(bad)}")
     # They would be told to the launch, and not to who reads the table
-    for name in ("mission", "pinger", "conditions", "quality"):
+    for name in ("mission", "pinger", "conditions"):
         if any(argument.startswith(f"{name}:=") for argument in args.launch_arguments):
             parser.error(f"say --{name} instead of {name}:=")
     if args.out is None:
@@ -439,16 +437,14 @@ def settings(args: argparse.Namespace) -> dict:
     """What a score is made with besides the runs themselves, as JSON gives it back. Two scores compare
     if they have the same."""
     given = dict(argument.split(":=", 1) for argument in args.launch_arguments)
-    vehicle = load_vehicle(given.get("robot_name", "marlin_v3"))
-    conditions = Conditions.load(args.conditions, {**given, "quality": args.quality or ""})
+    vehicle = load_vehicle()
+    conditions = Conditions.load(args.conditions, given)
     told = {
         "mission": args.mission,
         "pinger": args.pinger,
         # Recorded or not, a run is the same
         "launch_arguments": [
-            argument
-            for argument in args.launch_arguments
-            if not argument.startswith(("record:=", "bag_dir:="))
+            argument for argument in args.launch_arguments if not argument.startswith("record:=")
         ],
         "vehicle": vehicle.name,
         "fitted": vehicle.capabilities,

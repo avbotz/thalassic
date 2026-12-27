@@ -1,222 +1,156 @@
-"""The recorder, once with a real `ros2 bag record`, else with a stand-in for it."""
+"""The recorder, with the real `ros2 bag record`."""
 
-import importlib.util
 import os
-import signal
+import shutil
+import subprocess
+import sys
 import time
-from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import rclpy
+import rosbag2_py
+from diagnostic_msgs.msg import DiagnosticStatus
 from diagnostic_updater import DiagnosticStatusWrapper
-from geometry_msgs.msg import TransformStamped
-from std_msgs.msg import Bool, String
-from tf2_msgs.msg import TFMessage
+from rclpy.parameter import Parameter
+from rclpy.qos import QoSDurabilityPolicy, QoSProfile
+from rclpy.serialization import deserialize_message
+from std_msgs.msg import Bool, Int64
 
-from sub_bringup import recorder
-from sub_bringup.recorder import LATCHED, Recorder, Runs, new_folder
-from sub_mission_interfaces.msg import MissionStatus
+from sub_bringup import recorder as module
+from sub_bringup.recorder import Recorder
 
-SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "bags.py"
-spec = importlib.util.spec_from_file_location("bags", SCRIPT)
-bags = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(bags)
-
-
-pytestmark = pytest.mark.usefixtures("own_domain")  # a stack already running is not recorded
-
-
-def test_what_is_a_run():
-    runs = Runs()
-    # Released from the start: sub_control does not arm either.
-    assert runs.switched(False) == "" and runs.switched(True) == ""
-    assert runs.switched(False) == "released" and runs.switched(False) == ""
-    # However short the kill was
-    assert runs.switched(True) == "killed" and runs.switched(True) == ""
-    assert runs.switched(False) == "released"
-
-
-def test_two_boots_at_the_same_time_make_two_bags(tmp_path):
-    now = datetime(2027, 8, 1, 9, 30)
-    first = new_folder(tmp_path, "marlin_v3_gate", now)
-    assert first.name == "2027-08-01_09-30-00_marlin_v3_gate"
-    first.mkdir()
-    assert new_folder(tmp_path, "marlin_v3_gate", now).name == f"{first.name}_2"
-    assert new_folder(tmp_path, "", now).name == "2027-08-01_09-30-00"
+PATIENCE = 15.0  # [s]
 
 
 @pytest.fixture
-def make(tmp_path, monkeypatch):
-    """A recorder with parameters, whose bags are in tmp_path."""
-    nodes = []
-    monkeypatch.setattr(Recorder, "_free", lambda _: 100e9)
-
-    def make(**parameters):
-        given = {"bag_dir": tmp_path / "bags", "label": "marlin_v3"} | parameters
-        words = [w for name, value in given.items() for w in ("-p", f"{name}:={value}")]
-        rclpy.init(args=["--ros-args", "-r", "__ns:=/marlin_v3", *words])
-        nodes.append(Recorder())
-        return nodes[-1]
-
-    yield make
-    for node in nodes:
-        node.stop()
-        node.destroy_node()
-        rclpy.shutdown()
+def folder(tmp_path, monkeypatch) -> Path:
+    monkeypatch.setattr(module, "BAGS", tmp_path / "bags")
+    return tmp_path / "bags"
 
 
 @pytest.fixture
-def stand_in(monkeypatch):
-    """For `ros2 bag record`: it only makes the folder."""
-    script = 'mkdir -p "$1"; trap "exit 0" TERM; while :; do sleep 0.05; done'
-    monkeypatch.setattr(
-        Recorder, "command", lambda _, bag: ["bash", "-c", script, "bash", str(bag)]
-    )
+def recorder(own_domain, folder):
+    rclpy.init(args=["--ros-args", "-p", "record:=true", "-p", "exclude_regex:=/secret$"])
+    recorder = Recorder()
+    yield recorder
+    recorder.stop()
+    rclpy.shutdown()
 
 
-def report(node) -> DiagnosticStatusWrapper:
-    return node._diagnose(DiagnosticStatusWrapper())
+@pytest.fixture
+def switch(recorder):
+    """The kill switch: True kills."""
+    latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
+    publisher = recorder.create_publisher(Bool, "kill_switch", latched)
+    return lambda killed: publisher.publish(Bool(data=killed))
 
 
-def test_it_does_not_start_on_a_nearly_full_disk(make, stand_in, monkeypatch, tmp_path):
-    monkeypatch.setattr(Recorder, "_free", lambda _: 9.9e9)
-    node = make()
-    assert node.process is None
-    assert report(node).level == b"\2" and "9.9 GB free, a bag needs 10" in report(node).message
-    assert not list((tmp_path / "bags").iterdir())
+def wait_for(condition, meanwhile=lambda: time.sleep(0.1)) -> None:
+    end = time.monotonic() + PATIENCE
+    while not condition():
+        assert time.monotonic() < end, "it did not happen"
+        meanwhile()
 
 
-def test_it_stops_before_the_disk_is_full(make, stand_in, monkeypatch):
-    node = make()
-    node.step()
-    assert node.process is not None and report(node).level == b"\0"
-    monkeypatch.setattr(Recorder, "_free", lambda _: 4.9e9)
-    node.step()
-    assert node.process is None and "stopped with 4.9 GB free" in report(node).message
-    node.step()
-    assert node.process is None
-    # There is room again: the next bag needs no restart of the stack.
-    monkeypatch.setattr(Recorder, "_free", lambda _: 100e9)
-    node.step()
-    assert node.process is not None
+def spin(recorder: Recorder, until) -> None:
+    wait_for(until, meanwhile=lambda: rclpy.spin_once(recorder, timeout_sec=0.1))
 
 
-def test_a_folder_that_cannot_be_made_is_said(make, stand_in, tmp_path):
-    """BAG_DIR on a disk that is not plugged in."""
-    (tmp_path / "mnt").write_text("")
-    node = make(bag_dir=tmp_path / "mnt" / "bags")
-    assert node.process is None
-    assert report(node).level == b"\2" and "no bag folder" in report(node).message
+def read(bag: Path) -> dict[str, list[bytes]]:
+    """Its messages by topic."""
+    reader = rosbag2_py.SequentialReader()
+    reader.open_uri(str(bag))
+    messages: dict[str, list[bytes]] = {}
+    while reader.has_next():
+        topic, data, _ = reader.read_next()
+        messages.setdefault(topic, []).append(data)
+    return messages
 
 
-def test_run_config_switches_it(make, stand_in, monkeypatch):
-    """And hears at once how it went."""
-    node = make(record="false")
-    assert node.process is None and report(node).level == b"\1"
-    node.set_parameters([rclpy.Parameter("record", value=True)])
-    assert node.process is not None and node.get_parameter("problem").value == ""
-    node.set_parameters([rclpy.Parameter("record", value=False)])
-    assert node.process is None
-    monkeypatch.setattr(Recorder, "_free", lambda _: 4.9e9)
-    node.set_parameters([rclpy.Parameter("record", value=True)])
-    assert node.process is None and "GB free" in node.get_parameter("problem").value
+def report(recorder: Recorder) -> tuple[bytes, str]:
+    status = recorder._diagnose(DiagnosticStatusWrapper())
+    return status.level, status.message
 
 
-def test_the_metadata_does_not_claim_the_role_of_later_runs(make, monkeypatch):
-    monkeypatch.setattr(Recorder, "start", lambda _: None)
-    node = make(custom_data="[role=SURVEY, gains=control/gains.yaml]")
-    command = node.command(Path("bag"))
-    said = command[command.index("--custom-data") + 1 :]
-    assert said[:2] == ["launched_role=SURVEY", "gains=control/gains.yaml"]
+def test_each_run_is_whole_in_a_bag_of_its_own(recorder, switch, folder):
+    counts, secret = (recorder.create_publisher(Int64, name, 100) for name in ("count", "secret"))
+    counted = 0
+
+    def count() -> None:
+        nonlocal counted
+        counted += 1
+        counts.publish(Int64(data=counted))
+        secret.publish(Int64())
+
+    recorder.create_timer(0.02, count)
+    switch(True)
+    runs = []
+    for _ in range(2):
+        spin(recorder, lambda: counts.get_subscription_count() == 1)
+        spin(recorder, lambda start=counted: counted > start + 20)
+        bag, count_at_release = recorder.bag, counted
+        switch(False)
+        spin(recorder, lambda: not recorder.killed)
+        spin(recorder, lambda start=counted: counted > start + 50)
+        assert recorder.bag == bag, "the release ended the bag"
+        switch(True)
+        runs.append((bag, count_at_release, counted))
+        spin(recorder, lambda bag=bag: recorder.bag != bag)
+
+    for bag, count_at_release, count_at_kill in runs:
+        messages = read(bag)
+        found = [deserialize_message(data, Int64).data for data in messages["/count"]]
+        assert found == list(range(found[0], found[-1] + 1)), "some were lost"
+        assert found[0] < count_at_release and found[-1] >= count_at_kill
+        assert "/secret" not in messages
+        assert (bag / "released").exists() and (bag / "changes.diff").exists()
+    recorder.stop()
+    assert not (recorder.bag / "released").exists(), "the wait after the last run passes for one"
 
 
-def test_a_recorder_that_died_is_replaced(make, stand_in):
-    node = make()
-    first = node.bag
-    while not first.exists():
-        time.sleep(0.01)
-    node.process.send_signal(signal.SIGKILL)
-    node.process.wait()
-    node.step()
-    assert node.process is None and "ended by itself" in report(node).message
-    node.retry_at = 0.0
-    node.step()
-    assert node.process is not None and node.bag != first
+def test_it_records_only_while_it_is_told_to(recorder, folder):
+    recorder.set_parameters([Parameter("record", value=False)])
+    spin(recorder, lambda: report(recorder)[0] == DiagnosticStatus.WARN)
+    assert not any(folder.iterdir())
+    recorder.set_parameters([Parameter("record", value=True)])
+    spin(recorder, lambda: any(folder.glob("*/*.mcap")))
+    recorder.set_parameters([Parameter("record", value=False)])
+    spin(recorder, lambda: any(folder.glob("*/metadata.yaml")))
 
 
-def test_a_split_that_nobody_told_of(make, stand_in, monkeypatch):
-    """Else its mark would be taken for the next split's, and so on to the end of the bag."""
-    monkeypatch.setattr(recorder, "SPLIT_TOLD", 0.0)
-    node = make()
-    for name in ("b_9.mcap", "b_10.mcap"):
-        node.bag.mkdir(exist_ok=True)
-        (node.bag / name).touch()
-    for killed in (True, False):
-        node._on_kill_switch(Bool(data=killed))
-    node.step()
-    assert "released" in (node.bag / "runs.txt").read_text() and not node.marks
-    # One that never got past waiting is still named.
-    waiting = MissionStatus(state=MissionStatus.WAITING, mission="gate", role="SEARCH")
-    node._on_mission_status(waiting)
-    node._on_kill_switch(Bool(data=True))
-    node.step()
-    lines = (node.bag / "runs.txt").read_text().splitlines()
-    assert [line.split("\t")[2] for line in lines] == ["b_10.mcap", "b_9.mcap"]
-    assert lines[1].endswith("\tgate SEARCH")
-    # A release without one, as to try the kill switch, is a run too.
-    node._on_mission_status(MissionStatus(state=MissionStatus.WAITING, mission="", role="SURVEY"))
-    for killed in (False, True):
-        node._on_kill_switch(Bool(data=killed))
-        node.step()
-    assert (node.bag / "runs.txt").read_text().endswith("\tno mission\n")
+def test_a_recording_does_not_outlive_its_node(own_domain, tmp_path):
+    """It would go on without the limit on the disk's space, and beside the next one."""
+    (tmp_path / "install/share").mkdir(parents=True)
+    command = [sys.executable, "-m", "sub_bringup.recorder", "--ros-args", "-p", "record:=true"]
+    node = subprocess.Popen(command, env=os.environ | {"PIXI_PROJECT_ROOT": str(tmp_path)})
+    wait_for(lambda: any((tmp_path / "bags").glob("*/*.mcap")))
+    node.kill()
+    node.wait()
+    wait_for(lambda: any((tmp_path / "bags").glob("*/metadata.yaml")))
 
 
-def test_a_run_is_in_files_of_its_own(make):
-    """With the real thing: split at the release and the kill, and each file readable alone."""
-    node = make()
-    stack = rclpy.create_node("stack", namespace="/marlin_v3")
-    switch = stack.create_publisher(Bool, "kill_switch", LATCHED)
-    status = stack.create_publisher(MissionStatus, "mission/status", LATCHED)
-    # The run before was the other role's.
-    status.publish(MissionStatus(state=MissionStatus.STOPPED, mission="gate", role="SURVEY"))
-    stack.create_publisher(String, "robot_description", LATCHED).publish(String(data="<robot/>"))
-    static = stack.create_publisher(TFMessage, "/tf_static", LATCHED)
-    static.publish(TFMessage(transforms=[TransformStamped(child_frame_id="marlin_v3/imu_link")]))
+def test_a_recording_that_hangs_at_its_end_costs_no_later_run(
+    recorder, switch, folder, monkeypatch, tmp_path
+):
+    ros2 = tmp_path / "bin/ros2"
+    ros2.parent.mkdir()
+    ros2.write_text("#!/bin/bash\ntrap '' INT TERM\nmkdir \"$7\"\nwhile :; do sleep 0.1; done\n")
+    ros2.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{ros2.parent}:{os.environ['PATH']}")
+    monkeypatch.setattr(module, "CLOSING_TIME", 0.5)
+    spin(recorder, lambda: recorder.is_recording and recorder.bag.exists())
+    first, hanging = recorder.bag, recorder.process
+    switch(False)
+    spin(recorder, lambda: not recorder.killed)
+    switch(True)
+    spin(recorder, lambda: recorder.is_recording and recorder.bag != first)
+    assert hanging.poll() is not None and (first / "released").exists()
 
-    def spin(until, timeout=30.0):
-        end = time.monotonic() + timeout
-        while not until():
-            assert time.monotonic() < end, "it did not happen"
-            for each in (node, stack):
-                rclpy.spin_once(each, timeout_sec=0.02)
 
-    def marks():
-        path = node.bag / "runs.txt"
-        return path.read_text().splitlines() if path.exists() else []
-
-    try:
-        switch.publish(Bool(data=True))
-        spin(lambda: node.splitter.service_is_ready() and node.mission and node.static_transforms)
-        switch.publish(Bool(data=False))
-        spin(lambda: len(marks()) == 1)
-        assert "SURVEY" not in marks()[0]
-        status.publish(MissionStatus(state=MissionStatus.RUNNING, mission="gate", role="SEARCH"))
-        spin(lambda: "SEARCH" in node.mission)
-        # What run_config has chosen for the release after this run is not this run's.
-        status.publish(MissionStatus(state=MissionStatus.WAITING, mission="gate", role="SURVEY"))
-        spin(lambda: node.next_mission)
-        switch.publish(Bool(data=True))
-        spin(lambda: len(marks()) == 2)
-        assert "Finished" in node.stop()
-    finally:
-        stack.destroy_node()
-
-    files = sorted(path.name for path in node.bag.glob("*.mcap"))
-    assert (node.bag / "metadata.yaml").exists()
-    [run] = bags.runs((node.bag / "runs.txt").read_text(), os.listdir(node.bag))
-    assert run.mission == "gate SEARCH" and run.killed
-    # Without what came before and after it. A slow computer may have been asked for a split twice.
-    assert files[0] not in run.files and files[-1] not in run.files
-    for topic in (b"/tf_static", b"/marlin_v3/robot_description"):
-        assert topic in (node.bag / run.files[0]).read_bytes()
+def test_it_leaves_room_on_the_disk(recorder, folder, monkeypatch):
+    spin(recorder, lambda: any(folder.glob("*/*.mcap")))
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=4e9))
+    spin(recorder, lambda: any(folder.glob("*/metadata.yaml")))
+    assert report(recorder) == (DiagnosticStatus.ERROR, "the disk is nearly full")

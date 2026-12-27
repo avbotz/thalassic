@@ -110,7 +110,7 @@ class SimReferee(Node):
     def __init__(self):
         super().__init__("sim_referee")
         truth = Truth.load(self.declare_parameter("truth_file", "").value)
-        self._vehicle = load_vehicle(self.declare_parameter("robot_name", "marlin_v3").value)
+        self._vehicle = load_vehicle()
         self._base_link = self._vehicle.pose("base_link", "base_link_ned").M
         game = load_game(truth.game)
         role = self.declare_parameter("role", "SURVEY").value
@@ -227,7 +227,7 @@ class SimReferee(Node):
         if msg.state == MissionStatus.RUNNING:
             self._status_at = self._now
         elif msg.state == MissionStatus.WAITING and msg.role in self._referee.game.roles:
-            self._role = msg.role  # run_config may have changed it since the launch
+            self._role = msg.role  # the crew may have changed it since the launch
         elif msg.state in ENDS and self._status_at is not None:
             self._status_at = None
             self._referee.mission_over(self._now, ENDS[msg.state])

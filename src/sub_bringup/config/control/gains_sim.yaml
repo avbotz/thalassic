@@ -1,6 +1,6 @@
 /**:
   ros__parameters:
-    thruster_voltage: 16.0  # V, sim_launch.py's battery_voltage: the simulator's thrusters are not the vehicle's
+    thruster_voltage: 16.0  # V, as sub_sim's render_robot_scenario gives the simulator's thrusters
 
     # [x, y, z, roll, pitch, yaw], base_link FLU (REP-103).
     # Identified from the simulator (identify_model), which does not read this.

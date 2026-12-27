@@ -7,6 +7,8 @@
 #include <cmath>
 #include <numbers>
 
+namespace sub_control {
+
 namespace {
 
 using Curve = std::array<double, THRUST_COMMAND_COUNT>;
@@ -112,3 +114,5 @@ Eigen::Vector3d euler_rates_to_body(const Eigen::Vector3d& rpy, const Eigen::Vec
     const double cp = std::cos(rpy.y());
     return {rates.x() - sp * rates.z(), cr * rates.y() + sr * cp * rates.z(), -sr * rates.y() + cr * cp * rates.z()};
 }
+
+}  // namespace sub_control

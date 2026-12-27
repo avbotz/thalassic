@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import math
 import os
 import signal
-import tempfile
 import threading
 import time
 import traceback
@@ -24,7 +22,6 @@ from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.executors import ExternalShutdownException
 from rclpy.experimental import EventsExecutor
 from rclpy.node import Node
-from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image, Range
@@ -37,11 +34,11 @@ from sub_description.floor import Floor
 from sub_description.game import DEFAULT_GAME, load_game
 from sub_mission_interfaces.msg import MissionStatus
 from sub_vision import detector, look
-from sub_vision.camera import Camera, Frame
+from sub_vision.camera import MAX_CLOCK_ERROR, Camera
 from sub_vision.course import CourseMap
 from sub_vision.detection import View
 from sub_vision.messages import detection_array, prop_array, rotation_matrix
-from sub_vision.models import CAMERAS, Config, Network, workspace_path
+from sub_vision.models import CAMERAS, MAX_FAILURES_IN_A_ROW, Config, Network, workspace_path
 from sub_vision.perception import MAPPED, WRONG_MAP, Perception
 from sub_vision.schedule import Schedule
 from sub_vision_interfaces.msg import DetectionArray, Focus, PropArray
@@ -56,8 +53,6 @@ PROPS_PERIOD = 0.3
 RESET_MARGIN = 0.1
 # A camera is silent, or blind, after this long [s], and a mission gone, which speaks every second
 SILENT_AFTER, BLIND_AFTER, GONE_AFTER = 1.0, 5.0, 3.0
-# A frame that takes this long [s] never ends, not even if it has to open every network again
-STUCK_AFTER = 60.0
 DETECTIONS = {"front": "vision/detections", "down": "vision/detections_down"}
 
 OK, WARN, ERROR = DiagnosticStatus.OK, DiagnosticStatus.WARN, DiagnosticStatus.ERROR
@@ -78,25 +73,15 @@ class VisionNode(Node):
             raise ValueError(f"device '{device}' is not one of {detector.DEVICES}")
         config = Config.load(share / "config" / "models.yaml")
         self._cameras = {
-            name: Camera(
-                name,
-                math.radians(self._fixed(f"{name}_camera.horizontal_fov", 0.0)),
-                self.get_parameter("use_sim_time").value,
-            )
+            name: Camera(name, math.radians(self._fixed(f"{name}_camera.horizontal_fov", 0.0)))
             for name in CAMERAS
         }
         self._gate_within = float(self._fixed("gate_within", 7.0))
-        # What the next run begins with: the crew may choose another map for it, and says after the
-        # coin flip where the gate is from the vehicle's heading at the release [rad], if it knows
-        self._chosen = (
-            self._load(self.declare_parameter("course_map", "").value),
-            self.declare_parameter("start_heading", math.nan).value,
-        )
-        self._perception = self._blank(*self._chosen)
-        # Their choice, for the process that launch starts if this one dies: it has the same parent,
-        # and another launch's has not
-        space = self.get_namespace().replace("/", "_")
-        self._choice = Path(tempfile.gettempdir()) / f"sub_vision_{os.getppid()}{space}.json"
+        # What the next run begins with: the crew may choose another map for it, and tells the mission
+        # after the coin flip where the gate is from the vehicle's heading at the release [rad]
+        self._course = self._load(self.declare_parameter("course_map", "").value)
+        self._start_heading = math.nan  # by mission/status
+        self._perception = self._blank(self._course)
 
         # Before subscribing: opening and warming up takes seconds
         self._networks: list[Network] = []
@@ -123,7 +108,6 @@ class VisionNode(Node):
         # The cameras' frames, and notified of new ones
         self._arrival = threading.Condition()
         self._stopping = False
-        self._looking_since = math.inf  # monotonic [s], when the worker began with a frame
         self._last_camera: Camera | None = None
         self._mapless: Perception | None = None  # the last one that was reported to have no map
         self._last_props = -math.inf
@@ -161,7 +145,6 @@ class VisionNode(Node):
             self.create_subscription(kind, topic, self._guarded(callback), qos)
         self.create_service(Trigger, "vision/save_map", self._save_map)
         self.add_on_set_parameters_callback(self._on_set_parameters)
-        self._take_up()
         self.create_timer(PROPS_PERIOD / 2, self._guarded(self._on_timer))
 
         self._diagnostics = Updater(self, period=2.0)
@@ -183,29 +166,15 @@ class VisionNode(Node):
         """A parameter that only a restart can change."""
         return self.declare_parameter(name, default, ParameterDescriptor(read_only=True)).value
 
-    def _take_up(self) -> None:
-        """What was chosen before a crash, instead of what the launch began with."""
-        if not self._choice.is_file():
-            return
-        try:
-            kept = json.loads(self._choice.read_text())
-            changes = [Parameter(name, value=value) for name, value in kept.items()]
-            result = self.set_parameters_atomically(changes)
-            if not result.successful:  # such as a map that is gone
-                raise ValueError(result.reason)
-            self.get_logger().warn(f"back after a crash, with what was chosen before it: {kept}")
-        except Exception as error:
-            self.get_logger().error(f"what was chosen before a crash is lost: {error}")
-
     @staticmethod
     def _load(course_map: str) -> CourseMap | None:
         """Raises OSError or ValueError if there is no such map."""
         return CourseMap.load(workspace_path(course_map)) if course_map else None
 
-    def _blank(self, course: CourseMap | None, start_heading: float) -> Perception:
+    def _blank(self, course: CourseMap | None) -> Perception:
         """Raises ValueError if the map has props that the game has not."""
         perception = Perception(self._game, course, self._gate_within)
-        perception.set_start_heading(start_heading)
+        perception.set_start_heading(self._start_heading)
         return perception
 
     def _begin(self, blank: Perception) -> None:
@@ -255,7 +224,7 @@ class VisionNode(Node):
         blank = None
         if msg.new_run:
             self._end_run()  # whose mission died, or it would have said so
-            blank = self._blank(*self._chosen)
+            blank = self._blank(self._course)
         with self._lock:
             self._valid_from = Time.from_msg(msg.header.stamp).nanoseconds + int(RESET_MARGIN * 1e9)
             if blank is not None:
@@ -269,11 +238,12 @@ class VisionNode(Node):
         return time.monotonic() - self._ran < GONE_AFTER
 
     def _on_mission_status(self, msg: MissionStatus) -> None:
-        if msg.state == MissionStatus.WAITING and self._mission_runs():
-            return  # sub_mission_restart's, about the release after this run
-        if math.isfinite(msg.start_heading):  # the mission turns to it, whatever our parameter says
-            with self._lock:
-                self._perception.set_start_heading(msg.start_heading)
+        if msg.state == MissionStatus.WAITING:  # about the next release
+            self._start_heading = msg.start_heading
+            if self._mission_runs():
+                return
+        with self._lock:
+            self._perception.set_start_heading(msg.start_heading)
         if msg.state != MissionStatus.RUNNING:
             self._end_run()
         elif not self._killed:  # else its last word is still on the way
@@ -331,34 +301,21 @@ class VisionNode(Node):
         return response
 
     def _on_set_parameters(self, parameters) -> SetParametersResult:
-        """Another map or heading is for the next run: that is now, unless a mission is running."""
+        """Another map is for the next run: that is now, unless a mission is running."""
         told = {parameter.name: parameter.value for parameter in parameters}
-        names = "course_map", "start_heading"
-        if told.keys() & set(names):
-            course, heading = self._chosen
+        if "course_map" in told:
             try:
-                if "course_map" in told:
-                    course = self._load(told["course_map"])
-                chosen = course, told.get("start_heading", heading)
-                blank = self._blank(*chosen)
+                course = self._load(told["course_map"])
+                blank = self._blank(course)
             except Exception as error:
                 return SetParametersResult(successful=False, reason=str(error))
-            self._chosen = chosen
-            now = {name: told.get(name, self.get_parameter(name).value) for name in names}
-            try:
-                self._choice.write_text(json.dumps(now))
-            except OSError as error:  # it is only for after a crash
-                self.get_logger().error(f"a crash would lose this choice: {error}")
+            self._course = course
             if not self._mission_runs():
                 with self._lock:
                     self._begin(blank)
         return SetParametersResult(successful=True)
 
     def _on_timer(self) -> None:
-        if time.monotonic() - self._looking_since > STUCK_AFTER:
-            # In a driver that does not return, which nothing can end but this. Launch starts it anew
-            self.get_logger().fatal(f"stuck in a frame for {STUCK_AFTER:.0f} s: giving up")
-            os._exit(1)
         if self._perception.map_refuted and self._mapless is not self._perception:
             self._mapless = self._perception  # this run's: the next has another
             self.get_logger().error(f"{WRONG_MAP}: going on without it")
@@ -374,6 +331,15 @@ class VisionNode(Node):
         look = self._guarded(self._look)
         while not self._stopping and self.context.ok():
             look()
+            self._end_if_broken()
+
+    def _end_if_broken(self) -> None:
+        """Launch starts the node again, and with it the networks."""
+        for network in self._networks:
+            if network.failures_in_a_row >= MAX_FAILURES_IN_A_ROW:
+                failed = f"{network.name} failed {network.failures_in_a_row} times in a row"
+                self.get_logger().fatal(f"giving up, {failed}: {network.error}")
+                self.context.try_shutdown()
 
     def _look(self) -> None:
         """At the next frame."""
@@ -381,11 +347,9 @@ class VisionNode(Node):
             return
         camera, frame = taken
         dropped = "failed"
-        self._looking_since = time.monotonic()
         try:
             dropped = self._process(camera, frame)
         finally:
-            self._looking_since = math.inf
             if dropped:
                 camera.drop(dropped)
             else:
@@ -393,7 +357,7 @@ class VisionNode(Node):
             if dropped in ("", "not needed"):
                 camera.why, camera.last_attended = dropped, time.monotonic()
 
-    def _next(self) -> tuple[Camera, Frame] | None:
+    def _next(self) -> tuple[Camera, Image] | None:
         """Waits for a frame that can be placed: the front camera's first, unless it had the last
         turn. None once the node stops."""
         began = time.monotonic()
@@ -409,30 +373,30 @@ class VisionNode(Node):
                 self._arrival.wait(0.01 if waiting else 0.5)
         return None
 
-    def _has_pose(self, frame: Frame) -> bool:
+    def _has_pose(self, frame: Image) -> bool:
+        header = frame.header
         try:
             return self._tf.can_transform(
-                self._odom_frame, frame.message.header.frame_id, Time(nanoseconds=frame.time)
+                self._odom_frame, header.frame_id, Time.from_msg(header.stamp)
             )
         except Exception:  # its frame id or stamp is none at all
             return False
 
-    def _process(self, camera: Camera, frame: Frame) -> str:
+    def _process(self, camera: Camera, frame: Image) -> str:
         """Returns why the frame was dropped, or nothing."""
-        if frame.time < self._valid_from:
+        header = frame.header
+        stamp = Time.from_msg(header.stamp)
+        if stamp.nanoseconds < self._valid_from:
             return "before the pose reset"
-        header = frame.message.header
-        pose = self._tf.lookup_transform(
-            self._odom_frame, header.frame_id, Time(nanoseconds=frame.time)
-        ).transform
-        size = frame.message.width, frame.message.height
+        pose = self._tf.lookup_transform(self._odom_frame, header.frame_id, stamp).transform
+        size = frame.width, frame.height
         matrix, distortion = camera.intrinsics(size)
         if matrix is None:
             return "no calibration"
         at = pose.translation
         view = View(
             camera.name,
-            frame.time * 1e-9,
+            stamp.nanoseconds * 1e-9,
             rotation_matrix(pose.rotation),
             np.array([at.x, at.y, at.z]),
             matrix,
@@ -457,14 +421,14 @@ class VisionNode(Node):
             return "failed"
 
         with self._lock:
-            if frame.time < self._valid_from:
+            if stamp.nanoseconds < self._valid_from:
                 return "before the pose reset"
             measured = self._perception.process(view, detections, image, looked_for)
             message = detection_array(header, view, detections, measured)
             self._detections_pub[camera.name].publish(message)
             self._props = self._perception.props(self._now() * 1e-9)
         self._publish_props()
-        camera.ages.append((self._now() - frame.time) * 1e-9)
+        camera.ages.append((self._now() - stamp.nanoseconds) * 1e-9)
         return ""
 
     # Either thread
@@ -482,19 +446,16 @@ class VisionNode(Node):
         now = time.monotonic()
         silent = now - camera.last_received
         blind = now - max(camera.last_attended, camera.appeared)
-        problems = [camera.problem] if camera.problem else []
-        if camera.clock.offset:
-            problems.append(
-                f"its clock is off by {-camera.clock.offset:+.1f} s: restart its driver"
-            )
         if silent > SILENT_AFTER:
             stat.summary(ERROR, "no images" if math.isinf(silent) else f"silent for {silent:.0f} s")
+        elif abs(camera.clock_error) > MAX_CLOCK_ERROR:
+            stat.summary(ERROR, f"its clock is {camera.clock_error:+.1f} s off: restart its driver")
         elif blind > BLIND_AFTER:
             why = camera.why or "too slow"
             stat.summary(ERROR, f"no frame processed for {blind:.0f} s: {why}")
-        elif problems:
+        elif camera.problem:
             # What it measures by its nominal field of view is less exact, but no reason to stay
-            stat.summary(ERROR if camera.clock.offset else WARN, "; ".join(problems))
+            stat.summary(WARN, camera.problem)
         else:
             stat.summary(OK, camera.why or "looking")
         stat.add("received", str(camera.received))
@@ -536,7 +497,6 @@ class VisionNode(Node):
             stat.add(f"skipped: {reason}", str(count))
 
     def destroy_node(self) -> None:
-        self._choice.unlink(missing_ok=True)
         self._stopping = True
         with self._arrival:
             self._arrival.notify()

@@ -14,9 +14,8 @@ from dataclasses import dataclass
 
 import numpy as np
 from builtin_interfaces.msg import Time as Stamp
-from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
+from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.node import Node
-from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Range
@@ -74,11 +73,10 @@ class SimPerception(Node):
             return self.declare_parameter(name, default, ParameterDescriptor(read_only=True)).value
 
         truth = Truth.load(fixed("truth_file", ""))
-        self._vehicle = load_vehicle(fixed("robot_name", "marlin_v3"))
+        self._vehicle = load_vehicle()
         self._base_link = self._vehicle.pose("base_link", "base_link_ned").M
         game = load_game(truth.game)
-        given = {name: fixed(name, "") for name in ("quality", "networks")}
-        networks = Conditions.load(fixed("conditions", "ideal"), given).networks
+        networks = Conditions.load(fixed("conditions", "ideal")).networks
         finds, self._quality = networks.labels(), networks.quality
         self._detector = SimulatedDetector(truth, game, self._quality, truth.seed or 0, finds)
         self._looked_for = {camera: frozenset(labels) for camera, labels in finds.items()}
@@ -93,11 +91,9 @@ class SimPerception(Node):
             self._eyes.append(Eye(camera, camera.off_by(*off), late))
         course_map = fixed("course_map", "")
         self._perception = Perception(game, CourseMap.load(course_map) if course_map else None)
-        # The gate's bearing from the vehicle's heading at the release [rad], as sub_vision's
-        self._start_heading = self.declare_parameter("start_heading", math.nan).value
-        self._perception.set_start_heading(self._start_heading)
+        # The gate's bearing from the vehicle's heading at the next release [rad], by mission/status
+        self._start_heading = math.nan
         self._mission_runs = False
-        self.add_on_set_parameters_callback(self._on_parameters)
 
         self._now = 0.0
         self._poses: deque[tuple[float, Transform]] = deque(maxlen=100)  # the last 2 s
@@ -147,15 +143,6 @@ class SimPerception(Node):
         self.create_subscription(PoseReset, "control/pose_reset", self._on_pose_reset, LATCHED)
         self.create_subscription(MissionStatus, "mission/status", self._on_status, LATCHED)
 
-    def _on_parameters(self, parameters: list[Parameter]) -> SetParametersResult:
-        """Another heading is for the next run: that is now, unless a mission is running."""
-        for parameter in parameters:
-            if parameter.name == "start_heading":
-                self._start_heading = parameter.value
-                if not self._mission_runs:
-                    self._perception.set_start_heading(self._start_heading)
-        return SetParametersResult(successful=True)
-
     def _on_pose_reset(self, msg: PoseReset) -> None:
         self._valid_from = seconds(msg.header.stamp) + RESET_MARGIN
         if msg.new_run:
@@ -166,11 +153,12 @@ class SimPerception(Node):
         self._publish_props()
 
     def _on_status(self, msg: MissionStatus) -> None:
-        if msg.state == MissionStatus.WAITING and self._mission_runs:
-            return  # sub_mission_restart's, about the release after this run
+        if msg.state == MissionStatus.WAITING:  # about the next release
+            self._start_heading = msg.start_heading
+            if self._mission_runs:
+                return
         self._mission_runs = msg.state == MissionStatus.RUNNING
-        if math.isfinite(msg.start_heading):  # the mission turns to it, whatever our parameter says
-            self._perception.set_start_heading(msg.start_heading)
+        self._perception.set_start_heading(msg.start_heading)
 
     def _take(self, eye: Eye, stamp: Stamp) -> None:
         """A picture, if the networks are through with the one before."""

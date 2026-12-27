@@ -1,11 +1,10 @@
-"""A camera as sub_vision sees it: its newest frames, how to read them, calibration and clock."""
+"""A camera as sub_vision sees it: its newest frames, how to read them, and its calibration."""
 
 from __future__ import annotations
 
 import math
 from collections import Counter, deque
 from collections.abc import Callable
-from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -19,40 +18,9 @@ MAX_WAIT, MAX_INFO_WAIT = 0.5, 2.0
 # Frames kept meanwhile, 6 MB each: more than a camera takes in that time at 30 Hz. If the queue
 # reached back less far than odometry lags, no frame would ever be placed
 WAITING = 16
+RESTART_GAP = 2.0  # [s] without frames, after which a camera counts as having begun again
+MAX_CLOCK_ERROR = 1.0  # [s] of a frame's stamp, either way, when it arrives
 DISTORTIONS = ("", "plumb_bob", "rational_polynomial")
-
-
-@dataclass(frozen=True)
-class Frame:
-    """``time`` [ns] is when it was taken by this computer's clock, which its header's stamp may
-    not be."""
-
-    message: Image
-    time: int
-
-
-class Clock:
-    """How far a camera's stamps are off. usb_cam takes the offset of its own clock once, so when
-    chrony steps the system's, as a network appears, all of its stamps stay off by the step and no
-    pose is ever found for its frames."""
-
-    WINDOW, ENOUGH = 2.0, 5  # [s] of frames looked at, and how many
-    BEHIND, AHEAD = 1.0, 0.25  # [s], more than frames are late, or a slow executor's clock is
-    LATENCY = 0.05  # [s] that a frame usually takes to arrive
-
-    def __init__(self):
-        self.offset = 0.0  # [s] to add to a stamp
-        self._delays: deque[tuple[float, float]] = deque()
-
-    def correct(self, stamp: int, now: int, arrived: float) -> int:
-        """``stamp`` by the system's clock, now at ``now`` [ns]; ``arrived`` [s] is monotonic."""
-        self._delays.append((arrived, (now - stamp) * 1e-9))
-        while self._delays[0][0] < arrived - self.WINDOW:
-            self._delays.popleft()
-        delays = [delay for _, delay in self._delays]
-        off = min(delays) > self.BEHIND or max(delays) < -self.AHEAD
-        self.offset = min(delays) - self.LATENCY if off and len(delays) >= self.ENOUGH else 0.0
-        return stamp + int(self.offset * 1e9)
 
 
 def intrinsics(
@@ -81,15 +49,17 @@ def intrinsics(
     return matrix, np.zeros(5), f"{problem}: on its nominal field of view"
 
 
+def _stamp_ns(message: Image) -> int:
+    return Time.from_msg(message.header.stamp).nanoseconds
+
+
 class Camera:
     """``receive`` and ``next`` are called under the same lock."""
 
-    def __init__(self, name: str, horizontal_fov: float, simulated: bool = False):
+    def __init__(self, name: str, horizontal_fov: float):
         self.name = name
-        # Its stamps are right, and a second of them may be over at once
-        self._simulated = simulated
         self.info: CameraInfo | None = None
-        self.clock = Clock()
+        self.clock_error = 0.0  # [s], the last frame's stamp minus the time it arrived
         self.problem = ""  # with its calibration
         self.received = 0
         self.processed = 0
@@ -100,7 +70,7 @@ class Camera:
         # was last processed or not needed
         self.appeared = self.last_received = self.last_attended = -math.inf
         self._horizontal_fov = horizontal_fov
-        self._waiting: deque[Frame] = deque()
+        self._waiting: deque[Image] = deque()
         self._bridge = CvBridge()
 
     @property
@@ -111,18 +81,21 @@ class Camera:
         self.info = message
 
     def receive(self, message: Image, now: int, arrived: float) -> None:
-        if self.last_received < arrived - self.clock.WINDOW:
+        """``now`` [ns] is the node's clock, ``arrived`` [s] monotonic."""
+        if self.last_received < arrived - RESTART_GAP:
             self.appeared = arrived
         self.last_received = arrived
         self.received += 1
-        stamp = Time.from_msg(message.header.stamp).nanoseconds
+        self.clock_error = (_stamp_ns(message) - now) * 1e-9
+        if abs(self.clock_error) > MAX_CLOCK_ERROR:
+            self.drop("clock off")  # there may be a pose at its stamp, from when it was elsewhere
+            return
         if len(self._waiting) == WAITING:
             self._waiting.popleft()
             self.drop("newer came")
-        time = stamp if self._simulated else self.clock.correct(stamp, now, arrived)
-        self._waiting.append(Frame(message, time))
+        self._waiting.append(message)
 
-    def next(self, has_pose: Callable[[Frame], bool], now: int) -> Frame | None:
+    def next(self, has_pose: Callable[[Image], bool], now: int) -> Image | None:
         """The newest frame that can be placed. Later ones wait on, earlier ones are dropped."""
         if self.info is None and self.last_received - self.appeared < MAX_INFO_WAIT:
             return None
@@ -132,7 +105,7 @@ class Camera:
                     self._waiting.popleft()
                     self.drop("newer came")
                 return self._waiting.popleft()
-        while self._waiting and now - self._waiting[0].time > MAX_WAIT * 1e9:
+        while self._waiting and now - _stamp_ns(self._waiting[0]) > MAX_WAIT * 1e9:
             self._waiting.popleft()
             self.drop("no pose")
         return None
@@ -146,9 +119,8 @@ class Camera:
         matrix, distortion, self.problem = intrinsics(self.info, size, self._horizontal_fov)
         return matrix, distortion
 
-    def read(self, frame: Frame) -> np.ndarray:
+    def read(self, message: Image) -> np.ndarray:
         """The image as BGR."""
-        message = frame.message
         if message.encoding == "rgb8" and message.step == 3 * message.width:
             # The front camera's 6 MB, in a fifth of cv_bridge's time
             pixels = np.frombuffer(message.data, np.uint8).reshape(message.height, -1, 3)

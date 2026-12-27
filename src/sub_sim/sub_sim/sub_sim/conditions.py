@@ -107,7 +107,7 @@ class Networks:
 
     def __post_init__(self):
         if self.finds not in FINDS:
-            raise ValueError(f"networks must be one of {', '.join(FINDS)}, not {self.finds!r}")
+            raise ValueError(f"finds must be one of {', '.join(FINDS)}, not {self.finds!r}")
 
     @classmethod
     def of(cls, quality: str, finds: str, **known) -> Networks:
@@ -117,13 +117,6 @@ class Networks:
         preset = QUALITIES[quality]
         labels = {c: {**getattr(preset, c), **known[c]} for c in CAMERAS if c in known}
         return cls(replace(preset, **{**known, **labels}), finds)
-
-    def given(self, quality: str, finds: str) -> Networks:
-        """With what somebody asked for by name instead, if not empty. The configured networks do as
-        well as they were measured, unless they are said to do better."""
-        if quality or (finds == "configured" and self.finds != finds):
-            return Networks.of(quality or "measured", finds or self.finds)
-        return replace(self, finds=finds or self.finds)
 
     def labels(self) -> dict[str, dict[str, bool]]:
         """What SimulatedDetector takes as `finds`."""
@@ -152,7 +145,7 @@ class Conditions:
     @classmethod
     def load(cls, name: str, given: Mapping[str, str] | None = None) -> Conditions:
         """One of config/conditions by its name, or any file by its path. Of `given`, sim_launch.py's
-        arguments, those that are about the same win if they are not empty."""
+        arguments, DX to DYAW and course_map win over it if they are not empty."""
         path, told = _read(name)
         try:
             if missing := {f.name for f in fields(cls)} - {"name", *told}:
@@ -173,7 +166,6 @@ class Conditions:
         return replace(
             conditions,
             props=replace(conditions.props, **jitter),
-            networks=conditions.networks.given(given.get("quality", ""), given.get("networks", "")),
             course_map=given.get("course_map", conditions.course_map),
         )
 
@@ -207,9 +199,8 @@ class Conditions:
         return Errors(**drawn, dvl_gaps=self.dvl.gaps, dvl_gap=self.dvl.gap)
 
 
-def _read(name: str, *by: Path) -> tuple[Path, dict]:
-    """Where it is, and what it says, with all that it leaves out from the one that it is `like`. `by`
-    are those that are like this one."""
+def _read(name: str) -> tuple[Path, dict]:
+    """Where it is, and what it says, with all that it leaves out from the one that it is `like`."""
     presets = Path(get_package_share_directory("sub_sim")) / "config" / "conditions"
     path = next(
         (p for p in (presets / f"{name}.yaml", Path(name).expanduser()) if p.is_file()), None
@@ -217,8 +208,6 @@ def _read(name: str, *by: Path) -> tuple[Path, dict]:
     if path is None:
         there = ", ".join(sorted(p.stem for p in presets.glob("*.yaml")))
         raise ValueError(f"there are no conditions {name!r}: they are {there}, or a file's path")
-    if path in by:
-        raise ValueError(f"{path} is `like` itself")
     try:
         told = yaml.safe_load(path.read_text())
     except yaml.YAMLError as e:
@@ -227,7 +216,7 @@ def _read(name: str, *by: Path) -> tuple[Path, dict]:
         raise ValueError(f"{path} does not name any conditions")
     if (like := told.pop("like", None)) is None:
         return path, told
-    _, base = _read(like, path, *by)
+    _, base = _read(like)
     both = {
         group: {**base[group], **told[group]}
         for group in told

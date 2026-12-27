@@ -12,7 +12,6 @@ import yaml
 from pilot import VEHICLE
 
 from sub_sim.conditions import Conditions, pretended
-from sub_sim.simulated_detector import QUALITIES
 from sub_sim.truth import EXACT
 
 FILE = Path(__file__).parents[1] / "config" / "conditions" / "pool.yaml"
@@ -68,6 +67,7 @@ def test_ideal_conditions_are_exact_and_dark_ones_a_pool_with_nothing_to_go_by()
     ideal, pool, dark = map(Conditions.load, ("ideal", "pool", "dark"))
     assert {ideal.draw(f"D1 {seed}") for seed in range(20)} == {EXACT}
     assert not any(dark.networks.labels().values())
+    assert "warning" not in pool.networks.labels()["down"]  # none knows the baskets' pictures
     same = replace(dark, name="pool", networks=pool.networks, course_map="auto", left_role="told")
     assert same == pool
 
@@ -111,31 +111,22 @@ def test_a_team_writes_down_only_what_it_measured(own):
         ("gyro: {scale: 0.0, drift: 0.0}", "it leaves out bearing, cameras"),
         ("gyro: {", "ours.yaml"),
         ("like: poll", "no conditions 'poll': they are dark, ideal, pool"),
-        ("like: ours.yaml", "is `like` itself"),
+        ("like: pool\nnetworks: {finds: most}", "finds must be one of all, configured, nothing"),
     ],
 )
-def test_what_is_wrong_in_a_file_is_named(own, monkeypatch, tmp_path, text, says):
-    path = own(text)
-    monkeypatch.chdir(tmp_path)
+def test_what_is_wrong_in_a_file_is_named(own, text, says):
     with pytest.raises(ValueError, match=re.escape(says)) as error:
-        Conditions.load("ours.yaml" if "itself" in says else path)
+        Conditions.load(own(text))
     assert "ours.yaml" in str(error.value) or "poll" in says
 
 
 def test_what_the_launch_is_told_wins_over_the_file():
-    """But what is empty was not told. The configured networks do as well as they were measured, if
-    nobody says that they do better."""
-    given = {"DX": "0.1", "DYAW": "0", "networks": "all", "course_map": "", "seed": "3"}
+    """But what is empty was not told."""
+    given = {"DX": "0.1", "DYAW": "0", "course_map": "", "seed": "3"}
     pool = Conditions.load("pool", given)
     assert pool.props.jitter == {"DX": 0.1, "DY": 0.5, "DZ": 0.15, "DYAW": 0.0}
-    assert (pool.networks.quality, pool.networks.finds) == (QUALITIES["measured"], "all")
     assert pool.course_map == "auto"
-    dark = Conditions.load("dark", {"quality": "good", "course_map": "sim_D1"})
-    assert (dark.networks.quality, dark.networks.finds) == (QUALITIES["good"], "nothing")
-    assert dark.course_map == "sim_D1"
-    ideal = Conditions.load("ideal", {"networks": "configured"}).networks
-    assert (ideal.quality, ideal.finds) == (QUALITIES["measured"], "configured")
-    assert "warning" not in ideal.labels()["down"]  # none knows the baskets' pictures
+    assert Conditions.load("dark", {"course_map": "sim_D1"}).course_map == "sim_D1"
 
 
 def test_what_the_vehicle_has_only_in_the_simulator_is_said():

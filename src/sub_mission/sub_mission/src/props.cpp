@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cmath>
 
+#include "tf2/utils.hpp"
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
+
 Pose origin(const Prop &prop) {
     const auto &pose = prop.pose.pose;
-    const double yaw = 2.0 * std::atan2(pose.orientation.z, pose.orientation.w);
-    return {pose.position.x, pose.position.y, pose.position.z, 0.0, 0.0, yaw};
+    return {pose.position.x, pose.position.y, pose.position.z, 0.0, 0.0, tf2::getYaw(pose.orientation)};
 }
 
 double sigma(const Prop &prop) {
