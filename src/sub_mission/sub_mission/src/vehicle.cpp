@@ -65,6 +65,7 @@ Vehicle::Vehicle(rclcpp::Node &node)
 Vehicle::SetpointMsg Vehicle::command() const {
     SetpointMsg msg;
     msg.header.stamp = clock->now();
+    msg.header.frame_id = odom_frame;
     msg.mode.fill(SetpointMsg::KEEP);
     return msg;
 }
@@ -260,7 +261,8 @@ void Vehicle::onOdometry(const nav_msgs::msg::Odometry &msg) {
     velocity = {twist.linear.x, twist.linear.y, twist.linear.z};
     yaw_rate = twist.angular.z;
     base_frame = msg.child_frame_id;
-    odometry_stamp = rclcpp::Time(msg.header.stamp, RCL_ROS_TIME);
+    odom_frame = msg.header.frame_id;
+    odometry_stamp = msg.header.stamp;
 }
 
 void Vehicle::onError(const ErrorMsg &msg) {
