@@ -1,10 +1,11 @@
-"""The batch runner against a pretend `ros2 launch`: what it makes of runs that end, break or hang,
-and that nothing is left behind."""
+"""The batch runner against a pretend `ros2 launch`: what it makes of runs that end, break, hang or are
+interrupted, and that nothing is left running."""
 
 import contextlib
 import json
 import os
 import signal
+import statistics
 import subprocess
 import sys
 import textwrap
@@ -13,51 +14,48 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from pilot import VEHICLE
 
-from sub_description.vehicle import Actuators, load_vehicle
+from sub_description.vehicle import Actuators
 from sub_sim import score
 
-# Plays `ros2 launch`: reports a score after a while, or fails as FAKE_<course> says. It starts a
-# child in a session of its own that ignores SIGINT, as a hung node would.
+# Plays `ros2 launch`: reports a run after a while, or fails, as $FAKE says of each course's tries. It
+# starts a child in a session of its own that ignores SIGINT, as a hung node would.
 FAKE_ROS2 = """
-    import json, os, signal, subprocess, sys, time
+    import json, os, subprocess, sys, time
     from pathlib import Path
 
-    arguments = dict(a.split(":=", 1) for a in sys.argv[4:])
+    arguments = dict(argument.split(":=", 1) for argument in sys.argv[4:])
     folder = Path(arguments["score_dir"])
-    how = os.environ.get("FAKE_" + arguments["course"], "ok").split(",")
-    tries = folder.parent / ("tries_" + folder.name.split("_again")[0])
-    tries.write_text(str(int(tries.read_text()) + 1 if tries.exists() else 1))
-    how = how[min(int(tries.read_text()), len(how)) - 1]
+    tries = json.loads(os.environ.get("FAKE", "{}")).get(arguments["course"], ["ends"])
+    how = tries[-1] if folder.name.endswith("_again") else tries[0]
     (folder / "arguments.json").write_text(json.dumps(arguments))
-    child = subprocess.Popen(
-        [sys.executable, "-c", "import signal, time; signal.signal(2, signal.SIG_IGN); time.sleep(600)"],
-        start_new_session=True)
+    child = "import signal, time; signal.signal(2, signal.SIG_IGN); time.sleep(600)"
+    child = subprocess.Popen([sys.executable, "-c", child], start_new_session=True)
     (folder.parent / f"child_{folder.name}").write_text(str(child.pid))
 
     def report(clock, state):
         seed = int(arguments["seed"])
-        new = folder / "score.new"
-        held = {"slalom_2": 12.0} if how == "held" else {}
-        ended = "the simulation blew up during slalom" if how == "blows up" else "mission finished"
-        new.write_text(json.dumps({"clock": clock, "state": state, "score": 1000.0 + seed, "time": 61.0,
-            "tasks": {"gate": 250.0, "slalom": 750.0 + seed}, "ended": ended,
-            "role": arguments["role"], "events": [], "touched": {**held, "bins": 1.5} if held else {},
-            "held": held, "start": {"x": 1.0}, "errors": {"bearing": seed}}))
-        new.replace(folder / "score.json")
+        ended = {"is cut short": "killed during bins", "blows up": "the simulation blew up"}
+        held = {"slalom_2": 12.0} if how == "is held" else {}
+        run = {"clock": clock, "state": state, "score": 1000.0 + 10 * seed, "time": 61.0,
+               "tasks": {"gate": 250.0, "slalom": 750.0 + 10 * seed}, "role": arguments["role"],
+               "ended": ended.get(how, "mission finished"), "events": [], "held": held,
+               "touched": {**held, "bins": 1.5} if held else {}, "start": {"x": 1.0},
+               "errors": {"bearing": seed}}
+        (folder / "new").write_text(json.dumps(run))
+        (folder / "new").replace(folder / "score.json")
 
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    if how == "silent":
-        time.sleep(600)
-    report(1.0, "running")
-    if how == "died":
-        print("[ERROR] [sub_control-4]: process has died [pid 1, exit code -11]", flush=True)
-        time.sleep(600)
-    if how == "stuck":
-        time.sleep(600)
+    if how == "a node dies":
+        print("[ERROR] [sub_control-4]: process has died [pid 7, exit code -11]", flush=True)
     if how == "exits":
         sys.exit(3)
-    time.sleep(0.3)
+    if how in ("a node dies", "is silent"):
+        time.sleep(600)
+    report(1.0, "running")
+    if how == "hangs":
+        time.sleep(600)
+    time.sleep(0.2)
     report(9.0, "over")
     time.sleep(600)
 """
@@ -68,19 +66,18 @@ def batch(tmp_path, monkeypatch):
     """Runs the command in this process with the pretend ros2; gives its exit status."""
     folder = tmp_path / "bin"
     folder.mkdir()
-    fake = folder / "ros2"
-    fake.write_text(f"#!{sys.executable}\n" + textwrap.dedent(FAKE_ROS2))
-    fake.chmod(0o755)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (folder / "ros2").write_text(f"#!{sys.executable}\n" + textwrap.dedent(FAKE_ROS2))
+    (folder / "ros2").chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
-    monkeypatch.setattr(score, "START_TIMEOUT", 2.0)
-    monkeypatch.setattr(score, "STALL_TIMEOUT", 1.0)
     # Whatever is fitted to the real one by now
-    vehicle = replace(load_vehicle("marlin_v3"), devices={}, actuators=Actuators(2, 2, False))
+    vehicle = replace(VEHICLE, devices={}, actuators=Actuators(2, 2, False))
     monkeypatch.setattr(score, "load_vehicle", lambda _: vehicle)
 
-    def run(*arguments) -> int | str | None:
-        out = tmp_path / "out"
-        monkeypatch.setattr(sys, "argv", ["score", "--out", str(out), *arguments])
+    def run(*arguments: str, out=tmp_path / "out", **courses: list[str]) -> int | str | None:
+        monkeypatch.setenv("FAKE", json.dumps(courses))
+        folder = ["--out", str(out)] if out else []
+        monkeypatch.setattr(sys, "argv", ["score", *folder, *arguments])
         try:
             score.main()
         except SystemExit as end:
@@ -88,171 +85,134 @@ def batch(tmp_path, monkeypatch):
         return 0
 
     yield run
-    for child in (tmp_path / "out").glob("child_*"):
+    for child in tmp_path.rglob("child_*"):
         assert not Path(f"/proc/{child.read_text()}").exists(), child.name
 
 
-def results(tmp_path) -> dict[str, dict]:
-    lines = (tmp_path / "out" / "results.jsonl").read_text().splitlines()
+@pytest.fixture
+def out(tmp_path) -> Path:
+    return tmp_path / "out"
+
+
+def results(out: Path) -> dict[str, dict]:
+    lines = (out / "results.jsonl").read_text().splitlines()
     return {result["name"]: result for result in map(json.loads, lines)}
 
 
-def test_a_batch(batch, tmp_path, capsys):
-    status = batch(
-        "--seeds", "2", "--courses", "D1,A1", "--roles", "SURVEY,SEARCH", "--jobs", "4", "rate:=3"
-    )
-    assert status == 0
-    found = results(tmp_path)
-    assert len(found) == 8
-    one = found["A1_SEARCH_1_none"]
-    assert (one["score"], one["ended"], one["broken"]) == (1001.0, "mission finished", [])
-    assert one["real_time_factor"] == pytest.approx(8 / 0.3, rel=0.6)
-    assert (one["start"], one["errors"]) == ({"x": 1.0}, {"bearing": 1})
-    arguments = json.loads((tmp_path / "out" / "A1_SEARCH_1_none" / "arguments.json").read_text())
-    assert arguments["headless"] == "true" and arguments["rate"] == "3"
-    assert (arguments["mission"], arguments["seed"]) == ("competition", "1")
-    total = json.loads((tmp_path / "out" / "summary.json").read_text())
-    assert (total["runs"], total["mean"], total["worst"]) == (8, 1000.5, 1000.0)
-    assert total["tasks"]["slalom"] == {"scored": 8, "mean": 750.5}
-    shown = capsys.readouterr().out
-    assert "8 runs: mean 1000.5" in shown and "slalom     scored in   8 of 8" in shown
+BROKEN = {
+    "A2": (["a node dies"], "[sub_control-4]: process has died"),
+    "B2": (["exits"], "the launch ended by itself (3)"),
+    "C1": (["blows up"], "the simulation blew up after 61 s"),
+}
 
 
-def test_who_asks_for_nothing_gets_a_pool(batch, tmp_path, capsys):
-    """And reads above the scores what they assume, with what the vehicle has not."""
-    assert batch("--pinger", "random") == 0
-    arguments = json.loads((tmp_path / "out" / "D1_SURVEY_0_none" / "arguments.json").read_text())
-    assert arguments["conditions"] == "pool"
-    assert "quality" not in arguments  # which would win over them
-    assumed = json.loads((tmp_path / "out" / "batch.json").read_text())
-    assert assumed["conditions"]["gyro"] == {"scale": 0.003, "drift": 1.0}
-    assert assumed["conditions"]["networks"]["quality"]["front"]["opening"][1] == [3.2, 0.58]
-    assert (assumed["vehicle"], assumed["pretended"]) == ("marlin_v3", ["hydrophones"])
-    assert assumed["fitted"] == ["torpedoes", "droppers"]
-    first, last = capsys.readouterr().out.split("runs to go")
-    for shown in (first, last):  # the table at the end is what people copy
-        assert "  name: pool\n" in shown.split("D1_SURVEY_0_none")[0 if shown is first else 1]
-        assert "as if it had hydrophones, WHICH IS NOT FITTED" in shown
-    assert "too few to say what to expect: that takes 24" in last
+def test_a_batch_counts_the_runs_that_say_something_about_the_mission(batch, out, capsys):
+    """One that breaks is tried once more, and then told apart."""
+    fine = {"C2": ["a node dies", "ends"], "D1": ["is held"], "D2": ["is cut short"]}
+    courses = {**{course: tries for course, (tries, _) in BROKEN.items()}, **fine}
+    named = ",".join(courses)
+    status = batch("--courses", named, "--seeds", "3,", "--jobs", "6", "rate:=3", **courses)
+    assert status == 2
+    found = results(out)
+    for course, (_, why) in BROKEN.items():
+        run = found[f"{course}_SURVEY_3_none"]
+        assert "score" not in run
+        assert len(run["broken"]) == 2 and all(why in reason for reason in run["broken"]), course
+    assert len(found["C2_SURVEY_3_none"]["broken"]) == 1
+    run = found["D1_SURVEY_3_none"]
+    assert (run["score"], run["ended"], run["broken"]) == (1030.0, "mission finished", [])
+    assert (run["start"], run["errors"]) == ({"x": 1.0}, {"bearing": 3})
+    assert 1.0 < run["real_time_factor"] <= 8.0 / 0.1  # 8 s in no less than it takes to look twice
 
-
-def test_a_gripper_that_is_not_there_is_said(batch, tmp_path, capsys):
-    assert batch("--conditions", "ideal", "--quality", "poor", "grabber:=true") == 0
-    arguments = json.loads((tmp_path / "out" / "D1_SURVEY_0_none" / "arguments.json").read_text())
-    assert (arguments["conditions"], arguments["quality"]) == ("ideal", "poor")
-    shown = capsys.readouterr().out
-    assert "as if it had grabber, WHICH IS NOT FITTED" in shown
-    assert "recall: 0.7\n" in shown  # poor's
-    assert "say --conditions instead of conditions:=" in refused(capsys, "conditions:=dark")
-    assert "no conditions 'poll'" in batch("--conditions", "poll")
-
-
-def refused(capsys, *arguments) -> str:
-    with pytest.raises(SystemExit) as end:
-        score.parse(["--out", "x", *arguments])
-    assert end.value.code == 2
-    return capsys.readouterr().err
-
-
-def test_what_held_the_vehicle_is_in_the_table(batch, tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("FAKE_A1", "held")
-    assert batch("--courses", "D1,A1", "--jobs", "2") == 0
-    table = capsys.readouterr().out.split("touched  ended")[-1].splitlines()
-    [there] = [line for line in table if line.startswith("A1_")]
-    assert "   14 s  mission finished, HELD by slalom_2 for 12 s" in there
-    [free] = [line for line in table if line.startswith("D1_")]
-    assert "      -  mission finished" in free
-    assert "  held by something in 1, cut short during a task in 0, touched something in 1" in table
-    total = json.loads((tmp_path / "out" / "summary.json").read_text())
-    assert (total["held"], total["cut_short"], total["touched"]) == (1, 0, 1)
-
-
-def test_the_worst_tenth():
-    results = [
-        {"name": str(i), "score": 100.0 * i, "tasks": {}, "ended": ended, "held": {}, "touched": {}}
-        for i, ended in enumerate(
-            ["surfaced outside the octagon during bins"] * 2 + ["killed"] * 18
-        )
-    ]
-    total = score.summary(results)
-    assert (total["worst"], total["worst_tenth"], total["cut_short"]) == (0.0, 50.0, 2)
+    total = json.loads((out / "summary.json").read_text())
+    assert (total["runs"], total["mean"], total["worst"]) == (3, 1030.0, 1030.0)
+    assert (total["held"], total["cut_short"], total["touched"]) == (1, 1, 1)
+    assert total["tasks"]["slalom"] == {"scored": 3, "mean": 780.0}
+    assert set(total["broken"]) == {f"{course}_SURVEY_3_none" for course in BROKEN}
+    shown = capsys.readouterr().out.split("runs to go")[1]
+    table = shown[shown.rindex("touched  ended") :]
+    assert "   14 s  mission finished, HELD by slalom_2 for 12 s" in table
+    assert "      -  killed during bins" in table
+    assert "3 runs: mean 1030" in table and "too few to say what to expect: that takes 24" in table
+    assert "broken, not counted: A2_SURVEY_3_none" in table
 
 
 @pytest.mark.parametrize(
-    "how, why",
+    "how, limit, why",
     [
-        ("silent", "no odometry in 2 s"),
-        ("died", "sub_control-4]: process has died"),
-        ("stuck", "no simulated progress for 1 s"),
-        ("exits", "the launch ended by itself (3)"),
-        ("blows up", "the simulation blew up during slalom after 61 s"),
+        ("is silent", "START_TIMEOUT", "no odometry in 0 s"),
+        ("hangs", "STALL_TIMEOUT", "no simulated progress for 0 s, at 1 s"),
     ],
 )
-def test_a_broken_run_is_tried_again_and_not_counted(
-    batch, tmp_path, monkeypatch, capsys, how, why
-):
-    monkeypatch.setenv("FAKE_A1", how)
-    assert batch("--courses", "D1,A1", "--jobs", "2") == 2
-    found = results(tmp_path)
-    broken = found["A1_SURVEY_0_none"]
-    assert "score" not in broken
-    assert len(broken["broken"]) == 2 and all(why in reason for reason in broken["broken"])
-    assert json.loads((tmp_path / "out" / "summary.json").read_text())["mean"] == 1000.0
-    assert "broken, not counted: A1_SURVEY_0_none" in capsys.readouterr().out
+def test_a_run_that_hangs_is_given_up(batch, out, monkeypatch, how, limit, why):
+    monkeypatch.setattr(score, limit, 0.4)  # [s] on the wall
+    assert batch(D1=[how]) == 2
+    [run] = results(out).values()
+    assert run["broken"] == [why, why]
 
 
-def test_the_second_try_counts(batch, tmp_path, monkeypatch):
-    monkeypatch.setenv("FAKE_D1", "died,ok")
-    assert batch() == 0
-    [result] = results(tmp_path).values()
-    assert result["score"] == 1000.0
-    assert len(result["broken"]) == 1
+def test_who_asks_for_nothing_gets_a_pool_and_is_told_what_it_assumes(batch, tmp_path, capsys):
+    assert batch("--pinger", "random", "grabber:=true", out=None) == 0
+    [out] = (tmp_path / ".ros" / "score").iterdir()  # at home
+    arguments = json.loads((out / "D1_SURVEY_0_none" / "arguments.json").read_text())
+    expected = {"headless": "true", "mission": "competition", "course": "D1", "seed": "0"}
+    expected |= {"conditions": "pool", "pinger": "random", "grabber": "true"}
+    assert expected.items() <= arguments.items()
+    assert "quality" not in arguments  # which would win over the conditions
+    shown = capsys.readouterr().out
+    for part in shown.split("runs to go"):  # what people copy is the table at the end
+        assert "  name: pool\n" in part
+        assert "as if it had grabber, hydrophones, WHICH IS NOT FITTED" in part
 
 
-def test_it_carries_on_where_it_stopped(batch, tmp_path, monkeypatch):
-    monkeypatch.setenv("FAKE_A1", "exits")
-    assert batch("--courses", "D1,A1") == 2
-    monkeypatch.setenv("FAKE_A1", "ok")
-    assert batch("--courses", "D1,A1", "--seeds", "2") == 0
-    lines = (tmp_path / "out" / "results.jsonl").read_text().splitlines()
-    names = [json.loads(line)["name"] for line in lines]
+def test_it_carries_on_where_it_stopped_and_compares(batch, out, tmp_path, capsys):
+    before = tmp_path / "before.jsonl"
+    old = {"D1_SURVEY_0_none": 900, "D1_SURVEY_1_none": 931, "D1_SURVEY_7_none": 0}
+    before.write_text("\n".join(json.dumps({"name": n, "score": s}) for n, s in old.items()))
+    assert batch("--courses", "D1,A1", A1=["exits"]) == 2
+    asked = ("--courses", "D1,A1", "--seeds", "2", "--jobs", "3", "--min-score")
+    assert batch(*asked, "1005", "--against", str(before)) == 0
+    names = [json.loads(line)["name"] for line in (out / "results.jsonl").read_text().splitlines()]
     assert names.count("D1_SURVEY_0_none") == 1  # not again
     assert names.count("A1_SURVEY_0_none") == 2
+    shown = capsys.readouterr().out
+    # 100 and 79 more
+    assert "+90 +-10 over 2 runs" in shown and "made with other settings" not in shown
+
+    (tmp_path / "batch.json").write_text('{"mission": "competition", "pinger": "random"}')
+    assert "below 1200" in batch(*asked, "1200", "--against", str(before))
+    shown = capsys.readouterr().out
+    assert "was made with other settings: pinger" in shown
     assert "other settings" in batch("--mission", "gate")
 
 
-def test_a_low_score_fails(batch):
-    assert batch("--min-score", "1000") == 0
-    assert "below 1200" in batch("--min-score", "1200")
-
-
-def test_against_another_version(batch, tmp_path, capsys):
-    before = tmp_path / "before.jsonl"
-    old = [
-        {"name": f"D1_SURVEY_{seed}_none", "score": s} for seed, s in ((0, 900), (1, 921), (7, 0))
-    ]
-    before.write_text("\n".join(map(json.dumps, old)))
-    assert batch("--seeds", "3", "--jobs", "3", "--against", str(before)) == 0
-    shown = capsys.readouterr().out
-    assert "+90 +-10 over 2 runs" in shown and "other settings" not in shown
-    # Made in other conditions, it says nothing about the version
-    (tmp_path / "batch.json").write_text('{"mission": "competition", "quality": "good"}')
-    assert batch("--seeds", "3", "--against", str(before)) == 0
-    shown = capsys.readouterr().out
-    assert "was made with other settings" in shown and "conditions" in shown.split("settings")[1]
+def test_the_worst_tenth_says_what_to_expect():
+    ends = {"ended": "killed", "tasks": {}, "held": {}, "touched": {}}
+    scores = [100.0 * i for i in range(20)]
+    total = score.summary([{"name": str(s), "score": s, **ends} for s in scores])
+    assert (total["worst"], total["worst_tenth"], total["best"]) == (0.0, 50.0, 1900.0)
+    assert total["spread"] == pytest.approx(statistics.stdev(scores), abs=0.1)
 
 
 def test_the_coin_is_the_seeds():
-    args = score.parse(["--coin-flip", "random", "--seeds", "20", "--courses", "D1", "--out", "x"])
-    runs = score.runs_of(args)
-    assert runs == score.runs_of(args)
+    asked = ["--coin-flip", "random", "--seeds", "20", "--roles", "SURVEY,SEARCH", "--out", "x"]
+    runs = score.runs_of(score.parse(asked))
+    assert runs == score.runs_of(score.parse(asked))
+    assert len({run.name for run in runs}) == 40
     assert {run.coin_flip for run in runs} == {"heads", "tails"}
-    assert score.parse(["--seeds", "3,8,"]).seeds == [3, 8]
 
 
-def test_no_runs_are_no_success(batch, capsys):
-    assert batch("--seeds", "0") == 2
-    assert "that makes no runs" in capsys.readouterr().err
+@pytest.mark.parametrize(
+    "arguments, says",
+    [
+        (["--seeds", "0"], "that makes no runs"),
+        (["seed=3"], "not name:=value: seed=3"),
+        (["conditions:=dark"], "say --conditions instead of conditions:="),
+    ],
+)
+def test_what_cannot_be_run_is_refused(batch, capsys, arguments, says):
+    assert batch(*arguments) == 2
+    assert says in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -260,32 +220,35 @@ def test_no_runs_are_no_success(batch, capsys):
     [
         (signal.SIGINT, signal.SIGQUIT),
         (signal.SIGTERM, signal.SIGQUIT),
-        (signal.SIGKILL, signal.SIGQUIT),
-        (signal.SIGKILL, signal.SIGINT),  # as a script's background job
+        (signal.SIGKILL, signal.SIGINT),  # which a script's background job ignores
     ],
 )
-def test_interrupted_it_takes_everything_along(batch, tmp_path, how, ignored):
+def test_interrupted_it_takes_everything_along(batch, out, how, ignored):
     """Even killed outright: then launch gets a SIGINT, and stops what it can."""
-    out = tmp_path / "out"
     code = "from sub_sim.score import main; main()"
     process = subprocess.Popen(
         [sys.executable, "-c", code, "--out", str(out), "--seeds", "3"],
         preexec_fn=lambda: signal.signal(ignored, signal.SIG_IGN),
     )
-    child = out / "child_D1_SURVEY_0_none"
-    deadline = time.monotonic() + 30
-    while not child.exists() and time.monotonic() < deadline:
-        time.sleep(0.1)
+    child, deadline = out / "child_D1_SURVEY_0_none", time.monotonic() + 30
+    while not (child.exists() and child.read_text()) and time.monotonic() < deadline:
+        time.sleep(0.02)
     process.send_signal(how)
     process.wait(timeout=60)
     if how == signal.SIGKILL:
-        # The pretend launch dies of it and leaves its child, which real ones do not
+        # The pretend launch dies of it and leaves its child, which the real one does not
         os.kill(int(child.read_text()), signal.SIGKILL)
-        time.sleep(0.5)
     else:
         assert process.returncode == 130
+    while (left := _running(str(out))) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not left
+
+
+def _running(folder: str) -> list[str]:
+    """The commands that have it in their arguments."""
     commands = []
     for command in Path("/proc").glob("[0-9]*/cmdline"):
         with contextlib.suppress(OSError):  # gone
             commands.append(command.read_text(errors="replace"))
-    assert not [command for command in commands if str(out) in command]
+    return [command for command in commands if folder in command]

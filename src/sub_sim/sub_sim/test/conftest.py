@@ -3,10 +3,8 @@ import tempfile
 from pathlib import Path
 
 import pytest
+import rclpy
 from ament_index_python.packages import get_package_share_directory
-
-from sub_sim.randomize_locs import randomize_scenario_locations, truth_file
-from sub_sim.truth import Truth
 
 PACKAGE = Path(__file__).parents[1]
 SHARES = {"sub_sim": PACKAGE, "sub_vision": PACKAGE.parents[1] / "sub_vision" / "sub_vision"}
@@ -27,15 +25,18 @@ def in_the_source_tree(tmp_path, monkeypatch):
             monkeypatch.setattr(module, "get_package_share_directory", share)
 
 
-def render(course="D1", seed=0, **options) -> tuple[Path, Truth]:
-    """A scenario in what ideal.yaml has for the props, and its truth."""
-    scenario = randomize_scenario_locations(
-        **{
-            **{"DX": 0.25, "DY": 0.25, "DZ": 0.10, "DYAW": 0.10},
-            **{"render_robot": lambda **_: "robot.scn", "robot_name": "marlin_v3"},
-            **options,
-        },
-        seed=seed,
-        course=course,
-    )
-    return scenario, Truth.load(truth_file(scenario))
+@pytest.fixture
+def world(tmp_path):
+    """Makes a World of topics around a node."""
+    from topics import World
+
+    worlds = []
+
+    def make(*args, **parameters) -> World:
+        worlds.append(World(*args, tmp_path, **parameters))
+        return worlds[-1]
+
+    yield make
+    for each in worlds:
+        each.close()
+    rclpy.try_shutdown()  # also after one that did not get to its end
