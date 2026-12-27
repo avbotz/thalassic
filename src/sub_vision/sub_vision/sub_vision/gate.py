@@ -41,18 +41,11 @@ MIN_LIKENESS = 0.3
 _TEMPLATE_PX = 32
 
 
-def _normalized(image: np.ndarray) -> np.ndarray:
-    image = cv2.resize(image, (_TEMPLATE_PX, _TEMPLATE_PX), interpolation=cv2.INTER_AREA)
-    image = image.astype(np.float32) - image.mean(axis=(0, 1))
-    return image / (image.std() + 1e-6)
-
-
 def _mirrored(name: str) -> str:
     return "_".join({"left": "right", "right": "left"}.get(word, word) for word in name.split("_"))
 
 
 class Gates(PropTracker):
-    name = "gate"
     spacing = 2.0
     height = (-0.3, 0.4)
     limits = (-1.2, 0.1)
@@ -116,7 +109,11 @@ class Gates(PropTracker):
         self._front = {real: front(real) for real in (None, *self.roles)}
         self._behind = Features([Thing("gate", outline, behind)], [0])
         self._templates = {
-            role: _normalized(prints.load(templates / f"gate_{role.lower()}.png"))
+            role: cv2.resize(
+                prints.load(templates / f"gate_{role.lower()}.png"),
+                (_TEMPLATE_PX, _TEMPLATE_PX),
+                interpolation=cv2.INTER_AREA,
+            )
             for role in self.roles
         }
 
@@ -249,8 +246,12 @@ class Gates(PropTracker):
             corners = keypoints[panel, :2]
             if not visible[panel].all() or np.ptp(corners[:, 0]) < MIN_PANEL_PX:
                 continue
-            panel_image = _normalized(prints.flatten(frame.image, corners, _TEMPLATE_PX))
-            first, second = (float((panel_image * self._templates[r]).mean()) for r in self.roles)
+            image = prints.flatten(frame.image, corners, _TEMPLATE_PX)
+            first, second = (
+                float(cv2.matchTemplate(image, self._templates[r], cv2.TM_CCOEFF_NORMED)[0, 0])
+                for r in self.roles
+            )
             likeness += sign * (first - second)
         if abs(likeness) > MIN_LIKENESS:
-            votes[self.roles[likeness < 0.0]] += abs(likeness)
+            left, right = self.roles
+            votes[left if likeness > 0.0 else right] += abs(likeness)

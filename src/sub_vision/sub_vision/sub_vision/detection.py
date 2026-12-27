@@ -28,15 +28,14 @@ KEYPOINTS: dict[str, tuple[str, ...]] = {
     # Pictures: the corners of the square they are printed on
     **dict.fromkeys(
         (
-            *(
-                "compass",
-                "hammer_and_wrench",
-                "buoy",
-                "sos",
-            ),  # on the gate's panels and in the octagon
-            *("fire", "blood", "fire_truck", "ambulance"),  # in the bins and on the torpedo board
-            *("nut_bolt", "plug", "pill", "bandage"),  # on the octagon's objects
-            *("warning", "helmet"),  # in the baskets
+            # On the gate's panels and in the octagon
+            *("compass", "hammer_and_wrench", "buoy", "sos"),
+            # In the bins and on the torpedo board
+            *("fire", "blood", "fire_truck", "ambulance"),
+            # On the octagon's objects
+            *("nut_bolt", "plug", "pill", "bandage"),
+            # In the baskets
+            *("warning", "helmet"),
         ),
         CORNERS,
     ),

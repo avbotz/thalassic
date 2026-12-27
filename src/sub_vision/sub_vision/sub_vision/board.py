@@ -35,7 +35,6 @@ SAME_PLACE = 0.03
 
 
 class Boards(PropTracker):
-    name = "torpedo_board"
     spacing = 2.0
     height = (0.9, 0.3)
     limits = (0.15, 1.75)

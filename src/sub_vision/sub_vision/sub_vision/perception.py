@@ -27,8 +27,6 @@ from sub_vision.pose import apart, relative, rot_z, spread, wrap
 from sub_vision.slalom import Poles, Row, red_ones, row
 from sub_vision.tracker import CONFIRM_SIGHTINGS, Measurement, PropTracker, Track
 
-__all__ = ["MAYBE_A_BIN", "Measurement", "Perception", "PropEstimate"]
-
 # The name of what may be a crate, seen too seldom to be believed: the mission stays over it
 MAYBE_A_BIN = "maybe_bin"
 
@@ -226,7 +224,7 @@ class Perception:
         self._gate_then: tuple[int, list[Fix]] = 0, []  # by its id, before it was long out of sight
         self._before: dict[int, bool] = {}  # the gates that the camera was in front of
         self._held: dict[str, Track] = {}  # the tracks last chosen, by what for
-        self._behind: dict[str, Track] = {}  # the tracks behind the names
+        self._names_seen: set[str] = set()
         self._crate_ids: dict[str, int] = {}
         self._red: set[int] = set()  # the poles that rows were made of last
         self._numbers = numbers
@@ -330,7 +328,7 @@ class Perception:
             **labels: str,
         ) -> None:
             """Without a ``fix`` the prop is where ``track`` is."""
-            self._behind[name] = track
+            self._names_seen.add(name)
             fix = fix or track.fix()
             mounted = _by_the_mount(fix.pose, track.seen_from)
             fix = self._fixes[name] = Fix(fix.pose, fix.covariance + mounted, fix.moment)
@@ -634,12 +632,13 @@ class Perception:
             pose, covariance = self._placed[nearest]
             return float(pose[3]), math.sqrt(covariance[3, 3])
 
+        found: list[Row] = []
+
         def a_step_away(track: Track) -> bool:
             step = min(apart(track.mean, r.pose) for r in found)
             return ROWS_APART[0] < step < ROWS_APART[1]
 
         # From the red pole that fits best on: the others are a step from one that is ours
-        found: list[Row] = []
         reds = sorted((t for t in reds if off(t) < math.inf), key=off)
         while red := next((t for t in reds if not found or a_step_away(t)), None):
             found.append(row(red, whites, expected(red), spacing))
@@ -714,7 +713,7 @@ class Perception:
         yaw = None
         if mapped:
             pose, covariance = self._placed[
-                next((n for n in mapped if n in self._behind), mapped[0])
+                next((n for n in mapped if n in self._names_seen), mapped[0])
             ]
             if (sigma := round(math.sqrt(covariance[3, 3]), 1)) < ANY_YAW:
                 yaw = round(float(pose[3]), 1), sigma
@@ -800,10 +799,8 @@ class Perception:
         # The next course's has the same pictures, and a table like ours
         if (nearest := self._ours(name, [*images, *tables], entrance, across)) is None:
             return None
-        hanging, standing = (
-            [t for t in tracks if apart(t.mean, nearest.mean) < across]
-            for tracks in (images, tables)
-        )
+        hanging = [t for t in images if apart(t.mean, nearest.mean) < across]
+        standing = [t for t in tables if apart(t.mean, nearest.mean) < across]
         pictures = _by_art(hanging)
         table = max(standing, key=lambda t: t.times_seen, default=None)
         tracks = [*pictures.values(), *([] if table is None else [table])]
@@ -819,9 +816,8 @@ class Perception:
 
         at, covariance, made = self._until_moved("octagon", tracks, fit)
         known = len(pictures) >= 2
-        yaw = entrance[2]
-        if known:
-            yaw = octagon_yaw(at, {a: t.mean[:2] for a, t in pictures.items()}, spec["pictures"])
+        places = {art: track.mean[:2] for art, track in pictures.items()}
+        yaw = octagon_yaw(at, places, spec["pictures"]) if known else entrance[2]
         pose = np.array([*at, 0.0, yaw])
         if self._octagon is None or apart(self._octagon[1], pose) > spec["radius"]:
             self._octagon = next(self._numbers), pose
@@ -836,7 +832,7 @@ class Perception:
             fix.pose[3] = math.atan2(y, x)
             fix.covariance[3, 3] = np.trace(covariance) / 2.0 / max(0.5, x * x + y * y)
             add(self._image(art), track, fix)
-        last = last_picture(at, {a: t.mean[:2] for a, t in pictures.items()}, spec)
+        last = last_picture(at, places, spec)
         if last is not None:
             art, pose = last
             full = np.diag([SIDE_SIGMA**2, SIDE_SIGMA**2, self._images.height[1] ** 2, 0.1**2])
@@ -886,15 +882,10 @@ def _sigmas(off: np.ndarray, covariance: np.ndarray) -> float:
 def _by_the_mount(pose: np.ndarray, seen_from: np.ndarray) -> np.ndarray:
     """The covariance that a camera's mount adds: to the sides and up and down, the more the farther
     away the camera was, which the tracks do not know."""
-    x, y, z = (pose[:3] - seen_from).tolist()
-    return MOUNT**2 * np.array(
-        [
-            [y * y + z * z, -x * y, -x * z, 0.0],
-            [-x * y, x * x + z * z, -y * z, 0.0],
-            [-x * z, -y * z, x * x + y * y, 0.0],
-            [0.0, 0.0, 0.0, MOUNT_TURNS**2],
-        ]
-    )
+    r = pose[:3] - seen_from
+    covariance = np.diag([0.0, 0.0, 0.0, MOUNT_TURNS**2])
+    covariance[:3, :3] = r @ r * np.eye(3) - np.outer(r, r)
+    return MOUNT**2 * covariance
 
 
 def _doublings(track: Track) -> float:
