@@ -126,9 +126,11 @@ def test_a_recording_does_not_outlive_its_node(own_domain, tmp_path):
     (tmp_path / "install/share").mkdir(parents=True)
     command = [sys.executable, "-m", "sub_bringup.recorder", "--ros-args", "-p", "record:=true"]
     node = subprocess.Popen(command, env=os.environ | {"PIXI_PROJECT_ROOT": str(tmp_path)})
-    wait_for(lambda: any((tmp_path / "bags").glob("*/*.mcap")))
-    node.kill()
-    node.wait()
+    try:
+        wait_for(lambda: any((tmp_path / "bags").glob("*/*.mcap")))
+    finally:
+        node.kill()
+        node.wait()
     wait_for(lambda: any((tmp_path / "bags").glob("*/metadata.yaml")))
 
 
