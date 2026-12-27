@@ -196,7 +196,7 @@ def test_what_the_mission_needs_is_looked_for_in_every_picture(aboard):
         return found / 8
 
     assert finds_the_gate() == 1.0
-    vehicle.need("bin_*", "pinger")
+    vehicle.need("bin_*")
     vehicle.wait(0.5)
     assert finds_the_gate() < 0.5
 

@@ -225,9 +225,8 @@ def _read(name: str) -> tuple[Path, dict]:
     return path, {**base, **told, **both}
 
 
-def pretended(vehicle: Vehicle, grabber: str, pinger: str) -> list[str]:
+def pretended(vehicle: Vehicle, grabber: str) -> list[str]:
     """What the vehicle has in the simulator although its description says that it is not fitted."""
     if grabber == "false" and "grabber" in vehicle.capabilities:
         raise ValueError(f"grabber:=false, but {vehicle.name}'s description says that it has one")
-    asked = [("grabber", grabber == "true"), ("hydrophones", pinger != "off")]
-    return [name for name, wanted in asked if wanted and name not in vehicle.capabilities]
+    return ["grabber"] if grabber == "true" and "grabber" not in vehicle.capabilities else []

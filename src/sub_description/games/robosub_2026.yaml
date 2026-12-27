@@ -134,8 +134,9 @@ art:
 # Pool depth to the floor.
 pool: {depth: 2.15}
 
-# One stands beside each of `at`, its head this high above the floor, as in the event's footage.
-pinger: {frequencies: [25000, 40000], ping_rate: [0.5, 2.0], at: [torpedo_board, octagon], height: 0.65}
+# One stands beside the torpedo board and one beside the octagon, its head this high above the floor, as in the event's
+# footage.
+pinger: {height: 0.65}
 
 # Handbook section 4.2. Per 90 degrees, row, marker, torpedo, object or minute where the name says so.
 points:
@@ -170,6 +171,5 @@ points:
   random_pinger_first: 500
   random_pinger_second: 1500
   minute_left: 100
-# markers and torpedoes here, light and random_role above, and the pinger's ping_rate are the handbook's too, but nothing
-# reads them yet.
+# markers and torpedoes here, and light and random_role above, are the handbook's too, but nothing reads them yet.
 limits: {run_time: 900.0, far: 0.30, farther: 0.46, markers: 2, torpedoes: 2}

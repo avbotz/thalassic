@@ -163,10 +163,10 @@ class CourseTest : public ::testing::Test {
         Scenario s = errors == std::string::npos ? Scenario{} : pool(std::stoul(words.substr(errors + 5)));
         jammed.clear();
         crashes.clear();
-        std::map<std::string, double> at = {{"dark_from", 1e9},   {"dark_to", 1e9},    {"dvl", 1.0},
-                                            {"dvl_off", 5.0},     {"dvl_period", 1e9}, {"gate_x", UNSET},
-                                            {"gate_y", UNSET},    {"gate_yaw", UNSET}, {"kill_vision", 1e9},
-                                            {"pinger_from", 0.0}, {"pool", 0.0},       {"tag", 0.0}};
+        std::map<std::string, double> at = {{"dark_from", 1e9}, {"dark_to", 1e9},    {"dvl", 1.0},
+                                            {"dvl_off", 5.0},   {"dvl_period", 1e9}, {"gate_x", UNSET},
+                                            {"gate_y", UNSET},  {"gate_yaw", UNSET}, {"kill_vision", 1e9},
+                                            {"pool", 0.0},      {"tag", 0.0}};
         std::map<std::string, double> late, gone;
         std::istringstream stream(words);
         for (std::string word; stream >> word;) {
@@ -196,8 +196,6 @@ class CourseTest : public ::testing::Test {
                 s.capabilities = value.empty() ? std::vector<std::string>{} : std::vector{value};
             } else if (key == "grabber") {
                 s.capabilities.push_back("grabber");
-            } else if (key == "pinger") {
-                s.pinger = value;
             } else if (key == "fails") {
                 jammed.insert(value);
             } else if (key == "crash") {
@@ -222,7 +220,6 @@ class CourseTest : public ::testing::Test {
             const bool away = at.at("dvl_period") < 1e9 && std::fmod(t, at.at("dvl_period")) < at.at("dvl_off");
             course->dvl = at.at("dvl") > 0.0 && !away;
             course->blind = t > at.at("kill_vision") || (t > at.at("dark_from") && t < at.at("dark_to"));
-            course->deaf = t < at.at("pinger_from");
             course->overlooked.clear();
             for (const auto &[what, until] : late) {
                 course->overlooked.insert(t < until ? what : "-");
@@ -700,16 +697,6 @@ TEST_F(CourseTest, TheSecondTorpedoWaitsUntilTheBoardIsInSight) {
     const Course &flown = fly(scenario);
     EXPECT_POINTS(flown, "torpedo", 2000);
     EXPECT_POINTS(flown, "sequence", 200);
-}
-
-TEST_F(CourseTest, ThePingerSaysWhichComesFirst) {
-    for (const std::string first : {"octagon", "torpedo_board"}) {
-        const Course &flown = fly(scenario("pinger=" + first));
-        SCOPED_TRACE(flown.report());
-        ASSERT_TRUE(flown.awards.contains("surface") && flown.awards.contains("torpedo 0"));
-        EXPECT_EQ(flown.awards.at("surface").time < flown.awards.at("torpedo 0").time, first == "octagon");
-        EXPECT_GE(flown.points("torpedo") + flown.points("surface"), 2800);
-    }
 }
 
 TEST_F(CourseTest, AnObjectThatWasOnlyPushedIsTriedAgain) {

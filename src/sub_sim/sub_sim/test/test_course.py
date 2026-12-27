@@ -26,7 +26,7 @@ QUARTER = math.pi / 2
 
 
 HEADS = {"start_turn": -QUARTER, "coin_flip": "heads", "pinger": "random"}
-TAILS = {"start_turn": math.pi, "coin_flip": "tails", "pinger": "octagon", "appearance": 0.5}
+TAILS = {"start_turn": math.pi, "coin_flip": "tails", "appearance": 0.5}
 
 
 @pytest.mark.parametrize(
@@ -35,7 +35,7 @@ TAILS = {"start_turn": math.pi, "coin_flip": "tails", "pinger": "octagon", "appe
         ("D1", 0, "b7127f45335b983a", {}),
         ("practice_B1", 3, "7cfbf948204f6997", {}),
         ("M2", 22, "fe98b3b0652f4ef2", HEADS),
-        ("C2", 5, "ece3fb2838ad1fd8", TAILS),
+        ("C2", 5, "c0cf84be8bb56194", TAILS),
     ],
 )
 def test_a_seed_is_the_course_that_it_always_was(course, seed, digest, options):

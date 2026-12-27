@@ -14,9 +14,7 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
-from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
-from rclpy.parameter import Parameter
 from rclpy.serialization import deserialize_message
 from std_msgs.msg import Bool, String
 
@@ -26,7 +24,7 @@ from sub_description.vehicle import Transform, load_vehicle
 from sub_mission_interfaces.msg import MissionStatus
 from sub_sim.referee import Event, Referee
 from sub_sim.ros import LATCHED, Sample, listen, seconds, spin, transform
-from sub_sim.truth import FLIP, PINGER_TASKS, Truth, at, bodies
+from sub_sim.truth import FLIP, Truth, at, bodies
 from sub_vision_interfaces.msg import Prop, PropArray
 
 LAUNCH_AXIS = at(0.0, 0.0, yaw=-math.pi / 2)  # a torpedo's mesh points along -y
@@ -121,9 +119,6 @@ class SimReferee(Node):
         self._bodies = bodies(truth)
         output = self.declare_parameter("output_dir", "").value  # empty: no score.json
         self._file = Path(output).expanduser() / "score.json" if output else None
-        # Which one is on: the team lead may have it switched at any time
-        self.declare_parameter("pinger", truth.pinger)
-        self.add_on_set_parameters_callback(self._on_parameters)
 
         self._places = {k: v for k, v in truth.named(game).items() if not k.startswith("object_")}
         self._estimates = Estimates()
@@ -135,13 +130,10 @@ class SimReferee(Node):
         self._task = ""  # the mission's, until the run ended
         self._events: list[dict] = []  # of this run, with the vehicle's errors
         self._last: dict = {}  # this run's report
-        self._shown: tuple[int, str, str] | None = None  # the run, state and pinger last published
+        self._shown: tuple[int, str] | None = None  # the run and state last published
         self._saved_at = -math.inf
 
         self._score_pub = self.create_publisher(String, "sim/score", LATCHED)
-        self._pinger_pub = self.create_publisher(String, "sim/pinger", LATCHED)
-        self._pinger = ""
-        self._publish_pinger()
         listen(self, "sim/odometry", self._on_vehicle, 100)
         for i in range(2):
             listen(self, f"sim/torpedo_{i}/odometry", partial(self._on_torpedo, i), 200)
@@ -166,21 +158,6 @@ class SimReferee(Node):
         listen(self, "odometry/filtered", lambda own: self._estimates.estimate(own.t, own.pose), 10)
         self._props = b""  # the last vision/props, until somebody asks
         self.create_subscription(PropArray, "vision/props", self._on_props, 10, raw=True)
-
-    def _on_parameters(self, parameters: list[Parameter]) -> SetParametersResult:
-        choices = "off", *PINGER_TASKS
-        for pinger in (p.value for p in parameters if p.name == "pinger"):
-            if pinger not in choices:
-                reason = f"pinger must be one of {', '.join(choices)}, not {pinger!r}"
-                return SetParametersResult(successful=False, reason=reason)
-            self._referee.switch_pinger(self._now, pinger)
-        return SetParametersResult(successful=True)
-
-    def _publish_pinger(self) -> None:
-        if self._referee.pinger != self._pinger:
-            self._pinger = self._referee.pinger
-            self._pinger_pub.publish(String(data=self._pinger))
-            self.set_parameters([Parameter("pinger", value=self._pinger)])
 
     def _on_pose_reset(self, msg: PoseReset) -> None:
         self._props = b""
@@ -238,7 +215,7 @@ class SimReferee(Node):
     def _report(self) -> None:
         """Logs what happened, and keeps sim/score and score.json up to date."""
         events, self._referee.events = self._referee.events, []
-        shown = self._referee.runs, self._referee.state, self._referee.pinger
+        shown = self._referee.runs, self._referee.state
         changed = bool(events) or shown != self._shown
         if not changed and not (self._file and time.monotonic() - self._saved_at > SAVE_PERIOD):
             return
@@ -250,7 +227,6 @@ class SimReferee(Node):
         if self._last["ended"] and self._task:  # surfacing after the last one is meant
             self._last["ended"] += f" during {self._task}"
         if changed:
-            self._publish_pinger()
             self._score_pub.publish(String(data=json.dumps(self._last)))
             if self._last["state"] == "over":
                 self.get_logger().info(table(self._last))

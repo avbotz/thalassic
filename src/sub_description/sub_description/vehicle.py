@@ -1,5 +1,4 @@
 import math
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -80,7 +79,6 @@ class Camera:
 class Device:
     frame: str  # namespaced
     camera: Camera | None = None
-    positions: tuple[Vec3, ...] = ()  # of an array's elements in its frame [m], by channel
 
 
 @dataclass(frozen=True)
@@ -151,9 +149,8 @@ class Vehicle:
 
     @property
     def capabilities(self) -> tuple[str, ...]:
-        """What a mission can count on: the actuators fitted, and hydrophones."""
-        fitted = [name for name, count in vars(self.actuators).items() if count]
-        return (*fitted, *(["hydrophones"] if "hydrophones" in self.devices else []))
+        """What a mission can count on: the actuators fitted."""
+        return tuple(name for name, count in vars(self.actuators).items() if count)
 
     def thruster_layout(self) -> dict[str, list]:
         """sub_control's thruster parameters, in base_link."""
@@ -183,14 +180,11 @@ class Vehicle:
                 (math.radians(roll), math.radians(pitch), math.radians(yaw)),
             )
 
-        def device(
-            mount: dict, camera: dict | None = None, positions: Sequence = ()
-        ) -> tuple[Mount, Device]:
+        def device(mount: dict, camera: dict | None = None) -> tuple[Mount, Device]:
             device_mount = mount_from(**mount)
             return device_mount, Device(
                 frame(device_mount.child),
                 Camera(**camera) if camera else None,
-                tuple((float(x), float(y), float(z)) for x, y, z in positions),
             )
 
         devices, device_mounts = {}, []

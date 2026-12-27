@@ -92,10 +92,7 @@ def prepare(arguments: Mapping[str, str]) -> Scenario:
         course_map={"auto": str(map_file), "none": ""}.get(
             conditions.course_map, conditions.course_map
         ),
-        capabilities=(
-            *vehicle.capabilities,
-            *pretended(vehicle, arguments["grabber"], arguments["pinger"]),
-        ),
+        capabilities=(*vehicle.capabilities, *pretended(vehicle, arguments["grabber"])),
     )
 
 

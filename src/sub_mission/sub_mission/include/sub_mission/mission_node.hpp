@@ -92,14 +92,13 @@ class MissionNode : public rclcpp::Node {
     void setpoint_callback(const Vehicle::SetpointMsg &msg);
     void status_callback(const ControllerStatus &msg);
     void reset_callback(const PoseReset &msg);
-    void props_callback(PropSet &props, const PropArray &msg, const PropSet::Publisher &publisher = {});
+    void props_callback(const PropArray &msg, const PropSet::Publisher &publisher = {});
 
-    // A prop as sub_vision or else sub_acoustics has it; `min_seen` 0 takes one that is only on the course map.
+    // A prop as sub_vision has it; `min_seen` 0 takes one that is only on the course map.
     const Prop *prop(const std::string &name, unsigned min_seen = 0) const;
     // Whose pictures hang on the gate's left as seen from the start: as read off it, else as the crew said, else as the
     // course map has it. Empty if none does.
     std::string leftRole() const;
-    // The names either has heard of.
     std::set<std::string> prop_names() const;
     // What is known to stand in the water, and where moves got stuck, with `room` around it, and up to `doubt` more
     // where its place is uncertain, m.
@@ -132,7 +131,7 @@ class MissionNode : public rclcpp::Node {
     // The state below is only touched under state_mutex, by the callbacks' thread and by each tick on another. So
     // nothing in a tick may wait for a callback.
     Vehicle vehicle;
-    PropSet vision, acoustics;
+    PropSet vision;
     // Where moves got stuck.
     std::vector<Point> bumps;
     // The way it has come in this run, as odom had it at the time.

@@ -1,6 +1,6 @@
 # Thalassic
 
-High-level ROS 2 software stack for AVBotz's Marlin V3 AUV: it finds the props of a RoboSub course with two cameras (and the pinger, given hydrophones), flies a whole run by itself, and does the same in a simulator that scores it by the handbook.
+High-level ROS 2 software stack for AVBotz's Marlin V3 AUV: it finds the props of a RoboSub course with two cameras, flies a whole run by itself, and does the same in a simulator that scores it by the handbook.
 
 The documentation is located at https://sw.avbotz.com ([source](https://github.com/avbotz/software-docs)).
 
@@ -56,7 +56,7 @@ These run on the vehicle, over SSH. A laptop looks for ROS nodes on itself only,
 | `src/sub_description` | What the vehicle is, and what this season's game is: every size and position the others use |
 | `src/sub_mission` | The run, as behavior trees |
 | `src/sub_control` | From "go there" to eight thrusters |
-| `src/sub_vision`, `src/sub_acoustics` | From images and sound to where the props are |
+| `src/sub_vision` | From images to where the props are |
 | `src/sub_drivers` | The board, the IMU, the DVL, the cameras |
 | `src/sub_sim` | The pool, the props and the referee, and the launch file that puts the stack in there |
 | `deploy`, `scripts` | Setting up a Jetson, copying code and recordings, CI's helpers |

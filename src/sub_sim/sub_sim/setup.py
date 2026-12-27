@@ -41,7 +41,6 @@ setup(
             "course_map = sub_sim.course_map:main",
             "replay = sub_sim.replay:main",
             "score = sub_sim.score:main",
-            "sim_hydrophones = sub_sim.hydrophones_node:main",
             "sim_perception = sub_sim.perception_node:main",
             "sim_referee = sub_sim.referee_node:main",
         ],

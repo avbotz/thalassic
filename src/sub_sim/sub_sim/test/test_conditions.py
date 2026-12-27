@@ -133,8 +133,8 @@ def test_what_the_vehicle_has_only_in_the_simulator_is_said():
     actuators = replace(VEHICLE.actuators, grabber=False)
     without = replace(VEHICLE, devices={}, actuators=actuators)
     fitted = replace(without, actuators=replace(actuators, grabber=True))
-    assert pretended(without, "auto", "off") == pretended(without, "false", "off") == []
-    assert pretended(without, "true", "random") == ["grabber", "hydrophones"]
-    assert pretended(fitted, "true", "off") == []
+    assert pretended(without, "auto") == pretended(without, "false") == []
+    assert pretended(without, "true") == ["grabber"]
+    assert pretended(fitted, "true") == []
     with pytest.raises(ValueError, match="description says that it has one"):
-        pretended(fitted, "false", "off")  # it would have it all the same
+        pretended(fitted, "false")  # it would have it all the same
