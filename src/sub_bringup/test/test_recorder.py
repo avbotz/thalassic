@@ -103,7 +103,8 @@ def test_each_run_is_whole_in_a_bag_of_its_own(recorder, switch, folder):
         messages = read(bag)
         found = [deserialize_message(data, Int64).data for data in messages["/count"]]
         assert found == list(range(found[0], found[-1] + 1)), "some were lost"
-        assert found[0] < count_at_release and found[-1] >= count_at_kill
+        # The last one may still be on its way when the kill arrives.
+        assert found[0] < count_at_release and found[-1] >= count_at_kill - 1
         assert "/secret" not in messages
         assert (bag / "released").exists() and (bag / "changes.diff").exists()
     recorder.stop()
