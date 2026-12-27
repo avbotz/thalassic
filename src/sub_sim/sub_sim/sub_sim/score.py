@@ -245,7 +245,7 @@ class Batch:
                 broken.append(str(why))
                 self.say(f"{run.name}: {why}" + (", trying again" if attempt == 1 else ""))
                 continue
-            kept = ("score", "tasks", "time", "ended", "touched", "held", "role")
+            kept = ("score", "tasks", "time", "ended", "touched", "held")
             kept += ("real_time_factor", "events", "start", "errors")
             result = {k: report[k] for k in kept} | {"took": report["role"]}
             break

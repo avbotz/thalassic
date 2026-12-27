@@ -13,7 +13,7 @@ import json
 import math
 import xml.etree.ElementTree as ET
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from functools import cached_property
 from pathlib import Path
 
@@ -64,7 +64,7 @@ class Placed:
     y: float
     z: float
     yaw: float
-    args: dict[str, str | float] = field(default_factory=dict)
+    args: dict[str, str | float]
 
     @property
     def name(self) -> str:
@@ -149,7 +149,8 @@ class Truth:
     def load(cls, path: Path | str) -> Truth:
         data = json.loads(Path(path).read_text())
         data["props"] = [Placed(**p) for p in data["props"]]
-        return cls(**{**data, "errors": Errors(**data.get("errors", {}))})
+        data["errors"] = Errors(**data["errors"])
+        return cls(**data)
 
     def save(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self), indent=1))
