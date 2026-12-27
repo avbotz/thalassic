@@ -13,14 +13,10 @@
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>ament_cmake_vendor_package</buildtool_depend>
 
-  <build_depend>libsdl2-dev</build_depend>
-  <build_depend>libfreetype-dev</build_depend>
-  <build_depend>libglm-dev</build_depend>
-  <build_depend>opengl</build_depend>
-
-  <exec_depend>libsdl2-dev</exec_depend>
-  <exec_depend>libfreetype-dev</exec_depend>
-  <exec_depend>opengl</exec_depend>
+  <depend>sdl2</depend>
+  <depend>libfreetype-dev</depend>
+  <depend>libglm-dev</depend>
+  <depend>opengl</depend>
 
   <export>
     <build_type>ament_cmake</build_type>
