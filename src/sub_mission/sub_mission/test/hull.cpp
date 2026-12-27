@@ -27,7 +27,6 @@ const double PINGER = game_number("pinger.height") - game_number("pool.depth");
 const double PIPES = game_number("obstacles.table.0.2");  // around the table, above its top
 
 constexpr double FRAME_BOTTOM = 0.181;
-constexpr double JAWS_BOTTOM = 0.191;  // of the open ones
 
 void accelerate(double &velocity, const double wanted, const double most) {
     velocity += std::clamp(wanted - velocity, -most, most);
@@ -332,16 +331,7 @@ bool Hull::touches_wall() const {
 }
 
 bool Hull::touches_table(const Place &table) const {
-    if (!touches(table.x, table.y, 0.36)) {
-        return false;
-    }
-    // Or the open jaws land on them first.
-    const auto on_them = [&](const double side) {
-        const Place jaw = to_frame(table, from_frame(pose, {-0.35, -0.074 + side}));
-        return std::fabs(jaw.x) > 0.31 || std::fabs(jaw.y) > 0.345;
-    };
-    const double lowest = jaws_open && (on_them(0.14) || on_them(-0.14)) ? JAWS_BOTTOM : FRAME_BOTTOM;
-    return pose.z - lowest < table.z + PIPES;
+    return touches(table.x, table.y, 0.36) && pose.z - FRAME_BOTTOM < table.z + PIPES;
 }
 
 // Where the DVL's beams graze the walls, and it loses the bottom.
