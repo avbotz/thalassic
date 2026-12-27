@@ -128,7 +128,8 @@ class SimReferee(Node):
         self._places = {k: v for k, v in truth.named(game).items() if not k.startswith("object_")}
         self._estimates = Estimates()
         self._now = 0.0
-        self._kills: list[bool] = []  # what kill_switch said since the last sample of the vehicle
+        self._killed: bool | None = None  # what kill_switch said last
+        self._kills: list[bool] = []  # its changes since the last sample of the vehicle
         self._role = role  # what the next release is flown as
         self._status_at: float | None = None  # while a mission runs
         self._task = ""  # the mission's, until the run ended
@@ -212,7 +213,10 @@ class SimReferee(Node):
 
     def _on_kill(self, msg: Bool) -> None:
         """Counts with the vehicle's next sample, whose time it gets: a release may come before the
-        first."""
+        first. Said again, it changes nothing."""
+        if msg.data == self._killed:
+            return
+        self._killed = msg.data
         self._kills.append(msg.data)
         self._status_at = None  # the mission of the run that ends says nothing about the next
 
