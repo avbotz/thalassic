@@ -277,7 +277,8 @@ def test_a_missions_run_leaves_one_map_and_the_next_run_goes_by_it(aboard, tmp_p
     assert not vehicle.maps()
     # For the next run, which begins with the release
     path = str(tmp_path / "course.yaml")
-    assert vehicle.set(course_map=path, start_heading=course.bearing).successful
+    assert vehicle.set(course_map=path).successful
+    vehicle.expect_run(course.bearing)
     vehicle.odometry = Odometry()
     vehicle.begin_at(0.0, 0.0, 0.0, new_run=True)
     vehicle.wait(1.0)
@@ -293,8 +294,9 @@ def test_what_the_crew_chooses_during_a_run_is_for_the_next(aboard, tmp_path):
     path.write_text("{sigma: 0.3, gate: {x: 4.0, y: 0.0, yaw: 0.0}, props: {}}")
     vehicle.mission.publish(MissionStatus(state=MissionStatus.RUNNING, start_heading=math.nan))
     vehicle.wait(0.5)
-    assert vehicle.set(course_map=str(path), start_heading=0.5).successful
-    refused = vehicle.set(course_map="none.yaml", start_heading=0.0)
+    assert vehicle.set(course_map=str(path)).successful
+    vehicle.expect_run(0.5)
+    refused = vehicle.set(course_map="none.yaml")
     assert not refused.successful and "none.yaml" in refused.reason
     vehicle.wait(1.0)
     assert not vehicle.told()

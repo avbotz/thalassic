@@ -150,8 +150,10 @@ class Vehicle(Swim):
 
     # --- The node
 
-    def start(self, **parameters) -> None:
-        """With the parameters that the vehicle ships with, but for these."""
+    def start(self, start_heading=math.nan, **parameters) -> None:
+        """With the parameters that the vehicle ships with, but for these, and the gate's bearing as
+        the crew told the mission."""
+        self.expect_run(start_heading)
         shipped = parameter_dict_from_yaml_file(str(SHIPPED), use_wildcard=True)
         values = {name: parameter_value_to_python(p.value) for name, p in shipped.items()}
         for name in self.cameras:
@@ -199,6 +201,12 @@ class Vehicle(Swim):
         """All of them or none."""
         messages = [Parameter(k, value=v).to_parameter_msg() for k, v in parameters.items()]
         return self.call(self.setter, SetParametersAtomically.Request(parameters=messages)).result
+
+    def expect_run(self, start_heading: float) -> None:
+        """sub_mission_restart says it of the next release."""
+        self.mission.publish(
+            MissionStatus(state=MissionStatus.WAITING, start_heading=start_heading)
+        )
 
     def maps(self) -> list[Path]:
         """Those that were written, the oldest first."""

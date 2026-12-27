@@ -77,13 +77,11 @@ class VisionNode(Node):
             for name in CAMERAS
         }
         self._gate_within = float(self._fixed("gate_within", 7.0))
-        # What the next run begins with: the crew may choose another map for it, and says after the
-        # coin flip where the gate is from the vehicle's heading at the release [rad], if it knows
-        self._chosen = (
-            self._load(self.declare_parameter("course_map", "").value),
-            self.declare_parameter("start_heading", math.nan).value,
-        )
-        self._perception = self._blank(*self._chosen)
+        # What the next run begins with: the crew may choose another map for it, and tells the mission
+        # after the coin flip where the gate is from the vehicle's heading at the release [rad]
+        self._course = self._load(self.declare_parameter("course_map", "").value)
+        self._start_heading = math.nan  # by mission/status
+        self._perception = self._blank(self._course)
 
         # Before subscribing: opening and warming up takes seconds
         self._networks: list[Network] = []
@@ -173,10 +171,10 @@ class VisionNode(Node):
         """Raises OSError or ValueError if there is no such map."""
         return CourseMap.load(workspace_path(course_map)) if course_map else None
 
-    def _blank(self, course: CourseMap | None, start_heading: float) -> Perception:
+    def _blank(self, course: CourseMap | None) -> Perception:
         """Raises ValueError if the map has props that the game has not."""
         perception = Perception(self._game, course, self._gate_within)
-        perception.set_start_heading(start_heading)
+        perception.set_start_heading(self._start_heading)
         return perception
 
     def _begin(self, blank: Perception) -> None:
@@ -226,7 +224,7 @@ class VisionNode(Node):
         blank = None
         if msg.new_run:
             self._end_run()  # whose mission died, or it would have said so
-            blank = self._blank(*self._chosen)
+            blank = self._blank(self._course)
         with self._lock:
             self._valid_from = Time.from_msg(msg.header.stamp).nanoseconds + int(RESET_MARGIN * 1e9)
             if blank is not None:
@@ -240,11 +238,12 @@ class VisionNode(Node):
         return time.monotonic() - self._ran < GONE_AFTER
 
     def _on_mission_status(self, msg: MissionStatus) -> None:
-        if msg.state == MissionStatus.WAITING and self._mission_runs():
-            return  # sub_mission_restart's, about the release after this run
-        if math.isfinite(msg.start_heading):  # the mission turns to it, whatever our parameter says
-            with self._lock:
-                self._perception.set_start_heading(msg.start_heading)
+        if msg.state == MissionStatus.WAITING:  # about the next release
+            self._start_heading = msg.start_heading
+            if self._mission_runs():
+                return
+        with self._lock:
+            self._perception.set_start_heading(msg.start_heading)
         if msg.state != MissionStatus.RUNNING:
             self._end_run()
         elif not self._killed:  # else its last word is still on the way
@@ -302,18 +301,15 @@ class VisionNode(Node):
         return response
 
     def _on_set_parameters(self, parameters) -> SetParametersResult:
-        """Another map or heading is for the next run: that is now, unless a mission is running."""
+        """Another map is for the next run: that is now, unless a mission is running."""
         told = {parameter.name: parameter.value for parameter in parameters}
-        if told.keys() & {"course_map", "start_heading"}:
-            course, heading = self._chosen
+        if "course_map" in told:
             try:
-                if "course_map" in told:
-                    course = self._load(told["course_map"])
-                chosen = course, told.get("start_heading", heading)
-                blank = self._blank(*chosen)
+                course = self._load(told["course_map"])
+                blank = self._blank(course)
             except Exception as error:
                 return SetParametersResult(successful=False, reason=str(error))
-            self._chosen = chosen
+            self._course = course
             if not self._mission_runs():
                 with self._lock:
                     self._begin(blank)
