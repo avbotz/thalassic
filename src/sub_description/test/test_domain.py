@@ -2,6 +2,7 @@ import subprocess
 import sys
 
 import pytest
+import rclpy
 
 from sub_description import domain
 from sub_description.domain import own_domain
@@ -37,6 +38,19 @@ def test_a_domain_is_kept_from_other_processes_until_its_own_ends(monkeypatch):
             keeper.kill()
     with own_domain() as free:
         assert free == 40
+
+
+def test_a_domain_with_nodes_that_somebody_left_behind_is_nobodys(monkeypatch):
+    monkeypatch.setattr(domain, "DOMAINS", range(50, 52))
+    rclpy.init(domain_id=50)
+    left = rclpy.create_node("left_behind")
+    try:
+        for _ in range(8):
+            with own_domain() as number:
+                assert number == 51
+    finally:
+        left.destroy_node()
+        rclpy.shutdown()
 
 
 def test_no_port_is_one_that_the_system_hands_out():

@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -108,8 +109,9 @@ def test_the_cameras_take_turns_when_there_is_too_much_to_look_at(aboard, monkey
     detect = vision_node.look.detect
 
     def slowly(view, *more):
-        order.append(view.camera)
-        done.acquire()
+        if order or view.camera == FRONT:  # one of the other's may still wait from the start
+            order.append(view.camera)
+            done.acquire()
         return detect(view, *more)
 
     monkeypatch.setattr(vision_node.look, "detect", slowly)
@@ -363,20 +365,20 @@ def test_without_its_networks_it_runs_and_says_so_until_it_is_interrupted(tmp_pa
     """The whole program, as launch starts it."""
     code = "from sub_vision.vision_node import main; main()"
     arguments = ["--ros-args", "-r", f"__ns:=/{NAMESPACE}", "-p", f"model_dir:={tmp_path}"]
-    program = subprocess.Popen(
-        [sys.executable, "-c", code, *arguments], stderr=subprocess.PIPE, text=True
-    )
-    rclpy.init()
-    try:
-        crew, props = rclpy.create_node("crew", namespace=NAMESPACE), []
-        crew.create_subscription(PropArray, "vision/props", props.append, 10)
-        while not props:
-            assert program.poll() is None
-            rclpy.spin_once(crew, timeout_sec=0.1)
-        program.send_signal(signal.SIGINT)
-        _, said = program.communicate(timeout=15.0)
-    finally:
-        program.kill()
-        rclpy.shutdown()
+    words = [sys.executable, "-c", code, *arguments]
+    with subprocess.Popen(words, stderr=subprocess.PIPE, text=True) as program:
+        try:
+            rclpy.init()
+            crew, props = rclpy.create_node("crew", namespace=NAMESPACE), []
+            crew.create_subscription(PropArray, "vision/props", props.append, 10)
+            deadline = time.monotonic() + 30.0
+            while not props:
+                assert program.poll() is None and time.monotonic() < deadline
+                rclpy.spin_once(crew, timeout_sec=0.1)
+            program.send_signal(signal.SIGINT)
+            _, said = program.communicate(timeout=15.0)
+        finally:
+            program.kill()  # one that is left behind is heard by whoever comes to its domain
+            rclpy.try_shutdown()
     assert program.returncode == 0 and "Traceback" not in said
     assert "gate_pose.onnx" in said and "fetch-weights" in said
