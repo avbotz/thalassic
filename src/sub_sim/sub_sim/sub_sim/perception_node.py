@@ -24,10 +24,11 @@ from tf2_ros import Buffer, TransformListener
 
 from sub_control_interfaces.msg import PoseReset
 from sub_description.game import load_game
+from sub_description.node import LATCHED, spin
 from sub_description.vehicle import Transform, load_vehicle
 from sub_mission_interfaces.msg import MissionStatus
 from sub_sim.conditions import Conditions
-from sub_sim.ros import LATCHED, Sample, listen, seconds, spin
+from sub_sim.ros import Sample, listen, seconds
 from sub_sim.simulated_detector import Camera, SimulatedDetector
 from sub_sim.truth import FLIP, Truth, from_ned
 from sub_vision.course import CourseMap

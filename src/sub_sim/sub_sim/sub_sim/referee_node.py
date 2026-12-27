@@ -15,15 +15,15 @@ from pathlib import Path
 
 import numpy as np
 from rclpy.node import Node
-from rclpy.serialization import deserialize_message
 from std_msgs.msg import Bool, String
 
 from sub_control_interfaces.msg import PoseReset
 from sub_description.game import load_game
+from sub_description.node import LATCHED, spin
 from sub_description.vehicle import Transform, load_vehicle
 from sub_mission_interfaces.msg import MissionStatus
 from sub_sim.referee import Event, Referee
-from sub_sim.ros import LATCHED, Sample, listen, seconds, spin, transform
+from sub_sim.ros import Sample, listen, seconds, transform
 from sub_sim.truth import FLIP, Truth, at, bodies
 from sub_vision_interfaces.msg import Prop, PropArray
 
@@ -156,11 +156,9 @@ class SimReferee(Node):
         # Only for Estimates
         self.create_subscription(PoseReset, "control/pose_reset", self._on_pose_reset, LATCHED)
         listen(self, "odometry/filtered", lambda own: self._estimates.estimate(own.t, own.pose), 10)
-        self._props = b""  # the last vision/props, until somebody asks
-        self.create_subscription(PropArray, "vision/props", self._on_props, 10, raw=True)
+        self.create_subscription(PropArray, "vision/props", self._on_props, 10)
 
     def _on_pose_reset(self, msg: PoseReset) -> None:
-        self._props = b""
         origin = None if msg.new_run else at(msg.x, msg.y, 0.0, msg.yaw)
         self._estimates.reset(seconds(msg.header.stamp), origin)
 
@@ -211,8 +209,8 @@ class SimReferee(Node):
             self._status_at = None
             self._referee.mission_over(self._now, ENDS[msg.state])
 
-    def _on_props(self, msg: bytes) -> None:
-        self._props = msg
+    def _on_props(self, msg: PropArray) -> None:
+        self._estimates.props = {prop.name: prop for prop in msg.props}
 
     def _report(self) -> None:
         """Logs what happened, and keeps sim/score and score.json up to date."""
@@ -244,9 +242,6 @@ class SimReferee(Node):
         new.replace(self._file)
 
     def _explain(self, event: Event) -> dict:
-        if self._props:
-            props = deserialize_message(self._props, PropArray).props
-            self._estimates.props, self._props = {prop.name: prop for prop in props}, b""
         errors = self._estimates.errors(event.prop, self._places.get(event.prop))
         about = []
         if "position" in errors:
