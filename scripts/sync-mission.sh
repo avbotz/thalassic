@@ -8,10 +8,9 @@ usage() {
 usage: sync-mission.sh [USER@HOST]      (pixi run sync-mission)
 
 Tests sub_mission here, and copies src/sub_mission/sub_mission/resources to ~/thalassic at
-avbotz@192.168.5.245 (or $THALASSIC_VEHICLE). Nothing is copied if a test fails, if the vehicle's
-sub_mission has other C++ than this checkout, so that the tests do not cover it, or while the
-vehicle is released.
-The next release runs the new trees. What they replace goes to ~/thalassic.edited there.
+avbotz@192.168.5.245 (or $THALASSIC_VEHICLE). Nothing is copied if a test fails, or if the vehicle's
+sub_mission has other C++ than this checkout, so that the tests do not cover it.
+The next release runs the new trees, and so does a mission that crashes and is started again. What they replace goes to ~/thalassic.edited there.
 For all of the code: pixi run deploy
 EOF
 }
@@ -42,7 +41,6 @@ if ! ROS_AUTOMATIC_DISCOVERY_RANGE=OFF colcon test --packages-select sub_mission
 fi
 
 connect
-require_still
 
 # The C++ the tests ran against, as one hash; run here and on the vehicle.
 sources_hash='cd src/sub_mission/sub_mission && find src include -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum'

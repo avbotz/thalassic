@@ -30,6 +30,11 @@ def task(name: str) -> str:
     return f"pixi run {'-e jetson ' if host.is_vehicle() else ''}{name}"
 
 
+# The vehicle's stack is a service, a laptop's runs in a terminal.
+RESTART = task("restart") if host.is_vehicle() else f"Ctrl-C, then {task('start')}"
+LOGS = task("logs") if host.is_vehicle() else "see its terminal"
+
+
 def _output(root: Path, *command: str) -> str | None:
     try:
         run = subprocess.run(command, cwd=root, capture_output=True, check=True, timeout=20)

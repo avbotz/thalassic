@@ -113,9 +113,7 @@ missing=$(git submodule status --recursive | sed -n 's/^-[^ ]* //p')
 python3 scripts/fetch_weights.py --check >/dev/null || die "weights are missing or old: pixi run fetch-weights"
 
 connect
-# Not by its exit status, which is the same if nodes are left without a launch.
-[[ $(script_there stack.sh status || true) == *"no stack runs"* ]] ||
-  die "a stack runs at $VEHICLE, and nothing was changed. End it there: pixi run -e jetson stop"
+script_there stack.sh idle || die "nothing was changed at $VEHICLE"
 if ! there "cat $REMOTE/pixi.lock" | cmp --silent - pixi.lock; then
   is_packed || pack || die "the vehicle needs the packages of this pixi.lock. Where there is internet: pixi run deploy --pack"
   copy_packages

@@ -29,6 +29,7 @@ ros2 run sub_sim score --courses D1,M1 --seeds 3                  # in a pixi sh
 pixi run -e jetson start                                          # in the background: it outlives the tether
 pixi run -e jetson run_config competition search tails 15:00      # what the next release of the kill switch runs
 pixi run -e jetson preflight                                      # what is wrong, and what to do about it
+pixi run -e jetson up pool_test                                   # on the bench: ros2 launch in this terminal
 ```
 
 These run on the vehicle, over SSH. A laptop looks for ROS nodes on itself only, so that no simulator can start the vehicle: `THALASSIC_DISCOVERY=SUBNET pixi shell` reaches it from there.

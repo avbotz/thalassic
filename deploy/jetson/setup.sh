@@ -50,9 +50,7 @@ user=${SUDO_USER:-}
 if [ -z "$user" ] || [ "$user" = root ]; then
   die "run it with sudo from the vehicle's user, not as root: that user runs the stack"
 fi
-if "$REPO_ROOT/scripts/stack.sh" status >/dev/null; then
-  die "a stack is running, and this takes the network and the devices from under it: pixi run -e jetson stop"
-fi
+"$REPO_ROOT/scripts/stack.sh" idle || die "this takes the network and the devices from under a running stack"
 trap 'echo " ! failed during the step above; fix the error and rerun" >&2' ERR
 
 step "Packages"

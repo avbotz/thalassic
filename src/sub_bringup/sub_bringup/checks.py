@@ -14,13 +14,12 @@ from diagnostic_msgs.msg import DiagnosticStatus
 
 from sub_bringup.host import Clock, Jetson, Launch
 from sub_bringup.run_config import RUN_ENV, TITLES, differences, is_doubtful, same, say
-from sub_bringup.workspace import VEHICLE, task
+from sub_bringup.workspace import LOGS, RESTART, VEHICLE, task
 
 OK, WARN, FAIL = "ok", "WARN", "FAIL"
 GB = 1e9
 
-RESTART, RESET, LOGS = task("restart"), task("reset"), task("logs")
-CHOOSE, BAGS = task("run_config"), task("bags")
+RESET, CHOOSE, BAGS = task("reset"), task("run_config"), task("bags")
 SETUP = "sudo deploy/jetson/setup.sh, then reboot"
 
 RESERVE = 5.0  # [GB] the recorder leaves free
@@ -107,7 +106,7 @@ def check_nothing(robot: str, launched: bool, vehicle: bool, sim: bool) -> list[
     if launched:
         fix = LOGS
     elif vehicle or sim:
-        fix = task("start")
+        fix = f"{task('start')}. If it does not stay up: {LOGS}"
     else:
         fix = (
             f"this is not the vehicle. There: ssh {VEHICLE}, cd thalassic, pixi run -e jetson "
@@ -120,7 +119,7 @@ def check_publishers(publishers: Mapping[str, Sequence[str]], nodes: Sequence[st
     """Two of anything here are two stacks, or an old node that outlived its launch. The other may
     be a laptop's, which then can start this mission."""
     fix = (
-        f"end every stack, then start one: {RESET}; {RESTART}. If there are still two, another "
+        f"end every stack, then start one: {RESET}; {task('start')}. If there are still two, another "
         "computer on the network runs one: end it there, and its THALASSIC_DISCOVERY=SUBNET shell"
     )
     results = [
@@ -426,7 +425,7 @@ def check_launch(launches: Sequence[Launch]) -> list[Result]:
     """On the vehicle."""
     pids = ", ".join(str(launch.pid) for launch in launches)
     if len(launches) > 1:
-        fix = f"{RESET}; {RESTART}"
+        fix = f"{RESET}; {task('start')}"
         return [Result(FAIL, "stack", f"{len(launches)} launches: processes {pids}", fix)]
     if any(launch.over_ssh for launch in launches):
         text = "it dies with the SSH session it was started from, 15 min after the tether is pulled"

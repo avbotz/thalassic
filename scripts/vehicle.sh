@@ -32,11 +32,6 @@ script_there() { # SCRIPT WORD ...
   there "THALASSIC_ROOT=\$HOME/$REMOTE bash -s -- $*" <"$ROOT/scripts/$script"
 }
 
-# What runs there is not changed under a vehicle that could be moving.
-require_still() {
-  script_there stack.sh still || die "nothing was changed at $VEHICLE"
-}
-
 # What is not committed here of the PATHs, as one diff; it goes into the vehicle's bags.
 uncommitted() { # PATH ...
   local file

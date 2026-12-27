@@ -600,7 +600,7 @@ def report(asked: Mapping, saved: Mapping, stack: Stack, path: Path) -> tuple[li
     where = " OF THE SIMULATOR" if stack.simulated else ""
     lines = [f"THE NEXT RELEASE{where} {runs}, as the stack itself says:", *summary(stack.values)]
     if stack.simulated:
-        note = f"A simulator takes what is saved when it starts: {workspace.task('restart')}"
+        note = f"A simulator takes what is saved when it starts: {workspace.RESTART}"
         return [*lines, note], good and not asked
     if stack.elsewhere:
         return [*lines, f"It runs on another computer than {platform.node()}."], good
@@ -609,12 +609,12 @@ def report(asked: Mapping, saved: Mapping, stack: Stack, path: Path) -> tuple[li
     if stack.runs_once:
         lines.append(
             "It was launched with restart:=false: it runs this once, and takes no changes. "
-            f"{workspace.task('restart')} begins the next run with them."
+            f"{workspace.RESTART} begins the next run with them."
         )
     elif mission is None:
         lines.append(
             f"NO MISSION: there is no {SUPERVISOR} to run one. It died, or the stack was launched "
-            f"with restart:=false. {workspace.task('logs')}, {workspace.task('restart')}"
+            f"with restart:=false. {workspace.LOGS}, {workspace.RESTART}"
         )
     elif not good:
         lines.append(f"NO MISSION IS CHOSEN: {workspace.task('run_config')} competition")
@@ -629,13 +629,11 @@ def report(asked: Mapping, saved: Mapping, stack: Stack, path: Path) -> tuple[li
     wrong = {n: v for n, v in asked.items() if n not in refused}
     if absent:
         named = ", ".join(LABELS[n] for n in absent)
-        lines.append(f"ONLY AFTER A RESTART: {named}. {workspace.task('restart')}")
+        lines.append(f"ONLY AFTER A RESTART: {named}. {workspace.RESTART}")
     if wrong := differences(wrong, stack.values):
         lines += ["NOT TAKEN UP:", *wrong.values()]
     if stack.disagreements:
-        lines.append(
-            f"BUT {'; '.join(stack.disagreements)}. Say it again, or {workspace.task('restart')}"
-        )
+        lines.append(f"BUT {'; '.join(stack.disagreements)}. Say it again, or {workspace.RESTART}")
     if stack.unrecorded:
         lines.append(f"BUT NOTHING IS RECORDED: {stack.unrecorded}. {workspace.task('bags')}")
     good = good and not (refused or absent or wrong or stack.disagreements or stack.unrecorded)

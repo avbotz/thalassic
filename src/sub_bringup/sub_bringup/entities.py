@@ -18,6 +18,7 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
+from sub_bringup.workspace import task
 from sub_description.game import DEFAULT_GAME
 
 
@@ -252,7 +253,7 @@ def only_stack() -> OpaqueFunction:
             file.seek(0)
             pid = file.read().strip() or "unknown"
             raise RuntimeError(
-                f"a stack is already running (launch is process {pid}): stop it, or `pixi run reset`"
+                f"a stack is already running (launch is process {pid}): stop it, or {task('reset')}"
             ) from None
         file.truncate(0)
         file.write(str(os.getpid()))

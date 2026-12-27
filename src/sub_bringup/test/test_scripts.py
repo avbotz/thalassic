@@ -4,7 +4,6 @@ those folders are ever signalled."""
 
 import importlib.util
 import os
-import pty
 import shutil
 import signal
 import subprocess
@@ -13,9 +12,6 @@ import tomllib
 from pathlib import Path
 
 import pytest
-import rclpy
-from rclpy.qos import QoSDurabilityPolicy, QoSProfile
-from std_msgs.msg import Bool
 
 from sub_bringup import run_config, workspace
 
@@ -99,14 +95,14 @@ def test_a_laptop_is_not_heard_by_the_vehicle_unasked(environment, given, found)
 
 # scripts/stack.sh
 
-# Ends its nodes at SIGINT, like the real one, and leaves them at SIGTERM.
+# Notes its arguments, and ends its nodes at SIGINT, like the real one.
 ROS2 = """#!/usr/bin/env python3
 import os, signal, subprocess, sys, time
 root = os.environ["CHECKOUT"]
-with open(f"{root}/launched", "a") as log:
+if sys.argv[1] != "launch":
+    sys.exit()
+with open(f"{root}/launched", "w") as log:
     print(*sys.argv[1:], file=log)
-if "fail:=true" in sys.argv:
-    sys.exit("there is no launch argument fail")
 nodes = [f"{root}/install/lib/sub_control/sub_control", f"{root}/.pixi/envs/default/lib/robot_localization/ekf_node"]
 children = [subprocess.Popen([node, "--ros-args"]) for node in nodes]
 def interrupted(*_):
@@ -114,42 +110,12 @@ def interrupted(*_):
         child.terminate()
         child.wait()
     sys.exit(0)
-if signal.getsignal(signal.SIGINT) != signal.SIG_IGN:  # else launch is deaf to it, too
-    signal.signal(signal.SIGINT, interrupted)
-if "gains:=nope.yaml" in sys.argv:
-    print("[ERROR] [launch]: Caught exception in launch (see debug for traceback): there is no nope.yaml")
-    print("Traceback (most recent call last):\\n" + "  of something else\\n" * 30, flush=True)
-    time.sleep(2.0)
-    interrupted()
+signal.signal(signal.SIGINT, interrupted)
 while True:
     time.sleep(0.05)
 """
 NODE = "#!/bin/bash\nwhile :; do sleep 0.1; done\n"
 STUBBORN = "#!/bin/bash\ntrap '' INT TERM\nwhile :; do sleep 0.1; done\n"
-# Answers `systemctl show`, runs what the unit would, and records the rest.
-SYSTEMCTL = """#!/bin/bash
-if [ "$1" = show ]; then
-  case "$3" in
-  WorkingDirectory) echo "$UNIT_FOLDER" ;;
-  ActiveState) cat "$CHECKOUT/state" ;;
-  SubState) kill -0 "$(cat "$CHECKOUT/pid")" 2>/dev/null && echo running || echo auto-restart ;;
-  esac
-  exit
-fi
-echo "$*" >>"$CHECKOUT/systemctl"
-case "$1" in
-start)
-  echo active >"$CHECKOUT/state"
-  setsid "$CHECKOUT/scripts/stack.sh" run >>"$CHECKOUT/log" 2>&1 </dev/null &
-  echo $! >"$CHECKOUT/pid"
-  ;;
-stop)
-  echo inactive >"$CHECKOUT/state"
-  kill -INT "$(cat "$CHECKOUT/pid")" 2>/dev/null
-  while kill -0 "$(cat "$CHECKOUT/pid")" 2>/dev/null; do sleep 0.1; done
-  ;;
-esac
-"""
 
 
 class Checkout:
@@ -164,21 +130,18 @@ class Checkout:
         self.ekf = program(environment / "lib/robot_localization/ekf_node", NODE)
         self.ros2 = program(environment / "bin/ros2", ROS2)
         bin = root / "bin"
-        program(bin / "systemctl", SYSTEMCTL)
-        program(bin / "systemd-cat", '#!/bin/bash\nshift\nexec "$@" >>"$CHECKOUT/log" 2>&1\n')
+        program(bin / "systemctl", '#!/bin/bash\necho "$*" >>"$CHECKOUT/systemctl"\n')
         program(
             bin / "ip", "#!/bin/bash\necho '3: end0    inet 192.168.5.245/24 scope global end0'\n"
         )
         program(bin / "fastdds", '#!/bin/bash\necho "fastdds $*"\n')
-        program(bin / "journalctl", '#!/bin/bash\ncat "$CHECKOUT/log"\n')
-        fill(root, {"state": "inactive", "log": ""})
         self.env = os.environ | {
             "PATH": f"{bin}:{environment / 'bin'}:{os.environ['PATH']}",
             "HOME": str(root),
             "CHECKOUT": str(root),
-            "UNIT_FOLDER": "",
             # As in a pixi task
             "PIXI_PROJECT_ROOT": str(root),
+            "PIXI_ENVIRONMENT_NAME": "default",
             "CONDA_PREFIX": str(environment),
         }
         self.started: list[subprocess.Popen] = []
@@ -190,6 +153,14 @@ class Checkout:
 
     def stack(self, *words) -> subprocess.CompletedProcess:
         return run(self.root / "scripts/stack.sh", *words, env=self.env)
+
+    def launch(self, *words) -> str:
+        """What `stack.sh run` launches, interrupted as systemd does it."""
+        running = self.start(self.root / "scripts/stack.sh", "run", *words)
+        wait_until(lambda: len(self.processes()) == 3)
+        running.send_signal(signal.SIGINT)
+        assert running.wait(timeout=5) == 0 and self.processes() == []
+        return (self.root / "launched").read_text()
 
     def processes(self) -> list[int]:
         found = []
@@ -228,31 +199,12 @@ def alive(process: subprocess.Popen) -> bool:
     return process.poll() is None
 
 
-def test_start_and_stop_without_the_service(checkout):
-    fill(
-        checkout.root,
-        {
-            ".config/thalassic/run.env": "# comment\nMISSION=gate\nROLE=SEARCH\nCOURSE_MAP=/gone.yaml\nGAINS=\nRUN_TIME=750"
-        },
-    )
-    assert checkout.stack("status").returncode == 3
-    started = checkout.stack("start", "sim", "seed:=3")
-    assert started.returncode == 0, started.stdout
-    launched = (checkout.root / "launched").read_text()
-    assert (
-        launched
-        == "launch sub_bringup sim_launch.py mission:=gate role:=SEARCH course_map:=none run_time:=750"
-        " seed:=3\n"
-    )
-
-    status = checkout.stack("status")
-    assert status.returncode == 0 and "2 node processes" in status.stdout
-    again = checkout.stack("start")
-    assert again.returncode == 1 and "already running" in again.stdout
-
-    stopped = checkout.stack("stop")
-    assert stopped.returncode == 0, stopped.stdout
-    assert checkout.processes() == []
+def test_the_stack_is_launched_with_what_was_saved(checkout):
+    text = "# comment\nMISSION=gate\nROLE=SEARCH\nCOURSE_MAP=/gone.yaml\nGAINS=\nRUN_TIME=750"
+    fill(checkout.root, {".config/thalassic/run.env": text})
+    choices = "mission:=gate role:=SEARCH course_map:=none run_time:=750"
+    launched = checkout.launch("sim", "seed:=3")
+    assert launched == f"launch sub_bringup sim_launch.py {choices} seed:=3\n"
 
 
 def test_run_config_and_the_next_start_read_the_same(checkout):
@@ -263,7 +215,7 @@ def test_run_config_and_the_next_start_read_the_same(checkout):
     found = {name: value for name, value in run_config.load(path).items() if value}
     assert found == {"role": "SEARCH", "gains": "control/x.yaml", "bag_dir": "/a disk/b=c"}
     starts = " ".join(f"{name}:={value}" for name, value in found.items())
-    assert f"runs: sim {starts} \n" in checkout.stack("status").stdout
+    assert checkout.launch() == f"launch sub_bringup sim_launch.py {starts}\n"
 
 
 @pytest.mark.parametrize(
@@ -279,157 +231,57 @@ def test_run_config_and_the_next_start_read_the_same(checkout):
 def test_the_simulator_turns_the_vehicle_as_the_coin_fell(checkout, heading, simulated):
     """Told only where the gate is, the mission turns its back on it: nobody has turned the vehicle."""
     fill(checkout.root, {".config/thalassic/run.env": f"MISSION=gate\nSTART_HEADING={heading}\n"})
-    assert f"runs: sim mission:=gate {simulated} \n" in checkout.stack("status").stdout
-    checkout.env["TEGRA_RELEASE"] = str(checkout.root / "log")  # any file: this is the vehicle
-    status = checkout.stack("status").stdout
-    assert f"runs: pool_test mission:=gate start_heading:={heading} \n" in status
-
-
-def test_stop_interrupts_a_launch_in_a_terminal_as_ctrl_c_does(checkout):
-    """Such a launch does not pass a SIGINT on: the terminal sends it to the nodes as well."""
-    program(checkout.ros2, ROS2.replace("child.terminate()", "pass"))
-    nodes = "#!/bin/bash\ntrap 'exit 0' INT\nwhile :; do sleep 0.1; done\n"
-    program(checkout.node, nodes)
-    program(checkout.ekf, nodes)
-    terminal, side = pty.openpty()
-    words = [str(checkout.ros2), "launch", "sub_bringup", "sim_launch.py"]
-    checkout.started.append(
-        subprocess.Popen(words, env=checkout.env, stdin=side, start_new_session=True)
+    assert checkout.launch().endswith(f"sim_launch.py mission:=gate {simulated}\n")
+    checkout.env["TEGRA_RELEASE"] = str(checkout.root / "deploy")  # any file: this is the vehicle
+    checkout.env["PIXI_ENVIRONMENT_NAME"] = "jetson"
+    assert checkout.launch().endswith(
+        f"pool_test_launch.py mission:=gate start_heading:={heading}\n"
     )
-    wait_until(lambda: len(checkout.processes()) == 3)
-    began = time.monotonic()
-    assert checkout.stack("stop").returncode == 0
-    assert time.monotonic() - began < 5.0 and checkout.processes() == []
-    os.close(terminal)
-    os.close(side)
-
-
-def test_stop_ends_a_stack_that_a_script_started_in_the_background(checkout):
-    """Such jobs ignore SIGINT, and hand that on."""
-
-    def as_a_shell_does():
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
-
-    words = [str(checkout.root / "scripts/stack.sh"), "run", "sim"]
-    checkout.started.append(
-        subprocess.Popen(
-            words,
-            env=checkout.env,
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-            preexec_fn=as_a_shell_does,
-        )
-    )
-    wait_until(lambda: len(checkout.processes()) == 3)
-    stopped = checkout.stack("stop")
-    assert stopped.returncode == 0 and checkout.processes() == [], stopped.stdout
-
-
-def test_a_start_that_fails_says_why(checkout):
-    failed = checkout.stack("start", "sim", "fail:=true")
-    assert failed.returncode == 1 and "there is no launch argument fail" in failed.stdout
-    # Also when launch has started some nodes before it sees that, and has more to say after it.
-    failed = checkout.stack("start", "sim", "gains:=nope.yaml")
-    assert failed.returncode == 1 and "there is no nope.yaml" in failed.stdout, failed.stdout
-    assert "started" not in failed.stdout and checkout.processes() == []
 
 
 def test_half_a_deploy_does_not_start(checkout):
     fill(checkout.root, {"install/deployed/unfinished": ""})
-    for command in ("start", "run"):
-        refused = checkout.stack(command)
-        assert refused.returncode == 1 and "Deploy again" in refused.stdout
+    refused = checkout.stack("run")
+    assert refused.returncode == 2 and "Deploy again" in refused.stdout
     assert not (checkout.root / "launched").exists()
-    status = checkout.stack("status")
-    assert status.returncode == 3 and "a deploy was cut off" in status.stdout
+    # systemd would try again and again, and succeed in the middle of something else.
+    unit = (REPO / "deploy/jetson/files/thalassic.service").read_text()
+    assert "RestartPreventExitStatus=2\n" in unit
 
 
 def test_the_vehicles_stack_runs_in_its_own_environment(checkout):
     """Not in the one that `pixi run start` has there: on another ROS domain nobody would hear it."""
-    checkout.env |= {
-        "TEGRA_RELEASE": str(checkout.root / "log"),  # any file
-        "PIXI_ENVIRONMENT_NAME": "default",
-    }
-    for command in ("start", "restart", "run"):
-        refused = checkout.stack(command)
-        assert refused.returncode == 1 and f"Say: pixi run -e jetson {command}\n" in refused.stdout
+    checkout.env["TEGRA_RELEASE"] = str(checkout.root / "deploy")  # any file
+    refused = checkout.stack("run")
+    assert refused.returncode == 2 and "Say: pixi run -e jetson start\n" in refused.stdout
     assert not (checkout.root / "launched").exists()
-    checkout.env["PIXI_ENVIRONMENT_NAME"] = "jetson"
-    checkout.stack("run", "fail:=true")
-    assert "pool_test_launch.py" in (checkout.root / "launched").read_text()
 
 
-def test_a_service_that_only_tries_again_and_again_is_stopped(checkout):
-    checkout.env["UNIT_FOLDER"] = str(checkout.root)
-    fill(checkout.root, {".config/thalassic/run.env": "FAIL=true\n"})
-    began = time.monotonic()
-    failed = checkout.stack("start")
-    assert failed.returncode == 1 and "there is no launch argument fail" in failed.stdout
-    assert (checkout.root / "systemctl").read_text().endswith("stop thalassic.service\n")
-    assert time.monotonic() - began < 30.0
+def test_what_a_crashed_launch_left_is_named(checkout, tmp_path):
+    """And nothing is started beside it: two controllers would drive the same thrusters."""
+    tasks = tomllib.loads((REPO / "pixi.toml").read_text())["feature"]["jetson"]["tasks"]
+    assert tasks["restart"]["depends-on"] == ["stop", "start"]
 
+    def task(name: str) -> subprocess.CompletedProcess:
+        return run("bash", "-c", tasks[name]["cmd"], env=checkout.env, cwd=checkout.root)
 
-def test_the_service_is_used_where_it_is_installed(checkout):
-    checkout.env["UNIT_FOLDER"] = str(checkout.root)
-    refused = checkout.stack("start", "mission:=gate")
-    assert refused.returncode == 1 and "run.env" in refused.stdout
-    started = checkout.stack("start")
-    assert started.returncode == 0, started.stdout
-    status = checkout.stack("status").stdout
-    assert "thalassic.service is active" in status and "2 node processes" in status
-    assert checkout.stack("stop").returncode == 0
-    assert (
-        checkout.root / "systemctl"
-    ).read_text() == "start thalassic.service\nstop thalassic.service\n"
-    # Another checkout's service is left alone.
-    checkout.env["UNIT_FOLDER"] = "/home/avbotz/other"
-    fill(checkout.root, {"state": "active"})
-    checkout.stack("stop")
-    assert (checkout.root / "systemctl").read_text().count("stop") == 1
-
-
-def test_what_a_crashed_launch_left_is_not_killed_but_named(checkout):
+    # A tool that somebody has open is not a stack.
+    program(checkout.ros2, NODE)
+    checkout.start(checkout.ros2, "topic", "echo", "/x")
+    assert task("start").returncode == 0 and task("stop").returncode == 0
     orphan = checkout.start(checkout.node, "--ros-args")
-    # start neither takes it for its own nor adds a second controller.
-    for command, code in (("stop", 1), ("start", 1), ("status", 3)):
-        answer = checkout.stack(command)
-        assert answer.returncode == code, answer.stdout
-        assert str(orphan.pid) in answer.stdout and "reset" in answer.stdout
-    assert alive(orphan) and checkout.processes() == [orphan.pid]
-
-
-def test_a_vehicle_that_could_move_is_not_still(checkout, own_domain):
-    """By what the stack itself publishes."""
-    assert checkout.stack("still").returncode == 0  # nothing runs
-    checkout.env["ROS_DOMAIN_ID"] = own_domain
-    checkout.start(checkout.node, "--ros-args")
-    unknown = checkout.stack("still")
-    assert unknown.returncode == 1 and "does not say" in unknown.stdout
-
-    rclpy.init()
-    stack = rclpy.create_node("sub_low", namespace="/marlin_v3")
-    latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
-    switch = stack.create_publisher(Bool, "kill_switch", latched)
-    armed = stack.create_publisher(Bool, "control/armed", latched)
-    try:
-        for killed, driving, code in ((True, False, 0), (False, False, 1), (True, True, 1)):
-            switch.publish(Bool(data=killed))
-            armed.publish(Bool(data=driving))
-            answer = checkout.stack("still")
-            assert answer.returncode == code, answer.stdout
-    finally:
-        stack.destroy_node()
-        rclpy.shutdown()
-
-
-def test_a_checkout_behind_a_link_is_the_same(checkout, tmp_path):
-    """~/thalassic may lead to another disk; processes are known by the path they were started from."""
+    for name in ("start", "stop"):
+        answer = task(name)
+        assert answer.returncode == 2 and str(orphan.pid) in answer.stdout, answer.stdout
+        assert "pixi run reset" in answer.stdout
+    done = (checkout.root / "systemctl").read_text()
+    assert done == "start thalassic\nstop thalassic\nstop thalassic\n"
+    assert alive(orphan)
+    # ~/thalassic may lead to another disk; processes are known by the path they were started from.
     link = tmp_path / "link"
     link.symlink_to(checkout.root)
-    checkout.start(checkout.node, "--ros-args")
     checkout.env["THALASSIC_ROOT"] = str(link)  # as deploy.sh names it
-    answer = checkout.stack("status")
-    assert str(checkout.node) in answer.stdout
+    assert str(checkout.node) in checkout.stack("idle").stdout
 
 
 def test_reset_ends_this_checkouts_stack_and_nothing_else(checkout, tmp_path):
@@ -443,28 +295,27 @@ def test_reset_ends_this_checkouts_stack_and_nothing_else(checkout, tmp_path):
             checkout.start(checkout.node, "--ros-args"),
             checkout.start(checkout.ekf, "--ros-args"),
             checkout.start(stubborn, "--ros-args"),
-            # Python nodes, and the daemon of the ros2 command
-            checkout.start("python3", "-c", "import time; time.sleep(60)"),
         ]
         environment = checkout.root / ".pixi/envs/default"
         compiler = program(environment / "lib/gcc/cc1plus", NODE)
         others = [
             checkout.start(compiler, "-quiet"),
-            ours.pop(),  # some python, not from here
+            checkout.start("python3", "-c", "import time; time.sleep(60)"),
             other.start(other.node, "--ros-args"),
             other.start(other.ros2, "launch", "sub_bringup", "sim_launch.py"),
         ]
         wait_until(lambda: len(other.processes()) == 4)
 
         reset = checkout.stack("reset")
-        assert reset.returncode == 0, reset.stdout
-        assert "SIGKILL to:" in reset.stdout and "sub_vision" in reset.stdout
-        assert "fastdds shm clean" in reset.stdout
+        assert reset.returncode == 0 and "fastdds shm clean" in reset.stdout, reset.stdout
         for process in ours:
             process.wait(timeout=5)
         assert all(alive(process) for process in others)
         assert len(other.processes()) == 4
+        # On the vehicle systemd would start it again.
+        checkout.env["TEGRA_RELEASE"] = str(checkout.root / "deploy")  # any file
         assert checkout.stack("reset").returncode == 0  # with nothing to do
+        assert (checkout.root / "systemctl").read_text() == "stop thalassic\n"
     finally:
         other.close()
 
@@ -547,7 +398,6 @@ class Laptop:
         fill(self.vehicle, {"build/program": "one\n", "bags/run/x_0.mcap": "bag"})
         program(self.home / "bin/pixi", PIXI)
         program(self.home / "bin/rsync", RSYNC)
-        program(self.home / "bin/systemctl", SYSTEMCTL)
         tegra = fill(self.home, {"tegra": ""}) / "tegra"
 
         bin = tmp_path / "bin"
@@ -558,7 +408,6 @@ class Laptop:
             "VEHICLE_HOME": str(self.home),
             "THALASSIC_VEHICLE": "avbotz@vehicle",
             "TEGRA_RELEASE": str(tegra),
-            "UNIT_FOLDER": "",
         }
         # The next version: a change, a new file, one less, a change in the submodule, and rubbish
         fill(
@@ -634,8 +483,8 @@ def test_a_build_that_fails_does_not_start(laptop):
     fill(laptop.root, {"src/a.cpp": "broken\n"})
     failed = laptop.deploy()
     assert failed.returncode == 1 and "until a deploy succeeds" in failed.stdout
-    refused = laptop.on_vehicle(laptop.vehicle / "scripts/stack.sh", "start")
-    assert refused.returncode == 1 and "a deploy was cut off" in refused.stdout, refused.stdout
+    refused = laptop.on_vehicle(laptop.vehicle / "scripts/stack.sh", "run")
+    assert refused.returncode == 2 and "a deploy was cut off" in refused.stdout, refused.stdout
     fill(laptop.root, {"src/a.cpp": "two\n"})
     assert laptop.deploy().returncode == 0
     assert laptop.there("build/program") == "two\n"
@@ -647,8 +496,8 @@ def test_the_tether_is_pulled_while_deploying(laptop):
     fill(laptop.home, {"cut": ""})
     cut = laptop.deploy()
     assert cut.returncode == 1 and "may have half of it" in cut.stdout, cut.stdout
-    refused = laptop.on_vehicle(laptop.vehicle / "scripts/stack.sh", "start")
-    assert refused.returncode == 1 and "a deploy was cut off" in refused.stdout, refused.stdout
+    refused = laptop.on_vehicle(laptop.vehicle / "scripts/stack.sh", "run")
+    assert refused.returncode == 2 and "a deploy was cut off" in refused.stdout, refused.stdout
     (laptop.home / "unplugged").unlink()
     assert laptop.deploy().returncode == 0
     assert laptop.there("src/a.cpp") == "two\n"
@@ -658,7 +507,7 @@ def test_the_tether_is_pulled_while_deploying(laptop):
 @pytest.mark.parametrize("name", ["install/lib/sub_low/sub_low", ".pixi/envs/jetson/bin/ros2"])
 def test_deploy_refuses_under_a_running_stack(laptop, name):
     """Also one that has not started a node yet."""
-    running = subprocess.Popen([program(laptop.vehicle / name, NODE), "launch"])
+    running = subprocess.Popen([program(laptop.vehicle / name, NODE), "launch", "sub_bringup"])
     try:
         refused = laptop.deploy()
         assert refused.returncode == 1 and "nothing was changed" in refused.stdout
@@ -984,7 +833,7 @@ def test_setup_leaves_a_running_stack_alone(jetson):
     launch = subprocess.Popen([ros2, "launch", "sub_bringup", "pool_test_launch.py"])
     try:
         done = run(home / "deploy/jetson/setup.sh", env=env)
-        assert done.returncode == 1 and "a stack is running" in done.stdout
+        assert done.returncode == 1 and "from under a running stack" in done.stdout
         assert not (root / "etc/udev").exists()
     finally:
         launch.kill()

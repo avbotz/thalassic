@@ -23,6 +23,8 @@ TimeoutStopSec=20
 # safety.resume_after_crash in control/vehicle.yaml, within which sub_control takes up a run that it was in.
 Restart=on-failure
 RestartSec=3
+# stack.sh refused, such as after half a deploy: it would come up by itself once that is mended.
+RestartPreventExitStatus=2
 # One process killed for its memory must not end the others, which is what systemd does by default.
 OOMPolicy=continue
 # Before the system's own services when the processor or the disk is short

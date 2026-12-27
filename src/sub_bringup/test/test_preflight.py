@@ -171,8 +171,8 @@ def test_a_course_map_of_another_day_is_looked_at_again(tmp_path, ago, level, wo
 
 
 def test_a_supervisor_without_a_mission_takes_one_at_the_next_release():
-    assert "restart" not in said(checks.check_mission({"mission": ""}, {}, False, []))
-    assert "restart" in said(checks.check_mission({}, {}, False, []))
+    assert checks.RESTART not in said(checks.check_mission({"mission": ""}, {}, False, []))
+    assert checks.RESTART in said(checks.check_mission({}, {}, False, []))
 
 
 @pytest.mark.parametrize(
@@ -495,7 +495,7 @@ def test_what_the_stack_runs_is_older(tmp_path):
         finally:
             running.kill()
     results = checks.check_running(["sub_low"], ["src/a/b.yaml"])
-    assert [r.level for r in results] == [FAIL, WARN] and "restart" in said(results)
+    assert [r.level for r in results] == [FAIL, WARN] and checks.RESTART in said(results)
 
 
 def test_the_code_that_runs():

@@ -337,7 +337,7 @@ def test_a_simulator_is_only_shown():
     assert good and "THE NEXT RELEASE OF THE SIMULATOR RUNS" in text
     text, good = told({"role": "SEARCH"}, values={"role": "SURVEY"}, more_nodes=["sim_referee"])
     assert not good and "SURVEY & Repair" in text
-    assert "takes what is saved when it starts: pixi run restart" in text
+    assert "takes what is saved when it starts: Ctrl-C, then pixi run start" in text
 
 
 def test_a_pinger_is_only_for_a_vehicle_that_hears_it(tmp_path, capsys, monkeypatch):
