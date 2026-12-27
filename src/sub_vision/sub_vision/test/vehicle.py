@@ -175,7 +175,7 @@ class Vehicle(Swim):
             self.time += 0.1
 
     def stop(self) -> None:
-        rclpy.shutdown()
+        rclpy.try_shutdown()  # which the node may have done
         self._spinning.join()
         self.node.destroy_node()
 

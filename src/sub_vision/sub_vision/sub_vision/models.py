@@ -1,4 +1,4 @@
-"""The networks of config/models.yaml: what each finds in which camera, and keeping them running."""
+"""The networks of config/models.yaml: what each finds in which camera, and running them."""
 
 from __future__ import annotations
 
@@ -19,9 +19,7 @@ from sub_vision.detector import Class, Picture
 CAMERAS = ("front", "down")
 # Stands in for a dynamic ONNX input
 INPUT_SHAPE = (1, 3, 640, 640)
-# Failures in a row after which a network is opened again. If that did not help, twice as many every
-# time: it takes seconds, in which no other network looks
-REOPEN_AFTER = 5
+MAX_FAILURES_IN_A_ROW = 5  # of a network, at which sub_vision ends
 # A GPU's first inferences are slow, and some capture its graph: at most this many, this long [s]
 WARM_UP_RUNS, WARM_UP_TIME = 20, 1.0
 
@@ -103,9 +101,9 @@ class Config:
 
 
 class Network:
-    """A model that is kept running: after REOPEN_AFTER failures in a row it is opened again, and if
-    they go on, on the CPU. ``problem`` says what is wrong with it, if anything, and ``degraded``
-    that it is on the CPU instead of the GPU that was asked for or that ran it."""
+    """A model, on the CPU if no GPU gets through the first inferences: slow sight beats none.
+    ``problem`` says what is wrong with how it runs, if anything, and ``degraded`` that a GPU was
+    asked for and it runs on the CPU."""
 
     def __init__(
         self,
@@ -119,21 +117,28 @@ class Network:
         ``spec`` describes."""
         self.spec = spec
         self.name = Path(spec.file).stem
-        self.problem = ""
-        self.degraded = False
         self.error = ""  # what stopped the last inference
         self.failures = 0
+        self.failures_in_a_row = 0
         # What a look takes with everything around the inference [s]: the last ones and their median
         self.seconds: deque[float] = deque(maxlen=200)
         self.cost = 0.0
-        self._path = str(Path(model_dir) / spec.file)
-        self._device = device
-        self._options = options
-        self._log = log
-        self._in_a_row = 0
-        self._reopened = 0  # times since it last worked
-        self._had_gpu = device == "gpu"
-        self._open(device)
+
+        path = str(Path(model_dir) / spec.file)
+        reasons: list[str] = []
+        try:
+            self._start(path, device, options, reasons)
+        except (FileNotFoundError, ValueError):  # which is not the device's fault
+            raise
+        except Exception as error:
+            if device == "cpu":
+                raise
+            reasons.append(str(error))
+            self._start(path, "cpu", options, reasons)
+        self.degraded = device == "gpu" and self._runner.provider == detector.CPU_PROVIDER
+        self.problem = "; ".join(reasons)
+        if reasons:
+            log(f"{self.name} on {self.provider}: {self.problem}")
 
     @property
     def provider(self) -> str:
@@ -144,20 +149,17 @@ class Network:
         return self._detector.input_size
 
     def infer(self, picture: Picture) -> list[Detection]:
-        """See :meth:`Detector.infer`. Raises whatever stopped it, having seen to it."""
+        """See :meth:`Detector.infer`. Raises whatever stopped it."""
         start = time.perf_counter()
         try:
             found = self._detector.infer(picture)
         except Exception as error:
             self.error = str(error) or type(error).__name__
             self.failures += 1
-            self._in_a_row += 1
-            if self._in_a_row >= REOPEN_AFTER * 2 ** max(0, self._reopened - 1):
-                self._reopen(error)
+            self.failures_in_a_row += 1
             raise
         self.error = ""
-        self._in_a_row = 0
-        self._reopened = 0
+        self.failures_in_a_row = 0
         self.seconds.append(time.perf_counter() - start)
         self.cost = float(np.median(self.seconds))
         return found
@@ -165,39 +167,15 @@ class Network:
     def close(self) -> None:
         self._runner.close()
 
-    def _reopen(self, error: Exception) -> None:
-        """On the same device once more, then the CPU: a fault can take the GPU's context along."""
-        self._log(f"{self.name} failed {self._in_a_row} times in a row: {error}")
-        self._in_a_row = 0
-        self._runner.close()
-        self._reopened += 1  # opening may fail as well
-        again = self._reopened > 1
-        self._open("cpu" if again else self._device, str(error) if again else "")
-
-    def _open(self, device: str, why: str = "") -> None:
-        """On ``device``, or on the CPU if no GPU gets through the first inferences: slow sight beats
-        none."""
-        reasons = [why] if why else []
-        try:
-            self._start(device, reasons)
-        except (FileNotFoundError, ValueError):  # which is not the device's fault
-            raise
-        except Exception as error:
-            if device == "cpu":
-                raise
-            reasons.append(str(error))
-            self._start("cpu", reasons)
-
-        on_gpu = self._runner.provider != detector.CPU_PROVIDER
-        self._had_gpu |= on_gpu
-        self.degraded = self._had_gpu and not on_gpu
-        self.problem = "; ".join(reasons)
-        if reasons:
-            self._log(f"{self.name} on {self.provider}: {self.problem}")
-
-    def _start(self, device: str, reasons: list[str]) -> None:
+    def _start(
+        self,
+        path: str,
+        device: str,
+        options: Mapping[str, Mapping[str, str]],
+        reasons: list[str],
+    ) -> None:
         """Opens it and warms it up, adding to ``reasons`` why it does not run as it should."""
-        self._runner = detector.open_runner(self._path, device, INPUT_SHAPE, self._options)
+        self._runner = detector.open_runner(path, device, INPUT_SHAPE, options)
         if left := self._runner.on_cpu:
             names = ", ".join(f"{n} {op}" for op, n in left.most_common())
             reasons.append(f"{left.total()} operators are left to the CPU: {names}")

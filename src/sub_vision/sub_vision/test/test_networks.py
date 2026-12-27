@@ -286,6 +286,22 @@ def test_the_gpu_runs_a_network_if_it_can_and_else_it_says_why(
     assert network.infer(Picture(np.zeros((48, 64, 3), np.uint8))) == []
 
 
+def test_a_good_picture_starts_the_count_of_failures_in_a_row_again(monkeypatch, tmp_path):
+    """While it stays where it was opened."""
+    monkeypatch.setattr(models, "WARM_UP_RUNS", 1)
+    gpu, picture = Gpu(monkeypatch), Picture(np.zeros((48, 64, 3), np.uint8))
+    networks.save(tmp_path / SAVED.file, SAVED)
+    network = Network(SAVED, tmp_path, "auto", {}, lambda _: None)
+    gpu.works = False
+    for times in range(1, models.MAX_FAILURES_IN_A_ROW + 1):
+        with pytest.raises(RuntimeError, match="999"):
+            network.infer(picture)
+        assert network.failures_in_a_row == times and "999" in network.error
+    gpu.works = True
+    assert network.infer(picture) == [] and not network.error
+    assert network.failures_in_a_row == 0 and gpu.opened == [CUDA]
+
+
 def test_fixed_buffers_give_what_a_plain_run_does(monkeypatch, tmp_path):
     """What CUDA runs with, here with ONNX Runtime's own memory on the CPU."""
     networks.save(tmp_path / SAVED.file, SAVED)

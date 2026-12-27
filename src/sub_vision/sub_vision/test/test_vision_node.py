@@ -15,7 +15,7 @@ from pool import DOWN, FRONT, PLACES, Course, Errors
 from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 from swim import Odometry
-from vehicle import NAMESPACE, Vehicle, matrix_of
+from vehicle import NAMESPACE, Vehicle, matrix_of, stamp_of
 
 from sub_description.domain import own_domain
 from sub_mission_interfaces.msg import MissionStatus
@@ -144,10 +144,14 @@ def test_what_fails_costs_a_picture_and_not_the_node(aboard, monkeypatch):
     picture.encoding, encoding = "of no kind", picture.encoding
     vehicle.until(lambda: vehicle.dropped(FRONT, "failed"), show)
     picture.encoding, unread = encoding, vehicle.dropped(FRONT, "failed")
+
+    def network_failed() -> bool:
+        is_error = vehicle.diagnostics["gate_pose"].level == DiagnosticStatus.ERROR
+        return is_error and vehicle.dropped(FRONT, "failed") > unread
+
     with monkeypatch.context() as gpu:
         gpu.setattr(detector.Runner, "run", lambda *_: 1 / 0)
-        vehicle.until(lambda: vehicle.dropped(FRONT, "failed") > unread + 1, show)
-    assert vehicle.diagnostics["gate_pose"].level == DiagnosticStatus.ERROR
+        vehicle.until(network_failed, show)
     vehicle.look(base)
     assert vehicle.detections[FRONT].detections
     vehicle.wait(4.0)
@@ -213,6 +217,38 @@ def test_a_camera_that_nobody_calibrated_goes_by_its_field_of_view_and_says_so(a
     vehicle.wait(4.0)
     front = vehicle.diagnostics["front_camera"]
     assert front.level == DiagnosticStatus.WARN and "no camera_info" in front.message
+
+
+@pytest.mark.parametrize(
+    ("off", "says"),
+    [(-45.0, "clock is -4"), (-3.0, "clock is -"), (45.0, "clock is +4")],
+)
+def test_a_camera_whose_stamps_are_off_is_an_error_that_says_to_restart_its_driver(
+    aboard, monkeypatch, off, says
+):
+    """Rather than that no frame is processed, which follows from it."""
+    monkeypatch.setattr("sub_vision.vision_node.BLIND_AFTER", 0.0)
+    vehicle = aboard(Course(FEW))
+    picture, _ = vehicle.pictures[FRONT]
+
+    def show() -> None:
+        picture.header.stamp = stamp_of(vehicle.time + off)
+        vehicle.images[FRONT].publish(picture)
+        vehicle.wait(2.5)
+
+    def report() -> DiagnosticStatus:
+        return vehicle.diagnostics.get("front_camera", DiagnosticStatus())
+
+    vehicle.until(lambda: says in report().message, show)
+    assert report().level == DiagnosticStatus.ERROR and "restart its driver" in report().message
+    # Nor is anything placed by the pose from another moment, of which there is one for 3 s ago
+
+    def count(key: str) -> int:
+        return next((int(value.value) for value in report().values if value.key == key), 0)
+
+    processed, dropped = count("processed"), count("dropped: clock off")
+    vehicle.until(lambda: count("dropped: clock off") >= dropped + 2, show)
+    assert count("processed") == processed
 
 
 # --- Course maps, and what the crew chooses
@@ -300,6 +336,25 @@ def test_a_wrong_parameter_stops_it_at_the_start(name, value):
             VisionNode(parameter_overrides=[rclpy.Parameter(name, value=value)])
     finally:
         rclpy.shutdown()
+
+
+def test_a_network_that_keeps_failing_ends_the_node_which_says_why(aboard, monkeypatch, capfd):
+    """Launch starts it again."""
+    vehicle, run = aboard(Course(FEW)), detector.Runner.run
+
+    def run_all_but_gate_pose(runner, blob):
+        if "gate" in runner.metadata["names"]:
+            raise RuntimeError("CUDA error 999")
+        return run(runner, blob)
+
+    def show() -> None:
+        vehicle.time += 0.2
+        vehicle.show(FRONT, np.array([0.0, 0.0, -1.1, 0.0]))
+
+    monkeypatch.setattr(detector.Runner, "run", run_all_but_gate_pose)
+    vehicle.until(lambda: not rclpy.ok(), show, every=0.2)
+    [why] = [line for line in capfd.readouterr().err.splitlines() if "FATAL" in line]
+    assert "gate_pose failed" in why and "CUDA error 999" in why
 
 
 def test_without_its_networks_it_runs_and_says_so_until_it_is_interrupted(tmp_path):
