@@ -27,7 +27,7 @@ EOF
 # The real path, which its processes are started from, if ~/thalassic is a link to another disk
 ROOT="$(cd "${THALASSIC_ROOT:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd -P)"
 ENVIRONMENTS="$ROOT/.pixi/envs"
-UNFINISHED="$ROOT/install/deployed/unfinished" # deploy-vehicle.sh's
+UNFINISHED="$ROOT/install/deployed/unfinished" # deploy.sh's
 RUN_ENV="$HOME/.config/thalassic/run.env"
 SERVICE=thalassic.service
 
@@ -195,7 +195,7 @@ await_address() {
 
 # Half of one version and half of another may drive in any way.
 whole() {
-  [ ! -e "$UNFINISHED" ] || die "a deploy was cut off here ($UNFINISHED). Deploy again, or go back: $task rollback"
+  [ ! -e "$UNFINISHED" ] || die "a deploy was cut off here ($UNFINISHED). Deploy again"
 }
 
 split() { # the command line into target and arguments

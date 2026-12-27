@@ -131,8 +131,8 @@ def launches(workspace: Path, root: Path = ROOT) -> list[Launch]:
 
 
 def replaced(workspace: Path, root: Path = ROOT) -> list[str]:
-    """This workspace's programs and libraries that still run as they were before a build or a
-    rollback put others in their place."""
+    """This workspace's programs and libraries that still run as they were before a build put
+    others in their place."""
     prefix, gone = f"{workspace.resolve()}/", " (deleted)"
     found = set()
     for process in (root / "proc").glob("[0-9]*"):

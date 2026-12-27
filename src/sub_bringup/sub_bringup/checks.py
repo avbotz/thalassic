@@ -483,23 +483,19 @@ def _some(names: Sequence[str], most: int = 3) -> str:
 
 def check_code(
     version: str | None,
-    edited: Sequence[str],
     unbuilt: Sequence[str],
     unfinished: bool = False,
     sim: bool = False,
 ) -> list[Result]:
     results = [Result(OK, "code", version or "of unknown version")]
     if unfinished:
-        fix = f"deploy again, or go back: {task('rollback')}"
-        results = [Result(FAIL, "code", "a deploy was cut off: half of it is another version", fix)]
+        text = "a deploy was cut off: half of it is another version"
+        results = [Result(FAIL, "code", text, "deploy again")]
     if unbuilt:
         # On a laptop that may be somebody's work in progress.
         text = f"not built since it was changed: {_some(unbuilt)}"
         fix = f"{task('build')}, then {RESTART}"
         results.append(Result(WARN if sim else FAIL, "code", text, fix))
-    if edited:
-        text = f"changed here since the deploy: {_some(edited)}"
-        results.append(Result(WARN, "code", text, "copy it to a laptop and commit it"))
     return results
 
 

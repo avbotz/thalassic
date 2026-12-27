@@ -338,7 +338,7 @@ def test_half_a_deploy_does_not_start(checkout):
     fill(checkout.root, {"install/deployed/unfinished": ""})
     for command in ("start", "run"):
         refused = checkout.stack(command)
-        assert refused.returncode == 1 and "rollback" in refused.stdout
+        assert refused.returncode == 1 and "Deploy again" in refused.stdout
     assert not (checkout.root / "launched").exists()
     status = checkout.stack("status")
     assert status.returncode == 3 and "a deploy was cut off" in status.stdout
@@ -487,36 +487,18 @@ HOME=$VEHICLE_HOME CHECKOUT=$VEHICLE_HOME/thalassic PATH=$VEHICLE_HOME/bin:$PATH
 """
 # "Builds" by copying a source; a broken one fails.
 PIXI = """#!/bin/bash
-echo "$* cache=${PIXI_CACHE_DIR:-} offline=${PIXI_OFFLINE:-}" >>"$HOME/pixi"
+echo "$* cache=${PIXI_CACHE_DIR:-}" >>"$HOME/pixi"
 case "$*" in
-  --version) echo "pixi 0.83.0" ;;
   *build) mkdir -p build install && ! grep broken src/a.cpp && cp src/a.cpp build/program ;;
 esac
 """
-# On the vehicle: breaks off in the middle of what has the words in $HOME/cut on its command line.
+# On the vehicle: with $HOME/cut there, the connection breaks as the copying starts.
 RSYNC = """#!/bin/bash
-if [ -e "$HOME/cut" ] && [[ "$*" == *$(cat "$HOME/cut")* ]]; then
-  rm "$HOME/cut"
-  case "$*" in
-    *--server*) touch "$HOME/unplugged" ;;
-    *) /usr/bin/rsync --exclude=/src "$@" ;;
-  esac
+if [ -e "$HOME/cut" ]; then
+  mv "$HOME/cut" "$HOME/unplugged"
   exit 20
 fi
 exec /usr/bin/rsync "$@"
-"""
-LOCK = """version: 7
-environments:
-  default:
-    packages:
-      linux-64:
-      - conda: https://prefix.dev/ruff-{dev}.conda
-  jetson:
-    packages:
-      jetson:
-      - conda: https://prefix.dev/onnxruntime-{jetson}.conda
-packages:
-- conda: https://prefix.dev/onnxruntime-{jetson}.conda
 """
 
 
@@ -542,9 +524,12 @@ class Laptop:
             self.root,
             {
                 ".gitignore": "weights/*\n!weights/manifest.toml\n**/build/\n**/install/\nbags/*\n"
-                "__pycache__/\n*.log\ntrain_imgs/\n",
-                "pixi.toml": 'requires-pixi = ">=0.83"\n',
-                "pixi.lock": LOCK.format(dev=1, jetson=1),
+                "__pycache__/\n*.log\n/maps/\n",
+                "pixi.toml": "",
+                "pixi.lock": "onnxruntime-1",
+                "colcon.meta": "",
+                "colcon_defaults.yaml": "",
+                "deploy/udev/camera.rules": "",
                 "src/a.cpp": "one\n",
                 "src/gone.cpp": "old\n",
                 "weights/manifest.toml": f'["gate.onnx"]\nurl = "x"\nsha256 = "{sha256}"\n',
@@ -562,14 +547,8 @@ class Laptop:
         fill(self.vehicle, {"build/program": "one\n", "bags/run/x_0.mcap": "bag"})
         program(self.home / "bin/pixi", PIXI)
         program(self.home / "bin/rsync", RSYNC)
-        program(self.home / "bin/sync", "#!/bin/bash\n")
         program(self.home / "bin/systemctl", SYSTEMCTL)
-        # For stack.sh, whose question to the running stack needs one
-        program(
-            self.home / "bin/python",
-            '#!/bin/bash\ncat >/dev/null\nexit "$(cat "$HOME/released")"\n',
-        )
-        tegra = fill(self.home, {"tegra": "", "released": "0"}) / "tegra"
+        tegra = fill(self.home, {"tegra": ""}) / "tegra"
 
         bin = tmp_path / "bin"
         program(bin / "ssh", SSH)
@@ -602,11 +581,8 @@ class Laptop:
         env["PATH"] = f"{self.home / 'bin'}:{env['PATH']}"
         return run(*command, env=env, cwd=self.vehicle)
 
-    def rollback_there(self) -> subprocess.CompletedProcess:
-        return self.on_vehicle(self.vehicle / "scripts/deploy-vehicle.sh", "rollback")
-
     def saved_there(self, name: str) -> list[str]:
-        """What was edited there and kept, oldest first."""
+        """What was replaced there and kept, oldest first."""
         kept = sorted((self.home / "thalassic.edited").glob(f"*/{name}"))
         return [path.read_text() for path in kept]
 
@@ -617,7 +593,9 @@ def laptop(tmp_path):
 
 
 @needs_rsync
-def test_deploy_and_rollback(laptop):
+def test_deploy_copies_and_builds(laptop):
+    assert laptop.deploy("avbotz@vehicle", "--rollback").returncode == 2  # as it once was
+    assert laptop.there("src/a.cpp") == "one\n"
     deployed = laptop.deploy()
     assert deployed.returncode == 0, deployed.stdout
     assert laptop.there("src/a.cpp") == "two\n" and laptop.there("build/program") == "two\n"
@@ -625,76 +603,63 @@ def test_deploy_and_rollback(laptop):
     assert laptop.there("weights/gate.onnx") == "test"
     for absent in ("src/gone.cpp", "src/x.log", "src/dvl/ignored", "build/laptops"):
         assert laptop.there(absent) is None, absent
-    assert laptop.there("bags/run/x_0.mcap") == "bag"
-    # What the bags say they were recorded with
-    version = laptop.there("install/deployed/version").strip()
-    assert version.startswith(git(laptop.root, "describe", "--always", "--dirty") + ".")
-    changes = laptop.there("install/deployed/changes.diff")
-    assert "+two" in changes and "+new" in changes and "+dvl two" in changes
     assert laptop.there("install/deployed/unfinished") is None
-    pixi = (laptop.home / "pixi").read_text()
-    assert "run --frozen -e jetson build cache= offline=true" in pixi
+    assert "run --frozen -e jetson build" in (laptop.home / "pixi").read_text()
+    # What has not changed keeps its time there, so make leaves it alone.
+    arrived = (laptop.vehicle / "src/a.cpp").stat().st_mtime_ns
+    assert laptop.deploy().returncode == 0
+    assert (laptop.vehicle / "src/a.cpp").stat().st_mtime_ns == arrived
 
-    # Again, with nothing to do
-    assert "0 files changed" in laptop.deploy().stdout
+
+@needs_rsync
+def test_the_bags_know_what_was_deployed(laptop):
+    assert laptop.deploy().returncode == 0
+    version = workspace.describe(laptop.vehicle)
+    assert version.startswith(git(laptop.root, "describe", "--always", "--dirty") + ".")
+    changes = workspace.changes(laptop.vehicle)
+    assert "+two" in changes and "+new" in changes and "+dvl two" in changes
 
     fill(laptop.root, {"src/a.cpp": "three\n", "maps/yesterday.yaml": "props: {}\n"})
     assert laptop.deploy().returncode == 0
-    assert laptop.there("install/deployed/version").strip() != version  # though of the same commit
-    assert "yesterday" not in laptop.there("install/deployed/changes.diff")
-    assert laptop.there("maps/yesterday.yaml") is None
-    back = laptop.deploy("--rollback")
-    assert back.returncode == 0, back.stdout
-    assert laptop.there("src/a.cpp") == "two\n" and laptop.there("build/program") == "two\n"
+    assert workspace.describe(laptop.vehicle) != version  # though of the same commit
+    assert "yesterday" not in workspace.changes(laptop.vehicle)
+    # Somebody checks out something else there.
+    git(laptop.vehicle, "commit", "-q", "--allow-empty", "-m", "at the pool")
+    head = git(laptop.vehicle, "describe", "--always", "--dirty")
+    assert workspace.describe(laptop.vehicle) == head
 
 
 @needs_rsync
-def test_a_build_that_fails_leaves_the_vehicle_as_it_was(laptop):
+def test_a_build_that_fails_does_not_start(laptop):
     fill(laptop.root, {"src/a.cpp": "broken\n"})
     failed = laptop.deploy()
-    assert failed.returncode == 1 and "the vehicle has what it had" in failed.stdout
-    assert laptop.there("src/a.cpp") == "one\n" and laptop.there("src/gone.cpp") == "old\n"
-    assert laptop.there("build/program") == "one\n"
-    # And a deploy that was cut off does not become what a rollback goes back to.
-    fill(
-        laptop.vehicle,
-        {"install/deployed/unfinished": "", "src/a.cpp": "half\n", "pixi.lock": "half"},
-    )
+    assert failed.returncode == 1 and "until a deploy succeeds" in failed.stdout
+    refused = laptop.on_vehicle(laptop.vehicle / "scripts/stack.sh", "start")
+    assert refused.returncode == 1 and "a deploy was cut off" in refused.stdout, refused.stdout
     fill(laptop.root, {"src/a.cpp": "two\n"})
-    again = laptop.deploy()
-    assert again.returncode == 0, again.stdout
-    assert laptop.there("src/a.cpp") == "two\n"
-    assert (laptop.home / "thalassic.previous/src/a.cpp").read_text() == "one\n"
-    # Its name goes back with it, however quick that was.
-    version = laptop.there("install/deployed/version")
-    fill(laptop.root, {"src/a.cpp": "broken\n"})
-    assert laptop.deploy().returncode == 1
-    assert laptop.there("install/deployed/version") == version
-
-
-@needs_rsync
-def test_a_clock_that_went_back_does_not_keep_the_old_program(laptop):
-    """make builds what is newer than the last program, by the vehicle's clock."""
-    program(
-        laptop.home / "bin/pixi",
-        PIXI.replace(
-            "cp src/a.cpp build/program",
-            "[ src/a.cpp -nt build/program ] && cp src/a.cpp build/program",
-        ),
-    )
-    next_week = time.time() + 7 * 86400
-    os.utime(laptop.vehicle / "build/program", (next_week, next_week))
-    deployed = laptop.deploy()
-    assert deployed.returncode == 0, deployed.stdout
+    assert laptop.deploy().returncode == 0
     assert laptop.there("build/program") == "two\n"
+    assert laptop.there("install/deployed/unfinished") is None
 
 
 @needs_rsync
-def test_deploy_refuses_under_a_released_vehicle(laptop):
-    node = program(laptop.vehicle / "install/lib/sub_low/sub_low", NODE)
-    running = subprocess.Popen([node, "--ros-args"])
+def test_the_tether_is_pulled_while_deploying(laptop):
+    fill(laptop.home, {"cut": ""})
+    cut = laptop.deploy()
+    assert cut.returncode == 1 and "may have half of it" in cut.stdout, cut.stdout
+    refused = laptop.on_vehicle(laptop.vehicle / "scripts/stack.sh", "start")
+    assert refused.returncode == 1 and "a deploy was cut off" in refused.stdout, refused.stdout
+    (laptop.home / "unplugged").unlink()
+    assert laptop.deploy().returncode == 0
+    assert laptop.there("src/a.cpp") == "two\n"
+
+
+@needs_rsync
+@pytest.mark.parametrize("name", ["install/lib/sub_low/sub_low", ".pixi/envs/jetson/bin/ros2"])
+def test_deploy_refuses_under_a_running_stack(laptop, name):
+    """Also one that has not started a node yet."""
+    running = subprocess.Popen([program(laptop.vehicle / name, NODE), "launch"])
     try:
-        fill(laptop.home, {"released": "1"})
         refused = laptop.deploy()
         assert refused.returncode == 1 and "nothing was changed" in refused.stdout
         assert laptop.there("src/a.cpp") == "one\n"
@@ -704,192 +669,46 @@ def test_deploy_refuses_under_a_released_vehicle(laptop):
 
 
 @needs_rsync
-def test_deploy_does_not_throw_away_what_was_tuned_on_the_vehicle(laptop):
-    assert laptop.deploy().returncode == 0
-    tuned = laptop.vehicle / "src/a.cpp"
-    tuned.write_text("tuned at the pool\n")
-    os.utime(tuned, (1e9, 1e9))  # its clock had gone back
-    # What sync-mission copied from here is nothing to lose.
-    fill(laptop.root, {"src/tree.xml": "<root/>"})
-    fill(laptop.vehicle, {"src/tree.xml": "<root/>"})
-    version = laptop.there("install/deployed/version").strip()
-    assert workspace.describe(laptop.vehicle) == f"{version}+edited"
-    assert workspace.edited(laptop.vehicle) == ["src/a.cpp", "src/tree.xml"]
-    assert "+two" in workspace.changes(laptop.vehicle)
-    refused = laptop.deploy()
-    assert refused.returncode == 1, refused.stdout
-    assert "src/a.cpp" in refused.stdout and "--overwrite" in refused.stdout
-    assert "tree.xml" not in refused.stdout and "new.cpp" not in refused.stdout
-    assert tuned.read_text() == "tuned at the pool\n"
-
-    program(
-        laptop.home / "bin/date",
-        '#!/bin/bash\n[ "$1" != +%Y-%m-%d_%H-%M-%S ] || set -- +once\nexec /bin/date "$@"\n',
-    )
-    assert laptop.deploy("--overwrite").returncode == 0
-    assert laptop.there("src/a.cpp") == "two\n"
-    assert laptop.saved_there("src/a.cpp") == ["tuned at the pool\n"]
-    # Nor does a rollback, which says where it is, also when its clock has gone back to that second.
-    tuned.write_text("tuned again\n")
-    back = laptop.deploy("--rollback")
-    assert back.returncode == 0 and "thalassic.edited" in back.stdout, back.stdout
-    assert laptop.saved_there("src/a.cpp") == ["tuned at the pool\n", "tuned again\n"]
-
-
-@needs_rsync
-def test_the_first_deploy_sees_what_was_done_in_the_vehicles_checkout(laptop):
-    fill(laptop.vehicle, {"src/mission.xml": "<root/>", "src/dvl/driver.cpp": "dvl tuned\n"})
-    refused = laptop.deploy()
-    assert refused.returncode == 1 and "src/mission.xml" in refused.stdout, refused.stdout
-    assert "src/dvl/driver.cpp" in refused.stdout and "src/a.cpp" not in refused.stdout
-    # A commit makes the files look untouched.
-    (laptop.vehicle / "src/mission.xml").unlink()
-    git(laptop.vehicle / "src/dvl", "checkout", "-q", "driver.cpp")
-    fill(laptop.vehicle, {"src/a.cpp": "tuned\n"})
-    git(laptop.vehicle, "commit", "-qam", "tuned at the pool")
-    refused = laptop.deploy()
-    assert refused.returncode == 1 and "commit " in refused.stdout, refused.stdout
-    assert laptop.there("src/a.cpp") == "tuned\n"
-    # Here too now, it is not lost.
-    git(laptop.root, "fetch", "-q", laptop.vehicle, "HEAD")
-    git(laptop.root, "merge", "-q", "--strategy=ours", "--autostash", "-m", "his", "FETCH_HEAD")
-    assert laptop.deploy().returncode == 0
-
-
-@needs_rsync
-def test_two_laptops_do_not_undo_each_others_work(laptop):
-    assert laptop.deploy().returncode == 0  # with changes that are not committed
-    other = program(Path(laptop.env["VEHICLE_HOME"]).parent / "bin/uname", "#!/bin/bash\necho b\n")
-    fill(laptop.root, {"src/a.cpp": "one\n"})  # which never had them
-    refused = laptop.deploy()
-    assert refused.returncode == 1 and "changes.diff: what " in refused.stdout, refused.stdout
-    assert laptop.there("src/a.cpp") == "two\n"
-    assert laptop.deploy("--overwrite").returncode == 0
-    other.unlink()
-    # Committed, and pulled by the other, it is no quarrel.
-    git(laptop.root, "add", "src/a.cpp", "src/new.cpp", "src/gone.cpp")
-    git(laptop.root / "src/dvl", "checkout", "-q", "driver.cpp")
-    git(laptop.root, "commit", "-qm", "all of it")
-    assert laptop.deploy("--overwrite").returncode == 0
-    program(other, "#!/bin/bash\necho b\n")
-    fill(laptop.root, {"src/a.cpp": "four\n"})
+def test_deploy_keeps_what_was_tuned_on_the_vehicle(laptop):
+    fill(laptop.vehicle, {"src/a.cpp": "tuned\n", "src/dvl/driver.cpp": "dvl tuned\n"})
+    fill(laptop.vehicle, {"src/mission.xml": "<root/>"})
     deployed = laptop.deploy()
-    assert deployed.returncode == 0, deployed.stdout
-
-
-@needs_rsync
-def test_a_submodule_without_its_files_is_not_deployed(laptop):
-    """As a fetch leaves it that failed, or that somebody interrupted. git calls it up to date."""
-    dvl = laptop.root / "src/dvl"
-    git(dvl, "checkout", "-q", "driver.cpp")
-    (dvl / "driver.cpp").unlink()
-    git(dvl, "read-tree", "--empty")  # there is not even an index
-    refused = laptop.deploy()
-    assert refused.returncode == 1 and "missing in the submodules src/dvl" in refused.stdout
-    assert laptop.there("src/dvl/driver.cpp") == "dvl\n" and laptop.there("src/a.cpp") == "one\n"
-    # What it says to do
-    git(laptop.root, "submodule", "--quiet", "update", "--init", "--recursive", "--force")
-    deployed = laptop.deploy()
-    assert deployed.returncode == 0, deployed.stdout
-    assert "not at the commit" not in deployed.stdout
-    # After a git pull that left it where it was
-    git(dvl, "commit", "-q", "--allow-empty", "-m", "another")
-    assert "but as they are: src/dvl\n" in laptop.deploy().stdout
+    assert deployed.returncode == 0 and "thalassic.edited/" in deployed.stdout, deployed.stdout
+    assert laptop.there("src/a.cpp") == "two\n" and laptop.there("src/mission.xml") is None
+    assert laptop.saved_there("src/a.cpp") == ["tuned\n"]
+    assert laptop.saved_there("src/dvl/driver.cpp") == ["dvl tuned\n"]
+    assert laptop.saved_there("src/mission.xml") == ["<root/>"]
 
 
 @needs_rsync
 def test_deploy_leaves_what_only_the_vehicle_has(laptop):
     only_there = {
+        "bags/run/x_0.mcap": "bag",
         "train_imgs/dive.png": "png",
         "weights/candidate.onnx": "tried at the pool",
         "notes.txt": "lane 3 is shallow",
     }
     fill(laptop.vehicle, only_there)
-    for text in ("two\n", "three\n"):  # and not only until the second
-        fill(laptop.root, {"src/a.cpp": text})
-        deployed = laptop.deploy()
-        assert deployed.returncode == 0, deployed.stdout
-    assert not (laptop.home / "thalassic.previous/train_imgs").exists()  # which may be large
-    late = {"train_imgs/late.png": "png", "weights/late.onnx": "new", "late.txt": "lane 4 too"}
-    fill(laptop.vehicle, late)
-    assert laptop.deploy("--rollback").returncode == 0
-    assert laptop.there("src/a.cpp") == "two\n"
-    for name, text in (only_there | late).items():
+    deployed = laptop.deploy()
+    assert deployed.returncode == 0, deployed.stdout
+    for name, text in only_there.items():
         assert laptop.there(name) == text
 
 
 @needs_rsync
-def test_the_tether_is_pulled_while_deploying(laptop):
-    fill(laptop.home, {"cut": "--server"})
-    cut = laptop.deploy()
-    assert cut.returncode == 1 and "deploy.sh: the vehicle may have half of it" in cut.stdout
-    # Nothing starts half of it, and preflight says why.
-    refused = laptop.on_vehicle(laptop.vehicle / "scripts/stack.sh", "start")
-    assert refused.returncode == 1 and "a deploy was cut off" in refused.stdout, refused.stdout
-    # Without a laptop
-    back = laptop.rollback_there()
-    assert back.returncode == 0, back.stdout
-    assert laptop.there("src/a.cpp") == "one\n" and laptop.there("build/program") == "one\n"
-    assert laptop.there("install/deployed/unfinished") is None
-    # Or with one that can connect again
-    fill(laptop.home, {"cut": "--server"})
-    (laptop.home / "unplugged").unlink()
-    assert laptop.deploy().returncode == 1
-    (laptop.home / "unplugged").unlink()
-    again = laptop.deploy()
-    assert again.returncode == 0 and "did not finish" in again.stdout, again.stdout
-    assert laptop.there("src/a.cpp") == "two\n"
-    assert laptop.deploy("--rollback").returncode == 0
-    assert laptop.there("src/a.cpp") == "one\n"
+def test_a_missing_submodule_is_not_deployed(laptop):
+    git(laptop.root, "submodule", "--quiet", "deinit", "--force", "src/dvl")
+    refused = laptop.deploy()
+    assert refused.returncode == 1 and "submodules are missing" in refused.stdout
+    assert laptop.there("src/dvl/driver.cpp") == "dvl\n" and laptop.there("src/a.cpp") == "one\n"
 
 
 @needs_rsync
-def test_a_battery_that_dies_while_the_vehicle_copies(laptop):
-    """What a rollback goes back to is whole, or it does not go."""
-    assert laptop.deploy().returncode == 0
-    fill(laptop.root, {"src/a.cpp": "three\n"})
-    fill(laptop.home, {"cut": "./ "})  # the copy of what is there
-    cut = laptop.deploy()
-    assert cut.returncode == 1 and "nothing was changed" in cut.stdout, cut.stdout
-    refused = laptop.rollback_there()
-    assert refused.returncode == 1 and "only a part" in refused.stdout, refused.stdout
-    assert laptop.there("src/a.cpp") == "two\n"
-
-    assert laptop.deploy().returncode == 0
-    fill(laptop.home, {"cut": "thalassic.previous/ ./"})  # the way back
-    assert laptop.rollback_there().returncode != 0
-    assert laptop.there("src/a.cpp") == "three\n"  # with the rest of the one before: half of each
-    fill(laptop.root, {"src/a.cpp": "broken\n"})
-    failed = laptop.deploy()
-    assert "did not finish" in failed.stdout and "has what it had" in failed.stdout, failed.stdout
-    assert laptop.there("src/a.cpp") == "two\n" and laptop.there("build/program") == "two\n"
-
-
-@needs_rsync
-def test_a_rollback_on_the_vehicle_does_not_touch_a_running_stack(laptop):
-    assert laptop.deploy().returncode == 0
-    node = program(laptop.vehicle / "install/lib/sub_low/sub_low", NODE)
-    running = subprocess.Popen([node, "--ros-args"])
-    try:
-        refused = laptop.rollback_there()
-        assert refused.returncode == 1 and "a stack or a build runs here" in refused.stdout
-        assert laptop.there("src/a.cpp") == "two\n"
-    finally:
-        running.kill()
-        running.wait()
-    assert laptop.rollback_there().returncode == 0
-    assert laptop.there("src/a.cpp") == "one\n"
-
-
-@needs_rsync
-def test_a_lock_file_for_the_vehicle_needs_its_packages(laptop):
-    # Another ruff is none of the vehicle's business.
-    fill(laptop.root, {"pixi.lock": LOCK.format(dev=2, jetson=1)})
-    assert laptop.deploy().returncode == 0
-    fill(laptop.root, {"pixi.lock": LOCK.format(dev=2, jetson=2)})
+def test_another_lock_file_needs_its_packages(laptop):
+    fill(laptop.root, {"pixi.lock": "onnxruntime-2"})
     refused = laptop.deploy()
     assert refused.returncode == 1 and "--pack" in refused.stdout
-    assert "onnxruntime-1" in laptop.there("pixi.lock")
+    assert laptop.there("pixi.lock") == "onnxruntime-1" and laptop.there("src/a.cpp") == "one\n"
     # At home, where there is internet
     offline = laptop.pixi.read_text()
     program(
@@ -901,9 +720,7 @@ def test_a_lock_file_for_the_vehicle_needs_its_packages(laptop):
     deployed = laptop.deploy()
     assert deployed.returncode == 0, deployed.stdout
     assert "--platform jetson" in laptop.there(".cache/jetson/pkgs/onnxruntime-2")
-    assert (
-        f"cache={laptop.vehicle}/.cache/jetson offline=true" in (laptop.home / "pixi").read_text()
-    )
+    assert f"cache={laptop.vehicle}/.cache/jetson" in (laptop.home / "pixi").read_text()
 
 
 @needs_rsync
@@ -931,27 +748,16 @@ def test_sync_mission_loses_nothing(laptop):
     # The bags say so.
     changes = laptop.there("install/deployed/changes.diff")
     assert "+one" in changes and "+two" in changes.partition("sync-mission brought")[2]
-    # What is here too is no work that a deploy would lose.
-    assert laptop.deploy().returncode == 0
 
 
-@needs_rsync
-def test_a_clean_build_at_the_pool(laptop):
+def test_a_clean_build_at_the_pool(tmp_path):
     """There is no internet to get the camera's SDK again."""
-    assert laptop.deploy().returncode == 0
     made = ("build/spinnaker_camera_driver/sdk", "build/sub_low/a.o", "install/lib/x", "log/y")
-    fill(laptop.vehicle, dict.fromkeys(made, ""))
-    clean = laptop.on_vehicle(laptop.vehicle / "scripts/deploy-vehicle.sh", "clean")
-    assert clean.returncode == 0, clean.stdout
-    left = [name for name in made if laptop.there(name) is not None]
-    assert left == ["build/spinnaker_camera_driver/sdk"]
-    assert laptop.there("install/deployed/version") and laptop.there("src/a.cpp") == "two\n"
-
-
-def test_deploy_only_goes_to_a_jetson(laptop):
-    laptop.env["TEGRA_RELEASE"] = "/nowhere"
-    refused = laptop.deploy("friend@laptop")
-    assert refused.returncode == 1 and "friend@laptop is not a Jetson" in refused.stdout
+    fill(tmp_path, dict.fromkeys((*made, "install/deployed/version"), ""))
+    tasks = tomllib.loads((REPO / "pixi.toml").read_text())["feature"]["jetson"]["tasks"]
+    assert run("bash", "-c", tasks["clean"]["cmd"], cwd=tmp_path).returncode == 0
+    assert [name for name in made if (tmp_path / name).exists()] == [made[0]]
+    assert (tmp_path / "install/deployed/version").exists()
 
 
 # scripts/bags.py

@@ -11,16 +11,16 @@ die() {
 }
 
 connect() {
-  control=$(mktemp -d)
+  TEMPORARY=$(mktemp -d)
   trap disconnect EXIT
-  SSH=(ssh -o ControlMaster=auto -o ControlPath="$control/ssh" -o ControlPersist=60 -o ConnectTimeout=5)
+  SSH=(ssh -o ControlMaster=auto -o ControlPath="$TEMPORARY/ssh" -o ControlPersist=60 -o ConnectTimeout=5)
   SSH+=(-o ServerAliveInterval=5 -o ServerAliveCountMax=4) # a tether that was pulled is noticed in 20 s, not in 15 min
   "${SSH[@]}" "$VEHICLE" "test -d $REMOTE" || die "no ~/$REMOTE at $VEHICLE. Is the tether in? ping ${VEHICLE#*@}"
 }
 
 disconnect() {
-  ssh -o ControlPath="$control/ssh" -O exit "$VEHICLE" 2>/dev/null || true
-  rm -rf "$control"
+  ssh -o ControlPath="$TEMPORARY/ssh" -O exit "$VEHICLE" 2>/dev/null || true
+  rm -rf "$TEMPORARY"
 }
 
 there() { "${SSH[@]}" "$VEHICLE" "$@"; }

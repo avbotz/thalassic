@@ -471,10 +471,10 @@ def test_what_was_not_built(tmp_path):
     package(tmp_path, "sub_new", "src/e.cpp")
     failed, never = workspace.unbuilt(tmp_path)
     assert failed.startswith("sub_control, whose build failed") and never.startswith("sub_new,")
-    results = checks.check_code("abc", [], [failed, never])
+    results = checks.check_code("abc", [failed, never])
     assert worst(results) == FAIL and "sub_control" in said(results)
     # On a laptop somebody may be at work on it.
-    assert worst(checks.check_code("abc", [], [failed], sim=True)) == WARN
+    assert worst(checks.check_code("abc", [failed], sim=True)) == WARN
 
 
 def test_what_the_stack_runs_is_older(tmp_path):
@@ -499,10 +499,8 @@ def test_what_the_stack_runs_is_older(tmp_path):
 
 
 def test_the_code_that_runs():
-    results = checks.check_code("abc", ["src/b.py"], [])
-    assert worst(results) == WARN and "src/b.py" in said(results)
-    results = checks.check_code("abc", [], [], unfinished=True)
-    assert worst(results) == FAIL and "rollback" in said(results)
+    results = checks.check_code("abc", [], unfinished=True)
+    assert worst(results) == FAIL and "deploy again" in said(results)
 
 
 # All of it

@@ -241,7 +241,6 @@ def host_checks(root: Path, sim: bool) -> list[Result]:
     """Of this computer. They take a second or two, while the node listens."""
     results = checks.check_code(
         workspace.describe(root),
-        workspace.edited(root),
         workspace.unbuilt(root),
         (root / workspace.UNFINISHED).exists(),
         sim,

@@ -14,8 +14,7 @@ from sub_bringup import host
 VEHICLE = os.environ.get("THALASSIC_VEHICLE", "avbotz@192.168.5.245")
 # scripts/deploy.sh leaves these on the vehicle, whose git knows nothing of the laptop's commits:
 # `version`, as git describe had it on the laptop, `changes.diff`, what was not committed there,
-# `commit`, `by` and `date`. deploy-vehicle.sh adds `head`, the vehicle's own commit at that time,
-# `files`, the sources with their checksums, and until all of it is in place `unfinished`.
+# `date`, `vehicle_head`, the vehicle's own commit then, and until the build is done `unfinished`.
 DEPLOYED = Path("install", "deployed")
 UNFINISHED = DEPLOYED / "unfinished"
 # What takes a build to have an effect
@@ -47,19 +46,10 @@ def _files(folder: Path, *skip: str) -> Iterator[Path]:
         yield from (Path(path, name) for name in sorted(names))
 
 
-def _deployed(root: Path) -> list[str]:
-    """What deploy-vehicle.sh has to say of this checkout: nothing unless it was deployed here, and
-    nothing else was checked out or pulled since."""
-    if not (root / DEPLOYED / "files").exists():
-        return []
-    said = (_output(root, f"{root}/scripts/deploy-vehicle.sh", "look") or "").splitlines()
-    return said if any(line.startswith("by ") for line in said) else []
-
-
-def edited(root: Path) -> list[str]:
-    """The files changed or made on this computer since the deploy."""
-    lines = _deployed(root)
-    return sorted(line.partition("  ")[2] for line in lines if line.startswith("edited "))
+def _is_deployed(root: Path) -> bool:
+    """Whether the code here is what deploy.sh brought: no other commit was checked out since."""
+    head = _output(root, "git", "rev-parse", "HEAD") or ""
+    return host.read(root / DEPLOYED / "vehicle_head") == head
 
 
 def last_build(root: Path) -> float:
@@ -134,17 +124,13 @@ def mission_error(mission: str) -> str:
 
 def describe(root: Path) -> str | None:
     """As `git describe --always --dirty` has it, here or where deploy.sh ran; or None."""
-    if said := _deployed(root):
-        version = said[0].removeprefix("version ")
-        return version + ("+edited" if said[-1].startswith("edited ") else "")
+    if _is_deployed(root):
+        return host.read(root / DEPLOYED / "version")
     return _output(root, "git", "describe", "--always", "--dirty")
 
 
 def changes(root: Path) -> str:
     """What the version's `-dirty` stands for, as a diff."""
-    if _deployed(root):
-        try:
-            return (root / DEPLOYED / "changes.diff").read_text(errors="replace")
-        except OSError:
-            return ""
+    if _is_deployed(root):
+        return (root / DEPLOYED / "changes.diff").read_text(errors="replace")
     return _output(root, "git", "diff", "HEAD", "--submodule=diff") or ""

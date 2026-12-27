@@ -131,13 +131,12 @@ _prune-symlinks = "find build install -xtype l -delete 2>/dev/null || true"
 format = { cmd = "scripts/format.sh", description = "Format files (--check just lints)" }
 lint = { cmd = "scripts/format.sh --check", description = "Lint files" }
 sync-mission = { cmd = "scripts/sync-mission.sh", description = "Test the mission behavior trees and copy them to the vehicle" }
-deploy = { cmd = "scripts/deploy.sh", description = "Copy this checkout to the vehicle over the tether and build it there (--rollback undoes it)" }
+deploy = { cmd = "scripts/deploy.sh", description = "Copy this checkout to the vehicle over the tether and build it there" }
 
 [feature.jetson.tasks]
 build = { cmd = "colcon build --packages-ignore-regex '^(stonefish_.*|sub_sim.*)$'", depends-on = ["_prune-symlinks"], description = "Build the workspace (skips the simulator)" }
 test = { cmd = "colcon test --return-code-on-test-failure --packages-ignore-regex '^(stonefish_.*|sub_sim.*|sub_bringup)$' && colcon test-result --verbose", description = "Run tests (skips the simulator, and sub_bringup, whose tests start it)" }
-rollback = { cmd = "scripts/deploy-vehicle.sh rollback", description = "Bring back what the last deploy replaced" }
-clean = { cmd = "scripts/deploy-vehicle.sh clean", description = "Remove what was built, but for the FLIR driver's SDK, which takes the internet" }
+clean = { cmd = "find build install log -mindepth 1 -maxdepth 1 -not -name spinnaker_camera_driver -not -name deployed -exec rm -rf {} + 2>/dev/null || true", description = "Remove what was built, but for the FLIR driver's SDK, which takes the internet" }
 
 [activation]
 scripts = ["scripts/setup.sh"]
