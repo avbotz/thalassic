@@ -5,7 +5,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: stack.sh run [NAME:=VALUE ...]
+usage: stack.sh run
              launches vehicle_launch.py as thalassic.service does, with the arguments in
              ~/.config/thalassic/launch_arguments, a line for each: mission:=competition
        stack.sh idle
@@ -81,8 +81,8 @@ run() {
   [ "$environment" != jetson ] || await_address
   activate
   local arguments
-  mapfile -t arguments < <(grep -vsE '^\s*(#|$)' "$LAUNCH_ARGUMENTS")
-  arguments+=("$@") # the last of two with the same name counts
+  # Without comments, blank lines and the blanks around the others
+  mapfile -t arguments < <(sed -E '/^\s*(#|$)/d; s/^\s+|\s+$//g' "$LAUNCH_ARGUMENTS" 2>/dev/null)
   echo "stack: ${arguments[*]}"
   cd "$ROOT"
   export PYTHONUNBUFFERED=1
@@ -105,7 +105,7 @@ reset() {
 }
 
 case ${1:-} in
-run | idle | reset) "$@" ;;
+run | idle | reset) "$1" ;;
 -h | --help) usage ;;
 *)
   usage >&2

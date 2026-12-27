@@ -28,7 +28,7 @@ ros2 run sub_sim score --courses D1,M1 --seeds 3                  # in a pixi sh
 ```bash
 pixi run -e jetson start        # in the background: it outlives the tether
 pixi run -e jetson preflight    # what to mend before it goes into the water, and what the next run is
-pixi run -e jetson up           # on the bench: the same in this terminal, with more launch arguments if you like
+pixi run -e jetson up           # on the bench: in this terminal, and without a mission unless one is given
 ```
 
 What the next release of the kill switch runs, set between runs in `pixi shell -e jetson` or in a Parameters panel of Foxglove:

@@ -128,7 +128,7 @@ sync-mission = { cmd = "scripts/sync-mission.sh", description = "Test the missio
 deploy = { cmd = "scripts/deploy.sh", description = "Copy this checkout to the vehicle over the tether and build it there" }
 
 [feature.jetson.tasks]
-up = { cmd = "scripts/stack.sh run", depends-on = ["stop"], description = "Start the stack in this terminal, on the bench" }
+up = { cmd = "scripts/stack.sh idle && ros2 launch sub_bringup vehicle_launch.py", description = "Start the stack in this terminal, on the bench: without a mission, unless one is given" }
 start = { cmd = "scripts/stack.sh idle && systemctl start thalassic", description = "Start the stack in the background, with the arguments in ~/.config/thalassic/launch_arguments: it outlives the tether" }
 preflight = { cmd = "ros2 run sub_bringup preflight", description = "Say what to mend before the vehicle goes into the water" }
 stop = { cmd = "systemctl stop thalassic && scripts/stack.sh idle", description = "Stop the stack, as Ctrl-C does, and name what still runs" }

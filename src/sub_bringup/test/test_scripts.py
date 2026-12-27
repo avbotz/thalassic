@@ -155,9 +155,9 @@ class Checkout:
     def stack(self, *words) -> subprocess.CompletedProcess:
         return run(self.root / "scripts/stack.sh", *words, env=self.env)
 
-    def launch(self, *words) -> str:
+    def launch(self) -> str:
         """What `stack.sh run` launches, interrupted as systemd does it."""
-        running = self.start(self.root / "scripts/stack.sh", "run", *words)
+        running = self.start(self.root / "scripts/stack.sh", "run")
         wait_until(lambda: len(self.processes()) == 3)
         running.send_signal(signal.SIGINT)
         assert running.wait(timeout=5) == 0 and self.processes() == []
@@ -202,11 +202,18 @@ def alive(process: subprocess.Popen) -> bool:
 
 def test_the_stack_is_launched_with_what_was_saved(checkout):
     assert checkout.launch() == "launch sub_bringup vehicle_launch.py\n"
-    text = "# mission:=bins\n\nmission:=competition\nrole:=SEARCH\n"
+    text = "# mission:=bins\n\nmission:=competition\r\n  role:=SEARCH "
     fill(checkout.root, {".config/thalassic/launch_arguments": text})
-    launched = "launch sub_bringup vehicle_launch.py mission:=competition role:=SEARCH"
-    assert checkout.launch() == f"{launched}\n"
-    assert checkout.launch("role:=SURVEY") == f"{launched} role:=SURVEY\n"  # which wins
+    arguments = "mission:=competition role:=SEARCH"
+    assert checkout.launch() == f"launch sub_bringup vehicle_launch.py {arguments}\n"
+
+
+def test_the_bench_takes_no_saved_mission():
+    """Hands are near the propellers there. Nor does it start beside another stack."""
+    tasks = tomllib.loads((REPO / "pixi.toml").read_text())["feature"]["jetson"]["tasks"]
+    guard, launch = tasks["up"]["cmd"].split(" && ")
+    assert guard == "scripts/stack.sh idle"
+    assert launch == "ros2 launch sub_bringup vehicle_launch.py"
 
 
 def test_half_a_deploy_does_not_start(checkout):

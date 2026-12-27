@@ -49,7 +49,7 @@ FAKE_ROS2 = """
     if how == "a node dies":
         print("[ERROR] [sub_control-4]: process has died [pid 7, exit code -11]", flush=True)
     if how == "the mission dies":
-        print("[restart-8] [ERROR] [1.2]: Mission process 7 was killed by signal 11", flush=True)
+        print("[restart-8] [WARN] [1.2]: Starting the mission again (1 of 3).", flush=True)
     if how == "exits":
         sys.exit(3)
     if how in ("a node dies", "the mission dies", "is silent"):
@@ -102,7 +102,7 @@ def results(out: Path) -> dict[str, dict]:
 
 
 BROKEN = {
-    "A1": (["the mission dies"], "Mission process 7 was killed"),
+    "A1": (["the mission dies"], "Starting the mission again"),
     "A2": (["a node dies"], "[sub_control-4]: process has died"),
     "B2": (["exits"], "the launch ended by itself (3)"),
     "C1": (["blows up"], "the simulation blew up after 61 s"),

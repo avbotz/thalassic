@@ -125,8 +125,8 @@ def test_what_the_nodes_report_comes_with_what_to_do_and_the_worst_last(stack, c
 @pytest.mark.parametrize(
     "run, status, message",
     [
-        (None, 1, "FAIL next run: sub_mission_restart does not answer"),
-        (MissionStatus(), 1, "FAIL next run: none: ros2 param set"),
+        (None, 1, "FAIL next run: sub_mission_restart is silent\n     -> pixi run -e jetson logs"),
+        (MissionStatus(), 1, "FAIL next run: none: a release does nothing\n     -> ros2 param set"),
         (
             MissionStatus(mission="gate", role="SURVEY", start_heading=math.nan),
             0,
@@ -157,7 +157,12 @@ def test_without_a_stack_the_computer_is_still_checked(stack, check):
     "file, text, status, message",
     [
         ("sys/class/thermal/thermal_zone8/temp", "92000", 1, "FAIL temperature: 92 C"),
-        ("var/lib/nvpmodel/status", "pmode:0002 fmode:cool", 0, "WARN power mode: pmode:0002"),
+        (
+            "var/lib/nvpmodel/status",
+            "pmode:0002 fmode:cool",
+            0,
+            "WARN power mode: pmode:0002: sudo systemctl restart",
+        ),
     ],
 )
 def test_the_jetson(jetson, check, file, text, status, message):

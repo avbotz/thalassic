@@ -42,8 +42,8 @@ HINTS = {
     "front_camera": "plug it in again: ls -l /dev/front_camera",
     "down_camera": "is its network cable in? ping 192.168.5.249",
     "nodes": "end every stack, then start one: pixi run -e jetson reset",
+    "next run": f"ros2 param set /{DEFAULT_VEHICLE}/sub_mission_restart mission competition",
     "disk": "pixi run -e jetson bags prune --keep 5",
-    "power mode": "sudo systemctl restart thalassic-power-mode",
     "temperature": "let it cool, or put it into the water",
 }
 LOGS = "pixi run -e jetson logs"
@@ -67,10 +67,9 @@ def next_run(node: Node) -> DiagnosticStatus:
         MissionStatus, node, "mission/status", qos_profile=latched, time_to_wait=TIMEOUT
     )
     if run is None:
-        level, message = ERROR, "sub_mission_restart does not answer"
+        level, message = STALE, "sub_mission_restart is silent"
     elif not run.mission:
-        level = ERROR
-        message = "none: ros2 param set /marlin_v3/sub_mission_restart mission competition"
+        level, message = ERROR, "none: a release does nothing"
     elif math.isnan(run.start_heading):
         level, message = WARN, f"{run.mission} as {run.role}, start_heading is not known"
     else:
@@ -98,8 +97,11 @@ def disk() -> DiagnosticStatus:
 
 def power_mode() -> DiagnosticStatus:
     mode = (ROOT / "var/lib/nvpmodel/status").read_text().split()[0]
-    level = OK if mode == "pmode:0000" else WARN  # MAXN
-    return DiagnosticStatus(level=level, name="power mode", message=mode)
+    if mode == "pmode:0000":
+        level, message = OK, "MAXN"
+    else:
+        level, message = WARN, f"{mode}: sudo systemctl restart thalassic-power-mode sets MAXN"
+    return DiagnosticStatus(level=level, name="power mode", message=message)
 
 
 def temperature() -> DiagnosticStatus:

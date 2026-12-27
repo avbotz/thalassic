@@ -106,6 +106,8 @@ def test_the_vehicle_starts_everything_with_its_settings(launch):
     assert {"slalom_* 1.524 0.02", "table 0.0 0.72 0.11"} <= set(mission["obstacles"])
     assert -load_game().pool_depth < mission["floor"] < -1.0
 
+    ekf = nodes["/marlin_v3/ekf_filter_node"]
+    assert ekf["odom_frame"] == ekf["world_frame"] == "marlin_v3/odom"
     control = nodes["/marlin_v3/sub_control"]
     assert control["gains.x.kp"] == read_parameters(CONFIG / "control/gains.yaml")["gains.x.kp"]
     assert [*control["thruster_names"]] == [t.name for t in load_vehicle().thrusters]

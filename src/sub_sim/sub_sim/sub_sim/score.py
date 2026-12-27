@@ -42,8 +42,8 @@ from sub_sim.referee import BLEW_UP
 
 START_TIMEOUT = 90.0  # [s] for the simulator's first odometry
 STALL_TIMEOUT = 30.0  # [s] without simulated progress
-# What ros2 launch says of a node that died, and sub_mission_restart of the mission
-DIED = re.compile(r"process has died|Mission process \d+ (was killed|exited with status)")
+# What ros2 launch says of a node that died, and sub_mission_restart of a mission that died in a run
+DIED = re.compile("process has died|Starting the mission again")
 MARK = "SUB_SIM_SCORE_RUN"  # in the environment of all that a run starts
 TASKS = ("gate", "slalom", "bins", "torpedoes", "octagon", "home", "pinger", "time")
 ENOUGH = 24  # runs, before their mean and their worst say what to expect
