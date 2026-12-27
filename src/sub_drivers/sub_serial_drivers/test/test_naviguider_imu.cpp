@@ -1,4 +1,4 @@
-// The NaviGuider driver against a pretend module on a pseudo-terminal.
+// The NaviGuider driver against a pretend module on a pseudo-terminal, which turns, sends rubbish, and loses its power.
 
 #include <gtest/gtest.h>
 
@@ -6,8 +6,8 @@
 #include <cmath>
 #include <format>
 #include <memory>
+#include <random>
 #include <string>
-#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -22,180 +22,150 @@ namespace naviguider = sub_serial_drivers::naviguider;
 using sensor_msgs::msg::Imu;
 using sub_serial_drivers::NaviGuiderImu;
 
-TEST(NaviGuider, ParseLine) {
-    // As the module sends it: ", " between fields, LF CR between lines.
-    const auto gyro = naviguider::parse_line("\r246511934, 4, 0.0, 0.002131, 0.0, 3.000000");
-    ASSERT_TRUE(gyro.has_value());
-    EXPECT_EQ(gyro->ticks, 246511934.0);
-    EXPECT_EQ(gyro->sensor, naviguider::GYROSCOPE);
-    EXPECT_EQ(gyro->values[1], 0.002131);
-    EXPECT_EQ(gyro->accuracy, 3.0);
-    const auto orientation = naviguider::parse_line("246511934, 15, 0.06, -0.1, -0.84, 0.52, 0.0");
-    ASSERT_TRUE(orientation.has_value());
-    EXPECT_EQ(orientation->values[3], 0.52);
-    for (const char* garbage : {
-             "246511934, gyroscope, 0.0, 0.0, 0.0, 3",  // verbose
-             "246511934, 254, 7, 1, 0",                 // a meta event
-             "246511934, 4, 0.0, 0.0, 3",               // a value lost on the link
-             // Two lines merged by lost bytes: the second's sensor ID would be 4 rad/s of pitch rate.
-             "246511934, 4, 0.022246511950, 4, 0.000000, 0.002131, 0.000000, 3.000000",
-             "246511934, 4, nan, 0.0, 0.0, 3",
-             "junk",
-         }) {
-        EXPECT_FALSE(naviguider::parse_line(garbage).has_value()) << garbage;
-    }
-}
-
-TEST(NaviGuider, Restarted) {
-    const double second = naviguider::TICKS_PER_SECOND;
-    EXPECT_FALSE(naviguider::restarted(100 * second, 100.02 * second, 0.0));
-    EXPECT_TRUE(naviguider::restarted(100 * second, 0.5 * second, 0.0));
-    // Its USB port was gone for 5 s, with or without its power.
-    EXPECT_FALSE(naviguider::restarted(100 * second, 105 * second, 5.0));
-    EXPECT_TRUE(naviguider::restarted(100 * second, 3 * second, 5.0));
-    // Out of touch for longer than it had been up.
-    EXPECT_TRUE(naviguider::restarted(10 * second, 28 * second, 30.0));
-}
-
-constexpr std::string_view GYRO = "1.0,4,0.1,0.2,0.3,3\n";
-constexpr std::string_view ORIENTATION = "1.0,15,0.0,0.0,0.0,1.0,3\n";
-
-// The module's orientation at `ticks` of its clock, pitched 0.2 rad.
-std::string orientation(int ticks, double yaw) {
-    const double c = std::cos(yaw / 2.0);
-    const double s = std::sin(yaw / 2.0);
-    return std::format("{},15,{:.6f},{:.6f},{:.6f},{:.6f},0\n", ticks, -s * std::sin(0.1), c * std::sin(0.1),
-                       s * std::cos(0.1), c * std::cos(0.1));
-}
-
-class NaviGuiderImuTest : public ::testing::Test {
+class NaviGuiderTest : public ::testing::Test {
    protected:
     void start(const std::vector<rclcpp::Parameter>& overrides = {}) {
         rig = std::make_unique<Rig<NaviGuiderImu>>(
             merged({{"device", module.path()}, {"reconnect_period", 0.1}, {"data_timeout", 30.0}}, overrides));
         subscription =
-            rig->peer->create_subscription<Imu>("imu/data", 10, [this](const Imu& msg) { received.add(msg); });
-        // Connecting sets the module up and starts the sensors, the orientation last.
-        ASSERT_TRUE(module.wait_for(starts_with("s 15,")));
-        start_commands = module.log();
-        connected();
+            rig->peer->create_subscription<Imu>("imu/data", 100, [this](const Imu& msg) { received.add(msg); });
+        ASSERT_NO_FATAL_FAILURE(set_up());
         ASSERT_TRUE(eventually([this]() { return subscription->get_publisher_count() > 0; }));
     }
-
-    // The driver drops everything for SETTLE_TIME after connecting, then the first line, as the end of one cut off.
-    void connected() {
+    // Whenever the driver connects it sets the module up, the orientation last. Then it drops everything for
+    // SETTLE_TIME, and the first line, as the end of one cut off.
+    void set_up() {
+        ASSERT_TRUE(module.wait_for(starts_with("s 15,")));
+        commands = module.log();
         std::this_thread::sleep_for(sub_serial_drivers::SETTLE_TIME + 50ms);
         module.send("\n");
         module.clear();
     }
-
     void TearDown() override {
         subscription.reset();
         rig.reset();
     }
 
+    // As the module sends them: ", " between fields, LF CR between lines.
+    std::string gyro(double z = 0.3, int accuracy = 3) {
+        return std::format("\r{}, 4, 0.1, 0.2, {:.6f}, {}.000000\n", ticks += 320, z, accuracy);
+    }
+    std::string orientation(double yaw) {  // pitched by 0.2 rad
+        const double c = std::cos(yaw / 2.0);
+        const double s = std::sin(yaw / 2.0);
+        return std::format("\r{}, 15, {:.7f}, {:.7f}, {:.7f}, {:.7f}, 0.0\n", ticks += 320, -s * std::sin(0.1),
+                           c * std::sin(0.1), s * std::cos(0.1), c * std::cos(0.1));
+    }
+    // The message that comes of these lines and a reading of the gyro.
+    Imu after(const std::string& lines) {
+        const size_t before = received.size();
+        module.send(lines + gyro());
+        EXPECT_TRUE(eventually([&]() { return received.size() > before; }));
+        return received.items().back();
+    }
+
     FakeDevice module{'\r'};
+    std::int64_t ticks{3'200'000};
     std::unique_ptr<Rig<NaviGuiderImu>> rig;
     rclcpp::Subscription<Imu>::SharedPtr subscription;
     Inbox<Imu> received;
-    std::vector<std::string> start_commands;
+    std::vector<std::string> commands;
 };
 
-TEST_F(NaviGuiderImuTest, ConnectingSetsTheModuleUp) {
+TEST_F(NaviGuiderTest, PassesOnEveryReadingAndNothingElse) {
     ASSERT_NO_FATAL_FAILURE(start());
-    // Non-verbose, no meta events, data shown, no accelerometer.
-    EXPECT_EQ(start_commands, (std::vector<std::string>{"M1", "V0", "J4", "m0", "D1", "s 1,0", "s 4,100", "s 15,50"}));
-}
-
-TEST_F(NaviGuiderImuTest, PublishesEachGyroSampleOnceTheOrientationHasReported) {
-    ASSERT_NO_FATAL_FAILURE(start());
-    module.send(GYRO);
-    std::this_thread::sleep_for(200ms);
-    EXPECT_EQ(received.size(), 0u);
-    // Two gyro samples, two messages.
-    module.send(std::string(ORIENTATION) + std::string(GYRO) + std::string(GYRO));
-    ASSERT_TRUE(eventually([this]() { return received.size() == 2; }));
-    const Imu msg = received.items()[0];
-    EXPECT_DOUBLE_EQ(msg.angular_velocity.z, 0.3);
-    EXPECT_DOUBLE_EQ(msg.orientation.w, 1.0);
-    EXPECT_GT(msg.orientation_covariance[0], 0.0);
-    EXPECT_EQ(msg.linear_acceleration_covariance[0], -1.0);
-    // The second carries no new orientation: marked not provided, so the EKF does not fuse it twice.
-    const Imu again = received.items()[1];
-    EXPECT_EQ(again.orientation_covariance[0], -1.0);
-    EXPECT_EQ(again.angular_velocity_covariance, naviguider::GYRO_COVARIANCE);
-}
-
-TEST_F(NaviGuiderImuTest, ASensorThatStopsStopsTheMessages) {
-    ASSERT_NO_FATAL_FAILURE(start());
-    module.send(std::string(ORIENTATION) + std::string(GYRO));
-    ASSERT_TRUE(eventually([this]() { return received.size() == 1; }));
-    // The orientation goes quiet; the gyro keeps coming.
-    std::this_thread::sleep_for(300ms);
-    module.send(std::string(GYRO));
-    std::this_thread::sleep_for(200ms);
-    EXPECT_EQ(received.size(), 1u);
-    // The orientation is back.
-    module.send(std::string(ORIENTATION) + std::string(GYRO));
-    EXPECT_TRUE(eventually([this]() { return received.size() == 2; }));
-}
-
-TEST_F(NaviGuiderImuTest, GarbageAndNonFiniteValuesAreIgnored) {
-    ASSERT_NO_FATAL_FAILURE(start());
-    module.send("junk\n1.0,15,nan,0.0,0.0,1.0,3\n" + std::string(GYRO));
-    std::this_thread::sleep_for(150ms);
-    EXPECT_EQ(received.size(), 0u);
-    // A gyro line short of its accuracy is not a gyro sample.
-    module.send(std::string(ORIENTATION) + "1.0,4,0.1,0.2,0.3\n");
-    // Nor is one the gyro cannot have measured.
-    module.send("1.0,4,0.1,40.0,0.3,3\n");
-    std::this_thread::sleep_for(100ms);
-    EXPECT_EQ(received.size(), 0u);
-    // Nor is a quaternion that is not a rotation (a digit lost on the link) an orientation.
-    std::this_thread::sleep_for(200ms);
-    module.send("1.0,15,0.0,0.0,0.0,0.5,3\n" + std::string(GYRO));
-    std::this_thread::sleep_for(100ms);
-    EXPECT_EQ(received.size(), 0u);
-    module.send(std::string(ORIENTATION) + std::string(GYRO));
-    EXPECT_TRUE(eventually([this]() { return received.size() == 1; }));
-}
-
-TEST_F(NaviGuiderImuTest, GyroAccuracySetsTheRateCovariance) {
-    ASSERT_NO_FATAL_FAILURE(start());
-    module.send(std::string(ORIENTATION) + "1.0,4,0.1,0.2,0.3,3\n1.0,4,0.1,0.2,0.3,1\n");
-    ASSERT_TRUE(eventually([this]() { return received.size() == 2; }));
-    EXPECT_EQ(received.items()[0].angular_velocity_covariance, naviguider::GYRO_COVARIANCE);
-    EXPECT_EQ(received.items()[1].angular_velocity_covariance, naviguider::GYRO_COVARIANCE_UNCALIBRATED);
-}
-
-TEST_F(NaviGuiderImuTest, ASilentModuleIsRestarted) {
-    ASSERT_NO_FATAL_FAILURE(start({{"data_timeout", 0.3}}));
-    // Nothing comes back: the port is reopened and the sensors started again.
-    ASSERT_TRUE(module.wait_for(starts_with("s 15,")));
-    connected();
-    module.send(std::string(ORIENTATION) + std::string(GYRO));
-    EXPECT_TRUE(eventually([this]() { return received.size() == 1; }));
-}
-
-TEST_F(NaviGuiderImuTest, TheHeadingCarriesOnAcrossAModuleRestart) {
-    ASSERT_NO_FATAL_FAILURE(start());
-    // Yaw, and the pitch it should always have.
-    const auto yaw = [this](const std::string& lines, size_t messages) {
-        module.send(lines + std::string(GYRO));
-        EXPECT_TRUE(eventually([&]() { return received.size() == messages; }));
-        const auto q = received.items().back().orientation;
-        EXPECT_NEAR(2.0 * (q.w * q.y - q.z * q.x), std::sin(0.2), 1e-5);
-        return std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+    // Non-verbose, no meta events, data shown, no accelerometer: nothing that would crowd the link
+    EXPECT_EQ(commands, (std::vector<std::string>{"M1", "V0", "J4", "m0", "D1", "s 1,0", "s 4,100", "s 15,50"}));
+    const std::vector<std::string> rubbish = {
+        "junk\n",
+        "1000, gyroscope, 0.0, 0.0, 0.0, 3\n",                         // verbose
+        "1000, 254, 7, 1, 0\n",                                        // a meta event
+        "1000, 4, 0.0, 0.0, 3\n",                                      // a value lost on the link
+        "1000, 4, 0.022246511950, 4, 0.0, 0.002131, 0.0, 3.000000\n",  // two lines in one
+        "1000, 4, nan, 0.0, 0.0, 3\n",
+        "1000, 4, 0.1, 40.0, 0.3, 3\n",       // faster than it can measure
+        "1000, 15, 0.0, 0.0, 0.0, 0.5, 3\n",  // no rotation
+        std::string(3000, 'x') + "\n",
     };
-    EXPECT_NEAR(yaw(orientation(3200000, 2.0), 1), 2.0, 1e-5);
-    // Its port loses power for a moment: the module's clock and heading start again.
-    module.unplug();
-    module.plug();
-    ASSERT_TRUE(module.wait_for(starts_with("s 15,")));
-    connected();
-    EXPECT_NEAR(yaw(orientation(15360, 0.5) + orientation(16000, 0.5), 2), 2.0, 1e-5);
-    EXPECT_NEAR(yaw(orientation(16640, 0.8), 3), 2.3, 1e-5);
-    // Again, without the port noticing.
-    EXPECT_NEAR(yaw(orientation(640, -1.0) + orientation(1280, -1.0), 4), 2.3, 1e-5);
-    EXPECT_NEAR(yaw(orientation(1920, -1.1), 5), 2.2, 1e-5);
+    std::string lines = orientation(1.0);
+    for (int k = 0; k < 90; ++k) {
+        lines += rubbish[k % rubbish.size()] + gyro(0.001 * k, k % 4);
+        if (k == 44) {
+            lines += orientation(1.0);
+        }
+        if (k % 9 == 8) {
+            module.send(lines);
+            lines.clear();
+            ASSERT_TRUE(eventually([&]() { return received.size() == static_cast<size_t>(k) + 1; })) << k;
+        }
+    }
+    const std::vector<Imu> messages = received.items();
+    for (int k = 0; k < 90; ++k) {
+        EXPECT_NEAR(messages[k].angular_velocity.z, 0.001 * k, 1e-6);
+        EXPECT_EQ(messages[k].angular_velocity_covariance,
+                  k % 4 >= 2 ? naviguider::GYRO_COVARIANCE : naviguider::GYRO_COVARIANCE_UNCALIBRATED);
+        // An orientation is given once, or the EKF would count it twice.
+        EXPECT_EQ(messages[k].orientation_covariance[0] > 0.0, k == 0 || k == 45) << k;
+        EXPECT_EQ(messages[k].linear_acceleration_covariance[0], -1.0);
+    }
+}
+
+TEST_F(NaviGuiderTest, SaysNothingWithoutAnOrientation) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    module.send(gyro(0.1) + orientation(0.0) + gyro(0.2));
+    ASSERT_TRUE(eventually([this]() { return received.size() == 1; }));
+    EXPECT_DOUBLE_EQ(received.items()[0].angular_velocity.z, 0.2);
+    // It goes quiet, while the gyro keeps coming.
+    std::this_thread::sleep_for(300ms);
+    module.send(gyro(0.3) + orientation(0.0) + gyro(0.4));
+    ASSERT_TRUE(eventually([this]() { return received.size() == 2; }));
+    EXPECT_DOUBLE_EQ(received.items()[1].angular_velocity.z, 0.4);
+}
+
+// The module forgets its heading whenever it loses its power. The vehicle must not.
+TEST_F(NaviGuiderTest, TheHeadingCarriesOnWhateverHappensToTheModule) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    std::mt19937 random(6);
+    std::uniform_real_distribution<double> turn(-1.5, 1.5);
+    double vehicle = 2.0;  // its heading
+    double module_yaw = 2.0;
+    for (int k = 0; k < 12; ++k) {
+        if (k % 4 == 1) {  // its port is gone for a moment
+            module.unplug();
+            module.plug();
+            ASSERT_NO_FATAL_FAILURE(set_up());
+            ticks = 64000;
+            module_yaw = turn(random);
+        } else if (k % 4 == 2) {  // it restarts without the port noticing
+            ticks = 0;
+            module_yaw = turn(random);
+        } else {
+            ticks += 32000;
+            const double by = turn(random);
+            vehicle += by;
+            module_yaw += by;
+        }
+        const Imu msg = after(orientation(module_yaw) + orientation(module_yaw));
+        const auto& q = msg.orientation;
+        const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+        EXPECT_NEAR(std::remainder(yaw - vehicle, 2.0 * M_PI), 0.0, 1e-4) << k;
+        EXPECT_NEAR(std::asin(2.0 * (q.w * q.y - q.z * q.x)), 0.2, 1e-4) << k;  // gravity's, which it does not forget
+    }
+}
+
+TEST_F(NaviGuiderTest, OnlyAModuleThatSaysNothingUsefulIsSetUpAgain) {
+    ASSERT_NO_FATAL_FAILURE(start({{"data_timeout", 0.4}}));
+    const auto set_up_again = [this](const std::function<std::string()>& says) {
+        module.clear();
+        for (int k = 0; k < 16 && module.log().empty(); ++k) {
+            module.send(says());
+            module.read_for(50ms);
+        }
+        return !module.log().empty();
+    };
+    EXPECT_FALSE(set_up_again([this]() { return orientation(0.0) + gyro(); }));
+    // Without one of the two there is nothing to publish.
+    EXPECT_TRUE(set_up_again([this]() { return orientation(0.0); }));
+    ASSERT_NO_FATAL_FAILURE(set_up());
+    EXPECT_TRUE(set_up_again([this]() { return gyro(); }));
 }
