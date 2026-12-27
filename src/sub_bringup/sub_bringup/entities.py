@@ -19,7 +19,19 @@ from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 from sub_bringup.workspace import task
-from sub_description.game import DEFAULT_GAME
+
+# The crew may set these on the running nodes, so the launch's values may not be a run's. Of them
+# mission/status has the mission, the role, the heading and the times.
+SETTABLE_WHILE_RUNNING = {
+    "mission",
+    "role",
+    "start_heading",
+    "left_role",
+    "course_map",
+    "run_time",
+    "pinger_frequency",
+    "record",
+}
 
 
 def common_launch_arguments(
@@ -235,6 +247,7 @@ def interrupted_in_order() -> OpaqueFunction:
 
 # Held until launch exits.
 _stack_locks = []
+        left_out = set() if sim else SETTABLE_WHILE_RUNNING
 
 
 def only_stack() -> OpaqueFunction:
@@ -269,7 +282,7 @@ def recorder(exclude: Sequence[str]) -> OpaqueFunction:
     def record(context: LaunchContext):
         config = context.launch_configurations
         sim = IfCondition(LaunchConfiguration("use_sim_time")).evaluate(context)
-        # Not the mission on the vehicle: run_config changes that between the runs of one bag.
+        # Not the mission on the vehicle: the crew may change it before the release.
         mission = "" if config["mission"] == "none" else Path(config["mission"]).stem
         label = ["sim", mission] if sim else [config["robot_name"]]
         return [
@@ -290,11 +303,12 @@ def recorder(exclude: Sequence[str]) -> OpaqueFunction:
                         "label": "_".join(filter(None, label)),
                         # 1.4 GB in a run; acoustics/ping_samples has what is around each ping.
                         "exclude": ["hydrophones/samples", *exclude],
-                        # In the bag's metadata, to say what was flown, and in what
+                        # Goes into the bag's metadata
                         "custom_data": [
                             f"{name}={value}"
                             for name, value in config.items()
-                            if value and isinstance(value, str)  # launch_ros has a list in there
+                            # launch_ros has a list in there
+                            if value and isinstance(value, str) and name not in left_out
                         ],
                         "storage_config": FindPackageShare("sub_bringup")
                         / "config"

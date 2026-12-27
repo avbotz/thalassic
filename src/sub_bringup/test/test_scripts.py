@@ -611,54 +611,40 @@ def test_a_clean_build_at_the_pool(tmp_path):
 
 # scripts/bags.py
 
-MARKS = (
-    "released\t2027-08-01 10:00:00\tb_1.mcap\tgate SURVEY\n"
-    "killed\t2027-08-01 10:06:00\tb_2.mcap\tgate SURVEY\n"
-    "released\t2027-08-01 10:20:00\tb_9.mcap\tcompetition SEARCH\n"
-)
-FILES = [f"b_{i}.mcap" for i in range(12)]
 
-
-def test_which_files_hold_which_run():
-    first, last = bags.runs(MARKS, [*reversed(FILES), "metadata.yaml", "runs.txt"])
-    assert first.files == ("b_1.mcap", "b_2.mcap") and first.killed == "2027-08-01 10:06:00"
-    # By number, not by name; and not over yet
-    assert last.files == ("b_9.mcap", "b_10.mcap", "b_11.mcap") and last.killed == ""
-    assert last.mission == "competition SEARCH"
-    assert bags.runs("", FILES) == [] and bags.runs("nonsense\n\n", FILES) == []
+def test_the_list_says_which_bags_are_not_finished(tmp_path, capsys):
+    fill(tmp_path, {"done/x_0.mcap": "", "done/metadata.yaml": "", "now/x_0.mcap": ""})
+    fill(tmp_path, {"done/released": ""})
+    fill(tmp_path, {"cut/x_0.mcap": "", "photos/dive.png": "png"})
+    os.utime(tmp_path / "cut/x_0.mcap", (1e9, 1e9))
+    assert bags.main(["--dir", str(tmp_path), "list"]) == 0
+    cut, *others, total = capsys.readouterr().out.splitlines()
+    assert "cut  cut off" in cut and "3 bags" in total
+    assert sorted(line.split(" GB  ")[1] for line in others) == ["done  a run", "now  recording"]
 
 
 @needs_rsync
-def test_fetch_copies_the_last_run(tmp_path, monkeypatch, capfd):
-    vehicle = tmp_path / "vehicle"
-    fill(vehicle / "thalassic/bags/older", {"a_0.mcap": "a"})
-    os.utime(vehicle / "thalassic/bags/older", (1e9, 1e9))
-    fill(vehicle / "thalassic/bags/b", {name: name for name in FILES} | {"runs.txt": MARKS})
+def test_fetch_copies_the_last_finished_run(tmp_path, monkeypatch, capfd):
+    vehicle, here = tmp_path / "vehicle", tmp_path / "bags"
     program(tmp_path / "bin/ssh", SSH)
-    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")  # without ros2
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
     monkeypatch.setenv("VEHICLE_HOME", str(vehicle))
-    here = tmp_path / "bags"
-    assert bags.main(["--dir", str(here), "fetch", "avbotz@vehicle"]) == 0
-    [run_folder] = here.iterdir()
-    assert run_folder.name == "2027-08-01-10-20-00-competition-SEARCH"
-    assert sorted(p.name for p in run_folder.iterdir()) == [
-        "b_10.mcap",
-        "b_11.mcap",
-        "b_9.mcap",
-        "runs.txt",
-    ]
-    assert "not over" in capfd.readouterr().out
 
-    # What ros2 bag reindex makes here of half a bag gives way to the vehicle's own.
-    index = '#!/bin/bash\necho "of the files there are, at length" >"$3/metadata.yaml"\n'
-    program(tmp_path / "bin/ros2", index)
-    whole = ["--dir", str(here), "fetch", "avbotz@vehicle", "--whole"]
-    assert bags.main(whole) == 0
-    assert (here / "b" / "b_0.mcap").exists()
-    assert "at length" in (here / "b/metadata.yaml").read_text()
-    fill(vehicle / "thalassic/bags/b", {"metadata.yaml": "of all\n"})
-    assert bags.main(whole) == 0
-    assert (here / "b/metadata.yaml").read_text() == "of all\n"
+    def fetch(*words) -> int:
+        return bags.main(["--dir", str(here), "fetch", "avbotz@vehicle", *words])
+
+    there = fill(vehicle / "thalassic/bags", {"now/n_0.mcap": "n", "photos/dive.png": "png"})
+    assert fetch() == 1 and "no finished run" in capfd.readouterr().err
+    for age, name in enumerate(("wait", "last", "older")):
+        fill(there / name, {"x_0.mcap": name * 100, "changes.diff": "+x", "metadata.yaml": name})
+        os.utime(there / name / "metadata.yaml", (1e9 - age, 1e9 - age))
+    fill(there, {"now/released": "", "last/released": "", "older/released": ""})
+    fill(here / "last", {"x_0.mcap": "last" * 50})  # what a broken copy left
+    assert fetch() == 0
+    assert [path.name for path in here.iterdir()] == ["last"]
+    assert run("diff", "-r", there / "last", here / "last").stdout == ""
+    assert fetch("--bag", "older") == 0
+    assert run("diff", "-r", there / "older", here / "older").stdout == ""
 
 
 @needs_rsync
@@ -666,10 +652,11 @@ def test_bags_are_where_run_env_says(tmp_path, monkeypatch, capfd):
     """Each computer's own, written by hand as stack.sh takes it."""
     vehicle, laptop = tmp_path / "vehicle", tmp_path / "laptop"
     fill(vehicle, {".config/thalassic/run.env": "ROLE=SEARCH\r\n bag_dir = ~/disk\r\n"})
-    fill(vehicle, {"thalassic/bags/not_this/a_0.mcap": "a", "disk/b/b_0.mcap": "b"})
+    fill(vehicle, {"thalassic/bags/a/a_0.mcap": "a", "thalassic/bags/a/metadata.yaml": ""})
+    fill(vehicle, {"disk/b/b_0.mcap": "b", "disk/b/metadata.yaml": "", "disk/b/released": ""})
     fill(laptop, {".config/thalassic/run.env": f"BAG_DIR=\nBAG_DIR={tmp_path / 'other disk'}\n"})
     program(tmp_path / "bin/ssh", SSH)
-    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")  # without ros2
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
     monkeypatch.setenv("VEHICLE_HOME", str(vehicle))
     monkeypatch.setenv("HOME", str(laptop))
     assert bags.main(["fetch", "avbotz@vehicle"]) == 0

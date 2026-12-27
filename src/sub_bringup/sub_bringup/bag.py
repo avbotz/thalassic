@@ -4,8 +4,6 @@ from pathlib import Path
 
 import rosbag2_py
 
-from sub_bringup.workspace import task
-
 
 def open_bag(bag: Path) -> rosbag2_py.SequentialReader:
     """`bag`: its folder, or one of its files. Raises ValueError, saying what to do, if it has no
@@ -15,7 +13,7 @@ def open_bag(bag: Path) -> rosbag2_py.SequentialReader:
     if bag.is_dir() and not (bag / "metadata.yaml").exists():
         raise ValueError(
             f"{bag} is still being recorded, or was cut off. If it is being recorded, "
-            f"{task('run_config')} no-record finishes it, and record then starts the next. "
+            "ros2 param set /marlin_v3/recorder record false finishes it; true starts the next. "
             f"If it was cut off: ros2 bag reindex {bag}"
         )
     reader = rosbag2_py.SequentialReader()

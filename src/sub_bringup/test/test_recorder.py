@@ -1,8 +1,8 @@
-"""The recorder, once with a real `ros2 bag record`, else with a stand-in for it."""
+"""The recorder: with a real `ros2 bag record` where a bag's content matters, else with a stand-in."""
 
-import importlib.util
-import os
+import contextlib
 import signal
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -10,31 +10,15 @@ from pathlib import Path
 import pytest
 import rclpy
 from diagnostic_updater import DiagnosticStatusWrapper
-from geometry_msgs.msg import TransformStamped
-from std_msgs.msg import Bool, String
-from tf2_msgs.msg import TFMessage
+from rclpy.executors import SingleThreadedExecutor
+from rclpy.serialization import deserialize_message
+from rosgraph_msgs.msg import Clock
+from std_msgs.msg import Bool, Int64, String
 
-from sub_bringup import recorder
-from sub_bringup.recorder import LATCHED, Recorder, Runs, new_folder
-from sub_mission_interfaces.msg import MissionStatus
-
-SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "bags.py"
-spec = importlib.util.spec_from_file_location("bags", SCRIPT)
-bags = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(bags)
-
+from sub_bringup.bag import open_bag
+from sub_bringup.recorder import LATCHED, Recorder, new_folder
 
 pytestmark = pytest.mark.usefixtures("own_domain")  # a stack already running is not recorded
-
-
-def test_what_is_a_run():
-    runs = Runs()
-    # Released from the start: sub_control does not arm either.
-    assert runs.switched(False) == "" and runs.switched(True) == ""
-    assert runs.switched(False) == "released" and runs.switched(False) == ""
-    # However short the kill was
-    assert runs.switched(True) == "killed" and runs.switched(True) == ""
-    assert runs.switched(False) == "released"
 
 
 def test_two_boots_at_the_same_time_make_two_bags(tmp_path):
@@ -53,7 +37,8 @@ def make(tmp_path, monkeypatch):
     monkeypatch.setattr(Recorder, "_free", lambda _: 100e9)
 
     def make(**parameters):
-        given = {"bag_dir": tmp_path / "bags", "label": "marlin_v3"} | parameters
+        given = {"bag_dir": tmp_path / "bags", "label": "marlin_v3", "record": "true"}
+        given |= parameters
         words = [w for name, value in given.items() for w in ("-p", f"{name}:={value}")]
         rclpy.init(args=["--ros-args", "-r", "__ns:=/marlin_v3", *words])
         nodes.append(Recorder())
@@ -110,8 +95,7 @@ def test_a_folder_that_cannot_be_made_is_said(make, stand_in, tmp_path):
     assert report(node).level == b"\2" and "no bag folder" in report(node).message
 
 
-def test_run_config_switches_it(make, stand_in, monkeypatch):
-    """And hears at once how it went."""
+def test_its_parameter_switches_it_and_says_at_once_how_it_went(make, stand_in, monkeypatch):
     node = make(record="false")
     assert node.process is None and report(node).level == b"\1"
     node.set_parameters([rclpy.Parameter("record", value=True)])
@@ -123,12 +107,11 @@ def test_run_config_switches_it(make, stand_in, monkeypatch):
     assert node.process is None and "GB free" in node.get_parameter("problem").value
 
 
-def test_the_metadata_does_not_claim_the_role_of_later_runs(make, monkeypatch):
-    monkeypatch.setattr(Recorder, "start", lambda _: None)
-    node = make(custom_data="[role=SURVEY, gains=control/gains.yaml]")
+def test_the_metadata_has_what_the_launch_gave(make):
+    node = make(record="false", custom_data="[role=SURVEY, gains=control/gains.yaml]")
     command = node.command(Path("bag"))
     said = command[command.index("--custom-data") + 1 :]
-    assert said[:2] == ["launched_role=SURVEY", "gains=control/gains.yaml"]
+    assert said[:2] == ["role=SURVEY", "gains=control/gains.yaml"]
 
 
 def test_a_recorder_that_died_is_replaced(make, stand_in):
@@ -145,78 +128,97 @@ def test_a_recorder_that_died_is_replaced(make, stand_in):
     assert node.process is not None and node.bag != first
 
 
-def test_a_split_that_nobody_told_of(make, stand_in, monkeypatch):
-    """Else its mark would be taken for the next split's, and so on to the end of the bag."""
-    monkeypatch.setattr(recorder, "SPLIT_TOLD", 0.0)
+def test_what_was_not_committed_is_in_the_bag(make, stand_in, monkeypatch):
+    monkeypatch.setattr("sub_bringup.workspace.changes", lambda _: "+one line")
     node = make()
-    for name in ("b_9.mcap", "b_10.mcap"):
-        node.bag.mkdir(exist_ok=True)
-        (node.bag / name).touch()
-    for killed in (True, False):
-        node._on_kill_switch(Bool(data=killed))
+    while not node.bag.exists():
+        time.sleep(0.01)
     node.step()
-    assert "released" in (node.bag / "runs.txt").read_text() and not node.marks
-    # One that never got past waiting is still named.
-    waiting = MissionStatus(state=MissionStatus.WAITING, mission="gate", role="SEARCH")
-    node._on_mission_status(waiting)
-    node._on_kill_switch(Bool(data=True))
-    node.step()
-    lines = (node.bag / "runs.txt").read_text().splitlines()
-    assert [line.split("\t")[2] for line in lines] == ["b_10.mcap", "b_9.mcap"]
-    assert lines[1].endswith("\tgate SEARCH")
-    # A release without one, as to try the kill switch, is a run too.
-    node._on_mission_status(MissionStatus(state=MissionStatus.WAITING, mission="", role="SURVEY"))
-    for killed in (False, True):
-        node._on_kill_switch(Bool(data=killed))
-        node.step()
-    assert (node.bag / "runs.txt").read_text().endswith("\tno mission\n")
+    assert (node.bag / "changes.diff").read_text() == "+one line"
 
 
-def test_a_run_is_in_files_of_its_own(make):
-    """With the real thing: split at the release and the kill, and each file readable alone."""
-    node = make()
-    stack = rclpy.create_node("stack", namespace="/marlin_v3")
-    switch = stack.create_publisher(Bool, "kill_switch", LATCHED)
-    status = stack.create_publisher(MissionStatus, "mission/status", LATCHED)
-    # The run before was the other role's.
-    status.publish(MissionStatus(state=MissionStatus.STOPPED, mission="gate", role="SURVEY"))
-    stack.create_publisher(String, "robot_description", LATCHED).publish(String(data="<robot/>"))
-    static = stack.create_publisher(TFMessage, "/tf_static", LATCHED)
-    static.publish(TFMessage(transforms=[TransformStamped(child_frame_id="marlin_v3/imu_link")]))
+class Counter:
+    """A stack that counts at 100 Hz, in a thread of its own, also while the recorder is busy."""
+
+    def __init__(self):
+        self.count = 0  # the next to be published
+        self.node = rclpy.create_node("counter", namespace="/marlin_v3")
+        self.switch = self.node.create_publisher(Bool, "kill_switch", LATCHED)
+        self.counts = self.node.create_publisher(Int64, "count", 100)
+        self.clock = self.node.create_publisher(Clock, "/clock", 10)
+        self.description = self.node.create_publisher(String, "robot_description", LATCHED)
+        self.description.publish(String(data="<robot/>"))
+        self.node.create_timer(0.01, self._publish)
+        self.executor = SingleThreadedExecutor()
+        self.executor.add_node(self.node)
+        self.thread = threading.Thread(target=self.executor.spin)
+        self.thread.start()
+
+    def _publish(self) -> None:
+        self.clock.publish(Clock(clock=self.node.get_clock().now().to_msg()))
+        self.counts.publish(Int64(data=self.count))
+        self.count += 1
+
+    def turn(self, killed: bool) -> int:
+        """The kill switch, and says the count at which it turned."""
+        count = self.count
+        self.switch.publish(Bool(data=killed))
+        return count
+
+    def close(self) -> None:
+        self.executor.shutdown()
+        self.thread.join()
+        self.node.destroy_node()
+
+
+@pytest.mark.parametrize("sim", ["false", "true"])
+def test_every_message_between_a_release_and_its_kill_is_in_the_bag_of_that_run(make, sim):
+    node = make(sim=sim)
+    first, runs = node.bag, []
 
     def spin(until, timeout=30.0):
         end = time.monotonic() + timeout
         while not until():
             assert time.monotonic() < end, "it did not happen"
-            for each in (node, stack):
-                rclpy.spin_once(each, timeout_sec=0.02)
+            rclpy.spin_once(node, timeout_sec=0.02)
 
-    def marks():
-        path = node.bag / "runs.txt"
-        return path.read_text().splitlines() if path.exists() else []
+    with contextlib.closing(Counter()) as stack:
 
-    try:
-        switch.publish(Bool(data=True))
-        spin(lambda: node.splitter.service_is_ready() and node.mission and node.static_transforms)
-        switch.publish(Bool(data=False))
-        spin(lambda: len(marks()) == 1)
-        assert "SURVEY" not in marks()[0]
-        status.publish(MissionStatus(state=MissionStatus.RUNNING, mission="gate", role="SEARCH"))
-        spin(lambda: "SEARCH" in node.mission)
-        # What run_config has chosen for the release after this run is not this run's.
-        status.publish(MissionStatus(state=MissionStatus.WAITING, mission="gate", role="SURVEY"))
-        spin(lambda: node.next_mission)
-        switch.publish(Bool(data=True))
-        spin(lambda: len(marks()) == 2)
-        assert "Finished" in node.stop()
-    finally:
-        stack.destroy_node()
+        def dwell(counts=60):
+            end = stack.count + counts
+            spin(lambda: stack.count >= end)
 
-    files = sorted(path.name for path in node.bag.glob("*.mcap"))
-    assert (node.bag / "metadata.yaml").exists()
-    [run] = bags.runs((node.bag / "runs.txt").read_text(), os.listdir(node.bag))
-    assert run.mission == "gate SEARCH" and run.killed
-    # Without what came before and after it. A slow computer may have been asked for a split twice.
-    assert files[0] not in run.files and files[-1] not in run.files
-    for topic in (b"/tf_static", b"/marlin_v3/robot_description"):
-        assert topic in (node.bag / run.files[0]).read_bytes()
+        def wait_for_recording():
+            spin(lambda: stack.counts.get_subscription_count() == 1)
+            dwell()
+
+        wait_for_recording()
+        stack.turn(killed=True)
+        dwell()
+        assert node.process and node.bag == first, "a kill without a release ended a bag"
+        for _ in range(2):
+            wait_for_recording()
+            bag, released = node.bag, stack.turn(killed=False)
+            dwell()
+            runs.append((bag, released, stack.turn(killed=True)))
+            spin(lambda bag=bag: node.bag != bag)
+
+    for bag, released, killed in runs:
+        messages = read(bag)
+        counts = [deserialize_message(data, Int64).data for data in messages["/marlin_v3/count"]]
+        assert counts == list(range(counts[0], counts[-1] + 1)), "some were lost"
+        assert counts[0] < released and counts[-1] >= killed - 1
+        assert messages["/marlin_v3/robot_description"], "it cannot be read alone"
+        assert (bag / "released").exists()
+    node.set_parameters([rclpy.Parameter("record", value=False)])
+    assert not (node.bag / "released").exists(), "the wait after the last run passes for one"
+
+
+def read(bag: Path) -> dict[str, list[bytes]]:
+    """Its messages by topic."""
+    reader = open_bag(bag)
+    messages: dict[str, list[bytes]] = {}
+    while reader.has_next():
+        topic, data, _ = reader.read_next()
+        messages.setdefault(topic, []).append(data)
+    return messages

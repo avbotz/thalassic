@@ -117,7 +117,7 @@ reset = { cmd = "scripts/stack.sh reset", description = "End everything left of 
 run_config = { cmd = "python -m sub_bringup.run_config", description = "Show or set what the next release runs: run_config search tails (--help lists the words)" }
 preflight = { cmd = "python -m sub_bringup.preflight", description = "Check a running stack before it goes in the water (--sim for the simulator)" }
 calibrate = { cmd = "python -m sub_bringup.calibrate", description = "Work out a camera's calibration from a bag of a chessboard shown to it under water" }
-bags = { cmd = "python scripts/bags.py", description = "List the recorded runs; bags fetch copies the vehicle's last one, bags prune deletes some" }
+bags = { cmd = "python scripts/bags.py", description = "List the recorded bags, one per run; bags fetch copies the vehicle's newest finished one, bags prune deletes some" }
 
 # colcon's --symlink-install leaves links to deleted files (colcon/colcon-core#633 and #692)
 _prune-symlinks = "find build install -xtype l -delete 2>/dev/null || true"

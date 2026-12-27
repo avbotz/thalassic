@@ -126,7 +126,7 @@ def test_the_bag_that_is_being_recorded(tmp_path, capsys):
     (tmp_path / "bag" / "metadata.yaml").unlink()
     assert calibrate.main(["front_camera", str(tmp_path / "bag"), "--board", "9x6"]) == 1
     said = capsys.readouterr().err
-    assert "run_config no-record" in said and f"reindex {tmp_path / 'bag'}" in said
+    assert "recorder record false" in said and f"reindex {tmp_path / 'bag'}" in said
     assert calibrate.main(["front_camera", str(tmp_path / "bga"), "--board", "9x6"]) == 1
     assert "there is no bag" in capsys.readouterr().err
 
