@@ -1,4 +1,5 @@
 import math
+import re
 from pathlib import Path
 
 import pytest
@@ -118,3 +119,25 @@ def test_mistakes_are_refused(extra, message):
 def test_an_unknown_depth_frame_is_refused():
     with pytest.raises(ValueError, match="depth frame"):
         load(MINIMAL.replace("frame: pressure_link", "frame: nowhere"))
+
+
+def test_sub_controls_own_tests_fly_this_vehicle():
+    """Launched, sub_control gets the layout from here. Its tests have what stands in the C++."""
+    hull = Path(__file__).parents[2] / "sub_control" / "sub_control" / "test" / "hull.hpp"
+    layout = Vehicle.from_file(VEHICLES[0].parent / "vehicle.yaml").thruster_layout()
+    text = (
+        hull.read_text().replace("-s", f"-{math.sqrt(0.5)}").replace("{s,", f"{{{math.sqrt(0.5)},")
+    )
+    text = text.replace(" s,", f" {math.sqrt(0.5)},")
+    rows = re.findall(r"t\[\d\] = \{\{(.*?)\}, \{(.*?)\}, (true|false)\};", text)
+    assert len(rows) == len(layout["thruster_names"])
+    for i, (position, direction, left_hand) in enumerate(rows):
+        there = [float(value) for value in position.split(",")]
+        assert there == pytest.approx(
+            layout["allocation.thruster_positions"][3 * i : 3 * i + 3], abs=1e-3
+        ), f"{hull} has thruster {i} elsewhere"
+        ahead = [float(value) for value in direction.split(",")]
+        assert ahead == pytest.approx(
+            layout["allocation.thruster_directions"][3 * i : 3 * i + 3], abs=1e-3
+        )
+        assert (left_hand == "true") == layout["allocation.thruster_reversed"][i]
