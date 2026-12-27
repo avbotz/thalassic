@@ -60,6 +60,7 @@ void SimTorpedoLauncher::release(size_t id, const rmw_request_id_t& header) {
     tubes_[id].glue->async_send_request(let_go, [this, id, header](rclcpp::Client<SetBool>::SharedFuture future) {
         const auto result = future.get();
         if (!result->success) {
+            tubes_[id].loaded = true;
             Servo::respond(launch_srv_, header, false, "the torpedo's glue holds: " + result->message);
             return;
         }
