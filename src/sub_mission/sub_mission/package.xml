@@ -20,6 +20,7 @@
   <depend>sub_mission_interfaces</depend>
   <depend>sub_vision_interfaces</depend>
   <depend>tf2</depend>
+  <depend>tf2_geometry_msgs</depend>
   <depend>tf2_ros</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>

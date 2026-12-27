@@ -21,6 +21,7 @@ find_package(sub_driver_interfaces REQUIRED)
 find_package(sub_mission_interfaces REQUIRED)
 find_package(sub_vision_interfaces REQUIRED)
 find_package(tf2 REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 
 # Everything but main(): the mission executable and the tests link it.
@@ -51,6 +52,7 @@ ament_target_dependencies(mission_core PUBLIC
     "sub_mission_interfaces"
     "sub_vision_interfaces"
     "tf2"
+    "tf2_geometry_msgs"
     "tf2_ros"
 )
 

@@ -15,6 +15,7 @@
 #include "nodes/nodes.hpp"
 #include "sub_mission/resources.hpp"
 #include "tf2/LinearMath/Quaternion.hpp"
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 
 using namespace std::chrono_literals;
 
@@ -246,8 +247,10 @@ void MissionNode::props_callback(PropSet &props, const PropArray &msg, const Pro
         const Pose pose = origin(prop);
         return !std::isfinite(pose[X] + pose[Y] + pose[Z] + pose[YAW]);
     });
+    const tf2::Transform turn(tf2::Quaternion(tf2::Vector3(0.0, 0.0, 1.0), vehicle.origin[YAW]));
     for (Prop &prop : in_run) {
         const Pose pose = vehicle.inRun(origin(prop));
+        prop.pose.covariance = tf2::transformCovariance(prop.pose.covariance, turn);
         prop.pose.pose.position.x = pose[X];
         prop.pose.pose.position.y = pose[Y];
         prop.pose.pose.orientation.z = std::sin(pose[YAW] / 2.0);
@@ -552,12 +555,14 @@ std::string MissionNode::missing() const {
 bool MissionNode::activate() {
     const auto asked = std::chrono::steady_clock::now();
     auto next_log = asked;
-    const std::chrono::milliseconds delay(resume ? 0 : std::lround(parameters.start_delay * 1000.0));
     std::optional<MissionClock::time_point> ready;  // since when nothing is missing
     while (rclcpp::ok() && !interrupted) {
         std::string waiting;
+        std::chrono::duration<double> delay{};
         {
             const std::lock_guard<std::mutex> lock(state_mutex);
+            // A pose reset may make this a new run at any time.
+            delay = std::chrono::duration<double>(resume ? 0.0 : parameters.start_delay);
             waiting = missing();
             if (waiting.empty() && now().nanoseconds() == 0) {
                 waiting = "the simulator's time (/clock)";
