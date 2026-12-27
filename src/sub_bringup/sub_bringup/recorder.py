@@ -29,6 +29,7 @@ WORKSPACE = Path(os.environ["PIXI_PROJECT_ROOT"])
 BAGS = WORKSPACE / "bags"
 STORAGE_CONFIG = get_package_share_path("sub_bringup") / "config" / "mcap_writer.yaml"
 MIN_FREE_DISK = 5e9  # [bytes]
+CLOSING_TIME = 8.0  # [s] for a bag's index; launch kills this node 10 s after a Ctrl-C
 
 
 class Recorder(Node):
@@ -92,7 +93,12 @@ class Recorder(Node):
         if not self.is_recording:
             return
         self.process.send_signal(signal.SIGINT)
-        self.process.wait()  # until the bag has its index
+        try:
+            self.process.wait(CLOSING_TIME)
+        except subprocess.TimeoutExpired:  # ROS processes hang at their exit now and then
+            self.get_logger().error(f"{self.bag} may need `ros2 bag reindex`")
+            self.process.kill()
+            self.process.wait()
         if self.bag.exists():  # else it was stopped before it had made its folder
             (self.bag / "changes.diff").write_text(self.changes)
             if not self.killed:

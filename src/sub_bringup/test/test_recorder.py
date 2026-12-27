@@ -131,6 +131,24 @@ def test_a_recording_does_not_outlive_its_node(own_domain, tmp_path):
     wait_for(lambda: any((tmp_path / "bags").glob("*/metadata.yaml")))
 
 
+def test_a_recording_that_hangs_at_its_end_costs_no_later_run(
+    recorder, switch, folder, monkeypatch, tmp_path
+):
+    ros2 = tmp_path / "bin/ros2"
+    ros2.parent.mkdir()
+    ros2.write_text("#!/bin/bash\ntrap '' INT TERM\nmkdir \"$7\"\nwhile :; do sleep 0.1; done\n")
+    ros2.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{ros2.parent}:{os.environ['PATH']}")
+    monkeypatch.setattr(module, "CLOSING_TIME", 0.5)
+    spin(recorder, lambda: recorder.is_recording and recorder.bag.exists())
+    first, hanging = recorder.bag, recorder.process
+    switch(False)
+    spin(recorder, lambda: not recorder.killed)
+    switch(True)
+    spin(recorder, lambda: recorder.is_recording and recorder.bag != first)
+    assert hanging.poll() is not None and (first / "released").exists()
+
+
 def test_it_leaves_room_on_the_disk(recorder, folder, monkeypatch):
     spin(recorder, lambda: any(folder.glob("*/*.mcap")))
     monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=4e9))
