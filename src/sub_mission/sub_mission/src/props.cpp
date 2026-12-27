@@ -6,6 +6,8 @@
 #include "tf2/utils.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 
+namespace sub_mission {
+
 Pose origin(const Prop &prop) {
     const auto &pose = prop.pose.pose;
     return {pose.position.x, pose.position.y, pose.position.z, 0.0, 0.0, tf2::getYaw(pose.orientation)};
@@ -75,3 +77,5 @@ std::set<std::string> PropSet::names() const {
     }
     return names;
 }
+
+}  // namespace sub_mission

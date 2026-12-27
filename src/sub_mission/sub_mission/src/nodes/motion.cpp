@@ -17,6 +17,8 @@
 
 using namespace std::chrono_literals;
 
+namespace sub_mission {
+
 namespace {
 
 constexpr double FAR = std::numeric_limits<double>::infinity();
@@ -898,3 +900,5 @@ void registerMotionNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission)
     factory.registerNodeType<Surface>("Surface", std::ref(mission));
     factory.registerNodeType<SavePose>("SavePose", std::ref(mission));
 }
+
+}  // namespace sub_mission

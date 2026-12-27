@@ -8,6 +8,8 @@
 
 #include "rclcpp/rclcpp.hpp"
 
+namespace sub_mission {
+
 namespace {
 
 // Sim clock, or null for the steady clock. Atomic: read from subscription threads; `owner` keeps it alive.
@@ -64,3 +66,5 @@ void MissionClock::resume() {
         paused_since = RUNNING;
     }
 }
+
+}  // namespace sub_mission

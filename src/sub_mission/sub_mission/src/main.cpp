@@ -7,6 +7,8 @@
 #include <memory>
 #include <thread>
 
+using sub_mission::MissionNode;
+
 namespace {
 
 // The node SIGINT and SIGTERM interrupt, once it exists.

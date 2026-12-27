@@ -4,6 +4,8 @@
 
 #include "rclcpp/clock.hpp"
 
+namespace sub_mission {
+
 // Clock for mission waits (move timeouts, held velocities, task budgets): steady on the vehicle, sim time under
 // use_sim_time so a slow or paused sim doesn't use up budgets. It stands still while the mission is paused, so a
 // sub_control that goes and comes back costs no deadline. Waits on things outside the sim stay on steady_clock.
@@ -27,3 +29,5 @@ class MissionClock {
     static void pause();
     static void resume();
 };
+
+}  // namespace sub_mission

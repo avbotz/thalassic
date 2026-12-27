@@ -28,10 +28,10 @@ int main(int argc, char **argv) {
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
 
-    std::shared_ptr<Supervisor> supervisor;
+    std::shared_ptr<sub_mission::Supervisor> supervisor;
     try {
         // Not XDG_RUNTIME_DIR: that goes with the login session, which ends when the tether is pulled.
-        supervisor = std::make_shared<Supervisor>(
+        supervisor = std::make_shared<sub_mission::Supervisor>(
             ament_index_cpp::get_package_prefix("sub_mission") + "/lib/sub_mission/mission",
             std::filesystem::temp_directory_path());
     } catch (const std::exception &error) {

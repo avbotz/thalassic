@@ -5,6 +5,8 @@
 #include "behaviortree_cpp/bt_factory.h"
 #include "sub_mission/mission_node.hpp"
 
+namespace sub_mission {
+
 void registerMotionNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission);
 void registerPropNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission);
 void registerActuatorNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission);
@@ -40,3 +42,5 @@ class MissionAction : public Base {
     MissionNode &mission;
     Vehicle &vehicle = mission.vehicle;
 };
+
+}  // namespace sub_mission

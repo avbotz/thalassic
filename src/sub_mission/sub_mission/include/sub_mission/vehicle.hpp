@@ -15,6 +15,8 @@
 #include "sub_control_interfaces/msg/motion_setpoint.hpp"
 #include "sub_mission/mission_clock.hpp"
 
+namespace sub_mission {
+
 // MotionSetpoint's axes. Positions and attitudes in odom (ENU: z up, so 1 m deep is -1; yaw counter-clockwise),
 // velocities in body FLU along the heading.
 enum Axis : std::size_t { X, Y, Z, ROLL, PITCH, YAW };
@@ -165,3 +167,5 @@ class Vehicle {
     // When control/error last had the last command, or that was sent.
     MissionClock::time_point in_step;
 };
+
+}  // namespace sub_mission

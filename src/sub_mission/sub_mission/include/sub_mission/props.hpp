@@ -13,6 +13,8 @@
 #include "sub_mission/vehicle.hpp"
 #include "sub_vision_interfaces/msg/prop.hpp"
 
+namespace sub_mission {
+
 using Prop = sub_vision_interfaces::msg::Prop;
 
 // Where the prop's frame is. Upright: a rotation about z only.
@@ -52,3 +54,5 @@ class PropSet {
     std::map<std::string, Prop> remembered;
     Publisher publisher{};
 };
+
+}  // namespace sub_mission

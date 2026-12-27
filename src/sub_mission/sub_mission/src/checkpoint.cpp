@@ -7,6 +7,8 @@
 
 #include <nlohmann/json.hpp>
 
+namespace sub_mission {
+
 namespace {
 
 nlohmann::json listed(const std::vector<Point> &points) {
@@ -89,3 +91,5 @@ std::optional<Checkpoint> Checkpoint::load(const std::string &path) {
         return std::nullopt;
     }
 }
+
+}  // namespace sub_mission

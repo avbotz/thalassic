@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <limits>
 
+namespace sub_mission {
+
 namespace {
 
 constexpr int CORNERS = 8;  // around each obstacle
@@ -100,3 +102,5 @@ std::vector<Point> route(const Point &from, const Point &to, const std::vector<O
     std::ranges::reverse(way);
     return way;
 }
+
+}  // namespace sub_mission

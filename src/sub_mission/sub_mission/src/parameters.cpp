@@ -7,6 +7,8 @@
 #include <stdexcept>
 #include <type_traits>
 
+namespace sub_mission {
+
 namespace {
 
 template <class Parameters, class Visit>
@@ -137,3 +139,5 @@ std::string MissionParameters::yaml() const {
     });
     return text;
 }
+
+}  // namespace sub_mission

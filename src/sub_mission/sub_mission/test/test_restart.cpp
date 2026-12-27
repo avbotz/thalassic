@@ -25,6 +25,7 @@
 #include "sub_mission/supervisor.hpp"
 
 using namespace std::chrono_literals;
+using namespace sub_mission;
 using sub_control_interfaces::msg::PoseReset;
 using sub_mission_interfaces::msg::MissionStatus;
 

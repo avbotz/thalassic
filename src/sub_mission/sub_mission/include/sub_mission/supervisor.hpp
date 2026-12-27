@@ -17,6 +17,8 @@
 #include "sub_mission/parameters.hpp"
 #include "sub_mission_interfaces/msg/mission_status.hpp"
 
+namespace sub_mission {
+
 // Runs `mission` in a child process at every release that sub_control calls a new run, with the parameters as they are
 // then. If the process dies or hangs, the next one carries on from its checkpoint, with the parameters it had. If this
 // one dies, its successor has the parameters that were set in it, not only the launch's.
@@ -84,3 +86,5 @@ class Supervisor : public rclcpp::Node {
     rclcpp::Publisher<sub_mission_interfaces::msg::MissionStatus>::SharedPtr status_publisher;
     OnSetParametersCallbackHandle::SharedPtr on_change;
 };
+
+}  // namespace sub_mission

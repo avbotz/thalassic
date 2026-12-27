@@ -33,6 +33,8 @@ using sub_control_interfaces::msg::PoseReset;
 using sub_driver_interfaces::srv::LaunchTorpedo;
 using sub_driver_interfaces::srv::SetDropper;
 using sub_driver_interfaces::srv::SetGrabber;
+using sub_mission::MissionNode;
+using sub_mission::MissionParameters;
 using sub_vision_interfaces::msg::Focus;
 using sub_vision_interfaces::msg::PropArray;
 

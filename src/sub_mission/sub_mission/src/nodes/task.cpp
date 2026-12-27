@@ -8,6 +8,8 @@
 #include "nodes.hpp"
 #include "sub_mission/mission_clock.hpp"
 
+namespace sub_mission {
+
 namespace {
 
 using TaskMsg = MissionNode::TaskMsg;
@@ -164,3 +166,5 @@ void registerTaskNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission) {
     factory.registerNodeType<Task>("Task", std::ref(mission));
     factory.registerNodeType<Wait>("Wait", std::ref(mission));
 }
+
+}  // namespace sub_mission

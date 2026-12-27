@@ -13,6 +13,8 @@
 
 #include "sub_mission/route.hpp"
 
+namespace sub_mission {
+
 // What a mission waits for, as its status says, until it has heard of the release that its supervisor started it for.
 inline constexpr std::string_view RELEASE = "the kill switch release";
 
@@ -50,3 +52,5 @@ struct Checkpoint {
     // Nothing if there is no file or it cannot be read.
     static std::optional<Checkpoint> load(const std::string &path);
 };
+
+}  // namespace sub_mission

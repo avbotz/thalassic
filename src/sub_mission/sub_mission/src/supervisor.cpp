@@ -15,6 +15,8 @@
 
 using namespace std::chrono_literals;
 
+namespace sub_mission {
+
 namespace {
 
 // What a step is later than this is not counted as the mission's silence: this process stood still then.
@@ -349,3 +351,5 @@ void Supervisor::forget() {
     std::filesystem::remove(checkpoint, error);
     std::filesystem::remove(chosen, error);
 }
+
+}  // namespace sub_mission

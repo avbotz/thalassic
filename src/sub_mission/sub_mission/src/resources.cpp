@@ -7,6 +7,8 @@
 
 #include "ament_index_cpp/get_package_share_directory.hpp"
 
+namespace sub_mission {
+
 namespace {
 
 std::string resourcesDirectory() {
@@ -49,3 +51,5 @@ std::vector<std::string> availableMissions() {
     std::sort(names.begin(), names.end());
     return names;
 }
+
+}  // namespace sub_mission

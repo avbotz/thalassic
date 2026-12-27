@@ -9,6 +9,8 @@
 
 #include "sub_mission/route.hpp"
 
+using namespace sub_mission;
+
 namespace {
 
 // How far the way from `a` to `b` passes from a point: by looking at 1000 places on it.

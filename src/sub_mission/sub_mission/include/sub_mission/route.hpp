@@ -2,6 +2,8 @@
 
 #include <vector>
 
+namespace sub_mission {
+
 // From above, m.
 struct Point {
     double x = 0.0;
@@ -24,3 +26,5 @@ std::vector<Point> route(const Point &from, const Point &to, const std::vector<O
 double distance(const Point &a, const Point &b);
 // Of a way from `from`, m.
 double length(Point from, const std::vector<Point> &way);
+
+}  // namespace sub_mission

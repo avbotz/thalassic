@@ -14,6 +14,8 @@
 #include "nodes.hpp"
 #include "sub_mission/mission_clock.hpp"
 
+namespace sub_mission {
+
 namespace {
 
 // The ports of a node that asks for a sighting, and the nearest prop that answers them.
@@ -410,3 +412,5 @@ void registerPropNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission) {
     factory.registerNodeType<Locate>("Locate", std::ref(mission));
     factory.registerNodeType<LaneTaken>("LaneTaken", std::ref(mission));
 }
+
+}  // namespace sub_mission

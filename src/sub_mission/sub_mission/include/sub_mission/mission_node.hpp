@@ -34,6 +34,8 @@
 #include "tf2/buffer_core.hpp"
 #include "tf2_ros/transform_listener.hpp"
 
+namespace sub_mission {
+
 class MissionNode : public rclcpp::Node {
    public:
     using ControllerStatus = sub_control_interfaces::msg::ControllerStatus;
@@ -196,3 +198,5 @@ class MissionNode : public rclcpp::Node {
     // Last, so it is destroyed first: ~Tree halts running nodes, which use the members above.
     std::optional<BT::Tree> tree;
 };
+
+}  // namespace sub_mission

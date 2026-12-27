@@ -10,6 +10,8 @@
 
 using namespace std::chrono_literals;
 
+namespace sub_mission {
+
 namespace {
 
 // Asks a driver to move a servo, without ever waiting inside a tick. SUCCESS once the driver has said yes, which it
@@ -177,3 +179,5 @@ void registerActuatorNodes(BT::BehaviorTreeFactory &factory, MissionNode &missio
     factory.registerNodeType<DropMarker>("DropMarker", std::ref(mission));
     factory.registerNodeType<Grabber>("Grabber", std::ref(mission));
 }
+
+}  // namespace sub_mission

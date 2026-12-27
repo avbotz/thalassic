@@ -21,6 +21,8 @@
 
 using namespace std::chrono_literals;
 
+namespace sub_mission {
+
 namespace {
 
 constexpr auto TICK = 50ms;
@@ -752,3 +754,5 @@ bool MissionNode::run() {
     }
     return true;
 }
+
+}  // namespace sub_mission

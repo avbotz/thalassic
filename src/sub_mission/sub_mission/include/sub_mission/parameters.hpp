@@ -10,6 +10,8 @@
 #include "rclcpp/node.hpp"
 #include "rclcpp/parameter.hpp"
 
+namespace sub_mission {
+
 // Something that stands in the water, for the vehicle to go around, or over.
 struct Solid {
     std::string prop;     // it belongs to; slalom_* is each of them
@@ -62,3 +64,5 @@ struct MissionParameters {
     // For a parameter file.
     std::string yaml() const;
 };
+
+}  // namespace sub_mission

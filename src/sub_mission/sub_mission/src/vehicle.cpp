@@ -8,6 +8,8 @@
 
 using namespace std::chrono_literals;
 
+namespace sub_mission {
+
 namespace {
 
 constexpr double STILL_SPEED = 0.03;  // m/s
@@ -288,3 +290,5 @@ void Vehicle::onRebase(const double x, const double y, const double yaw) {
 }
 
 void Vehicle::flush() { publisher->wait_for_all_acked(1s); }
+
+}  // namespace sub_mission
