@@ -34,7 +34,7 @@ from pathlib import Path
 
 import yaml
 
-from sub_description.domain import NoDomain, own_domain
+from sub_description.domain import own_domain
 from sub_description.vehicle import load_vehicle
 from sub_sim.conditions import Conditions, pretended
 from sub_sim.referee import BLEW_UP
@@ -241,7 +241,7 @@ class Batch:
             folder = self.out / (run.name if attempt == 1 else f"{run.name}_again")
             try:
                 report = self.attempt(run, folder)
-            except (Broken, NoDomain) as why:
+            except Broken as why:
                 broken.append(str(why))
                 self.say(f"{run.name}: {why}" + (", trying again" if attempt == 1 else ""))
                 continue
