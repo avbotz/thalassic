@@ -116,6 +116,16 @@ def test_the_next_run_is_the_next_missions(referee):
     assert pilot.judge.report()["ended"] == "killed"
 
 
+def test_the_end_says_during_which_task_also_if_the_mission_was_just_being_replaced(referee):
+    """Another process that takes over waits first, and has no task yet."""
+    pilot = referee()
+    pilot.judge.mission(RUNNING, task="bins")
+    pilot.judge.mission(WAITING)
+    pilot.judge.kill_switch(pilot.time, True)
+    pilot.wait(0.1)
+    assert pilot.judge.report()["ended"] == "killed during bins"
+
+
 def test_a_release_before_the_first_odometry_counts_from_there(world):
     """The simulator's clock need not start at zero."""
     pilot = Pilot(None, nominal_truth("D1"))

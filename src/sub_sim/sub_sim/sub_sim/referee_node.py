@@ -199,12 +199,14 @@ class SimReferee(Node):
 
     def _on_status(self, msg: MissionStatus) -> None:
         """One that was stopped, but not by a kill, may be started again: until then it is silent."""
+        if msg.state == MissionStatus.WAITING:  # for the next release, or to take over in this run
+            if msg.role in self._referee.game.roles:
+                self._role = msg.role  # the crew may have changed it since the launch
+            return
         if self._referee.state == "running":
             self._task = msg.task
         if msg.state == MissionStatus.RUNNING:
             self._status_at = self._now
-        elif msg.state == MissionStatus.WAITING and msg.role in self._referee.game.roles:
-            self._role = msg.role  # the crew may have changed it since the launch
         elif msg.state in ENDS and self._status_at is not None:
             self._status_at = None
             self._referee.mission_over(self._now, ENDS[msg.state])
