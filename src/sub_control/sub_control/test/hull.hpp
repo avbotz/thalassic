@@ -15,6 +15,8 @@
 
 #include <Eigen/Dense>
 
+using namespace sub_control;
+
 // sub_description's vehicles/marlin_v3/vehicle.yaml, in base_link (FLU): 0-3 vertical (mounted +X down), 4-7 vectored
 // horizontal; 1, 2, 5, 6 have left-hand propellers.
 inline ThrusterGeometries marlin_thrusters() {

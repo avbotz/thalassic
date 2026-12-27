@@ -4,6 +4,8 @@
 #include <Eigen/Dense>
 #include <Eigen/Geometry>
 
+namespace sub_control {
+
 static constexpr int NUM_THRUSTERS = 8;
 static constexpr int NUM_DOF = 6;
 
@@ -47,5 +49,7 @@ Eigen::Vector3d attitude_error(const Eigen::Quaterniond& target, const Eigen::Qu
 
 // Body angular velocity [p, q, r] for ZYX Euler angles changing at `rates`.
 Eigen::Vector3d euler_rates_to_body(const Eigen::Vector3d& rpy, const Eigen::Vector3d& rates);
+
+}  // namespace sub_control
 
 #endif  // SUB_CONTROL_UTILS_HPP_

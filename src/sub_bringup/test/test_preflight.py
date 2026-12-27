@@ -1,761 +1,444 @@
-"""preflight's checks on made-up measurements, and all of it against a stand-in for the stack."""
+"""preflight, the whole command, in front of a pretend vehicle. Whatever is wrong with it is told with
+what to do about it, however much there is, and nothing else is."""
 
 import math
-import os
+import re
 import shutil
 import subprocess
-import sys
-import threading
-import time
-from datetime import datetime
-from pathlib import Path
-from types import SimpleNamespace
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 import pytest
-import rclpy
-from ament_index_python.packages import get_package_prefix
-from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
-from rcl_interfaces.msg import SetParametersResult
-from rclpy.executors import SingleThreadedExecutor
-from rclpy.node import Node
-from rclpy.qos import QoSDurabilityPolicy, QoSProfile
-from rosgraph_msgs.msg import Clock
-from std_msgs.msg import Bool
+from diagnostic_msgs.msg import DiagnosticStatus
+from vehicle import CHRONY, HOUR, Vehicle, in_file, of_simulator, report, write
 
-from sub_bringup import checks, host, preflight, run_config, workspace
-from sub_bringup.checks import FAIL, OK, WARN, Stream
+from sub_bringup import host, preflight, workspace
 from sub_control_interfaces.msg import ControllerStatus
-from sub_description.vehicle import load_vehicle
-from sub_driver_interfaces.srv import LaunchTorpedo, SetDropper
+from sub_mission_interfaces.msg import MissionStatus
 
-REPO = Path(__file__).resolve().parents[3]
-pytestmark = pytest.mark.usefixtures("own_domain")  # nor is a stack already running changed
-
-
-def fill(root, files):
-    for name, text in files.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+pytestmark = pytest.mark.usefixtures("own_domain")  # nor is a stack already running heard
+ERROR, STALE = DiagnosticStatus.ERROR, DiagnosticStatus.STALE
+Event = Callable[[Vehicle], object]
 
 
-def with_weights(root, *names) -> Path:
-    """A workspace whose manifest has these models."""
-    entries = "".join(f'["{name}"]\nurl = "x"\nsha256 = "0"\n' for name in names)
-    script = REPO / "scripts/fetch_weights.py"
-    fill(root, {"weights/manifest.toml": entries, "scripts/fetch_weights.py": script.read_text()})
-    return root
+@dataclass(frozen=True)
+class Fault:
+    touches: str  # of two that touch the same, one would hide the other
+    happens: Event
+    says: dict[str, str]  # what to do, by the line that names it: regular expressions
 
 
-def worst(results) -> str:
-    levels = {result.level for result in results}
-    return FAIL if FAIL in levels else WARN if WARN in levels else OK
+def fault(touches: str, happens: Event, *says: str) -> Fault:
+    """`says`: a line and what to do about it, and maybe more such pairs."""
+    return Fault(touches, happens, dict(zip(says[::2], says[1::2], strict=True)))
 
 
-def said(results) -> str:
-    return "\n".join(checks.render(results))
+def sends(topic: str, **changes) -> Event:
+    return lambda v: v.topics.streams[topic].__dict__.update(changes)
 
 
-def test_everything_wrong_says_what_to_do():
-    """On one screen: what is good in a line per subject, and the failures nearest to the prompt."""
-    results = [
-        checks.Result(FAIL, "sensors", "no imu/data", "plug it in"),
-        checks.Result(OK, "sensors", "odometry/depth 10 Hz"),
-        checks.Result(OK, "sensors", "dvl 5 Hz"),
-        checks.Result(WARN, "clock", "3 s off", "wait"),
+def has(node: str, **parameters) -> Event:
+    return lambda v: v.topics.parameters[node].update(parameters)
+
+
+def on_disk(file: str, text: str) -> Event:
+    return lambda v: write(v.computer / file, text)
+
+
+def tells(name: str, *status, **values) -> Event:
+    """/diagnostics_agg."""
+    return lambda v: v.topics.diagnostics.update({name: report(*status, **values)})
+
+
+def both(*happen: Event) -> Event:
+    return lambda v: [each(v) for each in happen]
+
+
+def looks_through(camera: str, **changes) -> Event:
+    return lambda v: v.topics.lenses[camera].__dict__.update(changes)
+
+
+def a_node_died(name: str) -> Event:
+    return lambda v: v.topics.parameters.pop(name)
+
+
+def an_old_map(v: Vehicle) -> None:
+    """As a run wrote it, 30 hours ago."""
+    name = f"{datetime.now() - timedelta(hours=30):%Y-%m-%d_%H-%M-%S}.yaml"
+    path = write(v.workspace / "maps" / name, "sigma: 0.5\nprops: {slalom_1: {}, octagon: {}}\n")
+    v.topics.parameters["sub_vision"]["course_map"] = str(path)
+
+
+def a_mission_that_is_broken(v: Vehicle) -> None:
+    tree = '<root BTCPP_format="4" main_tree_to_execute="M"><BehaviorTree ID="M"><Mvoe/></BehaviorTree></root>'
+    path = write(v.workspace / "broken.xml", tree)
+    v.topics.parameters["sub_mission_restart"]["mission"] = str(path)
+    v.runs({"mission": path}, ago=HOUR)
+
+
+def launched_over_ssh(v: Vehicle) -> None:
+    v.process(10, 1, "sshd", "sshd: avbotz")
+    v.process(11, 10, "bash", "-bash")
+    v.launch(13, 11)
+
+
+def wrong_weights(v: Vehicle) -> None:
+    write(v.workspace / "weights/gate.onnx", "last year's")
+    (v.workspace / "weights/bins.onnx").unlink()
+
+
+def a_build_that_failed(v: Vehicle) -> None:
+    v.built("sub_low", ago=4 * HOUR, status=2)
+    v.source("new/package.xml", "<package><name>new_one</name></package>")
+
+
+def runs_what_was_replaced(v: Vehicle) -> None:
+    v.process(40, 13, "sub_low", f"{v.workspace}/install/sub_low/lib/sub_low")
+    library = f"{v.workspace}/install/lib/liblow.so"
+    maps = f"7f0 r-xp 0 08:01 1  {library} (deleted)\n7f1 r-xp 0 08:01 2  /lib/libc.so (deleted)\n"
+    write(v.computer / "proc/40/maps", maps)
+
+
+def everything_of(v: Vehicle, part: str) -> None:
+    """Its diagnostics."""
+    for name in [name for name in v.topics.diagnostics if part in name]:
+        del v.topics.diagnostics[name]
+
+
+UNKNOWN = {"start_heading": math.nan}
+MISSION = "mission heading role age map running"
+SUPERVISOR = "sub_mission_restart"
+FLAGS = {"kill_switch": False, "control/armed": True}
+BAG = "Recording/recorder: bag"
+DVL = "waterlinked_dvl_driver/dead_reckoning_report"
+BINS = "Vision/sub_vision: bins_fire"
+GPU, HEAT, FAN = "sys/class/devfreq", "sys/class/thermal", "sys/class/hwmon"
+LOW = "sub_low/src/low.cpp"
+LOGS = "terminal|logs"
+
+# fmt: off
+FAILURES = [
+    # What it hears of itself
+    fault("imu", sends("imu/data", rate=0.0), "sensors no imu/data", "NaviGuider"),
+    fault("depth", sends("odometry/depth", rate=6.0),
+          r"sensors odometry/depth at [5-7]\.\d Hz, not 10", "/dev/maritime"),
+    # A driver that took its clock's offset before chrony stepped it
+    fault("dvl", sends(DVL, late=-2.0),
+          r"sensors .*_report is stamped (2.0|1.9) s ahead of the clock", "clock moved"),
+    fault("front", sends("front_camera/camera_info", late=3600.0),
+          "cameras front_camera/camera_info is stamped 3600.0 s behind", "clock moved"),
+    fault("down", sends("down_camera/camera_info", rate=0.0),
+          "cameras no down_camera/camera_info", "ping 192.168.5.249"),
+    fault("front", looks_through("front_camera", width=640, height=512),
+          r"cameras front_camera is calibrated at 640x512, not 1920x1080", "another camera's"),
+    fault("down", looks_through("down_camera", focal=600.0),
+          "cameras down_camera's calibration has a focal length of 600 px", "another camera's"),
+    fault("switch", lambda v: v.topics.flags.clear(), "switch no kill_switch", "/dev/maritime"),
+    fault("switch", lambda v: v.topics.flags.update(FLAGS),
+          "switch RELEASED AND ARMED", "engage it"),
+    # Its nodes
+    fault("twin", lambda v: v.topics.twins.update({"sub_control": "control/thrusters"}),
+          "stack 2 publishers on control/thrusters: sub_control, sub_control", "another computer"),
+    fault("twin", lambda v: v.topics.twins.update({"sub_vision": ""}),
+          "stack more than one node called sub_vision", "reset"),
+    fault("launch", launched_over_ssh, "stack it dies with the SSH session", "end it, then: .*start"),
+    fault("launch", lambda v: v.launch(23, 1),
+          "stack 2 launches: processes (13, 23|23, 13)", "reset.*start"),
+    fault("board", tells("Drivers/sub_low: board", ERROR, "not connected"),
+          "nodes sub_low: board: not connected", ""),
+    fault("arming", tells("Control/sub_control: arming", STALE),
+          "nodes sub_control: arming: silent. Its node died", LOGS),
+    fault("other", tells("Other", STALE), "nodes Other: no node reports", LOGS),
+    fault("board arming other networks bags", lambda v: v.topics.diagnostics.clear(),
+          "nodes nothing on /diagnostics_agg", "diagnostic_aggregator died",
+          "vision sub_vision reports no networks", LOGS,
+          "bags nothing records", ""),
+    fault("services", lambda v: v.topics.services.remove("set_dropper"),
+          "nodes no service set_dropper$", "sub_low"),
+    # What sees
+    fault("networks", tells(BINS, provider="onnxruntime/cpu", p50_ms=600.0),
+          "vision on the CPU, too slow to steer by: bins_fire$", "reboot"),
+    fault("networks", lambda v: everything_of(v, "Vision"),
+          "vision sub_vision reports no networks", LOGS),
+    fault("weights", wrong_weights,
+          "vision differs gate.onnx, missing bins.onnx", "fetch-weights"),
+    fault("weights", lambda v: (v.workspace / "scripts/fetch_weights.py").unlink(),
+          "vision cannot check the weights: .*fetch_weights.py", "fetch-weights"),
+    fault("gains", has("sub_control", **in_file("gains_sim.yaml")),
+          "control the simulator's gains, gains_sim.yaml", "GAINS out of"),
+    # Its bags
+    fault("bags", has("recorder", record=False),
+          "bags recording is off; 24 GB free", "run_config record"),
+    fault("bags", both(a_node_died("recorder"), lambda v: everything_of(v, BAG)),
+          "bags nothing records; 24 GB free", "run_config record.*start"),
+    fault("bags", tells(BAG, ERROR, "no bag folder", bytes_per_second=0),
+          "bags recording is on, but no bag grows: no bag folder; 24 GB", LOGS),
+    fault("bags", lambda v: setattr(v, "free", 22e9),
+          "bags recording 15 MB/s, 22 GB free: 19 min", "prune"),
+    # Its computer
+    fault("gpu", lambda v: shutil.rmtree(v.computer / GPU), "Jetson the GPU did not start", "reboot"),
+    fault("heat", on_disk(f"{HEAT}/thermal_zone8/temp", "93000"),
+          "Jetson 93 C in tj-thermal", "let it cool"),
+    fault("throttled", on_disk(f"{HEAT}/cooling_device0/cur_state", "4"),
+          "Jetson held back for the heat: cpufreq-cpu0$", "let it cool"),
+    fault("memory", lambda v: v.says("busctl", "b true"),
+          "Jetson .* loses its shared memory when the last SSH session ends", "setup.sh"),
+    # Its code
+    fault("deploy", lambda v: write(v.workspace / "install/deployed/unfinished", ""),
+          "code a deploy was cut off", "deploy again"),
+    fault("build", lambda v: v.source(LOW, ago=4.01 * HOUR),
+          f"code not built since it was changed: src/{LOW}$", "build, then"),
+    fault("build", a_build_that_failed,
+          "code not .*: (?=.*sub_low, whose build failed)(?=.*new_one, which was never)", "build, then"),
+    fault("running", runs_what_was_replaced,
+          "code the stack still runs what it was before the last build: liblow.so$", "start"),
+    # What the next release runs
+    fault(MISSION, both(has(SUPERVISOR, mission=""), lambda v: v.runs({})),
+          "mission NONE: a release does nothing$", "run_config competition$"),
+    fault(MISSION, both(a_node_died(SUPERVISOR), lambda v: v.runs({"mission": "gaet"})),
+          "mission NONE: .*The saved one does not load: .*gaet.xml' does not exist",
+          "run_config competition, then .*start"),
+    fault("mission role", a_mission_that_is_broken,
+          "mission .*broken.xml does not load: .*Mvoe", "sync-mission"),
+    fault("heading", has("sub_vision", start_heading=math.pi),
+          "mission but sub_vision has the gate BEHIND", "--apply"),
+    fault("role age mission", lambda v: v.runs({"mission": "gate", "role": "serach"}, ago=HOUR),
+          "mission .*run.env: role is SURVEY or SEARCH, not serach", "run_config"),
+]
+WARNINGS = [
+    fault("thrusters", sends("control/thrusters", held=0.15),
+          r"control commands every \d\d ms, 99% within \d+, all 1\d\d", "LimitRTPRIO"),
+    fault("switch", lambda v: v.topics.flags.update({"kill_switch": False}),
+          "switch released, but not armed", "engage it"),
+    fault("down", looks_through("down_camera", focal=0.0),
+          "cameras down_camera is not calibrated", "chessboard"),
+    fault("board", tells("Drivers/sub_low: board", DiagnosticStatus.WARN, "a bad checksum"),
+          "nodes sub_low: board: a bad checksum", ""),
+    fault("gains", has("sub_control", **{"gains.x.kp": 9.0}),
+          "control differs from control/gains.yaml in gains.x.kp$", "control/gains.yaml, or lose"),
+    # Written into gains.yaml, a dead thruster would be well again with another profile
+    fault("health", has("sub_control", **{"thrusters.fwd_port_vert.health": 0.0}),
+          r"control differs from control/vehicle.yaml in \S+_vert.health$", "control/vehicle.yaml"),
+    fault("chrony", lambda v: v.says("chronyc", "506 Cannot talk to daemon"),
+          "clock chronyd does not answer", "systemctl status chrony"),
+    fault("chrony", lambda v: v.says("chronyc", CHRONY.format(off=-7200.0)),
+          "clock 7200 s off", "makestep"),
+    # Booted with last week's time
+    fault("date", lambda v: write(v.workspace / "install/deployed/date", "2000000000"),
+          r"clock it is not \d{4}-\d\d-\d\d \d\d:\d\d: this code is newer", "sudo date"),
+    fault("mode", on_disk("var/lib/nvpmodel/status", "pmode:0002"),
+          "Jetson power mode MODE_30W, not MAXN", "power-mode"),
+    fault("heat", on_disk(f"{HEAT}/thermal_zone8/temp", "81000"),
+          "Jetson 81 C in tj-thermal", "let it cool"),
+    fault("fan", on_disk(f"{FAN}/hwmon2/pwm1", "77"), "Jetson the fan is at 30%", "thalassic-fan"),
+    fault("current", on_disk(f"{FAN}/hwmon4/oc3_event_cnt", "12"),
+          "Jetson slowed itself 12 times", "battery"),
+    fault("newer", lambda v: [v.source(f"low/{name}", ago=0.0) for name in ("a.py", "b.yaml")],
+          "code changed since the stack was started: src/low/a.py, src/low/b.yaml$", "start"),
+    fault("heading", both(has(SUPERVISOR, **UNKNOWN), has("sub_vision", **UNKNOWN)),
+          "mission where the gate is at the release is not set", "run_config ahead"),
+    fault("role age", lambda v: v.runs({"mission": "competition", "role": "SEARCH"}, ago=HOUR),
+          "mission saved is something else: role SEARCH .*but the stack has SURVEY", "--apply"),
+    fault("role age", lambda v: v.runs({"mission": "competition"}, ago=20 * HOUR),
+          "mission chosen 20 h ago", "15:00"),
+    fault("running now", lambda v: setattr(v.topics, "mission", MissionStatus.RUNNING),
+          "mission a mission is running now", "wait for it, or kill"),
+    fault("map", an_old_map,
+          r"mission course map \S+, 30.0 h old, NOT FROM TODAY, 2 props", "map=none"),
+]
+# fmt: on
+
+
+def dealt(faults: list[Fault]) -> list[list[Fault]]:
+    """As many at once as do not hide each other."""
+    hands: list[list[Fault]] = []
+    for fault in faults:
+        touched = set(fault.touches.split())
+        free = (h for h in hands if not any(touched & set(f.touches.split()) for f in h))
+        hand = next(free, None)
+        if hand is None:
+            hands.append(hand := [])
+        hand.append(fault)
+    return hands
+
+
+@pytest.fixture
+def vehicle(tmp_path, monkeypatch):
+    vehicle = Vehicle(tmp_path, monkeypatch)
+    yield vehicle
+    vehicle.stop()
+
+
+@pytest.fixture
+def look(vehicle, capsys):
+    """Has preflight look at the vehicle: its exit status, what it says by subject of what is good,
+    and what is not, each as "LEVEL subject text", with what to do about it."""
+
+    def look(*options: str, seconds=1.0) -> tuple[int, dict[str, str], dict[str, str]]:
+        given = ("--seconds", seconds, "--root", vehicle.workspace, "--file", vehicle.run_env)
+        status = preflight.main([*map(str, given), *options])
+        *lines, verdict = capsys.readouterr().out.splitlines()
+        good, bad, last = {}, {}, ""
+        for line in lines:
+            if line.lstrip().startswith("-> "):
+                bad[last] = line.partition("-> ")[2]
+                continue
+            level, subject, text = line.split(maxsplit=2)
+            assert level in ("ok", "WARN", "FAIL"), line
+            if level == "ok":
+                assert subject not in good and not bad
+                good[subject] = text
+            else:
+                last = f"{level} {subject} {text}"
+                assert last not in bad
+                bad[last] = ""
+        failed = sum(line.startswith("FAIL") for line in bad)
+        # The worst last, nearest to the prompt
+        assert [line[:4] for line in bad] == ["WARN"] * (len(bad) - failed) + ["FAIL"] * failed
+        said = f"{failed} failed, {len(bad) - failed} to look at"
+        assert said in verdict and ("FAILED" in verdict) == (status == 1) == (failed > 0)
+        return status, good, bad
+
+    return look
+
+
+def test_a_vehicle_that_is_well_passes(vehicle, look):
+    """Also if the camera is slow, the Jetson warm, the disk just large enough for a time slot."""
+    vehicle.start()
+    status, good, bad = look("--wet")
+    assert bad == {} and status == 0
+    for subject, text in {
+        "mission": "competition, SURVEY & Repair, gate AHEAD of the vehicle, course map none, 15:00, "
+        "with torpedoes, droppers",
+        "switch": "killed",
+        "stack": "one publisher on each of 10 topics",
+        "vision": "vision/props [12] Hz, 2 networks on onnxruntime/cuda, 12 ms each, 2 weights match",
+        "nodes": "actuator services up, 4 report they are well",
+        "code": "v1-5-gabc",
+        "clock": f"{datetime.now():%Y-%m-%d} ..:.., from 192.168.5.1",
+        "Jetson": "GPU up, MAXN, 79 C",
+        "bags": "recording 15 MB/s, 24 GB free: 21 min",
+    }.items():
+        assert re.fullmatch(text, good[subject]), subject
+    for topic in ("imu/data", "odometry/depth", "x/y and depth are measured"):
+        assert topic in good["sensors"]
+    assert re.search(r"control/thrusters [45]\d Hz, commands .*, gains.yaml$", good["control"])
+    assert "front_camera calibrated, down_camera calibrated" in good["cameras"]
+
+
+@pytest.mark.parametrize(
+    "level, faults",
+    [
+        *(("FAIL", hand) for hand in dealt(FAILURES)),
+        *(("WARN", hand) for hand in dealt(WARNINGS)),
+    ],
+    ids=lambda value: value if isinstance(value, str) else str(len(value)),
+)
+def test_all_that_is_wrong_is_told_with_what_to_do(vehicle, look, level, faults):
+    expected = {}
+    for fault in faults:
+        fault.happens(vehicle)
+        expected |= {f"^{level} {said}": remedy for said, remedy in fault.says.items()}
+    vehicle.start()
+    status, _, bad = look()
+    assert status == (level == "FAIL")
+    for said, remedy in expected.items():
+        [found] = [line for line in bad if re.search(said, line)] or [None]
+        assert found, f"nothing says {said!r}:\n" + "\n".join(bad)
+        assert re.search(remedy, bad.pop(found)), found
+    assert bad == {}, "nothing is wrong with these"
+
+
+def test_in_the_water_it_must_know_where_it_is(vehicle, look):
+    """Which it cannot in air: only --wet asks."""
+    vehicle.topics.control = ControllerStatus(dvl_ok=False, depth_ok=False)
+    vehicle.start()
+    assert look()[0] == 0
+    status, _, bad = look("--wet")
+    assert status == 1 and [*bad] == [
+        "FAIL sensors x and y are not measured: no DVL bottom lock",
+        "FAIL sensors depth is not measured",
     ]
-    lines = checks.render(results)
-    assert lines[0].split(maxsplit=2) == ["ok", "sensors", "odometry/depth 10 Hz, dvl 5 Hz"]
-    assert (
-        "3 s off" in lines[1] and "no imu/data" in lines[3] and lines[4].endswith("-> plug it in")
-    )
 
 
-# Streams
-
-
-def stream(rate=50.0, count=250, age=0.01, **options):
-    s = Stream("control", "odometry/filtered", rate, "look at its log", **options)
-    s.count = count
-    s.stamps = [i / rate for i in range(count)]
-    s.ages = [age] * count
-    return s
-
-
-@pytest.mark.parametrize(
-    "s, level, words",
-    [
-        (stream(), OK, "50 Hz"),
-        (stream(count=150), FAIL, "at 30.0 Hz, not 50"),
-        (stream(rate=2.0, count=7), OK, "1 Hz"),  # of a slow one it is chance how many come
-        (stream(rate=2.0, count=6), FAIL, "at 1.2 Hz, not 2"),
-        (stream(count=0), FAIL, "no odometry/filtered"),
-        (stream(rate=0.1, count=0), FAIL, "no odometry/filtered"),
-        (stream(count=0, required=False), WARN, "no odometry/filtered"),
-        # A camera whose driver took its clock's offset before chrony stepped it
-        (stream(age=3600.0), FAIL, "3600.0 s behind the clock"),
-        (stream(age=-2.0), FAIL, "2.0 s ahead of the clock"),
-    ],
-)
-def test_streams(s, level, words):
-    results = checks.check_streams([s], 5.0)
-    assert worst(results) == level and words in said(results)
-
-
-def test_without_a_clock_no_rate_is_made_up():
-    results = checks.check_streams([stream(), stream(count=0)], 0.0)
-    assert len(results) == 1 and worst(results) == FAIL and "/clock" in said(results)
-
-
-def test_a_control_loop_that_is_held_up_is_seen():
-    assert worst(checks.check_timing(stream())) == OK
-    slow = stream()
-    slow.stamps = [t + (0.15 if i > 100 else 0.0) for i, t in enumerate(slow.stamps)]
-    assert worst(checks.check_timing(slow)) == WARN
-    assert checks.check_timing(stream(count=3)) == []
-
-
-def test_two_stacks_are_seen():
-    one = {"imu/data": ["naviguider_imu_driver"], "control/thrusters": ["sub_control"]}
-    assert worst(checks.check_publishers(one, ["sub_control", "sub_vision"])) == OK
-    two = one | {"control/thrusters": ["sub_control", "sub_control"]}
-    results = checks.check_publishers(two, ["sub_control"])
-    assert worst(results) == FAIL and "2 publishers on control/thrusters" in said(results)
-    assert "another computer on the network" in said(results)
-    assert worst(checks.check_publishers(one, ["sub_vision", "sub_vision"])) == FAIL
-    # A topic that nobody publishes is not one that is well.
-    assert "each of 2 topics" in said(checks.check_publishers(one | {"dvl/velocity": []}, []))
-
-
-# What the next release runs
-
-RUN = {"mission": "competition", "role": "SEARCH", "start_heading": math.pi, "run_time": 900.0}
-
-
-@pytest.mark.parametrize(
-    "values, given, level, words",
-    [
-        (RUN, {}, OK, "competition, SEARCH & Rescue, gate BEHIND the vehicle (tails), 15:00, with"),
-        (RUN | {"left_role": "SURVEY"}, {}, OK, "SURVEY & Repair on the left, gate BEHIND"),
-        ({}, {}, FAIL, "a release does nothing"),
-        (RUN | {"mission": ""}, {}, FAIL, "a release does nothing"),
-        (RUN | {"start_heading": math.nan}, {}, WARN, "search all around"),
-        (RUN, {"saved": {"role": "SURVEY"}}, WARN, "Repair, but the stack has SEARCH & Rescue"),
-        (RUN, {"running": True}, WARN, "a mission is running"),
-        # Two of its nodes heard different things
-        (RUN, {"disagreements": ["sub_vision has the gate AHEAD"]}, FAIL, "but sub_vision has the"),
-        # Its files were changed since sub_mission_restart looked at them, or before it came up
-        (RUN, {"error": "Error at line 7"}, FAIL, "competition does not load: Error at line 7"),
-        ({}, {"error": "no gaet.xml"}, FAIL, "nothing. The saved one does not load: no gaet.xml"),
-        (RUN, {"age": 600.0}, OK, "competition"),
-        (RUN, {"age": 20 * 3600.0}, WARN, "chosen 20 h ago"),
-    ],
-)
-def test_what_the_next_release_runs(values, given, level, words):
-    given = {"saved": {}, "running": False, "capabilities": ["droppers"]} | given
-    results = checks.check_mission(values, **given)
-    assert worst(results) == level and words in said(results)
-
-
-@pytest.mark.parametrize(
-    "ago, level, words",
-    [(1.0, OK, "0.0 h old, 2 props"), (30 * 3600.0, WARN, "30.0 h old, NOT FROM TODAY, 2 props")],
-)
-def test_a_course_map_of_another_day_is_looked_at_again(tmp_path, ago, level, words):
-    """map=last is the last that a run wrote, which need not be the last run."""
-    path = tmp_path / f"{datetime.fromtimestamp(time.time() - ago):%Y-%m-%d_%H-%M-%S}.yaml"
-    path.write_text("sigma: 0.5\nprops: {slalom_1: {}, octagon: {}}\n")
-    results = checks.check_mission(RUN | {"course_map": str(path)}, {}, False, [])
-    assert worst(results) == level and words in said(results)
-    assert ("map=none" in said(results)) == (level == WARN)
-
-
-def test_a_supervisor_without_a_mission_takes_one_at_the_next_release():
-    assert checks.RESTART not in said(checks.check_mission({"mission": ""}, {}, False, []))
-    assert checks.RESTART in said(checks.check_mission({}, {}, False, []))
-
-
-@pytest.mark.parametrize(
-    "killed, armed, level",
-    [(None, None, FAIL), (True, False, OK), (False, True, FAIL), (False, False, WARN)],
-)
-def test_kill_switch(killed, armed, level):
-    assert worst(checks.check_kill_switch(killed, armed)) == level
-    assert worst(checks.check_kill_switch(False, True, sim=True)) == WARN
-
-
-def test_in_the_water_the_dvl_must_measure():
-    assert worst(checks.check_wet(True, True)) == OK
-    assert "bottom lock" in said(checks.check_wet(False, True))
-    assert worst(checks.check_wet(None, None)) == FAIL
-
-
-# Cameras and vision
-
-
-def camera_info(focal, width=1920, height=1080):
-    return SimpleNamespace(k=[focal, 0, 0, 0, focal, 0, 0, 0, 1], width=width, height=height)
-
-
-@pytest.mark.parametrize(
-    "info, level, words",
-    [
-        (camera_info(1361.0), OK, "calibrated"),
-        (camera_info(1361.0 * 1.33), OK, "calibrated"),  # behind a flat window, in water
-        (camera_info(0.0), WARN, "not calibrated"),
-        (camera_info(907.0, 1280, 720), FAIL, "calibrated at 1280x720, not 1920x1080"),
-        (camera_info(600.0), FAIL, "focal length of 600 px"),
-    ],
-)
-def test_calibration(info, level, words):
-    results = checks.check_calibration("front_camera", info, (1920, 1080), 70.4)
-    assert worst(results) == level and words in said(results)
-
-
-def status(name, level=DiagnosticStatus.OK, message="", **values):
-    pairs = [KeyValue(key=key, value=str(value)) for key, value in values.items()]
-    return {name: DiagnosticStatus(name=name, level=level, message=message, values=pairs)}
-
-
-def test_what_runs_the_networks_not_what_could():
-    vision = "/Vehicle/Vision/sub_vision: "
-    gpu = status(vision + "gate_pose", provider="onnxruntime/cuda", p50_ms=12.0)
-    cpu = status(vision + "bins_fire", provider="onnxruntime/cpu", p50_ms=600.0)
-    assert worst(checks.check_vision(gpu, on_gpu=True)) == OK
-    results = checks.check_vision(gpu | cpu, on_gpu=True)
-    assert (
-        worst(results) == FAIL and "bins_fire" in said(results) and "gate_pose" not in said(results)
-    )
-    # On a laptop that is all there is.
-    assert worst(checks.check_vision(cpu, on_gpu=False)) == OK
-    assert worst(checks.check_vision(status(vision + "props"), on_gpu=True)) == FAIL
-
-
-def test_weights_are_the_manifests(tmp_path):
-    fill(tmp_path, {"weights/gate.onnx": "last year's"})
-    assert worst(checks.check_weights(with_weights(tmp_path, "gate.onnx", "bins.onnx"))) == FAIL
-    text = said(checks.check_weights(tmp_path))
-    assert "differs gate.onnx, missing bins.onnx" in text
-    assert "0 weights match" in said(checks.check_weights(with_weights(tmp_path)))
-    assert "cannot check" in said(checks.check_weights(tmp_path / "nowhere"))
-
-
-# Nodes
-
-
-def test_diagnostics_count_items_not_groups():
-    reports = (
-        status("/Vehicle/Drivers", DiagnosticStatus.ERROR)
-        | status("/Vehicle/Drivers/sub_low: board", DiagnosticStatus.ERROR, "not connected")
-        | status("/Vehicle/Control/sub_control: arming")
-        | status("/Vehicle/Vision/sub_vision: props", DiagnosticStatus.STALE)
-    )
-    results = checks.check_diagnostics(reports)
-    assert [r.level for r in results] == [OK, FAIL, FAIL]
-    assert "sub_low: board: not connected" in said(results) and "Its node died" in said(results)
-    assert worst(checks.check_diagnostics({})) == FAIL
-
-
-def test_a_group_without_nodes_is_stale_unless_it_is_not_here():
-    reports = status("/Vehicle/Acoustics", DiagnosticStatus.STALE) | status("/Vehicle/A/a: b")
-    assert "Acoustics: no node reports" in said(checks.check_diagnostics(reports))
-    assert worst(checks.check_diagnostics(reports, {"Acoustics"})) == OK
-
-
-def test_a_flood_of_diagnostics_stays_on_the_screen():
-    reports = {}
+def test_a_flood_of_reports_stays_on_the_screen(vehicle, look):
+    """The worst of them, and how many more there are."""
     for i in range(30):
-        reports |= status(f"/Vehicle/Other/node: {i}", DiagnosticStatus.WARN, "odd")
-    reports |= status("/Vehicle/Other/z", DiagnosticStatus.ERROR, "broken")
-    results = checks.check_diagnostics(reports)
-    assert len(results) < 12 and "broken" in said(results) and "and 23 more" in said(results)
+        vehicle.topics.diagnostics[f"Other/node: {i}"] = report(DiagnosticStatus.WARN, "odd")
+    vehicle.topics.diagnostics["Other/z"] = report(ERROR, "broken")
+    vehicle.start()
+    _, _, bad = look()
+    assert len(bad) == 9 and "WARN nodes and 23 more on /diagnostics_agg" in bad
+    assert [*bad][-1] == "FAIL nodes z: broken"
 
 
-def test_services_of_what_is_fitted():
-    assert (
-        worst(checks.check_services(["launch_torpedo", "set_dropper"], ["torpedoes", "droppers"]))
-        == OK
-    )
-    assert "launch_torpedo" in said(
-        checks.check_services(["set_dropper"], ["torpedoes", "droppers"])
-    )
-    assert checks.check_services([], ["hydrophones"]) == []
-
-
-def test_gains():
-    files = {
-        "gains.yaml": {"gains.x.kp": 1.08, "model.mass": [70.0, 75.0, 110.0]},
-        "gains_sim.yaml": {"gains.x.kp": 2.0, "model.mass": [50.0, 60.0, 70.0], "lead": 0.25},
-        "vehicle.yaml": {"thrusters.fwd.health": 1.0, "lead": 0.05},
-    }
-    live = {"gains.x.kp": 1.08, "model.mass": [70.0, 75.0, 110.0], "other": True}
-    live |= {"thrusters.fwd.health": 1, "lead": 0.05}
-    assert worst(checks.check_gains(live, files, sim=False)) == OK
-    tuned = checks.check_gains(live | {"gains.x.kp": 1.2}, files, sim=False)
-    assert worst(tuned) == WARN and "differs from control/gains.yaml in gains.x.kp" in said(tuned)
-    assert "control/vehicle.yaml" not in said(tuned)
-    # Written into gains.yaml, a dead thruster would be well again with another profile.
-    dead = said(checks.check_gains(live | {"thrusters.fwd.health": 0.0}, files, sim=False))
-    assert "differs from control/vehicle.yaml in thrusters.fwd.health" in dead
-    assert (
-        "write that into config/control/vehicle.yaml" in dead and "from control/gains" not in dead
-    )
-    simulated = files["vehicle.yaml"] | files["gains_sim.yaml"]
-    assert worst(checks.check_gains(simulated, files, sim=False)) == FAIL
-    assert worst(checks.check_gains(simulated, files, sim=True)) == OK
-    assert worst(checks.check_gains({}, files, sim=False)) == FAIL
-
-
-# The computer
-
-GB = 1e9
+def test_a_headless_simulator_passes(vehicle, look):
+    """On a laptop. It has no cameras, no networks to have weights for, and need not record; its
+    rates are by its own clock."""
+    vehicle.topics, vehicle.simulated = of_simulator(), True
+    vehicle.topics.flags = {"kill_switch": False, "control/armed": True}
+    (vehicle.workspace / "weights/gate.onnx").unlink()
+    shutil.rmtree(vehicle.computer / "etc")
+    vehicle.start()
+    status, good, bad = look("--sim")
+    assert status == 0
+    assert "headless" in bad.pop("WARN cameras no front_camera/camera_info")
+    assert "headless" in bad.pop("WARN cameras no down_camera/camera_info")
+    assert [*bad] == ["WARN switch RELEASED AND ARMED: the thrusters obey"]
+    assert "gains_sim.yaml" in good["control"]
+    assert not {"bags", "clock", "Jetson"} & good.keys()
+    assert re.fullmatch("vision/props [12] Hz", good["vision"])
 
 
 @pytest.mark.parametrize(
-    "recorder, on, free, required, level, words",
+    "is_vehicle, launched, says, remedy",
     [
-        (
-            {"bytes_per_second": "15000000"},
-            True,
-            60 * GB,
-            True,
-            OK,
-            "recording 15 MB/s, 60 GB free: 61 min",
-        ),
-        ({"bytes_per_second": "15000000"}, True, 20 * GB, True, FAIL, "17 min"),
-        ({"bytes_per_second": "0"}, True, 60 * GB, True, FAIL, "no bag grows"),
-        ({"bytes_per_second": "0"}, False, 60 * GB, True, FAIL, "recording is off"),
-        ({"bytes_per_second": "0"}, False, 60 * GB, False, OK, "as asked"),
-        (None, None, 60 * GB, True, FAIL, "nothing records"),
-        (None, None, 9 * GB, False, FAIL, "only 9 GB free"),
+        (True, False, "NOTHING RUNS as /marlin_v3", "run -e jetson start"),
+        (True, True, "THE STACK DOES NOT ANSWER", "logs|terminal"),
+        (False, False, "NOTHING RUNS", "this is not the vehicle. There: ssh avbotz@"),
     ],
 )
-def test_recording(recorder, on, free, required, level, words):
-    results = checks.check_recording(recorder, on, free, required)
-    assert worst(results) == level and words in said(results)
+def test_without_a_stack_only_the_computer_is_checked(
+    vehicle, look, is_vehicle, launched, says, remedy
+):
+    if not launched:
+        shutil.rmtree(vehicle.computer / "proc")
+    if not is_vehicle:
+        shutil.rmtree(vehicle.computer / "etc")
+    status, good, bad = look(seconds=0.1)
+    [(line, what_to_do)] = [item for item in bad.items() if item[0].startswith("FAIL")]
+    assert status == 1 and f"FAIL stack {says}" in line and re.search(remedy, what_to_do)
+    assert good["vision"] == "2 weights match" and good["code"] == "v1-5-gabc"
+    assert good["bags"] == "recording is off, as asked; 24 GB free"
+    assert ("Jetson" in good) == is_vehicle
 
 
-# `chronyc -n -c tracking`: synchronised to a router, to nothing but itself, and not at all
-TRACKING = "C0A80501,192.168.5.1,3,1797998697.6,{offset},-0.0032,0.0019,-11.3,-0.1,1.6,0.1,0.006,64.4,Normal\n"
-LOCAL = "7F7F0101,127.127.1.1,10,1797998697.6,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,Normal\n"
+# What the pretend vehicle cannot stand in for
 
 
-def test_clock():
-    now, written = 1_800_000_000.0, 1_790_000_000.0
-    good = host.clock(TRACKING.format(offset=0.0007))
-    assert worst(checks.check_clock(good, now, written, vehicle=True)) == OK
-    alone = host.clock(LOCAL)
-    results = checks.check_clock(alone, now, written, vehicle=True)
-    # The date is there to be compared with a watch.
-    assert alone.local and worst(results) == OK and "2027-01-1" in said(results)
-    behind = host.clock(TRACKING.format(offset=-7200.0))
-    assert "7200 s off" in said(checks.check_clock(behind, now, written, vehicle=True))
-    # Booted with last week's time: before the code it runs was written
-    assert "newer than that" in said(
-        checks.check_clock(alone, written - 1e6, written, vehicle=True)
-    )
-    assert host.clock("506 Cannot talk to daemon\n") is None
-    assert "chronyd does not answer" in said(checks.check_clock(None, now, written, vehicle=True))
-
-
-JETSON = {
-    "etc/nv_tegra_release": "# R39 (release), REVISION: 2.0",
-    "etc/nvpmodel.conf": "< POWER_MODEL ID=0 NAME=MAXN >\nCPU_ONLINE CORE_0 1\n< POWER_MODEL ID=2 NAME=MODE_30W >\n",
-    "var/lib/nvpmodel/status": "pmode:0000 fmode:quiet",
-    "sys/class/devfreq/17000000.gpu/cur_freq": "306000000",
-    "sys/class/thermal/thermal_zone0/type": "cpu-thermal",
-    "sys/class/thermal/thermal_zone0/temp": "51250",
-    "sys/class/thermal/thermal_zone8/type": "tj-thermal",
-    "sys/class/thermal/thermal_zone8/temp": "54500",
-    "sys/class/thermal/cooling_device0/type": "cpufreq-cpu0",
-    "sys/class/thermal/cooling_device0/cur_state": "0",
-    "sys/class/thermal/cooling_device9/type": "pwm-fan",
-    "sys/class/thermal/cooling_device9/cur_state": "3",
-    "sys/class/hwmon/hwmon2/name": "pwmfan",
-    "sys/class/hwmon/hwmon2/pwm1": "255",
-    "sys/class/hwmon/hwmon4/oc3_event_cnt": "0",
-}
-
-
-@pytest.mark.parametrize(
-    "changes, level, words",
-    [
-        ({}, OK, "GPU up, MAXN, 54 C"),
-        ({"var/lib/nvpmodel/status": "pmode:0002"}, WARN, "power mode MODE_30W, not MAXN"),
-        ({"sys/class/thermal/thermal_zone8/temp": "95000"}, FAIL, "95 C in tj-thermal"),
-        ({"sys/class/thermal/cooling_device0/cur_state": "4"}, FAIL, "for the heat: cpufreq-cpu0"),
-        ({"sys/class/hwmon/hwmon2/pwm1": "77"}, WARN, "the fan is at 30%"),
-        ({"sys/class/hwmon/hwmon4/oc3_event_cnt": "12"}, WARN, "slowed itself 12 times"),
-    ],
-)
-def test_jetson(tmp_path, changes, level, words):
-    fill(tmp_path, JETSON | changes)
-    results = checks.check_jetson(host.jetson(tmp_path), removes_shared_memory=False)
-    assert worst(results) == level and words in said(results)
-
-
-def test_a_jetson_without_its_gpu(tmp_path):
-    fill(tmp_path, {k: v for k, v in JETSON.items() if "devfreq" not in k})
-    assert "reboot" in said(checks.check_jetson(host.jetson(tmp_path), False))
-    assert host.jetson(tmp_path / "elsewhere") is None
-    assert worst(checks.check_jetson(None, None)) == WARN
-
-
-def test_logind_must_not_delete_the_stacks_shared_memory(tmp_path):
-    fill(tmp_path, JETSON)
-    results = checks.check_jetson(host.jetson(tmp_path), removes_shared_memory=True)
-    assert worst(results) == FAIL and "last SSH session" in said(results)
-
-
-def process(root, pid, parent, name, *command):
-    fill(
-        root / "proc" / str(pid),
-        {"stat": f"{pid} ({name}) S {parent} 1 1", "cmdline": "\0".join(command)},
-    )
-
-
-def test_a_launch_that_dies_with_its_ssh_session(tmp_path):
-    ros2 = f"{tmp_path}/.pixi/envs/jetson/bin/ros2"
-    launch = ("python", ros2, "launch", "sub_bringup", "pool_test_launch.py")
-    process(tmp_path, 1, 0, "systemd", "/sbin/init")
-    process(tmp_path, 10, 1, "sshd", "sshd: avbotz")
-    process(tmp_path, 11, 10, "bash", "-bash")
-    process(tmp_path, 12, 11, "pixi", "pixi", "run", "up")
-    process(tmp_path, 13, 12, "python", *launch)
-    process(tmp_path, 14, 11, "python", "python", ros2, "topic", "echo", "launch")
-    assert host.launches(tmp_path, tmp_path) == [host.Launch(13, over_ssh=True)]
-    assert worst(checks.check_launch(host.launches(tmp_path, tmp_path))) == FAIL
-    # In tmux it stays.
-    process(tmp_path, 11, 15, "bash", "-bash")
-    process(tmp_path, 15, 10, "tmux: server", "tmux")
-    assert host.launches(tmp_path, tmp_path) == [host.Launch(13, over_ssh=False)]
-    # 1000 s after the boot, in the kernel's hundredths
-    fields = "15 " + "0 " * 17 + f"{1000 * os.sysconf('SC_CLK_TCK')} 0"
-    fill(tmp_path / "proc", {"stat": "cpu 1\nbtime 1700000000\n", "13/stat": f"13 (py) S {fields}"})
-    assert host.launches(tmp_path, tmp_path)[0].started == 1700001000.0
-    # Another checkout's is not ours.
-    assert host.launches(tmp_path / "other", tmp_path) == []
-
-
-def package(root, name, *sources, built=None, status="0"):
-    """In src/, with these files, and its build that began at `built`."""
-    fill(root / "src" / name, {"package.xml": f"<package><name>{name}</name></package>"})
-    fill(root / "src" / name, dict.fromkeys(sources, ""))
-    for file in (root / "src" / name).rglob("*"):
-        os.utime(file, (1e9, 1e9))
-    if built:
-        build = root / "build" / name
-        fill(build, {"colcon_command_prefix_build.sh.env": "", "colcon_build.rc": status})
-        os.utime(build / "colcon_command_prefix_build.sh.env", (built, built))
-        os.utime(build / "colcon_build.rc", (built + 60, built + 60))
-
-
-def test_what_was_not_built(tmp_path):
-    package(tmp_path, "sub_control", "src/a.cpp", "test/test_a.cpp", "scripts/b.py", built=2e9)
-    package(tmp_path, "sub_low", "src/c.cpp", built=2e9)
-    package(tmp_path, "sub_sim", "src/d.cpp")  # not on the vehicle
-    assert workspace.unbuilt(tmp_path) == []
-    for file in (
-        "sub_control/src/a.cpp",
-        "sub_control/test/test_a.cpp",
-        "sub_control/scripts/b.py",
-    ):
-        os.utime(tmp_path / "src" / file, (2e9 + 9, 2e9 + 9))
-    # Python needs no build, and no stack runs a test.
-    assert workspace.unbuilt(tmp_path) == ["src/sub_control/src/a.cpp"]
-    # Another package's build, as sync-mission does one, is no help.
-    package(tmp_path, "sub_low", "src/c.cpp", built=2.1e9)
-    assert workspace.unbuilt(tmp_path) == ["src/sub_control/src/a.cpp"]
-
-    package(tmp_path, "sub_control", "src/a.cpp", built=2.1e9, status="2")
-    package(tmp_path, "sub_new", "src/e.cpp")
-    failed, never = workspace.unbuilt(tmp_path)
-    assert failed.startswith("sub_control, whose build failed") and never.startswith("sub_new,")
-    results = checks.check_code("abc", [failed, never])
-    assert worst(results) == FAIL and "sub_control" in said(results)
-    # On a laptop somebody may be at work on it.
-    assert worst(checks.check_code("abc", [failed], sim=True)) == WARN
-
-
-def test_what_the_stack_runs_is_older(tmp_path):
-    """Built, and not restarted."""
-    fill(tmp_path / "src", {"a/a.py": "", "a/b.yaml": "", "a/test/c.py": "", "a/README.md": ""})
-    os.utime(tmp_path / "src/a/a.py", (1e9, 1e9))
-    assert workspace.newer(tmp_path, 1.5e9) == ["src/a/b.yaml"]
-
-    program = tmp_path / "install/lib/sub_low/sub_low"
+def test_a_program_that_was_replaced_while_it_runs_is_found(vehicle, monkeypatch):
+    """By this kernel's own files."""
+    monkeypatch.setattr(host.replaced, "__defaults__", (host.ROOT,))
+    program = vehicle.workspace / "install/lib/sub_low/sub_low"
     program.parent.mkdir(parents=True)
     shutil.copy("/bin/bash", program)
     with subprocess.Popen([program, "-c", "read"], stdin=subprocess.PIPE) as running:
         try:
-            assert host.replaced(tmp_path) == []
-            shutil.copy("/bin/bash", tmp_path / "new")
-            (tmp_path / "new").replace(program)
-            assert host.replaced(tmp_path) == ["sub_low"]
+            assert host.replaced(vehicle.workspace) == []
+            shutil.copy("/bin/bash", vehicle.workspace / "new")
+            (vehicle.workspace / "new").replace(program)
+            assert host.replaced(vehicle.workspace) == ["sub_low"]
         finally:
             running.kill()
-    results = checks.check_running(["sub_low"], ["src/a/b.yaml"])
-    assert [r.level for r in results] == [FAIL, WARN] and checks.RESTART in said(results)
-
-
-def test_the_code_that_runs():
-    results = checks.check_code("abc", [], unfinished=True)
-    assert worst(results) == FAIL and "deploy again" in said(results)
-
-
-# All of it
-
-
-class FakeStack:
-    """The vehicle's topics, parameters and services, from one process, in a context of its own."""
-
-    def __init__(self, without=(), sim=False):
-        """`sim`: a headless simulator, without cameras."""
-        if sim:
-            without = (*without, "sub_vision", *(f"{c}/camera_info" for c in preflight.CAMERAS))
-        self.context = rclpy.Context()
-        rclpy.init(args=[], context=self.context)
-        self.executor = SingleThreadedExecutor(context=self.context)
-        latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
-        nodes = ("sub_control", "sub_vision", "sub_mission_restart", "recorder", "sub_low")
-        nodes += ("sim_kill_switch",) if sim else ()  # the referee may come seconds later
-        self.nodes = {name: self._node(name) for name in nodes if name not in without}
-        everything = preflight.streams(load_vehicle("marlin_v3"), sim)
-        self.sent = [s.topic for s in everything if s.topic not in without]
-        any_node = self.nodes["sub_control"]
-        for s in everything:
-            if s.topic in self.sent:
-                kind = preflight.TYPES[s.topic]
-                publisher = any_node.create_publisher(kind, s.topic, 10)
-                any_node.create_timer(1.0 / s.rate, lambda k=kind, p=publisher: self._send(k, p))
-        files = preflight.control_files()
-        for name, value in (files["vehicle.yaml"] | files["gains.yaml"]).items():
-            any_node.declare_parameter(name, value)
-        if vision := self.nodes.get("sub_vision"):
-            vision.declare_parameter("course_map", "")
-            vision.declare_parameter("start_heading", math.nan)
-        if recorder := self.nodes.get("recorder"):
-            recorder.declare_parameter("record", True)
-            recorder.declare_parameter("problem", "")
-        if supervisor := self.nodes.get("sub_mission_restart"):
-            values = {
-                "mission": "competition",
-                "role": "SURVEY",
-                "start_heading": 0.0,
-                "left_role": "",
-                "run_time": 900.0,
-            }
-            for name, value in (values | {"capabilities": ["torpedoes", "droppers"]}).items():
-                supervisor.declare_parameter(name, value)
-        for topic, value in (("kill_switch", True), ("control/armed", False)):
-            any_node.create_publisher(Bool, topic, latched).publish(Bool(data=value))
-        any_node.create_publisher(ControllerStatus, "control/status", 1)
-        any_node.create_service(LaunchTorpedo, "launch_torpedo", lambda _, answer: answer)
-        any_node.create_service(SetDropper, "set_dropper", lambda _, answer: answer)
-        if sim:
-            clock = any_node.create_publisher(Clock, "/clock", 10)
-            now = any_node.get_clock().now
-            any_node.create_timer(0.02, lambda: clock.publish(Clock(clock=now().to_msg())))
-        reports = any_node.create_publisher(DiagnosticArray, "/diagnostics_agg", 10)
-        any_node.create_timer(0.5, lambda: reports.publish(DiagnosticArray(status=self._reports())))
-        self.closing = threading.Event()
-        self.thread = threading.Thread(target=self._spin, daemon=True)
-        self.thread.start()
-
-    def _spin(self):
-        while not self.closing.is_set():
-            self.executor.spin_once(timeout_sec=0.05)
-
-    def _node(self, name):
-        node = Node(name, namespace="/marlin_v3", context=self.context)
-        self.executor.add_node(node)
-        return node
-
-    def _send(self, kind, publisher):
-        msg = kind()
-        if hasattr(msg, "header"):
-            msg.header.stamp = self.nodes["sub_control"].get_clock().now().to_msg()
-        publisher.publish(msg)
-
-    def _reports(self):
-        gate = status(
-            "/Vehicle/Vision/sub_vision: gate_pose", provider="onnxruntime/cpu", p50_ms=600
-        )
-        bag = status(
-            f"/Vehicle/Recording/{preflight.RECORDER}", DiagnosticStatus.WARN, bytes_per_second=1000
-        )
-        reports = gate | bag if "sub_vision" in self.nodes else bag
-        return list(reports.values())
-
-    def close(self):
-        self.closing.set()
-        self.thread.join(timeout=5.0)
-        for node in self.nodes.values():
-            node.destroy_node()  # or it is still found for a while
-        rclpy.shutdown(context=self.context)
-
-
-def run_preflight(tmp_path, capsys, *options):
-    code = preflight.main(
-        [
-            "--seconds",
-            "1",
-            "--root",
-            str(with_weights(tmp_path)),
-            "--file",
-            str(tmp_path / "run.env"),
-            *options,
-        ]
-    )
-    out = capsys.readouterr().out
-    print(out, file=sys.stderr)
-    return code, out
-
-
-def test_a_stack_with_holes(tmp_path, capsys):
-    stack = FakeStack(without=("imu/data", "recorder"))
-    try:
-        code, out = run_preflight(tmp_path, capsys)
-    finally:
-        stack.close()
-    assert code == 1
-    assert "FAIL  sensors  no imu/data" in out and "FAIL  bags" in out
-    # sub_vision was never told where the gate is, which the mission was.
-    assert "sub_vision has the gate UNKNOWN" in out
-    # And what is there was checked.
-    assert "competition, SURVEY & Repair, gate AHEAD" in out
-    assert "gains.yaml" in out and "1 network on onnxruntime/cpu" in out
-    assert "actuator services up" in out and "switch   killed" in out
-    assert len(out.splitlines()) < 50
-
-
-def test_a_headless_simulator_passes(tmp_path, capsys):
-    """It has no cameras, no networks to have weights for, and need not record."""
-    stack = FakeStack(sim=True)
-    try:
-        code, out = run_preflight(tmp_path, capsys, "--sim")
-    finally:
-        stack.close()
-    assert code == 0, out
-    assert "WARN  cameras  no front_camera/camera_info" in out and "headless" in out
-    assert "weights" not in out and "recorder" not in out
-
-
-def test_a_mission_whose_file_was_broken(tmp_path):
-    """With sub_mission's own program, which knows its nodes."""
-    if not os.path.exists(f"{get_package_prefix('sub_mission')}/lib/sub_mission/mission"):
-        pytest.skip("sub_mission is not built")
-    good = '<root BTCPP_format="4" main_tree_to_execute="M"><BehaviorTree ID="M">{}</BehaviorTree></root>'
-    fill(tmp_path, {"good.xml": good.format("<AlwaysSuccess/>"), "bad.xml": good.format("<Mvoe/>")})
-    assert workspace.mission_error(str(tmp_path / "good.xml")) == ""
-    assert "Mvoe" in workspace.mission_error(str(tmp_path / "bad.xml"))
-    assert workspace.mission_error("gaet").endswith("gaet.xml' does not exist.")
-    assert workspace.mission_error("") == ""
 
 
 def test_looking_at_a_mission_cannot_start_it(tmp_path, monkeypatch):
     """Python is not built, sub_mission is: it may be from before it could be asked for a check."""
-    program = tmp_path / "lib/sub_mission/mission"
-    fill(tmp_path, {"lib/sub_mission/mission": f"#!/bin/bash\nenv >{tmp_path}/env\nexit 3\n"})
+    program = write(
+        tmp_path / "lib/sub_mission/mission", f"#!/bin/bash\nenv >{tmp_path}/env\nexit 3\n"
+    )
     program.chmod(0o755)
     monkeypatch.setattr(workspace, "get_package_prefix", lambda _: str(tmp_path))
     assert workspace.mission_error("gate") == "it ends with 3"
     assert "ROS_AUTOMATIC_DISCOVERY_RANGE=OFF\n" in (tmp_path / "env").read_text()
-
-
-def test_nothing_runs(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(host, "launches", lambda _: [])  # another's here, on another ROS domain
-    code, out = run_preflight(tmp_path, capsys)
-    assert code == 1
-    # A laptop does not hear the vehicle.
-    assert "NOTHING RUNS as /marlin_v3" in out and "this is not the vehicle. There: ssh " in out
-    assert "0 weights match" in out
-    assert "start" in said(checks.check_nothing("marlin_v3", False, vehicle=True, sim=False))
-    assert "DOES NOT ANSWER" in said(checks.check_nothing("marlin_v3", True, True, False))
-
-
-def test_run_config_sets_the_running_stack(tmp_path, capsys):
-    path = tmp_path / "run.env"
-    stack = FakeStack()
-    try:
-        assert run_config.main(["search", "tails", "12:30", "no-record", "--file", str(path)]) == 0
-        supervisor = stack.nodes["sub_mission_restart"]
-        assert supervisor.get_parameter("role").value == "SEARCH"
-        assert supervisor.get_parameter("start_heading").value == pytest.approx(math.pi)
-        assert supervisor.get_parameter("run_time").value == 750.0
-        heading = stack.nodes["sub_vision"].get_parameter("start_heading").value
-        assert heading == pytest.approx(math.pi)
-        assert stack.nodes["recorder"].get_parameter("record").value is False
-        out = capsys.readouterr().out
-        assert "SEARCH & Rescue" in out and "BEHIND" in out and "competition" in out
-        # The file's mission is not the one it runs: nobody chose that one here.
-        assert "SAVED FOR ITS NEXT START is something else" in out
-
-        assert run_config.main(["competition", "ahead", "--file", str(path)]) == 0
-        supervisor.set_parameters([rclpy.Parameter("role", value="SURVEY")])
-        # Without hydrophones no node takes "no pinger", nor needs to.
-        assert run_config.main(["--apply", "--file", str(path)]) == 0, capsys.readouterr().out
-        assert supervisor.get_parameter("role").value == "SEARCH"
-        assert "RESTART" not in capsys.readouterr().out
-    finally:
-        stack.close()
-    assert run_config.load(path)["role"] == "SEARCH"
-
-
-@pytest.mark.parametrize("launches", [[], [host.Launch(13, over_ssh=False)]])
-def test_run_config_on_a_laptop_does_not_change_the_vehicles_next_run(
-    tmp_path, capsys, monkeypatch, launches
-):
-    """In a shell that was opened to its network, also with a simulator in another one. The vehicle's
-    next start would not know of it."""
-    monkeypatch.setattr(host, "hears_others", lambda: True)
-    monkeypatch.setattr(host, "launches", lambda _: launches)
-    path = tmp_path / "run.env"
-    stack = FakeStack()
-    try:
-        assert run_config.main(["search", "tails", "--file", str(path)]) == 2
-        assert stack.nodes["sub_mission_restart"].get_parameter("role").value == "SURVEY"
-        out, err = capsys.readouterr()
-        assert "runs on another computer" in out and "SURVEY & Repair" in out
-        assert "ssh avbotz@" in out and "run -e jetson run_config search tails" in out
-        assert "nothing was changed" in err and not path.exists()
-    finally:
-        stack.close()
-
-
-def test_a_mission_that_is_refused_says_why(tmp_path, capsys, monkeypatch):
-    """Not only that some log does."""
-    monkeypatch.setattr(workspace, "mission_error", lambda _: "Error at line 7")
-    path = tmp_path / "run.env"
-    stack = FakeStack()
-    refusal = SetParametersResult(successful=False, reason="its log says why")
-    stack.nodes["sub_mission_restart"].add_on_set_parameters_callback(lambda _: refusal)
-    try:
-        assert run_config.main(["gate", "search", "no-record", "--file", str(path)]) == 1
-    finally:
-        stack.close()
-    out = capsys.readouterr().out
-    assert "REFUSED, and not changed: mission gate does not load: Error at line 7" in out
-    assert "its log" not in out and out.count("REFUSED") == 1
-    saved = run_config.load(path)
-    assert (saved["mission"], saved["role"], saved["record"]) == ("none", "SURVEY", "false")
-
-
-def test_a_node_that_is_found_late_takes_the_change_too(tmp_path, capsys):
-    """On a busy computer the last ones turn up seconds after the others."""
-    stack = FakeStack(without=("recorder",))
-
-    def appear():
-        recorder = stack.nodes["recorder"] = stack._node("recorder")
-        recorder.declare_parameter("record", True)
-
-    late = threading.Timer(run_config.SETTLE + 1.0, appear)
-    late.start()
-    try:
-        # "ahead", as its sub_vision was not told where the gate is
-        assert run_config.main(["ahead", "no-record", "--file", str(tmp_path / "run.env")]) == 0
-        assert stack.nodes["recorder"].get_parameter("record").value is False
-        assert "ONLY AFTER A RESTART" not in capsys.readouterr().out
-    finally:
-        late.join()
-        stack.close()

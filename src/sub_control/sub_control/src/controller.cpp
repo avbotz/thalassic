@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+namespace sub_control {
+
 namespace {
 
 // How much of the error to integrate while the reference moves at `speed`. Under way the error is mostly drag the model
@@ -169,3 +171,5 @@ void MotionController::achieved(const Vector6d& wrench, double dt) {
         integral_world_[axis] = shed(integral_world_[axis], translation[axis]);
     }
 }
+
+}  // namespace sub_control

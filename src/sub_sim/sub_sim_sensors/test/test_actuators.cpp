@@ -24,6 +24,8 @@
 #include "sub_sim_sensors/sim_thrusters.hpp"
 #include "sub_sim_sensors/sim_torpedo_launcher.hpp"
 
+using namespace sub_sim_sensors;
+
 using std_msgs::msg::Bool;
 using std_msgs::msg::Float64;
 using std_msgs::msg::Float64MultiArray;

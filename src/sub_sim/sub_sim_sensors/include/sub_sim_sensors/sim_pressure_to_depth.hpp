@@ -1,5 +1,5 @@
-#ifndef SIM_PRESSURE_TO_DEPTH_HPP_
-#define SIM_PRESSURE_TO_DEPTH_HPP_
+#ifndef SUB_SIM_SENSORS_SIM_PRESSURE_TO_DEPTH_HPP_
+#define SUB_SIM_SENSORS_SIM_PRESSURE_TO_DEPTH_HPP_
 
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -8,6 +8,8 @@
 
 #include <optional>
 #include <string>
+
+namespace sub_sim_sensors {
 
 // Stonefish's pressure -> odometry/depth as sub_low publishes it: the depth of base_link, not of the sensor above and
 // behind it, which robot_localization would not know. That takes the attitude, from the latest odometry/filtered.
@@ -31,4 +33,6 @@ class SimPressureToDepth : public rclcpp::Node {
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr publisher_;
 };
 
-#endif  // SIM_PRESSURE_TO_DEPTH_HPP_
+}  // namespace sub_sim_sensors
+
+#endif  // SUB_SIM_SENSORS_SIM_PRESSURE_TO_DEPTH_HPP_

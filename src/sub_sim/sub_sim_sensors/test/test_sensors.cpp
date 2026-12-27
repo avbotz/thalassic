@@ -21,6 +21,8 @@
 #include "sub_sim_sensors/sim_imu_remapper.hpp"
 #include "sub_sim_sensors/sim_pressure_to_depth.hpp"
 
+using namespace sub_sim_sensors;
+
 using Eigen::AngleAxisd;
 using Eigen::Matrix3d;
 using Eigen::Quaterniond;

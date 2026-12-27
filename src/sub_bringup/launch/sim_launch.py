@@ -229,7 +229,7 @@ def _sim_sensors(context: LaunchContext):
     def bridge(name: str, plugin: str, **parameters) -> ComposableNode:
         return ComposableNode(
             package="sub_sim_sensors",
-            plugin=plugin,
+            plugin=f"sub_sim_sensors::{plugin}",
             name=name,
             namespace=vehicle.name,
             parameters=[parameters],

@@ -14,6 +14,8 @@
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
 
+using namespace sub_control;
+
 using namespace std::chrono_literals;
 using geometry_msgs::msg::TwistWithCovarianceStamped;
 using nav_msgs::msg::Odometry;
