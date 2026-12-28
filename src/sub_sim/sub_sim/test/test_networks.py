@@ -1,6 +1,3 @@
-"""What the simulated networks find: all that is plainly in view, where the true course has it, and
-nothing that is not."""
-
 import math
 from collections import Counter
 from dataclasses import replace
@@ -22,7 +19,6 @@ CAMERAS = {name: Camera.of(VEHICLE, name) for name in ("front", "down")}
 
 
 def views(things: list[Thing], count: int):
-    """A camera, and where the vehicle is, near something that it may look at."""
     chance = Random(1)
     for _ in range(count):
         name, label = chance.choice(("front", "down")), chance.choice([*KEYPOINTS])
@@ -42,7 +38,6 @@ def views(things: list[Thing], count: int):
 
 @pytest.fixture(scope="module")
 def truth():
-    """Without the neighbouring courses, which look the same."""
     truth = nominal_truth("M1")
     return replace(truth, props=[p for p in truth.props if p.area == truth.area])
 
@@ -67,8 +62,6 @@ def test_what_is_in_view_is_found_where_it_is_and_nothing_else(truth):
 
 
 def test_a_path_that_the_image_cuts_keeps_its_direction(truth):
-    """Its keypoints are then where its long sides end in the image, and say that they are no
-    corners."""
     path = next(thing for thing in scene(truth) if thing.label == "path")
     detector, camera = SimulatedDetector(truth, GAME, QUALITIES["perfect"]), CAMERAS["down"]
     for yaw in (0.0, 0.5, 1.2, 2.5):

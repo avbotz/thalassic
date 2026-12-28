@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>sub_sim_drivers</name>
+  <version>0.0.0</version>
+  <description>The simulated vehicle's thruster board, in place of sub_serial_drivers' sub_low</description>
+  <maintainer email="software@avbotz.com">AVBotz</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>generate_parameter_library</depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_components</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>sub_control_interfaces</depend>
+  <depend>sub_driver_interfaces</depend>
+  <depend>sub_serial_drivers</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>eigen</test_depend>
+  <test_depend>nav_msgs</test_depend>
+  <test_depend>rosgraph_msgs</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

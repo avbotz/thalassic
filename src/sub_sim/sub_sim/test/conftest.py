@@ -12,7 +12,6 @@ SHARES = {"sub_sim": PACKAGE, "sub_vision": PACKAGE.parents[1] / "sub_vision" / 
 
 @pytest.fixture(autouse=True)
 def in_the_source_tree(tmp_path, monkeypatch):
-    """No test needs these two installed, or leaves a scenario behind."""
 
     def share(package: str) -> Path | str:
         return SHARES.get(package) or get_package_share_directory(package)
@@ -27,7 +26,6 @@ def in_the_source_tree(tmp_path, monkeypatch):
 
 @pytest.fixture
 def world(tmp_path):
-    """Makes a World of topics around a node."""
     from topics import World
 
     worlds = []
@@ -39,4 +37,4 @@ def world(tmp_path):
     yield make
     for each in worlds:
         each.close()
-    rclpy.try_shutdown()  # also after one that did not get to its end
+    rclpy.try_shutdown()

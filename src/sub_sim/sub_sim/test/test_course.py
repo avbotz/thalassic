@@ -1,9 +1,8 @@
-"""The courses that a seed makes: always the same, each another, and none that cannot be flown."""
-
 import hashlib
 import json
 import math
 import re
+import xml.etree.ElementTree as ET
 from collections import Counter
 from dataclasses import asdict
 from itertools import combinations
@@ -32,24 +31,22 @@ TAILS = {"start_turn": math.pi, "coin_flip": "tails", "appearance": 0.5}
 @pytest.mark.parametrize(
     "course, seed, digest, options",
     [
-        ("D1", 0, "9aff7930d0753f1d", {}),
-        ("practice_B1", 3, "7cfbf948204f6997", {}),
-        ("M2", 22, "07f69e10bad3cea2", HEADS),
-        ("C2", 5, "11e23f4489b10db8", TAILS),
+        ("D1", 0, "f5700812c53d2586", {}),
+        ("practice_B1", 3, "7fc57a70017c49a3", {}),
+        ("M2", 22, "708193a4eb62954a", HEADS),
+        ("C2", 5, "969adf842619a818", TAILS),
     ],
 )
 def test_a_seed_is_the_course_that_it_always_was(course, seed, digest, options):
-    """To the byte. Versions are compared over the same seeds (score --against): if a course is changed
-    on purpose, put in the new digest here, and compare with nothing from before."""
+    """Scores are compared by seed: if this changes, the older ones no longer compare."""
     scenario, truth = render(course, seed, **options)
     placed = asdict(truth)
     assert (placed.pop("conditions"), placed.pop("errors")) == ("ideal", asdict(EXACT))
-    text = scenario.read_text() + json.dumps(placed, indent=1)
+    text = ET.canonicalize(scenario.read_text(), strip_text=True) + json.dumps(placed, indent=1)
     assert hashlib.sha256(text.encode()).hexdigest()[:16] == digest
 
 
-# What has to be free for the vehicle, in each prop's frame: x from and to, y (to both sides of the
-# middle), and depths from the prop's origin [m]
+# [m] What has to be free in the prop's frame: x from, to; y from, to, on both sides; depths
 LANES = {
     "gate": (-1.2, 1.2, 0.34, 1.14, 0.6, 1.3),
     "slalom": (-0.6, 0.6, 0.36, 1.16, -0.4, 0.1),
@@ -93,7 +90,6 @@ def test_any_seed_makes_a_course_that_can_be_flown(conditions):
 
 
 def _tasks_in(scenario: Path) -> list[tuple]:
-    """The file and the place of each prop."""
     return [(file, *_place(args)) for file, args in includes(scenario) if file.startswith("tasks/")]
 
 
@@ -103,7 +99,6 @@ def _obstacles(truth) -> list[Solid]:
 
 
 def _in_the_way(truth) -> list:
-    """What is in a lane of the run's own course, and lanes and props that a wall is in."""
     obstacles = _obstacles(truth)
     free = [lane for prop in truth.props if prop.area == truth.area for lane in lanes(prop)]
     in_a_wall = [
@@ -120,7 +115,6 @@ def _in_the_way(truth) -> list:
 
 
 def _overlapping(truth) -> list:
-    """But for the table, which stands in the octagon."""
     return [
         (one.prop, other.prop)
         for one, other in combinations(_obstacles(truth), 2)
@@ -131,12 +125,10 @@ def _overlapping(truth) -> list:
 
 
 def _place(args: dict[str, str]) -> list[float]:
-    """x, y, z and yaw in the simulator's world."""
     return [float(args[name]) for name in ("x", "y", "z", "yaw")]
 
 
 def _missing_files(scenario: Path, args: dict[str, str]) -> list[Path]:
-    """What a scenario and its includes use and is not there: Stonefish would refuse it."""
     text = re.sub(r"\$\(arg (\w+)\)", lambda match: args[match[1]], scenario.read_text())
     used = [DATA / name for name in re.findall(r'(?:filename|texture)="([^"]+)"', text)]
     missing = [path for path in used if not path.is_file()]
@@ -149,14 +141,11 @@ def _missing_files(scenario: Path, args: dict[str, str]) -> list[Path]:
 
 @pytest.mark.parametrize("course", ["A2", "practice_B2", "M3"])
 def test_the_vehicle_and_its_crew_know_where_the_gate_is(course):
-    """Whichever way the coin has it turned, and however it was put down: worked out here from the
-    simulator's own world, whose y is to the right."""
     for turn, errors in (
         (0.0, EXACT),
         (QUARTER, Errors(start_x=0.3, start_y=-0.2, start_turn=8.0, bearing=-4.0)),
         (math.pi, Errors(start_turn=-10.0, bearing=5.0)),
     ):
-        # In place of the file that has the vehicle's model
         pose_as_name = "vehicle {x} {y} {yaw}".format
         scenario, truth = render(course, 4, start_turn=turn, errors=errors, robot=pose_as_name)
         files = includes(scenario)
@@ -164,13 +153,12 @@ def test_the_vehicle_and_its_crew_know_where_the_gate_is(course):
         x, y, yaw = map(float, vehicle)
         gates = [_place(args) for file, args in files if "gate_task" in file]
         gate = min(gates, key=lambda place: math.dist(place[:2], (x, y)))
-        nose = yaw - QUARTER  # its x is to the right, its y back
+        nose = yaw - QUARTER
         to_the_right = math.atan2(gate[1] - y, gate[0] - x) - nose
         assert math.remainder(truth.start_heading + to_the_right, math.tau) == pytest.approx(0.0)
         told = math.degrees(truth.told_heading - truth.start_heading)
         assert told == pytest.approx(errors.bearing)
 
-        # The gate is met from its front, and the same pictures hang on the same side of the pool
         way = truth.gate[0]
         assert (way.inverse() @ truth.start_frame).xyz[0] < 0
         other = render("A1" if course == "A2" else course, 4)[1].gate
@@ -181,12 +169,10 @@ def test_the_vehicle_and_its_crew_know_where_the_gate_is(course):
 
 
 def test_what_moves_as_a_whole_stays_one():
-    """And moves nothing else: the errors' y is to the right, and their turns are clockwise."""
     errors = Errors(slalom_x=0.3, slalom_turn=20.0, octagon_y=-0.4, octagon_turn=-30, path_2_x=0.2)
     before, after = (render("M2", 2, errors=e)[1] for e in (EXACT, errors))
     old, new = before.named(GAME), after.named(GAME)
     unmoved = {name for name in old if (old[name].M == new[name].M).all()}
-    # The rows and what lies on the table have a jitter of their own, up to 5 cm, that does not turn
     for whole, first, y, turn in (
         (("slalom_",), "slalom_1", None, -20.0),
         (("octagon", "table", "image_", "basket_", "object_"), "octagon", 0.4, 30.0),
@@ -215,7 +201,6 @@ def test_a_random_pinger_moves_no_prop():
 
 @pytest.mark.parametrize("course", ["semi_A", "M2"])
 def test_what_the_vehicle_touches_has_a_name(course):
-    """Of the simulator's bodies, which it numbers: the first `slalom`, then `slalom1`, ..."""
     truth = render(course)[1]
     names, seen, props = named_bodies(truth), Counter(), Counter()
     kinds = {"bin": "bins", "torpedo": "torpedo_board"}
@@ -254,7 +239,6 @@ def test_a_measured_course_is_where_it_was_measured(course, name, ahead, left, d
 def test_a_course_map_puts_the_props_where_the_course_has_them(
     course, tmp_path, monkeypatch, capsys
 ):
-    """Written by the command, and read again by sub_vision."""
     monkeypatch.setattr("sys.argv", ["course_map", course])
     sub_sim.course_map.main()
     written = capsys.readouterr().out

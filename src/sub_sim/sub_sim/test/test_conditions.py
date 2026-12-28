@@ -1,6 +1,3 @@
-"""What is off in a run: as much as config/conditions says, the same again for the same run, and
-nothing that nobody asked for."""
-
 import math
 import re
 from dataclasses import asdict, replace
@@ -41,11 +38,11 @@ def test_errors_are_drawn_within_their_limits():
     runs = [asdict(pool.draw(f"M1 {seed}")) for seed in range(300)]
     for name in runs[0]:
         drawn = np.array([run[name] for run in runs])
-        if name in ("dvl_gaps", "dvl_gap"):  # sim_dvl_remapper draws when they come
+        if name in ("dvl_gaps", "dvl_gap"):
             assert set(drawn) == {POOL["dvl"][name.removeprefix("dvl_")]}
             continue
         [limit] = [limit for pattern, limit in LIMITS.items() if re.fullmatch(pattern, name)]
-        least = 0.0 if name.endswith("late") else -limit  # a stamp is never too early
+        least = 0.0 if name.endswith("late") else -limit
         assert least <= drawn.min() < least + 0.03 * limit, name
         assert 0.97 * limit < drawn.max() <= limit, name
         assert drawn.mean() == pytest.approx((least + limit) / 2, abs=0.12 * limit), name
@@ -67,7 +64,7 @@ def test_ideal_conditions_are_exact_and_dark_ones_a_pool_with_nothing_to_go_by()
     ideal, pool, dark = map(Conditions.load, ("ideal", "pool", "dark"))
     assert {ideal.draw(f"D1 {seed}") for seed in range(20)} == {EXACT}
     assert not any(dark.networks.labels().values())
-    assert "warning" not in pool.networks.labels()["down"]  # none knows the baskets' pictures
+    assert "warning" not in pool.networks.labels()["down"]
     same = replace(dark, name="pool", networks=pool.networks, course_map="auto", left_role="told")
     assert same == pool
 
@@ -82,7 +79,6 @@ def own(tmp_path):
 
 
 def test_a_team_writes_down_only_what_it_measured(own):
-    """A whole number will do, though a node's parameter takes none for a number with a point."""
     ours = Conditions.load(
         own("{like: pool, dvl: {gaps: 2}, networks: {recall: 0.1, front: {gate: [[8.0, 0.6]]}}}")
     )
@@ -103,6 +99,7 @@ def test_a_team_writes_down_only_what_it_measured(own):
     [
         ("like: pool\ngyro: {drifts: 1.0}", "drifts"),
         ("like: pool\ngyro: {drift: -1.0}", "gyro: drift must be a number from 0 on, not -1.0"),
+        ("like: pool\ndvl: {gaps: 20.0}", "dvl: its gaps are longer than the minute"),
         ("like: pool\ncourse_map: D1", "course_map must be auto or none"),
         ("like: pool\nnetworks: {quality: best}", "quality must be one of perfect, good"),
         ("like: pool\nnetworks: {recall: 30}", "recall must be a chance from 0 to 1, not 30"),
@@ -121,7 +118,6 @@ def test_what_is_wrong_in_a_file_is_named(own, text, says):
 
 
 def test_what_the_launch_is_told_wins_over_the_file():
-    """But what is empty was not told."""
     given = {"DX": "0.1", "DYAW": "0", "course_map": "", "seed": "3"}
     pool = Conditions.load("pool", given)
     assert pool.props.jitter == {"DX": 0.1, "DY": 0.5, "DZ": 0.15, "DYAW": 0.0}
@@ -137,4 +133,4 @@ def test_what_the_vehicle_has_only_in_the_simulator_is_said():
     assert pretended(without, "true") == ["grabber"]
     assert pretended(fitted, "true") == []
     with pytest.raises(ValueError, match="description says that it has one"):
-        pretended(fitted, "false")  # it would have it all the same
+        pretended(fitted, "false")

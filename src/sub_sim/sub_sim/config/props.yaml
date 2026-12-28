@@ -1,0 +1,63 @@
+# The order in here is that of the random draws: changing it changes every seed's course.
+
+# `depth` of the origin [m]; `jitter` either way [m, rad]. One of `files`, and of each of `args`, is drawn.
+kinds:
+  gate:
+    file: tasks/gate_task/gate/gate.scn
+    depth: 0.2
+    jitter: {x: DX, y: DY, z: DZ, yaw: DYAW}
+    faded: true
+    args: {visual: [gate.obj, gate_swapped.obj]}
+  path:
+    file: tasks/path/path.scn
+    depth: 2.1
+    jitter: {x: 0.05, y: 0.05, z: 0.10, yaw: DYAW / 2}
+    faded: true
+  slalom:
+    file: tasks/slalom_task/slalom/slalom.scn
+    depth: 1.2
+    jitter: {x: 0.05, y: 0.05, z: 0.15, yaw: DYAW / 3}
+    faded: true
+  bin:
+    file: tasks/bin_task/bin/bin.scn
+    depth: 2.1
+    jitter: {x: DX, y: DY, z: DZ, yaw: DYAW}
+    faded: true
+  torpedo:
+    files: [tasks/torpedoes_task/torpboard_v1/torpboard_v1.scn, tasks/torpedoes_task/torpboard_v2/torpboard_v2.scn]
+    depth: 2.0
+    jitter: {x: DX, y: DY, z: DZ, yaw: DYAW}
+    faded: true
+  octagon:
+    file: tasks/octagon_task/octagon/octagon.scn
+    depth: 0
+    jitter: {yaw: DYAW / 5}
+  table:
+    file: tasks/octagon_task/table/table.scn
+    depth: 2.1
+    jitter: {yaw: DYAW / 5}
+  # Names have to be unique, and they cost the most physics: only in the run's own course.
+  object:
+    depth: 1.31  # it drops the last centimetres onto the table, whose top is 1.355 m deep
+    jitter: {x: 0.05, y: 0.05, yaw: DYAW}
+  # Missions were tuned without its post, which is in the way.
+  pinger:
+    file: tasks/pinger/pinger.scn
+    depth: 2.146
+    jitter: {}
+
+# [m] towards the warning's basket and to its left, [rad] counterclockwise.
+objects:
+  nut_bolt: {ahead: -0.14, left: 0.07, turn: 0.3}
+  plug: {ahead: 0.17, left: 0.13, turn: 0.7}
+  pill: {ahead: 0.13, left: -0.12, turn: 0.0}
+  bandage: {ahead: -0.08, left: -0.18, turn: -0.5}
+
+# A run's `appearance` is how much of the way from the usual to the lowest and highest may be drawn: 0 none, 1 all.
+light:
+  jerlov: {low: 0.05, usual: 0.20, high: 0.45}  # type of the water, 0 the clearest
+  ripples: {low: 0.02, usual: 0.05, high: 0.10}
+  albedo: {low: 0.60, usual: 0.85, high: 0.95}
+  azimuth: {low: 0, usual: 130, high: 360}  # [deg]
+  elevation: {low: 25, usual: 72, high: 85}  # [deg]
+print: {low: 0.7, usual: 1.0, high: 1.0}  # 1 is new

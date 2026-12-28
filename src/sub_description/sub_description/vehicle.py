@@ -14,8 +14,6 @@ Vec3 = tuple[float, float, float]
 
 @dataclass(frozen=True, eq=False)
 class Transform:
-    """A rigid transform as a 4x4 homogeneous matrix."""
-
     M: np.ndarray
 
     @staticmethod
@@ -24,7 +22,7 @@ class Transform:
 
     @staticmethod
     def from_xyz_rpy(xyz: Vec3, rpy: Vec3) -> "Transform":
-        """Metres; radians, fixed-axis R = Rz(yaw) Ry(pitch) Rx(roll), as URDF and Stonefish."""
+        """Fixed-axis R = Rz(yaw) Ry(pitch) Rx(roll), as URDF and Stonefish."""
         M = tft.euler_matrix(*rpy, axes="sxyz")
         M[:3, 3] = xyz
         return Transform(M)
@@ -35,7 +33,7 @@ class Transform:
 
     @property
     def rpy(self) -> Vec3:
-        """Yaw is 0 at pitch ±90°. Not tft.euler_from_matrix: near ±90° it reads noise."""
+        """Not tft.euler_from_matrix, which reads noise near a pitch of ±90°: here yaw is 0 there."""
         R = self.M
         cp = math.hypot(R[0, 0], R[1, 0])
         pitch = math.atan2(-R[2, 0], cp)
@@ -55,8 +53,6 @@ class Transform:
 
 @dataclass(frozen=True)
 class Mount:
-    """Frame names are not namespaced."""
-
     parent: str
     child: str
     xyz: Vec3 = (0.0, 0.0, 0.0)
@@ -84,8 +80,8 @@ class Device:
 @dataclass(frozen=True)
 class DepthSensor:
     frame: str  # namespaced
-    z_variance: float  # m^2
-    afloat: float = 0.0  # m, its depth with the vehicle afloat
+    z_variance: float  # [m^2]
+    afloat: float = 0.0  # [m], its depth with the vehicle afloat
 
 
 @dataclass(frozen=True)
@@ -138,22 +134,19 @@ class Vehicle:
         return {mount.child: self.pose(mount.child, root) for mount in self.mounts}
 
     def calibration(self, device: str) -> Path | None:
-        """What was measured of a device, in `calibration/<device>.yaml` beside the description, if it was."""
         path = self.directory / "calibration" / f"{device}.yaml"
         return path if path.is_file() else None
 
     @property
     def depth_position(self) -> tuple[float, float, float]:
-        """Of the pressure sensor in base_link [m]: what its drivers take off to give base_link's depth."""
+        """In base_link."""
         return self.pose(self.depth.frame.removeprefix(f"{self.name}/")).xyz
 
     @property
     def capabilities(self) -> tuple[str, ...]:
-        """What a mission can count on: the actuators fitted."""
         return tuple(name for name, count in vars(self.actuators).items() if count)
 
     def thruster_layout(self) -> dict[str, list]:
-        """sub_control's thruster parameters, in base_link."""
         positions, directions = [], []
         for thruster in self.thrusters:
             pose = self.pose(thruster.frame)
@@ -171,7 +164,6 @@ class Vehicle:
         def frame(f: str) -> str:
             return f"{name}/{f}"
 
-        # mount_from and device take keyword arguments only, so an unknown key raises.
         def mount_from(parent, child, x=0.0, y=0.0, z=0.0, roll=0.0, pitch=0.0, yaw=0.0) -> Mount:
             return Mount(
                 str(parent),
@@ -226,7 +218,6 @@ class Vehicle:
 
         actuators = Actuators(**description.get("actuators", {}))
         vehicle = cls(name, directory, mounts, devices, depth, tuple(thrusters), actuators)
-        # The URDF holds only the frames below base_link.
         if detached := sorted(m.child for m in mounts if vehicle._top(m.child)[0] != "base_link"):
             raise ValueError(f"frames not below base_link: {detached}")
         return vehicle

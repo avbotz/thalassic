@@ -1,44 +1,35 @@
-# What a pool day may be like with the vehicle and the networks of 2026: the score to believe. Few of these numbers were
-# measured on Marlin, and each says where it is from. Measure them on the first pool day, and write them into a file of
-# your own, which only needs what differs:
-#
+# A pool day with the vehicle and networks of 2026: the score to believe. Few numbers were measured on Marlin. Write
+# what
+# you measure into a file of your own for `ros2 run sub_sim score --conditions my_pool.yaml`:
 #     like: pool
 #     gyro: {drift: 0.4}
 #     networks: {front: {gate: [[8.0, 0.6]]}}  # six in ten to 8 m
-#
-# Then `ros2 run sub_sim score --conditions my_pool.yaml`. What the numbers mean is in sub_sim/conditions.py.
+# What the numbers mean is in sub_sim/conditions.py.
 
-# A guess: a diver holds the vehicle beside the dock, and lines it up by eye.
+# A guess
 start: {position: 0.3, turn: 10.0}
 
-# A guess: somebody looks along the vehicle and types it in.
+# A guess
 bearing: 10.0
 
-# They stay where they are from run to run, so a crew that looks can type in whose pictures hang on the gate's left.
 left_role: told
 
-# Two teams that measured the same course of the 2026 finals had the octagon 0.6 m apart, and the torpedo board 2.2 m: a map
-# of our own will hardly be better than this, for any prop: `others` are the paths, the slalom and the octagon.
+# Two teams' measurements of one 2026 finals course had the octagon 0.6 m apart, and the torpedo board 2.2 m.
 props: {DX: 0.5, DY: 0.5, DZ: 0.15, DYAW: 0.15, others: 1.0}
 
-# PNI says of the NaviGuider: scale error below 0.3 %, drift below 2 deg/min (pnisensor.com/naviguider-modules). This is the
-# whole of the first and half of the second. To measure both, no water needed: turn the vehicle ten times and read the
-# heading, then leave it still for ten minutes.
+# PNI's NaviGuider: all of its 0.3 % scale error, half of its 2 deg/min of drift.
 gyro: {scale: 0.003, drift: 1.0}
 
-# Water Linked says of the standard A50: long-term accuracy 1.01 %. Its mount is as good as the drawings, and the gaps, from
-# bubbles, a prop right below or a slope, are a guess: count those of a recorded run.
+# Water Linked's standard A50: long-term accuracy 1.01 %. The gaps are a guess: count those of a recorded run.
 dvl: {scale: 0.01, turn: 1.0, gaps: 1.0, gap: 3.0}
 
-# A guess: neither camera is calibrated, their mounts are the drawings', and nobody has looked how late a frame's stamp is.
-# `pixi run calibrate` measures the focal length.
+# A guess
 cameras: {turn: 1.0, focal: 0.02, late: 0.05}
 
-# A guess: nobody has measured where ours go. Fire ten at a sheet 0.6 m away.
+# A guess: to measure, fire ten at a sheet 0.6 m away.
 torpedoes: {turn: 1.0, scatter: 2.0}
 
-# The released networks as they did on pictures of the 2026 finals: QUALITIES in sub_sim/simulated_detector.py has the
-# numbers, where they are from, and which of them prove little.
+# The released networks on pictures of the 2026 finals: QUALITIES in sub_sim/simulated_detector.py has the sources.
 networks: {quality: measured, finds: configured}
 
 course_map: auto

@@ -60,7 +60,7 @@ thrusters:
 
 
 def test_where_the_pressure_sensor_is():
-    text = MINIMAL.replace("y: 0.3}", "y: 0.3, z: -0.2}")  # behind and above
+    text = MINIMAL.replace("y: 0.3}", "y: 0.3, z: -0.2}")
     assert load(text).depth_position == pytest.approx((-0.3, 0.0, 0.2))
 
 
@@ -117,7 +117,6 @@ def test_an_unknown_depth_frame_is_refused():
 
 
 def test_sub_controls_own_tests_fly_this_vehicle():
-    """Launched, sub_control gets the layout from here. Its tests have what stands in the C++."""
     hull = Path(__file__).parents[2] / "sub_control" / "sub_control" / "test" / "hull.hpp"
     layout = Vehicle.from_file(VEHICLES[0].parent / "vehicle.yaml").thruster_layout()
     text = (

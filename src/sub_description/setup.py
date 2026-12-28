@@ -1,19 +1,9 @@
 import os
+from glob import glob
 
 from setuptools import find_packages, setup
 
 package_name = "sub_description"
-
-
-# Source - https://stackoverflow.com/a/65432634
-def generate_data_files(data_dir: str) -> list[tuple[str, list[str]]]:
-    data_files: list[tuple[str, list[str]]] = []
-    for path, _dirs, files in os.walk(data_dir):
-        install_dir = f"share/{package_name}/" + path
-        list_entry = (install_dir, [os.path.join(path, f) for f in files if not f.startswith(".")])
-        data_files.append(list_entry)
-
-    return data_files
 
 
 setup(
@@ -23,8 +13,12 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", [f"resource/{package_name}"]),
         (f"share/{package_name}", ["package.xml"]),
-        *generate_data_files("vehicles"),
-        *generate_data_files("games"),
+        *(
+            (f"share/{package_name}/{os.path.dirname(file)}", [file])
+            for folder in ("games", "vehicles")
+            for file in glob(f"{folder}/**", recursive=True)
+            if os.path.isfile(file)
+        ),
     ],
     install_requires=["setuptools"],
     extras_require={"test": ["pytest"]},

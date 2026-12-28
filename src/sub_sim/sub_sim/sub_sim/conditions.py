@@ -1,8 +1,4 @@
-"""What is off in a pool and exact in a simulator, unless somebody says so.
-
-The files in config/conditions say how far off each thing may be. A run's errors are drawn from that
-by its course and seed, each from a random stream of its own: none moves another.
-"""
+"""Each error has a random stream of its own, by the run's course and seed: none moves another."""
 
 from __future__ import annotations
 
@@ -38,35 +34,29 @@ def _checked(name: str, limit: float) -> float:
 
 
 class Limits:
-    """How far off something may be, either way."""
-
     def __post_init__(self):
         for name, limit in list(vars(self).items()):
             checked = _checked(f"{type(self).__name__.lower()}: {name}", limit)
-            object.__setattr__(self, name, checked)  # a float, as nodes take no 3 for a 3.0
+            object.__setattr__(self, name, checked)  # nodes take no 3 for a 3.0
 
 
 @dataclass(frozen=True)
 class Start(Limits):
-    position: float  # [m] in x and in y
+    position: float  # [m]
     turn: float  # [deg]
 
 
 @dataclass(frozen=True)
 class Props(Limits):
-    """How far they stand from where the course map has them."""
-
     DX: float  # [m]
     DY: float
     DZ: float
     DYAW: float  # [rad]
-    # By which share of these the paths, the slalom and the octagon are moved too, each as a whole.
-    # The scenario's jitter leaves them within 5 cm of the map
+    # Share of these for the paths, the slalom and the octagon, each as a whole
     others: float
 
     @property
     def jitter(self) -> dict[str, float]:
-        """As the scenario and sim_launch.py's arguments have it."""
         return {name: getattr(self, name) for name in ("DX", "DY", "DZ", "DYAW")}
 
 
@@ -79,16 +69,21 @@ class Gyro(Limits):
 @dataclass(frozen=True)
 class Dvl(Limits):
     scale: float  # share of the velocity
-    turn: float  # [deg] of its mount
-    gaps: float  # [1/min] times without bottom lock: so many, and not up to so many
-    gap: float  # [s] how long each lasts. sim_dvl_remapper draws when they come
+    turn: float  # [deg]
+    gaps: float  # [1/min] times without bottom lock, exactly so many
+    gap: float  # [s] each; Stonefish draws when they come
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.gaps * self.gap >= 60.0:
+            raise ValueError("dvl: its gaps are longer than the minute that they are in")
 
 
 @dataclass(frozen=True)
 class Cameras(Limits):
-    turn: float  # [deg] of the mount, about each axis
+    turn: float  # [deg]
     focal: float  # share of the focal length
-    late: float  # [s] a picture is stamped after it was taken, never before
+    late: float  # [s] from a picture to its stamp
 
 
 @dataclass(frozen=True)
@@ -99,8 +94,7 @@ class Torpedoes(Limits):
 
 @dataclass(frozen=True)
 class Networks:
-    """`finds`: all, as networks do that were trained for every prop; configured, for those of
-    sub_vision's models.yaml; or nothing."""
+    """`finds`: all props, those of sub_vision's models.yaml (configured), or nothing."""
 
     quality: Quality
     finds: str
@@ -111,7 +105,6 @@ class Networks:
 
     @classmethod
     def of(cls, quality: str, finds: str, **known) -> Networks:
-        """`known`: what is known better than the preset has it, by the names of Quality."""
         if quality not in QUALITIES:
             raise ValueError(f"quality must be one of {', '.join(QUALITIES)}, not {quality!r}")
         preset = QUALITIES[quality]
@@ -119,7 +112,6 @@ class Networks:
         return cls(replace(preset, **{**known, **labels}), finds)
 
     def labels(self) -> dict[str, dict[str, bool]]:
-        """What SimulatedDetector takes as `finds`."""
         if self.finds == "all":
             return finds_everything()
         if self.finds == "nothing":
@@ -132,20 +124,19 @@ class Networks:
 class Conditions:
     name: str
     start: Start
-    bearing: float  # [deg] what the crew types in as the gate's
-    left_role: str  # told or unknown: whether it says whose pictures hang on the gate's left
+    bearing: float  # [deg]
+    left_role: str
     props: Props
     gyro: Gyro
     dvl: Dvl
     cameras: Cameras
     torpedoes: Torpedoes
     networks: Networks
-    course_map: str  # auto, the course's own, or none; or as sim_launch.py takes it
+    course_map: str  # auto, none, or a file
 
     @classmethod
     def load(cls, name: str, given: Mapping[str, str] | None = None) -> Conditions:
-        """One of config/conditions by its name, or any file by its path. Of `given`, sim_launch.py's
-        arguments, DX to DYAW and course_map win over it if they are not empty."""
+        """`given` DX to DYAW and course_map win over the file's."""
         path, told = _read(name)
         try:
             if missing := {f.name for f in fields(cls)} - {"name", *told}:
@@ -170,11 +161,10 @@ class Conditions:
         )
 
     def draw(self, run: object) -> Errors:
-        """The errors of one run; `run` is what makes it that one."""
 
         def off(name: str, limit: float) -> float:
             share = random.Random(f"conditions {run} {name}").uniform(-1.0, 1.0)
-            return float(f"{limit * share:.4g}") + 0.0  # as people read it, and without a -0
+            return float(f"{limit * share:.4g}") + 0.0  # no -0
 
         props, cameras, torpedoes = self.props, self.cameras, self.torpedoes
         moved = {"x": props.DX, "y": props.DY, "turn": math.degrees(props.DYAW)}
@@ -200,7 +190,7 @@ class Conditions:
 
 
 def _read(name: str) -> tuple[Path, dict]:
-    """Where it is, and what it says, with all that it leaves out from the one that it is `like`."""
+    """What it leaves out is from the one that it is `like`."""
     presets = Path(get_package_share_directory("sub_sim")) / "config" / "conditions"
     path = next(
         (p for p in (presets / f"{name}.yaml", Path(name).expanduser()) if p.is_file()), None
@@ -226,7 +216,7 @@ def _read(name: str) -> tuple[Path, dict]:
 
 
 def pretended(vehicle: Vehicle, grabber: str) -> list[str]:
-    """What the vehicle has in the simulator although its description says that it is not fitted."""
+    """What it has only in the simulator: its description says that it is not fitted."""
     if grabber == "false" and "grabber" in vehicle.capabilities:
         raise ValueError(f"grabber:=false, but {vehicle.name}'s description says that it has one")
     return ["grabber"] if grabber == "true" and "grabber" not in vehicle.capabilities else []

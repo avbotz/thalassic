@@ -1,0 +1,34 @@
+sim_sub_low:
+  robot:
+    type: string
+    default_value: "marlin_v3"
+    description: "The vehicle's name in the scenario, which its joints' begin with"
+    read_only: true
+  # Read at each command, so that a thruster can fail in the middle of a run.
+  effectiveness:
+    type: double_array
+    default_value: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    description: "Share of its thrust that each thruster gives: 0 dead, 0.5 half"
+    validation: {fixed_size<>: 8, element_bounds<>: [0.0, 1.0]}
+  depth_frame_id:
+    type: string
+    default_value: "odom"
+    description: "Frame of odometry/depth"
+    read_only: true
+  depth_child_frame_id:
+    type: string
+    default_value: "base_link"
+    description: "Child frame of odometry/depth: the vehicle's, whose depth it is"
+    read_only: true
+  depth_sensor_position:
+    type: double_array
+    default_value: [0.0, 0.0, 0.0]
+    description: "Where the pressure sensor is in the vehicle's frame: x forward, y left, z up [m]"
+    read_only: true
+    validation: {fixed_size<>: [3]}
+  depth_z_variance:
+    type: double
+    default_value: 0.01
+    description: "Variance of the published depth [m^2]"
+    read_only: true
+    validation: {gt<>: [0.0]}

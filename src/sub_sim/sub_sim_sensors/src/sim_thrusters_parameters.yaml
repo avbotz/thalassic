@@ -1,7 +1,0 @@
-# Read at each command, so that a thruster can fail in the middle of a run.
-sim_thrusters:
-  effectiveness:
-    type: double_array
-    default_value: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-    description: "Share of its thrust that each thruster gives: 0 dead, 0.5 half"
-    validation: {fixed_size<>: 8, element_bounds<>: [0.0, 1.0]}

@@ -1,5 +1,4 @@
-# The pool if nothing is recognised and nobody has measured the course: what a mission does blind, by the bearing that it
-# was told.
+# What a mission does blind: nothing is recognised, and nobody has measured the course.
 like: pool
 left_role: unknown
 networks: {finds: nothing}

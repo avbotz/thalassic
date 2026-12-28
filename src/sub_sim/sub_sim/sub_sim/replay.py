@@ -30,23 +30,22 @@ from rosgraph_msgs.msg import Clock
 from std_msgs.msg import Float64MultiArray
 from stonefish_ros2.srv import Step
 
+from sub_common.domain import own_domain
 from sub_control_interfaces.msg import ThrusterCommand
-from sub_description.domain import own_domain
-from sub_description.vehicle import Transform, load_vehicle
+from sub_description.vehicle import Transform, Vehicle, load_vehicle
 from sub_sim.generate_robot import render_robot_scenario
+from sub_sim.processes import launched
 from sub_sim.ros import seconds
 from sub_sim.scenario import SIMULATION_RATE
-from sub_sim.score import launched
 
 AXES = ["surge", "sway", "heave", "roll rate", "pitch rate", "yaw rate"]
 MAX_COMMAND = 1.0  # the ESCs' clamp
-# [s] of a window, and of its start, which does not count
-WINDOW, WARMUP = 10.0, 3.0
-MIN_DEPTH = 0.4  # [m] of base_link: nearer to the surface it does not count either
-# odom is ENU, the simulator's world NED.
+WINDOW = 10.0  # [s]
+WARMUP = 3.0  # [s] of a window, which do not count
+MIN_DEPTH = 0.4  # [m] of base_link; nearer to the surface does not count
+# odom is ENU, the simulator's world NED
 ENU_TO_NED = Transform.from_xyz_rpy((0.0, 0.0, 0.0), (math.pi, 0.0, math.pi / 2))
 
-# Open water, with the robot's materials.
 SCENARIO = """<?xml version="1.0"?>
 <scenario>
   <environment>
@@ -94,8 +93,6 @@ def read_bag(bag: Path, robot: str) -> tuple[np.ndarray, np.ndarray]:
 
 
 class Simulator:
-    """A paused headless simulator, stepped on request."""
-
     def __init__(self, node: Node, robot: str):
         self.node = node
         self.clock = 0.0
@@ -110,7 +107,7 @@ class Simulator:
         self.step_client = node.create_client(Step, "/step")
         if not self.step_client.wait_for_service(timeout_sec=30.0):
             raise SystemExit("The simulator did not start")
-        # Until the simulator subscribes, commands are lost.
+        # Until the simulator subscribes, commands are lost
         deadline = time.monotonic() + 10.0
         while self.setpoints.get_subscription_count() == 0 and time.monotonic() < deadline:
             rclpy.spin_once(node, timeout_sec=0.05)
@@ -119,7 +116,7 @@ class Simulator:
         self.clock = seconds(msg.clock)
 
     def _on_odometry(self, msg: Odometry):
-        # base_link_ned (X right, Y back, Z down) to FLU.
+        # base_link_ned (X right, Y back, Z down) to FLU
         v, w = msg.twist.twist.linear, msg.twist.twist.angular
         self.velocities.append([seconds(msg.header.stamp), -v.y, -v.x, -v.z, -w.y, -w.x, -w.z])
 
@@ -145,12 +142,15 @@ class Simulator:
 
 
 def simulate(
-    node: Node, args, state: np.ndarray, commands: np.ndarray, begin: float, end: float
+    node: Node,
+    vehicle: Vehicle,
+    battery_voltage: float,
+    state: np.ndarray,
+    commands: np.ndarray,
+    begin: float,
+    end: float,
 ) -> np.ndarray:
-    """What the simulated vehicle does from `state`, a line of the odometry, on: time from zero, and
-    its velocities."""
-    vehicle = load_vehicle(args.robot)
-    # base_link in odom to base_link_ned in the simulator's world.
+    # base_link in odom to base_link_ned in the simulator's world
     attitude = Transform(tft.quaternion_matrix(state[4:8]))
     roll, pitch, yaw = (ENU_TO_NED @ attitude @ vehicle.pose("base_link_ned")).rpy
     pose = {"z": max(-state[3], 0.3), "roll": roll, "pitch": pitch, "yaw": yaw}
@@ -158,7 +158,7 @@ def simulate(
     data = f"{get_package_share_directory('sub_sim')}/data"
     with tempfile.TemporaryDirectory() as folder:
         model = render_robot_scenario(
-            vehicle, **pose, cameras=False, battery_voltage=args.battery_voltage
+            vehicle, **pose, cameras=False, battery_voltage=battery_voltage
         )
         model = Path(shutil.move(model, folder))
         scenario = Path(folder, "water.scn")
@@ -166,7 +166,7 @@ def simulate(
         command = [program, data, str(scenario), str(SIMULATION_RATE), "--ros-args"]
         command += ["-p", "start_paused:=true", "-p", "publish_clock:=true", "-p", "seed:=0"]
         with launched(command, Path(folder), int(os.environ["ROS_DOMAIN_ID"])):
-            simulator, simulated = Simulator(node, args.robot), 0.0
+            simulator, simulated = Simulator(node, vehicle.name), 0.0
             for row, until in zip(commands, [*commands[1:, 0], end], strict=True):
                 steps = round((until - begin - simulated) * SIMULATION_RATE)
                 simulator.advance(steps, row[1:])
@@ -179,7 +179,7 @@ def simulate(
 
 
 def windows(odometry: np.ndarray, begin: float, end: float) -> Iterator[tuple[float, float]]:
-    """Each ends when the vehicle is nearly at rest, or at twice its length."""
+    """Each ends when the vehicle is nearly at rest, or at twice WINDOW."""
     speeds = np.linalg.norm(odometry[:, 8:11], axis=1), np.linalg.norm(odometry[:, 11:14], axis=1)
     quiet = np.maximum(*speeds) < 0.03
     while begin + WARMUP + 1.0 <= end:
@@ -188,6 +188,48 @@ def windows(odometry: np.ndarray, begin: float, end: float) -> Iterator[tuple[fl
         until = min(until, begin + 2.0 * WINDOW, end)
         yield begin, until
         begin = until
+
+
+def driven(commands: np.ndarray, odometry: np.ndarray) -> tuple[float, float]:
+    pushing = commands[np.any(np.abs(commands[:, 1:]) > 1e-3, axis=1)]
+    if len(pushing) == 0:
+        raise SystemExit("The bag's thruster commands are all zero")
+    begin, end = max(pushing[0, 0], odometry[0, 0]), min(pushing[-1, 0], odometry[-1, 0])
+    if end - begin < WARMUP + 1.0:
+        raise SystemExit("Too little of the bag has both commands and odometry")
+    return begin, end
+
+
+def replay(
+    vehicle: Vehicle, battery_voltage: float, commands: np.ndarray, odometry: np.ndarray
+) -> np.ndarray:
+    begin, end = driven(commands, odometry)
+    rows = []
+    node = Node("replay")
+    for start, until in windows(odometry, begin, end):
+        state = odometry[np.searchsorted(odometry[:, 0], start)]
+        during = commands[(commands[:, 0] >= start) & (commands[:, 0] < until)]
+        sim = simulate(node, vehicle, battery_voltage, state, during, start, until)
+        t = sim[:, 0]
+        recorded = np.array([np.interp(start + t, odometry[:, 0], v) for v in odometry.T])
+        counts = (t >= WARMUP) & (-recorded[3] >= MIN_DEPTH)
+        rows.append(np.column_stack([start - begin + t, counts, recorded[8:].T, sim[:, 1:]]))
+        print(f"replayed {until - begin:6.1f} of {end - begin:.1f} s", file=sys.stderr)
+    node.destroy_node()
+    return np.concatenate(rows)
+
+
+def print_errors(name: str, data: np.ndarray) -> None:
+    scored = data[data[:, 1] > 0.5]
+    recorded, simulated = scored[:, 2:8], scored[:, 8:14]
+    print(f"\n{name}: {len(scored) / 50.0:.0f} s compared")
+    print(f"{'axis':<11}{'RMS error':>11}{'RMS recorded':>14}{'error / recorded':>18}")
+    for k, axis in enumerate(AXES):
+        error = math.sqrt(float(np.mean((simulated[:, k] - recorded[:, k]) ** 2)))
+        size = math.sqrt(float(np.mean(recorded[:, k] ** 2)))
+        unit = "m/s" if k < 3 else "rad/s"
+        ratio = f"{100.0 * error / size:.0f}%" if size > 1e-3 else "-"
+        print(f"{axis:<11}{error:>7.3f} {unit:<5}{size:>8.3f} {unit:<5}{ratio:>12}")
 
 
 def main():
@@ -199,40 +241,12 @@ def main():
     args = parser.parse_args()
 
     commands, odometry = read_bag(args.bag, args.robot)
-    driven = commands[np.any(np.abs(commands[:, 1:]) > 1e-3, axis=1)]
-    if len(driven) == 0:
-        raise SystemExit("The bag's thruster commands are all zero")
-    begin, end = max(driven[0, 0], odometry[0, 0]), min(driven[-1, 0], odometry[-1, 0])
-    if end - begin < WARMUP + 1.0:
-        raise SystemExit("Too little of the bag has both commands and odometry")
-
-    rows = []  # time, whether it counts, recorded, simulated
     with own_domain() as domain:
         os.environ["ROS_DOMAIN_ID"] = str(domain)
         rclpy.init()
-        node = Node("replay")
-        for start, until in windows(odometry, begin, end):
-            state = odometry[np.searchsorted(odometry[:, 0], start)]
-            during = commands[(commands[:, 0] >= start) & (commands[:, 0] < until)]
-            sim = simulate(node, args, state, during, start, until)
-            t = sim[:, 0]
-            pose = np.array([np.interp(start + t, odometry[:, 0], v) for v in odometry.T])
-            counts = (t >= WARMUP) & (-pose[3] >= MIN_DEPTH)
-            rows.append(np.column_stack([start - begin + t, counts, pose[8:].T, sim[:, 1:]]))
-            print(f"replayed {until - begin:6.1f} of {end - begin:.1f} s", file=sys.stderr)
-        node.destroy_node()
+        data = replay(load_vehicle(args.robot), args.battery_voltage, commands, odometry)
         rclpy.shutdown()
-    data = np.concatenate(rows)
-    scored = data[data[:, 1] > 0.5]
-    recorded, simulated = scored[:, 2:8], scored[:, 8:14]
-    print(f"\n{args.bag.name}: {len(scored) / 50.0:.0f} s compared")
-    print(f"{'axis':<11}{'RMS error':>11}{'RMS recorded':>14}{'error / recorded':>18}")
-    for k, axis in enumerate(AXES):
-        error = math.sqrt(float(np.mean((simulated[:, k] - recorded[:, k]) ** 2)))
-        size = math.sqrt(float(np.mean(recorded[:, k] ** 2)))
-        unit = "m/s" if k < 3 else "rad/s"
-        ratio = f"{100.0 * error / size:.0f}%" if size > 1e-3 else "-"
-        print(f"{axis:<11}{error:>7.3f} {unit:<5}{size:>8.3f} {unit:<5}{ratio:>12}")
+    print_errors(args.bag.name, data)
 
     csv_path = args.out.with_suffix(".csv")
     names = ["time", "scored", *(f"recorded {a}" for a in AXES), *(f"simulated {a}" for a in AXES)]

@@ -15,7 +15,6 @@ def vehicle(request) -> Vehicle:
 
 
 def joints(vehicle: Vehicle) -> dict[str, tuple[str, Transform]]:
-    """Child link to (parent link, origin)."""
     root = ET.fromstring(urdf(vehicle))
     result = {}
     for joint in root.iter("joint"):

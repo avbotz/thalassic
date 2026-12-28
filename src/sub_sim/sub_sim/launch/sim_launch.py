@@ -1,8 +1,3 @@
-"""The stack in the simulated pool: Stonefish, stand-ins for the drivers, the referee, and what
-sub_bringup's common_launch.py starts."""
-
-import math
-import random
 from pathlib import Path
 
 from launch import LaunchDescription
@@ -19,29 +14,23 @@ from launch.actions import (
 from launch.event_handlers import OnShutdown
 from launch.launch_context import LaunchContext
 from launch.substitutions import IfElseSubstitution, LaunchConfiguration
-from launch_ros.actions import ComposableNodeContainer, Node, PushROSNamespace, SetParameter
-from launch_ros.descriptions import ComposableNode
+from launch_ros.actions import Node, PushROSNamespace, SetParameter
 from launch_ros.substitutions import FindPackageShare
 
 from sub_bringup.launch_arguments import refuse_unknown_arguments
 from sub_description.vehicle import load_vehicle
+from sub_sim.courses import course_names
 from sub_sim.scenario import SIMULATION_RATE, Scenario, prepare
 
-# The scenario's docks: the eight of the finals' map, those of the semifinals' and practice courses,
-# which have no board and no octagon, and the courses of the event as Ohio State measured them
-COURSES = [f"{area}{dock}" for area in "ABCD" for dock in "12"]
-COURSES += ["semi_A", "practice_B1", "practice_B2", "M1", "M2", "M3", "M4"]
-# The missions of one task, which start at the dock but leave the gate out
 AFTER_THE_GATE = ("slalom", "bins", "torpedoes", "octagon", "home")
 BOOLEAN = ["true", "false"]
-# Keeps all images compressed but the depth camera's: JPEG cannot hold its floats.
+# Only compressed images, but for the depth camera's: JPEG cannot hold its floats
 BAG_EXCLUDE = (
     "/(compressedDepth|theora|zstd|clock|(front|down)_camera/image_raw"
     "|sim/depth_camera/image_depth/compressed|sim/segment/image_(raw|color.*))$"
 )
 
 ARGUMENTS = [
-    # common_launch.py's that have another default
     DeclareLaunchArgument(
         "gains", default_value="gains_sim.yaml", description="Control profile, in config/control"
     ),
@@ -72,7 +61,6 @@ ARGUMENTS = [
         choices=["models", "simulated"],
         description="Find props with the networks, or from the simulator's truth",
     ),
-    # The run
     DeclareLaunchArgument(
         "seed", default_value="", description="Of everything that is drawn; empty for a random one"
     ),
@@ -90,7 +78,10 @@ ARGUMENTS = [
         for name in ("DX", "DY", "DZ", "DYAW")
     ),
     DeclareLaunchArgument(
-        "course", default_value="D1", choices=COURSES, description="The dock that it starts from"
+        "course",
+        default_value="D1",
+        choices=course_names(),
+        description="The dock that it starts from",
     ),
     DeclareLaunchArgument(
         "coin_flip",
@@ -113,7 +104,6 @@ ARGUMENTS = [
     DeclareLaunchArgument(
         "score_dir", default_value="", description="Folder for the referee's score.json"
     ),
-    # The simulator
     DeclareLaunchArgument(
         "offscreen",
         default_value="false",
@@ -166,13 +156,12 @@ def stonefish(config: dict, scenario: Scenario) -> Node:
                 "seed": scenario.seed,
                 "offscreen": config["offscreen"] == "true",
                 "realtime_factor": realtime_factor,
-                # [s] Faster than real time the simulator waits for a command that is younger than
-                # this, just less than sub_control's cycle. In real time it never waits (0): a
-                # sub_control that crashes is to be missed for as long as on the vehicle.
+                # [s] Above real time the simulator waits for a command younger than this, just
+                # less than sub_control's cycle.
                 "max_setpoint_age": 0.019 if realtime_factor > 1.0 else 0.0,
             },
         ],
-        # The profile sets up localhost discovery itself, so rmw must not.
+        # The profile sets up localhost discovery itself, so rmw must not
         additional_env={
             "FASTRTPS_DEFAULT_PROFILES_FILE": FindPackageShare("sub_sim")
             / "config"
@@ -182,70 +171,21 @@ def stonefish(config: dict, scenario: Scenario) -> Node:
     )
 
 
-def sensors(config: dict, scenario: Scenario) -> ComposableNodeContainer:
-    """Stand-ins for the vehicle's drivers. Those that only pass on what the simulator has stamped do
-    without its /clock, which at 100 Hz would be most of their work."""
-    vehicle, errors = load_vehicle(), scenario.truth.errors
-    gap_seed = random.Random(f"conditions {config['course']} {scenario.seed} dvl_gaps")
-
-    def component(name: str, plugin: str, **parameters) -> ComposableNode:
-        return ComposableNode(
-            package="sub_sim_sensors",
-            plugin=f"sub_sim_sensors::{plugin}",
-            name=name,
-            parameters=[parameters],
-        )
-
-    return ComposableNodeContainer(
-        package="rclcpp_components",
-        executable="component_container",
-        name="sim_sensors_container",
-        namespace="",
+def sub_low() -> Node:
+    vehicle = load_vehicle()
+    return Node(
+        package="sub_sim_drivers",
+        executable="sim_sub_low",
+        name="sim_sub_low",
         output="both",
-        parameters=[{"use_sim_time": False}],
-        composable_node_descriptions=[
-            component(
-                "sim_dvl_remapper",
-                "SimDVLRemapper",
-                dvl_link=vehicle.devices["dvl"].frame,
-                scale=errors.dvl_scale,
-                turn=math.radians(errors.dvl_turn),
-                gaps=errors.dvl_gaps,
-                gap=errors.dvl_gap,
-                seed=gap_seed.getrandbits(31),
-                use_sim_time=False,
-            ),
-            component(
-                "sim_imu_remapper",
-                "SimIMURemapper",
-                imu_link=vehicle.devices["imu"].frame,
-                gyro_scale=errors.gyro_scale,
-                gyro_drift=math.radians(errors.gyro_drift) / 60.0,
-                use_sim_time=False,
-            ),
-            component(
-                "sim_pressure_to_depth",
-                "SimPressureToDepth",
-                frame_id=vehicle.frame("odom"),
-                child_frame_id=vehicle.frame("base_link"),
-                sensor_position=list(vehicle.depth_position),
-                z_variance=vehicle.depth.z_variance,
-                use_sim_time=False,
-            ),
-            component("sim_thrusters", "SimThrusters"),
-            component(
-                "sim_torpedo_launcher",
-                "SimTorpedoLauncher",
-                joint_name=f"{vehicle.name}/shooter_joint",
-            ),
-            component("sim_dropper", "SimDropper", joint_name=f"{vehicle.name}/dropper_joint"),
-            component(
-                "sim_grabber",
-                "SimGrabber",
-                left_joint=f"{vehicle.name}/left_grabber_joint",
-                right_joint=f"{vehicle.name}/right_grabber_joint",
-            ),
-            component("sim_kill_switch", "SimKillSwitch"),
+        parameters=[
+            {
+                "robot": vehicle.name,
+                "depth_frame_id": vehicle.frame("odom"),
+                "depth_child_frame_id": vehicle.frame("base_link"),
+                "depth_z_variance": vehicle.depth.z_variance,
+                "depth_sensor_position": list(vehicle.depth_position),
+            }
         ],
         ros_arguments=["--disable-stdout-logs"],
     )
@@ -261,7 +201,6 @@ def referee(config: dict, scenario: Scenario) -> Node:
             {
                 "truth_file": str(scenario.truth_file),
                 "role": config["role"],
-                # Nothing scores before the gate, which these missions leave out
                 "gate_passed": Path(config["mission"]).stem in AFTER_THE_GATE,
                 "output_dir": config["score_dir"],
             }
@@ -270,7 +209,6 @@ def referee(config: dict, scenario: Scenario) -> Node:
 
 
 def perception(config: dict, scenario: Scenario) -> Node:
-    """In place of sub_vision."""
     return Node(
         package="sub_sim",
         executable="sim_perception",
@@ -288,7 +226,6 @@ def perception(config: dict, scenario: Scenario) -> Node:
 
 
 def prepare_scenario(context: LaunchContext) -> list:
-    """The scenario depends on the arguments, and what the vehicle is told depends on the scenario."""
     config = context.launch_configurations
     if config["headless"] == "true":
         for camera in ("depth_camera", "segmentation_camera"):
@@ -312,7 +249,7 @@ def start_simulator(context: LaunchContext) -> list:
     config, scenario = context.launch_configurations, context.locals.scenario
     return [
         stonefish(config, scenario),
-        sensors(config, scenario),
+        sub_low(),
         referee(config, scenario),
         *([perception(config, scenario)] if config["vision"] == "simulated" else []),
     ]
@@ -323,10 +260,10 @@ def generate_launch_description():
     description = LaunchDescription(
         [
             *ARGUMENTS,
-            # Its kill switch would start whatever listens to it on the network: the vehicle too
+            # Its kill switch would also start a vehicle on the network
             SetEnvironmentVariable("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST"),
             UnsetEnvironmentVariable("ROS_STATIC_PEERS"),
-            # These two are for all that is started after them.
+            # For all that is started after them
             PushROSNamespace(load_vehicle().name),
             SetParameter("use_sim_time", True),
             OpaqueFunction(function=prepare_scenario),

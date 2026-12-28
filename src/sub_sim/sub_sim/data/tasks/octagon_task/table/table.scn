@@ -20,7 +20,7 @@
     <world_transform xyz="$(arg x) $(arg y) $(arg z)" rpy="$(arg roll) $(arg pitch) $(arg yaw)" />
   </static>
 
-  <!-- On the floors of the baskets: the warning at +x, the helmet at -x -->
+  <!-- The warning at +x, the helmet at -x -->
   <static name="basket_pictures" type="model">
     <physical>
       <mesh filename="empty.obj" scale="1.0" convex="true" />

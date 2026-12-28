@@ -1,5 +1,3 @@
-"""What a vehicle can do in a run, how a Pilot does it, and what the handbook gives for it."""
-
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -16,8 +14,8 @@ Flight = Callable[[Pilot], object]
 class Deed:
     what: str
     fly: Flight
-    earns: dict[str, float] = field(default_factory=dict)  # by the task and what for
-    says: str = ""  # how the log explains it, as a regular expression
+    earns: dict[str, float] = field(default_factory=dict)
+    says: str = ""
 
 
 def gate(y: float, z=-1.0) -> Flight:
@@ -25,7 +23,7 @@ def gate(y: float, z=-1.0) -> Flight:
 
 
 def row(i: int, y: float, z=0.0, **how) -> Flight:
-    """`y` is to the side of the red pole that the lane through the gate was on."""
+    """`y` [m] to the side of the red pole that the lane was on."""
     return lambda p: p.through(f"slalom_{i}", y * p.side, z, **how)
 
 
@@ -34,7 +32,7 @@ def marker(i=1, own=True, x=0.0, y=0.0, **how) -> Flight:
 
 
 def shot(size="large", own=True, y=0.0, z=0.0, **how) -> Flight:
-    """`y` to the left of the opening's middle and `z` above it."""
+    """[m] `y` to the left of the opening's middle, `z` above it."""
 
     def fly(p: Pilot) -> None:
         left, up = p.opening(p.role if own else p.other, size)
@@ -52,7 +50,6 @@ def picture(own: bool, i: int) -> Flight:
 
 
 def over_the_poles(p: Pilot) -> None:
-    """The hull's top, 38 cm above base_link, stays under the surface."""
     p.through("slalom_2", 0.7 * p.side, -0.385 - p.props["slalom_2"].xyz[2])
 
 
@@ -78,7 +75,6 @@ def turn_and_roll(p: Pilot) -> None:
 
 
 def turn_while_tilted(p: Pilot) -> None:
-    """About its own axes such a vehicle rolls and pitches as well."""
     p.near_gate()
     start, tilt = p.pose, Transform.from_xyz_rpy((0, 0, 0), (-0.2, 0.17, 0.0))
     p.jump(start @ tilt)
@@ -87,7 +83,6 @@ def turn_while_tilted(p: Pilot) -> None:
 
 
 def turn_afloat(p: Pilot) -> None:
-    """In the octagon, past every picture."""
     octagon = p.props["octagon"]
     p.jump(octagon @ at(0.0, 0.0, -1.0, 0.8))
     p.go(octagon @ at(0.0, 0.0, AFLOAT, 0.8))
@@ -100,20 +95,19 @@ CONTROLLED = P["gate"] + P["maintain_control"]
 ROW, WRONG_ROW, DEPTH = P["slalom_correct"], P["slalom_any"], P["slalom_depth"]
 YAW, ROLL = P["style_yaw"], P["style_roll_pitch"]
 IN_A_CRATE = {"bins marker": P["bin_any"]}
-ONCE = P["bin_correct"] - P["bin_any"]  # more, for the first in each of the role's crates
+ONCE = P["bin_correct"] - P["bin_any"]
 RIGHT_CRATE = {"bins crate 1": ONCE}
 THROUGH = {"torpedoes torpedo": P["torpedo_any"]}
 FAR = {**THROUGH, "torpedoes distance": P["torpedo_far"]}
 FARTHER = {**THROUGH, "torpedoes distance": P["torpedo_farther"]}
-TOUCHED = {"torpedoes torpedo": P["torpedo_any"] / 2}  # the judges gave half in 2026
+TOUCHED = {"torpedoes torpedo": P["torpedo_any"] / 2}
 AFLOAT_INSIDE = {"octagon surface": P["octagon_surface"]}
-PARTLY_INSIDE = {"octagon surface": P["octagon_surface"] / 2}  # half in 2026, too
+PARTLY_INSIDE = {"octagon surface": P["octagon_surface"] / 2}
 OWN_PICTURE = {**AFLOAT_INSIDE, "octagon image": P["octagon_image_role"]}
 ANY_PICTURE = {**AFLOAT_INSIDE, "octagon image": P["octagon_image_any"]}
 
 
 def between(i: int, points: float) -> dict[str, float]:
-    """A row crossed between the ends of its poles."""
     return {f"slalom row {i}": points, f"slalom depth {i}": DEPTH}
 
 
@@ -147,12 +141,10 @@ TORPEDOES = [
     Deed("a torpedo past the board", lambda p: p.fire(0.5, 0.0), says="missed the board, 3. cm"),
     Deed("a torpedo that stops short", shot(reach=0.3), says=r"stopped 0.2\d m short of the board"),
 ]
-# These can be done any number of times
 DEEDS = [
     OUR_ROW,
     Deed("a row over its poles", over_the_poles, {"slalom row 2": ROW}),
     Deed("a row on the wrong side", row(3, -0.7), between(3, WRONG_ROW), "the wrong side"),
-    # What is left and right turns with the vehicle
     Deed("a row the other way", row(3, -0.7, back=True), between(3, ROW)),
     Deed("a row beside its poles", row(1, 1.8), says="went 28 cm OUTSIDE of slalom row 1's poles"),
     Deed("a row that holds the vehicle for a while", shaken_on_a_pole),
@@ -172,12 +164,10 @@ DEEDS = [
     Deed("surfacing for a moment", lambda p: p.surface(0, seconds=0.4)),
     Deed("the way home", Pilot.go_home, {"home back": P["return_home"]}),
 ]
-# Counts for each of the two
 EACH = ("bins marker", "torpedoes torpedo", "torpedoes distance")
 
 
 def worth(deeds: list[Deed]) -> dict[str, float]:
-    """By task: of what is done again the best counts."""
     best: dict[tuple, float] = {}
     for n, deed in enumerate(deeds):
         for what, points in deed.earns.items():

@@ -1,18 +1,5 @@
 {
     "names": {
-        "stonefish_ros2": {
-            "dependencies": [
-                "stonefish_vendor"
-            ],
-            "cmake-args": [
-                "-DBUILD_TESTING=OFF"
-            ]
-        },
-        "libwaterlinked": {
-            "cmake-args": [
-                "-DCMAKE_CXX_FLAGS=-pthread"
-            ]
-        },
         "spinnaker_camera_driver": {
             "cmake-args": [
                 "-DCMAKE_CXX_FLAGS=-include cstdint",

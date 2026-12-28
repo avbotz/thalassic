@@ -1,6 +1,5 @@
 <?xml version="1.0"?>
 <scenario>
-  <!-- Between courses A and B, which the finals do without. Its look is woollett.scn's. -->
   <static name="woollett_pole_separator_3" type="model">
     <physical>
       <mesh filename="pools/woollett/parts/pole_separator.obj" scale="1.0" convex="true" />

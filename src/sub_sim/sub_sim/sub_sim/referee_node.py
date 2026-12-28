@@ -1,8 +1,4 @@
-"""sim_referee: scores each run from the simulator's ground truth and says what for (referee.py).
-
-It also notes how wrong the vehicle was at each of those moments, about itself and about the prop.
-Estimates never score, but they say why a torpedo missed.
-"""
+"""Estimates never score, but their errors at each event say why a torpedo missed."""
 
 from __future__ import annotations
 
@@ -17,38 +13,33 @@ import numpy as np
 from rclpy.node import Node
 from std_msgs.msg import Bool, String
 
+from sub_common.node import LATCHED, spin
 from sub_control_interfaces.msg import PoseReset
 from sub_description.game import load_game
-from sub_description.node import LATCHED, spin
 from sub_description.vehicle import Transform, load_vehicle
 from sub_mission_interfaces.msg import MissionStatus
-from sub_sim.referee import Event, Referee
-from sub_sim.ros import Sample, listen, seconds, transform
-from sub_sim.truth import FLIP, Truth, at, bodies
+from sub_sim.referee import Event, Referee, clock
+from sub_sim.ros import RESET_MARGIN, Sample, listen, seconds, transform
+from sub_sim.truth import FLIP, Truth, at, bodies, from_ned
 from sub_vision_interfaces.msg import Prop, PropArray
 
-LAUNCH_AXIS = at(0.0, 0.0, yaw=-math.pi / 2)  # a torpedo's mesh points along -y
-# [s] without mission/status: the mission died and nothing brought it back. One that hangs is only replaced after 10 s
-SILENCE = 30.0
+# [s] without mission/status: a mission that hangs is replaced after 10 s
+MISSION_TIMEOUT = 30.0
 ENDS = {MissionStatus.SUCCEEDED: "mission finished", MissionStatus.FAILED: "mission failed"}
-RESET_MARGIN = 0.1  # [s] the odometry around a pose reset means nothing
-# [s], on the wall: whoever waits for score.json sees by its clock that the simulator still runs
+# [s] on the wall, for whoever watches in score.json that the simulator still runs
 SAVE_PERIOD = 2.0
 
 
 class Estimates:
-    """What the vehicle believed: where it was, and where props were from there."""
-
     def __init__(self):
-        self.props: dict[str, Prop] = {}  # the last message's
-        self._odom: Transform | None = None  # its place in the pool frame
+        self.props: dict[str, Prop] = {}
+        self._odom: Transform | None = None  # in the pool frame
         self._reset_at = -math.inf
-        self._truth: deque[tuple[float, Transform]] = deque(maxlen=100)  # 2 s
+        self._truth: deque[tuple[float, Transform]] = deque(maxlen=100)
         self._estimate: tuple[float, Transform] | None = None
 
     def reset(self, t: float, origin: Transform | None) -> None:
-        """odom was zeroed: during a run at `origin` in the old one, and at a new one's start (None)
-        where the vehicle was."""
+        """odom was zeroed: at `origin` in it, or, for a new run, at the vehicle."""
         self._odom = None if origin is None or self._odom is None else self._odom @ origin
         self._reset_at, self._estimate, self.props = t, None, {}
 
@@ -59,23 +50,25 @@ class Estimates:
         if t < self._reset_at + RESET_MARGIN:
             return
         self._estimate = t, pose
-        # Right after a run's zero the estimate is as good as it gets: that says where odom is
-        if self._odom is None and (true := self._true()) is not None:
+        # Right after a run's zero the estimate is as good as it gets
+        if self._odom is None and (true := self._true_pose_at_estimate()) is not None:
             x, y, _ = true.xyz
             here = at(x, y, 0.0, true.rpy[2])
             x, y, _ = pose.xyz
             self._odom = here @ at(x, y, 0.0, pose.rpy[2]).inverse()
 
-    def _true(self) -> Transform | None:
-        """The vehicle when it was last estimated."""
+    def _true_pose_at_estimate(self) -> Transform | None:
         when = self._estimate[0]
         t, pose = min(self._truth, key=lambda s: abs(s[0] - when), default=(math.inf, None))
         return level(pose) if abs(t - when) < 0.05 else None
 
     def errors(self, prop: str | None, place: Transform | None) -> dict:
-        """[m] ahead, left and up of the truth, and [deg]: the vehicle's own position and heading,
-        and where it had the prop from itself."""
-        if self._odom is None or self._estimate is None or (true := self._true()) is None:
+        """[m] ahead, left, up and [deg]: how far off it has itself, and the prop from itself."""
+        if (
+            self._odom is None
+            or self._estimate is None
+            or (true := self._true_pose_at_estimate()) is None
+        ):
             return {}
         own = level(self._estimate[1])
         off = true.inverse() @ self._odom @ own
@@ -103,37 +96,37 @@ def level(pose: Transform) -> Transform:
 
 
 class SimReferee(Node):
-    """Keeps time by the stamps of the ground truth, which saves it from following /clock."""
-
     def __init__(self):
         super().__init__("sim_referee")
         truth = Truth.load(self.declare_parameter("truth_file", "").value)
-        self._vehicle = load_vehicle()
-        self._base_link = self._vehicle.pose("base_link", "base_link_ned").M
-        game = load_game(truth.game)
         role = self.declare_parameter("role", "SURVEY").value
+        gate_passed = self.declare_parameter("gate_passed", False).value
+        output = self.declare_parameter("output_dir", "").value
+        vehicle, game = load_vehicle(), load_game(truth.game)
         if role not in game.roles:
             raise ValueError(f"role must be one of {', '.join(game.roles)}, not {role!r}")
-        gate_passed = self.declare_parameter("gate_passed", False).value
-        self._referee = Referee(truth, game, self._vehicle, role, gate_passed)
+        self._base_link = vehicle.pose("base_link", "base_link_ned").M
+        self._referee = Referee(truth, game, vehicle, role, gate_passed)
         self._bodies = bodies(truth)
-        output = self.declare_parameter("output_dir", "").value  # empty: no score.json
         self._file = Path(output).expanduser() / "score.json" if output else None
 
         self._places = {k: v for k, v in truth.named(game).items() if not k.startswith("object_")}
         self._estimates = Estimates()
         self._now = 0.0
-        self._killed: bool | None = None  # what kill_switch said last
-        self._kills: list[bool] = []  # its changes since the last sample of the vehicle
-        self._role = role  # what the next release is flown as
-        self._status_at: float | None = None  # while a mission runs
-        self._task = ""  # the mission's, until the run ended
-        self._events: list[dict] = []  # of this run, with the vehicle's errors
-        self._last: dict = {}  # this run's report
-        self._shown: tuple[int, str] | None = None  # the run and state last published
+        self._killed: bool | None = None
+        self._kills: list[bool] = []  # since the vehicle's last sample
+        self._role = role  # of the next release
+        self._mission_heard_at: float | None = None
+        self._task = ""
+        self._events: list[dict] = []
+        self._last: dict = {}
+        self._shown: tuple[int, str] | None = None  # run, state
         self._saved_at = -math.inf
 
         self._score_pub = self.create_publisher(String, "sim/score", LATCHED)
+        self._subscribe(truth)
+
+    def _subscribe(self, truth: Truth) -> None:
         listen(self, "sim/odometry", self._on_vehicle, 100)
         for i in range(2):
             listen(self, f"sim/torpedo_{i}/odometry", partial(self._on_torpedo, i), 200)
@@ -153,7 +146,6 @@ class SimReferee(Node):
         self.create_subscription(String, "sim/contacts", self._on_contacts, LATCHED)
         self.create_subscription(Bool, "kill_switch", self._on_kill, LATCHED)
         self.create_subscription(MissionStatus, "mission/status", self._on_status, LATCHED)
-        # Only for Estimates
         self.create_subscription(PoseReset, "control/pose_reset", self._on_pose_reset, LATCHED)
         listen(self, "odometry/filtered", lambda own: self._estimates.estimate(own.t, own.pose), 10)
         self.create_subscription(PropArray, "vision/props", self._on_props, 10)
@@ -173,48 +165,49 @@ class SimReferee(Node):
         pose = Transform(FLIP @ vehicle.pose.M @ self._base_link)
         self._estimates.truth(self._now, pose)
         self._referee.vehicle(self._now, pose)
-        if self._status_at is not None and self._now - self._status_at > SILENCE:
-            self._status_at = None
+        if (
+            self._mission_heard_at is not None
+            and self._now - self._mission_heard_at > MISSION_TIMEOUT
+        ):
+            self._mission_heard_at = None
             self._referee.mission_over(self._now, "the mission fell silent")
         self._report()
 
     def _on_torpedo(self, i: int, torpedo: Sample) -> None:
-        pose = Transform(FLIP @ (torpedo.pose @ LAUNCH_AXIS).M @ FLIP)
-        self._referee.torpedo(i, torpedo.t, pose)
+        self._referee.torpedo(i, torpedo.t, from_ned(torpedo.pose))
 
     def _on_contacts(self, msg: String) -> None:
         names = msg.data.splitlines()
         self._referee.touches({self._bodies[name] for name in names if name in self._bodies})
 
     def _on_kill(self, msg: Bool) -> None:
-        """Counts with the vehicle's next sample, whose time it gets: a release may come before the
-        first. Said again, it changes nothing."""
+        """For the time of the vehicle's next sample: a release may precede the first."""
         if msg.data == self._killed:
             return
         self._killed = msg.data
         self._kills.append(msg.data)
-        self._status_at = None  # the mission of the run that ends says nothing about the next
+        self._mission_heard_at = None
 
     def _on_status(self, msg: MissionStatus) -> None:
-        """One that was stopped, but not by a kill, may be started again: until then it is silent."""
-        if msg.state == MissionStatus.WAITING:  # for the next release, or to take over in this run
+        """One that was stopped may be started again: until then it is silent."""
+        if msg.state == MissionStatus.WAITING:
             if msg.role in self._referee.game.roles:
-                self._role = msg.role  # the crew may have changed it since the launch
+                self._role = msg.role
             return
         if self._referee.state == "running":
             self._task = msg.task
         if msg.state == MissionStatus.RUNNING:
-            self._status_at = self._now
-        elif msg.state in ENDS and self._status_at is not None:
-            self._status_at = None
+            self._mission_heard_at = self._now
+        elif msg.state in ENDS and self._mission_heard_at is not None:
+            self._mission_heard_at = None
             self._referee.mission_over(self._now, ENDS[msg.state])
 
     def _on_props(self, msg: PropArray) -> None:
         self._estimates.props = {prop.name: prop for prop in msg.props}
 
     def _report(self) -> None:
-        """Logs what happened, and keeps sim/score and score.json up to date."""
-        events, self._referee.events = self._referee.events, []
+        events = [*self._referee.events]
+        self._referee.events.clear()
         shown = self._referee.runs, self._referee.state
         changed = bool(events) or shown != self._shown
         if not changed and not (self._file and time.monotonic() - self._saved_at > SAVE_PERIOD):
@@ -224,7 +217,7 @@ class SimReferee(Node):
         self._shown = shown
         self._events += [self._explain(event) for event in events]
         self._last = {**self._referee.report(), "events": self._events}
-        if self._last["ended"] and self._task:  # surfacing after the last one is meant
+        if self._last["ended"] and self._task:
             self._last["ended"] += f" during {self._task}"
         if changed:
             self._score_pub.publish(String(data=json.dumps(self._last)))
@@ -234,7 +227,6 @@ class SimReferee(Node):
             self._save()
 
     def _save(self) -> None:
-        """Whole or not at all, for whoever is waiting for it."""
         self._saved_at = time.monotonic()
         self._file.parent.mkdir(parents=True, exist_ok=True)
         new = self._file.with_suffix(".new")
@@ -243,20 +235,11 @@ class SimReferee(Node):
 
     def _explain(self, event: Event) -> dict:
         errors = self._estimates.errors(event.prop, self._places.get(event.prop))
-        about = []
-        if "position" in errors:
-            off = math.hypot(*errors["position"][:2])
-            about.append(f"odometry off by {off:.2f} m and {errors['heading']:.1f} deg")
-        if "prop" in errors:
-            ahead, left, up = errors["prop"]
-            about.append(
-                f"{event.prop} believed {ahead:+.2f} m ahead, {left:+.2f} m left and {up:+.2f} m up of"
-                f" where it is, seen {errors['seen']} times"
-            )
         points = f"+{event.points:g} " if event.points else ""
         said = f"{clock(event.time)} {points}{event.text}"
-        said += f" ({'; '.join(about)})" if about else ""
-        # On two lines: rclpy raises if one line logs at two levels
+        if errors:
+            said += f" ({_what_was_believed(errors, event.prop)})"
+        # rclpy raises if one line logs at two levels.
         if event.loud:
             self.get_logger().warning(said)
         else:
@@ -265,17 +248,23 @@ class SimReferee(Node):
         return found | ({"prop": event.prop} if event.prop else {}) | {"off": errors}
 
 
+def _what_was_believed(errors: dict, prop: str | None) -> str:
+    off = math.hypot(*errors["position"][:2])
+    about = f"odometry off by {off:.2f} m and {errors['heading']:.1f} deg"
+    if "prop" in errors:
+        ahead, left, up = errors["prop"]
+        about += (
+            f"; {prop} believed {ahead:+.2f} m ahead, {left:+.2f} m left and {up:+.2f} m up of"
+            f" where it is, seen {errors['seen']} times"
+        )
+    return about
+
+
 def _position(thing: Sample) -> tuple[float, np.ndarray]:
-    """When, and where in the pool frame."""
     return thing.t, thing.pose.M[:3, 3] * (1.0, -1.0, -1.0)
 
 
-def clock(t: float) -> str:
-    return f"{int(t // 60)}:{int(t % 60):02d}"
-
-
 def table(report: dict) -> str:
-    """A finished run for people to read."""
     lines = [
         f"run {report['run']}: {report['score']:g} points as {report['role']}, {report['ended']}"
         f" after {clock(report['time'])}"

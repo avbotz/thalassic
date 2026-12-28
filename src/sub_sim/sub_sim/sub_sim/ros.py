@@ -1,5 +1,3 @@
-"""How sub_sim's nodes read messages."""
-
 import math
 from collections.abc import Callable
 from typing import NamedTuple
@@ -10,6 +8,8 @@ from nav_msgs.msg import Odometry
 from rclpy.node import Node
 
 from sub_description.vehicle import Transform
+
+RESET_MARGIN = 0.1  # [s] the odometry right after a pose reset means nothing
 
 
 def seconds(stamp) -> float:
@@ -30,8 +30,6 @@ class Sample(NamedTuple):
 
 
 def listen(node: Node, topic: str, heard: Callable[[Sample], None], depth: int) -> None:
-    """To an Odometry topic."""
-
     def on_odometry(msg: Odometry) -> None:
         rates = msg.twist.twist.angular
         turning = math.hypot(rates.x, rates.y, rates.z)

@@ -1,14 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-Stonefish's profile: the default 512 KB SHM segment drops 6.2 MB camera frames. The rest replaces
-rmw_fastrtps's LOCALHOST setup, which sim_launch.py turns off for this process.
--->
+<!-- As camera_fastdds.xml, with rmw_fastrtps's LOCALHOST setup, which it cannot add to a profile. -->
 <profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
     <transport_descriptors>
         <transport_descriptor>
             <transport_id>shm</transport_id>
             <type>SHM</type>
-            <!-- 64 MiB: about ten raw front-camera frames -->
             <segment_size>67108864</segment_size>
         </transport_descriptor>
         <transport_descriptor>
@@ -26,7 +22,6 @@ rmw_fastrtps's LOCALHOST setup, which sim_launch.py turns off for this process.
                 <transport_id>udp</transport_id>
             </userTransports>
             <builtin>
-                <!-- A unicast locator, so no multicast one is added -->
                 <metatrafficUnicastLocatorList>
                     <locator>
                         <udpv4/>

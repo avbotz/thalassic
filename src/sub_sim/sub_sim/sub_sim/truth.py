@@ -1,10 +1,5 @@
-"""What the scenario generator placed: the simulator's ground truth for everything that stays put, and
-what is off in the run.
-
-The file, JSON beside the scenario, is in the simulator's world: x along the pool, y to its right, z
-down (NED). In the code everything is in the pool frame instead, the same x with y to the left and z
-up from the surface, and props and the vehicle have the axes the rest of the stack gives them (x
-ahead, y left, z up).
+"""The file is in the simulator's world (NED): x along the pool, y right, z down. The code is in the
+pool frame, y left and z up from the surface.
 """
 
 from __future__ import annotations
@@ -23,15 +18,15 @@ from ament_index_python.packages import get_package_share_directory
 from sub_description.game import Crate, Game
 from sub_description.vehicle import Transform
 
-# Inside of the walls and floor of pools/woollett [m]: half the length, half the width, the depth
+# [m] inside of pools/woollett: half the length, half the width, the depth
 POOL = (24.95, 11.37, 2.146)
-# What the pool's own bodies are parts of, by what is in their names
+# By a part of the body's name
 POOL_PARTS = {"side": "wall", "bottom": "floor", "trim": "floor", "separator": "lane line"}
 
-# How far the torpedo board's middle, its origin in the game file, is above its mesh's [m]
+# [m] The board's middle, its origin in the game file, above its mesh's
 BOARD_HEIGHT = 0.777
 
-# The roles on the gate's left and right panels in each of its meshes
+# Left and right, by the gate's mesh
 GATE_ROLES = {"gate.obj": ("SURVEY", "SEARCH"), "gate_swapped.obj": ("SEARCH", "SURVEY")}
 
 PINGER_TASKS = ("torpedo_board", "octagon")
@@ -40,7 +35,6 @@ FLIP = np.diag([1.0, -1.0, -1.0, 1.0])  # y right, z down to y left, z up, or ba
 
 
 def from_ned(pose: Transform) -> Transform:
-    """The pose of a prop, whose mesh has y right and z down, as the pool frame has it."""
     return Transform(FLIP @ pose.M @ FLIP)
 
 
@@ -49,15 +43,15 @@ def at(x: float, y: float, z: float = 0.0, yaw: float = 0.0) -> Transform:
 
 
 def turned(x: float, y: float, z: float) -> Transform:
-    """[deg] about the axes of the frame it is applied to."""
+    """[deg] about the frame's own axes."""
     return Transform.from_xyz_rpy((0.0, 0.0, 0.0), tuple(map(math.radians, (x, y, z))))
 
 
 @dataclass(frozen=True)
 class Placed:
-    """A prop as the scenario includes it, in the simulator's world."""
+    """In the simulator's world (NED) [m, rad]."""
 
-    kind: str  # the scenario template's
+    kind: str
     area: str
     file: str  # empty: not drawn
     x: float
@@ -68,7 +62,6 @@ class Placed:
 
     @property
     def name(self) -> str:
-        """The body's, which its file has too."""
         return Path(self.file).stem
 
     @property
@@ -79,16 +72,14 @@ class Placed:
 
 @dataclass(frozen=True)
 class Errors:
-    """What is off in a run (conditions.py draws it), by nothing unless somebody says so. Angles in
-    degrees."""
+    """Angles in [deg]."""
 
-    # The vehicle at the release, in the simulator's world [m], and clockwise: Truth.start includes it
+    # The vehicle at the release, in the simulator's world [m], clockwise: Truth.start includes it
     start_x: float = 0.0
     start_y: float = 0.0
     start_turn: float = 0.0
-    bearing: float = 0.0  # what the crew types in, counter-clockwise from the gate's
-    # The paths, the slalom and the octagon with its table, each as a whole, against the course map,
-    # in the same way. The scenario moves the other props, and these by 5 cm
+    bearing: float = 0.0  # counter-clockwise, of what the crew types in
+    # Against the course map, in the same frame and units
     path_1_x: float = 0.0
     path_1_y: float = 0.0
     path_1_turn: float = 0.0
@@ -105,10 +96,9 @@ class Errors:
     gyro_drift: float = 0.0  # counter-clockwise, in a minute
     dvl_scale: float = 0.0  # share of the velocity
     dvl_turn: float = 0.0  # its mount, clockwise
-    dvl_gaps: float = 0.0  # times without bottom lock in a minute,
-    dvl_gap: float = 0.0  # of so many seconds each
-    # Each camera against the vehicle's description: turned about its optical frame's axes, its
-    # focal length by a share, and how long before its stamp a picture was taken [s]
+    dvl_gaps: float = 0.0  # [1/min] without bottom lock
+    dvl_gap: float = 0.0  # [s]
+    # Against the description: about the optical axes, a share of the focal length, [s] to the stamp
     front_x: float = 0.0
     front_y: float = 0.0
     front_z: float = 0.0
@@ -119,7 +109,7 @@ class Errors:
     down_z: float = 0.0
     down_focal: float = 0.0
     down_late: float = 0.0
-    # The torpedo tubes against the description, and where each torpedo goes against its tube
+    # The tubes against the description, each shot against its tube
     tubes_left: float = 0.0
     tubes_up: float = 0.0
     shot_0_left: float = 0.0
@@ -137,12 +127,12 @@ class Truth:
     seed: int | None
     course: str
     area: str
-    coin_flip: str  # none: not asked for
-    pinger: str  # the task whose random pinger is on first, or off
+    coin_flip: str
+    pinger: str
     random_pinger: bool
     start: dict[str, float]  # base_link_ned's x, y, z, yaw, and the `turn` the coin flip put in yaw
     props: list[Placed]
-    conditions: str = "ideal"  # the name of those that the errors were drawn from
+    conditions: str = "ideal"
     errors: Errors = EXACT
 
     @classmethod
@@ -156,47 +146,41 @@ class Truth:
         path.write_text(json.dumps(asdict(self), indent=1))
 
     def of(self, kind: str) -> list[Placed]:
-        """The run's own props of a kind, in the order the vehicle meets them."""
         return [p for p in self.props if p.kind == kind and p.area == self.area]
 
     @cached_property
     def start_frame(self) -> Transform:
-        """Where the vehicle was put down, at the surface, as it would face without the coin flip: away
-        from the dock's wall."""
+        """At the surface, facing away from the dock's wall whatever the coin flip."""
         # base_link_ned's y points back
         heading = math.pi / 2 - (self.start["yaw"] - self.start["turn"])
         return at(self.start["x"], -self.start["y"], 0.0, heading)
 
     @cached_property
     def gate(self) -> tuple[Transform, dict[str, str]]:
-        """The run's gate, x the way through away from the start, and the role on each side as seen
-        that way."""
+        """x is the way through from the start, and the roles' sides are as seen from there."""
         [gate] = self.of("gate")
         pose, (left, right) = gate.pose, GATE_ROLES[gate.args["visual"]]
-        if (self.start_frame.inverse() @ pose).M[0, 0] < 0:  # from the docks across the pool
+        if (self.start_frame.inverse() @ pose).M[0, 0] < 0:
             pose, left, right = pose @ at(0.0, 0.0, yaw=math.pi), right, left
         return pose, {"left": left, "right": right}
 
     @cached_property
     def start_heading(self) -> float:
-        """Where the gate is from the vehicle's nose at the release [rad], counter-clockwise."""
+        """[rad] of the gate from the vehicle's nose at the release, counter-clockwise."""
         nose = self.start_frame @ at(0.0, 0.0, yaw=-self.start["turn"])
         x, y, _ = (nose.inverse() @ self.gate[0]).xyz
         return math.atan2(y, x)
 
     @property
     def told_heading(self) -> float:
-        """What the crew takes that for, and tells the mission once the coin has fallen."""
         return self.start_heading + math.radians(self.errors.bearing)
 
     @cached_property
     def layout(self) -> str | None:
-        """Of the run's torpedo board, if the course has one."""
         return next((board_layout(board) for board in self.of("torpedo")), None)
 
     def named(self, game: Game) -> dict[str, Transform]:
-        """The run's own props by the names missions use, objects where they started. The partial
-        courses have no torpedo board and no octagon."""
+        """By the names missions use, objects where they started."""
         props = {"gate": self.gate[0]}
         for i, path in enumerate(self.of("path")):
             props[f"path_{i + 1}"] = path.pose @ at(0.0, 0.0, game.props["path"]["height"])
@@ -226,9 +210,7 @@ class Truth:
 
 
 def bodies(truth: Truth) -> dict[str, str]:
-    """What the simulator's bodies are of, by its names for them: props as missions call them, those of
-    other courses too. It numbers bodies of the same name in the order of the scenario. Objects are
-    left out, as they are there to be touched."""
+    """By the simulator's body names, without the objects, which are there to be touched."""
     data = Path(get_package_share_directory("sub_sim")) / "data"
     found, props, named = {}, Counter(), Counter()
     for prop in truth.props:
@@ -241,6 +223,7 @@ def bodies(truth: Truth) -> dict[str, str]:
         if prop.area != truth.area:
             name = f"course {prop.area}'s {name}"
         for body in ET.parse(data / prop.file).getroot().iter("static"):
+            # The simulator numbers bodies of the same name, in the scenario's order
             before = named[body.get("name")]
             named[body.get("name")] += 1
             found[body.get("name") + (str(before) if before else "")] = name
@@ -252,7 +235,6 @@ def bodies(truth: Truth) -> dict[str, str]:
 
 
 def crates_by_name(game: Game) -> dict[str, Crate]:
-    """The bins' crates by the names missions use."""
     return {
         f"bin_{role.name}_{i + 1}": crate
         for role in game.roles.values()
@@ -265,7 +247,7 @@ def board_layout(board: Placed) -> str:
 
 
 def octagon_pictures(game: Game) -> dict[str, Transform]:
-    """The middle of each picture in the octagon's frame, x the way it is looked at from inside."""
+    """Middles in the octagon's frame, x the way they are looked at from inside."""
     octagon = game.props["octagon"]
     names = octagon["pictures"]
     out = at(octagon["radius"], 0.0, octagon["picture"]["z"])
@@ -273,7 +255,6 @@ def octagon_pictures(game: Game) -> dict[str, Transform]:
 
 
 def basket_poses(game: Game) -> dict[str, Transform]:
-    """The middle of each basket's rim in the table's frame."""
     table = game.props["table"]
     x, rim = table["baskets"]["x"], table["baskets"]["rim"]
     return {

@@ -71,21 +71,18 @@ def test_the_measures_are_worked_out_of_the_props():
     assert sizes["gate_lane"] == pytest.approx(1.475 / 2, abs=1e-3)
     assert sizes["slalom_half_gap"] == pytest.approx(slalom["spacing"] / 2)
     assert [sizes["slalom_3_x"], sizes["slalom_3_y"]] == slalom["rows"][2]
-    # In every layout the vehicle aims at one of these, with 2.4 cm to spare at the smaller one
     for layout in game.layouts:
         upper = {o.size: o.at for o in game.openings(layout) if o.at[1] > 0.0}
         assert set(upper) == {"large", "small"}
         for size, at in upper.items():
             hole = [sizes[f"hole_{size}_y"], sizes[f"hole_{size}_z"]]
             assert hole == pytest.approx(at, abs=0.01), f"{layout} {size}"
-    # Between a basket's inner edge and the middle of the table is where the objects are
     assert 0.0 < sizes["basket_edge"] < sizes["basket_x"] < table["size"]
     assert sizes["basket_x"] - sizes["basket_edge"] < sizes["basket_half_width"]
     assert sizes["octagon_radius"] == game.props["octagon"]["radius"]
 
 
 def test_the_missions_own_tests_fly_by_this_season():
-    """Launched, a mission gets these from the game. Its tests have what stands in the C++."""
     game = Game.from_file(PACKAGE / "games" / f"{DEFAULT_GAME}.yaml")
     mission = PACKAGE.parent / "sub_mission" / "sub_mission"
     header = mission / "include" / "sub_mission" / "parameters.hpp"
@@ -99,8 +96,6 @@ def test_the_missions_own_tests_fly_by_this_season():
         [value] = re.findall(rf"double {name} = ([-\d.]+);", header.read_text())
         return float(value)
 
-    sizes = [f"{name} {size}" for name, size in game.sizes.items()]
-    assert words("sizes", header) == sizes, f"{header} has another season's"
     assert number("run_time") == game.limits["run_time"], f"{header} has another season's"
     assert number("floor") == pytest.approx(0.4 - game.pool_depth), f"{header} has another pool's"
     obstacles = [

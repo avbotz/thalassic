@@ -1,9 +1,4 @@
-"""Flies the vehicle through a course by hand, with what it carries, in front of a judge: the
-referee, or its node by topics. Its world answers: a marker falls onto what is below it, a torpedo goes
-through an opening or bounces off.
-
-Everything is in the pool frame: x along the pool, y left, z up from the surface [m], angles in radians.
-"""
+"""In the pool frame: x along the pool, y left, z up from the surface [m], angles in radians."""
 
 import math
 from collections import deque
@@ -20,21 +15,19 @@ VEHICLE = load_vehicle("marlin_v3")
 TUBES = [VEHICLE.pose(f"torpedo_{i}_link") for i in range(2)]
 DROPPERS = [VEHICLE.pose(f"dropper_{i}_link").xyz for i in range(2)]
 
-HULL_FRONT = 0.49  # of base_link, as the frame's mesh has it
+HULL_FRONT = 0.49
 TORPEDO_LENGTH = 0.106
 TORPEDO_RADIUS = 0.008
-AFLOAT = -0.25  # z of base_link: the hull's top is 13 cm out of the water
-FLOOR = -2.13  # z of a marker that lies on it
+AFLOAT = -0.25
+FLOOR = -2.13
 CRUISE = 1.0  # [m/s]
 TURN_RATE = 2.5  # [rad/s]
-LAUNCH_SPEED = 5.0  # [m/s] a torpedo's to start with
-SINKING = 0.6  # [m/s] a marker's
+LAUNCH_SPEED = 5.0  # [m/s]
+SINKING = 0.6  # [m/s]
 
 
 class Pilot:
-    """`side` is that of the gate the run goes through, 1 left and -1 right. The samples come every
-    `dt`, the vehicle's `late` of them behind its cargo's; a share of them is `lost`, and the cargo
-    swings in its place by up to `swing`."""
+    """`side` is 1 left, -1 right; `late` in samples, `lost` a share, the cargo's `swing` in [m]."""
 
     def __init__(self, judge, truth: Truth, side=1, dt=0.02, late=0, lost=0.0, swing=0.0):
         self.judge, self.truth, self.side = judge, truth, side
@@ -44,12 +37,9 @@ class Pilot:
         self.props = truth.named(GAME)
         self.time = self.released = 0.0
         self.pose = truth.start_frame @ at(0.0, 0.0, AFLOAT)
-        # Where each torpedo and marker is by the time, once it has left
         self.shots, self.drops = [], []
         self._chance = Random(1)
         self._delayed = deque()
-
-    # Time
 
     def tick(self, pose: Transform) -> None:
         self.time += self.dt
@@ -66,7 +56,7 @@ class Pilot:
         swung = 0.0, self.swing * math.sin(9.0 * self.time), self.swing * math.cos(9.0 * self.time)
         hanging[:3, 3] += hanging[:3, :3] @ swung
         for i in range(2):
-            for t in (self.time - self.dt / 2, self.time):  # twice as often as the vehicle's
+            for t in (self.time - self.dt / 2, self.time):
                 gone = i < len(self.shots)
                 if self._chance.random() >= self.lost:
                     aboard = Transform(hanging @ TUBES[i].M)
@@ -89,8 +79,7 @@ class Pilot:
                 self.tick(at(*(start.xyz + share * way), start.rpy[2] + share * turn))
 
     def jump(self, pose: Transform) -> None:
-        """Somewhere else two seconds later, past nothing that scores."""
-        self.wait(5 * self.dt)  # until it has been seen where it is
+        self.wait(5 * self.dt)
         self.time += 2.0
         self._delayed.clear()
         self.tick(pose)
@@ -100,10 +89,7 @@ class Pilot:
         self.released = self.time
         self.wait(0.2)
 
-    # What scores
-
     def through(self, prop: str, y: float, z=0.0, back=False) -> None:
-        """Across a prop, `y` to the left of its middle; `back` against its way."""
         way = -1 if back else 1
         heading = math.pi if back else 0.0
         self.jump(self.props[prop] @ at(-1.2 * way, y, z, heading))
@@ -113,20 +99,16 @@ class Pilot:
         self.through("gate", 0.74 * self.side, -1.0)
 
     def spin(self, roll=0.0, pitch=0.0, yaw=0.0) -> None:
-        """Degrees about one of the body's axes, starting level."""
         start, angles = self.pose, np.radians((roll, pitch, yaw))
         steps = math.ceil(np.abs(angles).max() / TURN_RATE / self.dt)
         for share in np.linspace(0.0, 1.0, steps + 1)[1:]:
             self.tick(start @ Transform.from_xyz_rpy((0.0, 0.0, 0.0), tuple(share * angles)))
 
     def near_gate(self, away=2.0) -> None:
-        """Behind the gate, for another attempt at style."""
         self.jump(self.props["gate"] @ at(4.0, 0.0, -1.0))
         self.jump(self.props["gate"] @ at(away, 0.0, -1.0))
 
     def drop(self, crate: str, x=0.0, y=0.0, on: float | None = None) -> None:
-        """The next marker, over x, y from the middle of a crate. It comes to rest in the crate or on
-        the floor, or `on` something so far above the rim."""
         dropper = DROPPERS[len(self.drops)]
         self.jump(self.props[crate] @ at(x - dropper[0], y - dropper[1], 0.3 - dropper[2]))
         self.wait(0.2)
@@ -145,8 +127,6 @@ class Pilot:
         return FLOOR
 
     def fire(self, y: float, z: float, nose=0.5, reach=1.7, sticks=False) -> None:
-        """The next torpedo, square to the board at y, z of its sheet, with the hull's front `nose` [m]
-        away. Drag stops it after `reach`."""
         board, i = self.props["torpedo_board"], len(self.shots)
         tube = TUBES[i].xyz
         self.jump(board @ at(-nose - HULL_FRONT, y - tube[1], z - tube[2]))
@@ -178,7 +158,7 @@ class Pilot:
         )
 
     def surface(self, facing: float, x=0.0, y=0.0, seconds=2.7) -> None:
-        """In the octagon, `facing` so many degrees from its x, and down again."""
+        """`facing` in [deg] from the octagon's x."""
         yaw = math.radians(facing)
         up, down = (self.props["octagon"] @ at(x, y, z, yaw) for z in (AFLOAT, -1.0))
         self.jump(down)

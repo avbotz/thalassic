@@ -1,9 +1,8 @@
 /**:
   ros__parameters:
     publish_clock: true
-    state_publish_rate: 100.0  # Hz, also /clock's: a whole number of physics steps
-    lock_step: true  # a slow computer slows the simulation instead of dropping the cameras' frames
-    # compressed_image_transport's, by topic with dots for slashes. Object ids need a lossless format.
+    state_publish_rate: 100.0  # [Hz] a whole number of physics steps
+    lock_step: true  # a slow computer slows the simulation instead of dropping frames
     marlin_v3.front_camera.image_raw.compressed.jpeg_quality: 85
     marlin_v3.down_camera.image_raw.compressed.jpeg_quality: 85
-    marlin_v3.sim.segment.image_raw.compressed.format: png
+    marlin_v3.sim.segment.image_raw.compressed.format: png  # object ids need a lossless one

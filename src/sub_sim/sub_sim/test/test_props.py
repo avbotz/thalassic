@@ -1,6 +1,3 @@
-"""The game file against what the simulator has of it: sizes and places against the meshes that it
-draws and feels, and what a new season may leave behind elsewhere in the simulator."""
-
 import xml.etree.ElementTree as ET
 from functools import lru_cache
 
@@ -20,7 +17,7 @@ BOARD, OCTAGON = "torpedoes_task/torpboard_{0}/torpboard_{0}", "octagon_task/oct
 
 @lru_cache
 def parts(mesh: str) -> list[np.ndarray]:
-    """A mesh's connected parts as points x ahead, y left, z up: the simulator's are x, right, down."""
+    """x ahead, y left, z up: the simulator's are x, right, down."""
     points = np.round(vertices(f"tasks/{mesh}.obj") * (1.0, -1.0, -1.0), 5)
     _, same = np.unique(points, axis=0, return_inverse=True)
     parent = np.arange(same.max() + 1)
@@ -41,14 +38,12 @@ def parts(mesh: str) -> list[np.ndarray]:
 
 
 def middles(mesh: str, size, tolerance=0.004) -> np.ndarray:
-    """Of the parts of that size."""
     boxes = [(part.min(0), part.max(0)) for part in parts(mesh)]
     fit = [(low + high) / 2 for low, high in boxes if np.allclose(high - low, size, atol=tolerance)]
     return np.array(sorted(map(tuple, fit)))
 
 
 def expected() -> dict[str, tuple]:
-    """By what it is: the mesh, the size of the part, and where the game file has the middle of each."""
     props = GAME.props
     path, slalom, table = props["path"], props["slalom"], props["table"]
     keypoints = GAME.gate_keypoints.items()
@@ -114,8 +109,6 @@ def test_the_boards_openings_are_round_holes_where_the_game_file_has_them(layout
 
 @pytest.mark.parametrize("prop", [GATE, SLALOM])
 def test_what_the_vehicle_passes_between_is_solid(prop):
-    """Of a mesh that is not convex the simulator only has the skin, and the frame's thin plates went
-    through that and stuck. So each part is a convex body of its own, around what is drawn there."""
     boxes = []
     for body in ET.parse(TASKS / f"{prop}.scn").getroot().iter("static"):
         mesh, origin = body.find("physical/mesh"), body.find("physical/origin")
@@ -136,20 +129,19 @@ def test_what_the_vehicle_passes_between_is_solid(prop):
 @pytest.mark.parametrize(
     "prop, mesh, height, below",
     [
-        ("gate", GATE, 0.0, -0.35),  # its bar and panels are above the vehicle
+        ("gate", GATE, 0.0, -0.35),
         ("slalom_*", SLALOM, 0.0, 1.0),
         ("torpedo_board", BOARD.format("v1"), BOARD_HEIGHT, 1.0),
         ("table", TABLE, GAME.props["table"]["height"], 1.0),
     ],
 )
 def test_missions_go_around_all_that_the_hull_could_touch(prop, mesh, height, below):
-    """Every corner of it is within one of the circles that the game file has for that."""
     circles = GAME.obstacles[prop]
     points = np.concatenate(parts(mesh)) - (0.0, 0.0, height)
     points = points[points[:, 2] < below]
     outside = [np.hypot(points[:, 0], points[:, 1] - left) - radius for left, radius, *_ in circles]
     assert np.min(outside, axis=0).max() < 0.01
-    tops = [circle[2] for circle in circles if len(circle) > 2]  # they pass over it
+    tops = [circle[2] for circle in circles if len(circle) > 2]
     assert not tops or points[:, 2].max() < tops[0] + 0.005
 
 

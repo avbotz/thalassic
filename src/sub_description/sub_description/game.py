@@ -20,7 +20,7 @@ class Role:
     name: str
     images: tuple[str, str]
     bin: str
-    openings: dict[str, str]  # by size: the art beside it
+    openings: dict[str, str]
     objects: tuple[str, str]
     basket: str
 
@@ -35,28 +35,24 @@ class Role:
 class Crate:
     art: str
     at: tuple[float, float]
-    picture: float  # height of the picture in its bottom
-    rim: float  # height of its rim
-    up: float  # the way up the picture is, from the prop's x [rad]
+    picture: float  # [m]
+    rim: float  # [m]
+    up: float  # [rad], the picture's way up, from the prop's x
 
 
 @dataclass(frozen=True)
 class Picture:
-    """On the torpedo board: the art's middle, y, z from the sheet's, and its width and height."""
-
-    at: tuple[float, float]
-    size: tuple[float, float]
+    at: tuple[float, float]  # y, z of the art's middle from the sheet's
+    size: tuple[float, float]  # width, height
 
 
 @dataclass(frozen=True)
 class Opening:
-    """On the torpedo board, `at` y, z from the sheet's middle."""
-
     role: str
-    size: str  # large or small
-    at: tuple[float, float]
+    size: str
+    at: tuple[float, float]  # y, z from the sheet's middle
     diameter: float
-    ring: float  # outside diameter of the ring printed around it
+    ring: float
 
 
 @dataclass(frozen=True)
@@ -64,10 +60,8 @@ class Game:
     name: str
     roles: dict[str, Role]
     props: dict[str, Any]
-    # What a mission goes around, by prop (slalom_*: each of them): how far to the left of its origin, its radius and, if there
-    # is a way over it, its top above the origin [m]
-    obstacles: dict[str, tuple[tuple[float, ...], ...]]
-    # Where each picture's art is on its square, by where the picture is: right, up, width, height, in sides
+    obstacles: dict[str, tuple[tuple[float, ...], ...]]  # by prop: left, radius[, top] [m]
+    # On the square it is printed on, by where that hangs: right, up, width, height, in sides
     art: dict[str, dict[str, tuple[float, float, float, float]]]
     points: dict[str, float]
     limits: dict[str, float]
@@ -76,7 +70,6 @@ class Game:
 
     @cached_property
     def role_of(self) -> dict[str, str]:
-        """The role each piece of art belongs to."""
         return {art: role.name for role in self.roles.values() for art in role.art}
 
     @cached_property
@@ -89,11 +82,9 @@ class Game:
 
     @property
     def layouts(self) -> tuple[str, ...]:
-        """The torpedo board's printed versions."""
         return tuple(self.props["torpedo_board"]["layouts"])
 
     def pictures(self, layout: str) -> dict[str, Picture]:
-        """The torpedo board's pictures."""
         return {
             art: Picture((y, z), (width, height))
             for art, (y, z, width, height) in self._layout(layout)["pictures"].items()
@@ -110,19 +101,15 @@ class Game:
 
     @cached_property
     def sizes(self) -> dict[str, float]:
-        """The measures that missions go by [m], which their trees have as @gate_lane and so on."""
+        """As mission trees have them: @gate_lane and so on [m]."""
         slalom, baskets = self.props["slalom"], self.props["table"]["baskets"]
         sizes = {
-            # From the gate's middle to a lane's
             "gate_lane": self.gate_keypoints["upper_left"][1] / 2,
-            # From a red pole to the middle of the gap beside it
             "slalom_half_gap": slalom["spacing"] / 2,
         }
-        # A row's red pole from the first one's, in the direction of travel
         for i, (x, y) in enumerate(slalom["rows"][1:], start=2):
             sizes |= {f"slalom_{i}_x": x, f"slalom_{i}_y": y}
-        # The upper opening of each size, left of the board's middle and above it: its place hardly
-        # depends on the layout
+        # The upper opening of each size, whose place hardly depends on the layout
         for size in ("large", "small"):
             upper = [
                 max((o.at for o in self.openings(layout) if o.size == size), key=lambda at: at[1])
@@ -132,7 +119,6 @@ class Game:
             sizes |= {f"hole_{size}_y": y, f"hole_{size}_z": z}
         length, width = baskets["size"]
         sizes |= {
-            # A basket's middle and its inner edge along the table, from its middle; and across it
             "basket_x": baskets["x"],
             "basket_edge": baskets["x"] - length / 2,
             "basket_half_width": width / 2,
@@ -144,7 +130,6 @@ class Game:
         return self.props["torpedo_board"]["layouts"][layout]
 
     def prop_names(self) -> tuple[str, ...]:
-        """Every prop a mission may move to."""
         rows = len(self.props["slalom"]["rows"])
         names = ["gate", "path_1", "path_2", *(f"slalom_{i + 1}" for i in range(rows))]
         for role in self.roles:
@@ -193,7 +178,6 @@ class Game:
         return game
 
     def _check(self) -> None:
-        """A name used twice or not at all would otherwise only show in the water."""
         art = [a for role in self.roles.values() for a in role.art]
         if len(set(art)) != len(art):
             raise ValueError("art shared by two roles")
@@ -231,27 +215,25 @@ def load_game(name: str = DEFAULT_GAME) -> Game:
     return Game.from_file(path)
 
 
-# Flat things, as four corners: upper left, upper right, lower right, lower left of what is on them
+# Flat things as four corners: upper left, upper right, lower right, lower left
 
 
 def hanging(middle: Point, width: float, height: float) -> np.ndarray:
-    """Across x, seen looking along it."""
     x, y, z = middle
     w, h = width / 2, height / 2
     return np.array([(x, y + w, z + h), (x, y - w, z + h), (x, y - w, z - h), (x, y + w, z - h)])
 
 
 def lying(middle: Point, width: float, height: float, up: float = 0.0) -> np.ndarray:
-    """Face up, the way up of the picture being `up` from x [rad]."""
+    """`up` is the picture's way up, from x [rad]."""
     x, y, z = middle
     c, s = math.cos(up), math.sin(up)
-    a, b = height / 2, width / 2  # up and to the left
+    a, b = height / 2, width / 2
     corners = ((a, b), (a, -b), (-a, -b), (-a, b))
     return np.array([(x + c * i - s * j, y + s * i + c * j, z) for i, j in corners])
 
 
 def art_on(square: np.ndarray, art: tuple[float, float, float, float]) -> np.ndarray:
-    """The art on the square it is printed on (Game.art)."""
     x, y, width, height = art
     right, up = square[1] - square[0], square[0] - square[3]
     middle = square.mean(axis=0) + x * right + y * up

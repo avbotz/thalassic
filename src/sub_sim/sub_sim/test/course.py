@@ -1,5 +1,3 @@
-"""Scenarios as sim_launch.py renders them, and what the simulator makes of them."""
-
 import math
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -16,13 +14,11 @@ from sub_sim.randomize_locs import randomize_scenario_locations, truth_file
 from sub_sim.truth import Placed, Truth
 
 DATA = Path(__file__).parents[1] / "data"
-FULL = ["A1", "C2", "D1", "semi_A", "M1", "M2", "M3", "M4"]  # with a torpedo board and an octagon
-# One dock for each way that the props are placed
+FULL = ["A1", "C2", "D1", "semi_A", "M1", "M2", "M3", "M4"]
 PLACES = [*FULL, "practice_B1", "practice_B2"]
 
 
 def render(course="D1", seed=0, conditions="ideal", robot=None, **options) -> tuple[Path, Truth]:
-    """The scenario and its truth. Without a `robot` it includes none that exists."""
     limits = Conditions.load(conditions)
     drawn = {"errors": limits.draw(f"{course} {seed}"), "conditions": conditions}
     scenario = randomize_scenario_locations(
@@ -41,7 +37,6 @@ def with_robot(**pose) -> str:
 
 
 def includes(scenario: Path) -> list[tuple[str, dict[str, str]]]:
-    """Each file that it includes, and with which arguments."""
     return [
         (include.get("file"), {arg.get("name"): arg.get("value") for arg in include.iter("arg")})
         for include in ET.parse(scenario).getroot().iter("include")
@@ -56,16 +51,14 @@ def vertices(mesh: str) -> np.ndarray:
 
 @dataclass
 class Solid:
-    """Something of a prop, or that has to be free around it."""
-
     prop: Placed
-    outline: np.ndarray  # x, y in the simulator's world, as seen from above
-    low: np.ndarray  # x, y, z of its box there
+    outline: np.ndarray  # x, y in the simulator's world, from above
+    low: np.ndarray  # x, y, z there
     high: np.ndarray
 
     @classmethod
     def of(cls, prop: Placed, points: np.ndarray) -> "Solid":
-        """`points` are in the prop's own frame: x, right, down."""
+        """`points` are in the prop's frame: x, right, down."""
         c, s = math.cos(prop.yaw), math.sin(prop.yaw)
         points = points @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]]) + (prop.x, prop.y, prop.z)
         outline = cv2.convexHull(points[:, :2].astype(np.float32))
@@ -90,7 +83,7 @@ def solids(prop: Placed) -> list[Solid]:
                 continue
             origin = [float(v) for v in body.find("physical/origin").get("xyz").split()]
             points = vertices(mesh.get("filename")) + origin
-        else:  # a post, which stands on its origin
+        else:
             radius, height = (float(body.find("dimensions").get(k)) for k in ("radius", "height"))
             points = np.array(
                 [

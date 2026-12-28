@@ -1,6 +1,3 @@
-"""The referee against the handbook: what each deed is worth, how little of it is not enough, and that
-a whole run is worth the best of its deeds, however it was seen."""
-
 import math
 import random
 import re
@@ -45,7 +42,6 @@ as_drawn = lru_cache(nominal_truth)
 
 
 def pilot(truth: Truth | None = None, side=1, gate_passed=False, **seen) -> Pilot:
-    """In front of a referee of its own, released at the dock."""
     truth = truth or as_drawn("D1")
     pilot = Pilot(None, truth, side, **seen)
     pilot.judge = Referee(truth, GAME, VEHICLE, pilot.role, gate_passed)
@@ -77,7 +73,7 @@ def test_the_log_explains_what_a_deed_is_worth(deed):
 
 INSIDE = P["octagon_surface"]
 HIT = P["torpedo_any"]
-# By what: how it is flown, just enough and what that earns, and a bit too little and what it earns
+# How it is flown; just enough, and what that earns; a bit too little, and what that earns
 LIMITS = {
     # The hull is 36 cm wide to each side of base_link, and 38 cm high above it
     "clear of the gate's leg": (gate, (1.05, CONTROLLED), (1.09, P["gate"])),
@@ -87,7 +83,7 @@ LIMITS = {
     "below a row's top": (lambda z: row(1, 0.7, z), (0.64, ROW + DEPTH), (0.68, ROW)),
     "above a row's lower end": (lambda z: row(1, 0.7, z), (-0.81, ROW + DEPTH), (-0.85, ROW)),
     "in a crate": (lambda x: marker(x=x), (0.158, P["bin_correct"]), (0.178, 0)),
-    # A torpedo is 8 mm thick to each side; its fins stand out further, and may brush the rim
+    # A torpedo is 8 mm thick to each side, and its fins may brush the rim
     "through the large opening": (
         lambda y: shot("large", y=y, nose=0.2),
         (0.0525, HIT),
@@ -133,9 +129,6 @@ def test_how_little_is_not_enough(what):
         assert sum(tasks(p).values()) == points, f"{much}: {log(p)}"
 
 
-# The gate
-
-
 def half_way_and_back(p: Pilot) -> None:
     p.jump(p.props["gate"] @ at(-1.0, 0.7, -1.0))
     p.go(p.props["gate"] @ at(0.3, 0.7, -1.0), p.props["gate"] @ at(-1.0, 0.7, -1.0))
@@ -164,7 +157,7 @@ def other_tasks(p: Pilot) -> None:
         (lambda p: p.through("gate", 0.7, -1.0, back=True), 0.0, "through the gate the wrong way"),
         (half_way_and_back, 0.0, ""),
         (turn_to_it_after_the_coin, 0.0, ""),
-        (turn_before_it, 4 * YAW, ""),  # which counts once the vehicle is through
+        (turn_before_it, 4 * YAW, ""),
         (other_tasks, 0.0, ""),
     ],
 )
@@ -178,11 +171,8 @@ def test_nothing_scores_before_the_gate(before, extra, says):
     assert tasks(p) == {"gate": CONTROLLED + P["coin_flip"] + extra}
     assert p.judge.report()["role"] == p.role
     assert says in log(p)
-    p.go(p.props["gate"] @ at(-1.0, 0.7 * side, -1.0))  # straight back, without having been away
+    p.go(p.props["gate"] @ at(-1.0, 0.7 * side, -1.0))
     assert "home" not in tasks(p)
-
-
-# Whole runs
 
 
 def finish(p: Pilot) -> None:
@@ -207,7 +197,6 @@ PAIRS_OF_RUNS = 8
 
 
 def dealt(deeds: list[Deed], copies: int, seed: int) -> list[list[Deed]]:
-    """The two hands of a pair of runs, of a pack that goes round all of them: each deed is done."""
     pack = deeds * copies
     random.Random(1).shuffle(pack)
     return [pack[2 * seed + n :: 2 * PAIRS_OF_RUNS] for n in range(2)]
@@ -215,8 +204,6 @@ def dealt(deeds: list[Deed], copies: int, seed: int) -> list[list[Deed]]:
 
 @pytest.mark.parametrize("seed", range(PAIRS_OF_RUNS))
 def test_a_run_is_worth_the_best_of_its_deeds(seed):
-    """In any order, on any course, for either role, however often and late the samples come, and
-    whatever was done in the run before. After its end nothing is earned."""
     chance = random.Random(seed)
     pinger = chance.choice(("random", "off"))
     _, truth = render(chance.choice(COURSES), seed, "pool", pinger=pinger)
@@ -224,11 +211,10 @@ def test_a_run_is_worth_the_best_of_its_deeds(seed):
     samples |= {"lost": chance.choice((0.0, 0.05)), "swing": 0.08}
     p = pilot(truth, chance.choice((1, -1)), **samples)
     story = [f"{truth.course}, seed {seed}, {p.role} on side {p.side}, {samples}"]
-    # What the simulator cannot reload: some of it is used in the first run, and the rest in the second
     cargo = [hand[0] for hand in (*dealt(MARKERS, 4, seed), *dealt(TORPEDOES, 2, seed))]
     chance.shuffle(cargo)
     used = chance.randint(0, 4)
-    for number, hand in enumerate(dealt(DEEDS, 3, seed), start=2):  # 1 began at the dock
+    for number, hand in enumerate(dealt(DEEDS, 3, seed), start=2):
         deeds = [*hand, *(cargo[:used] if number == 2 else cargo[used:])]
         chance.shuffle(deeds)
         p.judge.kill_switch(p.time, True)
@@ -244,7 +230,7 @@ def test_a_run_is_worth_the_best_of_its_deeds(seed):
         at_the_end = p.judge.report()
         story.append(ended)
         if ended != "killed":
-            p.judge.kill_switch(p.time, False)  # said again, which releases nothing
+            p.judge.kill_switch(p.time, False)
         for deed in chance.sample(DEEDS, 2):
             story.append(f"too late: {deed.what}")
             deed.fly(p)
@@ -254,7 +240,6 @@ def test_a_run_is_worth_the_best_of_its_deeds(seed):
 
 
 def pinger_points(deeds: list[Deed], truth: Truth) -> dict[str, float]:
-    """For the random one: only if the task that it was on at first is the first of the two to score."""
     names = {"torpedoes": "torpedo_board", "octagon": "octagon"}
     scored = [names.get(what.split()[0]) for deed in deeds for what in deed.earns]
     order = list(dict.fromkeys(filter(None, scored)))
@@ -278,14 +263,10 @@ def test_the_time_left_counts_once_the_three_tasks_have_scored():
         assert tasks(p).get("time", 0.0) == pytest.approx(expected, abs=0.1), missing
 
 
-# How a run begins and ends
-
-
 BLOWN_UP = "the simulation blew up"
 
 
 def bob(p: Pilot, seconds: float) -> None:
-    """Afloat, its top up to 5 cm under and out again."""
     x, y, _ = p.pose.xyz
     for i in range(round(seconds / p.dt)):
         z = -0.345 + 0.085 * math.cos(math.tau * i * p.dt / 5.5)
@@ -303,7 +284,6 @@ def dive_and_rise(p: Pilot) -> None:
 
 
 def rise_after_a_release_under_water(p: Pilot) -> None:
-    """Killed on the way it floats up, with no diver to take it back to the dock."""
     p.go(p.pose @ at(1.0, 0.0, -0.9))
     p.judge.kill_switch(p.time, True)
     p.release()
@@ -319,7 +299,6 @@ def rise_after_a_release_under_water(p: Pilot) -> None:
         ("it leaves the start afloat", lambda p: drift_away(p, 2.5), "left the start afloat"),
         ("it comes up again", dive_and_rise, "surfaced outside the octagon"),
         ("it is released under water", rise_after_a_release_under_water, ""),
-        # A pole between the hull and a torpedo once threw the vehicle out of the water
         ("it is thrown", lambda p: p.go(p.pose @ at(0.5, 0.0), speed=3.0), BLOWN_UP),
         ("it is whirled", lambda p: [p.tick(p.pose @ at(0, 0, yaw=0.08)) for _ in "ab"], BLOWN_UP),
         (

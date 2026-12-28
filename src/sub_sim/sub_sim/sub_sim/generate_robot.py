@@ -1,9 +1,7 @@
-"""Renders a vehicle's Stonefish model (sub_description's vehicles/<name>/stonefish/layout.scn.j2)."""
-
 import csv
 import math
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
@@ -12,7 +10,7 @@ from jinja2 import Environment, StrictUndefined
 from sub_description.vehicle import Transform, Vehicle
 from sub_sim.truth import EXACT, Errors, at, turned
 
-# Tuned to real Woollett footage
+# Tuned to real Woollett footage: [EV], and gains (red, green, blue) or None for as rendered
 DEFAULT_CAMERA_LOOK = {"exposure_compensation": -0.7, "white_balance": None}
 
 # [m] from its tail, where a torpedo is the thickest
@@ -20,8 +18,6 @@ TORPEDO_MIDDLE = 0.065
 
 
 def thrust_curve() -> dict[str, str]:
-    """sub_control's data/t200_thrust.csv as the template takes it, space separated: `commands`,
-    supply `voltages` [V], and the `forces` [N] of every voltage one after another."""
     path = Path(get_package_share_directory("sub_control")) / "data" / "t200_thrust.csv"
     with open(path, newline="") as f:
         rows = list(csv.reader(line for line in f if not line.startswith("#")))
@@ -34,19 +30,18 @@ def thrust_curve() -> dict[str, str]:
 
 
 def true_frames(vehicle: Vehicle, errors: Errors) -> dict[str, Transform]:
-    """Each frame's pose in base_link_ned: the cameras' and the torpedoes' as they really are, which
-    the vehicle does not know."""
+    """In base_link_ned."""
     middle = at(TORPEDO_MIDDLE, 0.0)
 
     def shot(left: float, up: float) -> Transform:
-        """x is along the tube, y to its right, z down. Turned about its middle: about their tails the
-        two, which lie 4 mm apart, would push into each other, and one gets stuck."""
+        """Turned about its middle: about their tails the two jam."""
         turn = turned(0.0, errors.tubes_up + up, -errors.tubes_left - left)
         return middle @ turn @ middle.inverse()
 
     off = {
         "front_camera_optical": turned(errors.front_x, errors.front_y, errors.front_z),
         "down_camera_optical": turned(errors.down_x, errors.down_y, errors.down_z),
+        "dvl_link": turned(0.0, 0.0, errors.dvl_turn),
         "torpedo_0_link": shot(errors.shot_0_left, errors.shot_0_up),
         "torpedo_1_link": shot(errors.shot_1_left, errors.shot_1_up),
     }
@@ -71,19 +66,12 @@ def render_robot_scenario(
     camera_look: Mapping = DEFAULT_CAMERA_LOOK,
     errors: Errors = EXACT,
 ) -> Path:
-    """The vehicle's Stonefish model at a pose (in the world, NED).
-
-    Stonefish without a GPU takes no scenario with `cameras`. `camera_look` is the front camera's
-    `exposure_compensation` [EV] and `white_balance` gains (red, green, blue; None: as rendered), which
-    remora varies for the pictures that it trains with. The
-    template's world_pose() places a free body that starts attached to the robot: `pose` in
-    base_link_ned, then turned by `rpy` in its own frame.
-    """
+    """At a pose in the world (NED). Without a GPU Stonefish takes no `cameras`."""
     robot_template_file = vehicle.directory / "stonefish" / "layout.scn.j2"
     robot = Transform.from_xyz_rpy((x, y, z), (roll, pitch, yaw))
 
-    def world_pose(pose: Transform, rpy: Sequence[float] = (0.0, 0.0, 0.0)) -> Transform:
-        return robot @ pose @ Transform.from_xyz_rpy((0.0, 0.0, 0.0), tuple(rpy))
+    def world_pose(pose: Transform) -> Transform:
+        return robot @ pose
 
     template = Environment(undefined=StrictUndefined).from_string(robot_template_file.read_text())
 
@@ -97,8 +85,9 @@ def render_robot_scenario(
         yaw=yaw,
         vehicle=vehicle,
         frames=true_frames(vehicle, errors),
+        errors=errors,
         meshes=(vehicle.directory / "meshes").as_posix(),
-        world_pose=world_pose,
+        world_pose=robot.__matmul__,
         segmentation_camera=segmentation_camera and cameras,
         depth_camera=depth_camera and cameras,
         cameras=cameras,

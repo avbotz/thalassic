@@ -4,14 +4,14 @@
     <look name="gate" gray="$(arg gray)" roughness="0.1" texture="tasks/gate_task/gate/gate.png" />
   </looks>
 
-  <!-- Each part is a body of its own, and convex: solid, as slalom.scn's poles are -->
+  <!-- Each part is a body of its own, and convex: a mesh that is not is only a skin -->
   <static name="gate" type="model">
     <physical>
       <mesh filename="tasks/gate_task/gate/gate_bar_collision.obj" scale="1.0" convex="true" />
       <origin xyz="0 0 0" rpy="0 0 0" />
     </physical>
-    <!-- All of it. gate.obj has Survey & Repair left of the way through (+x); gate_swapped.obj swaps
-         them. Blank from behind, as the real one -->
+    <!-- gate.obj has Survey and Repair left of the way through (+x); gate_swapped.obj swaps them. Blank from
+         behind, as the real one -->
     <visual>
       <mesh filename="tasks/gate_task/gate/$(arg visual)" scale="1.0" />
       <origin xyz="0 0 0" rpy="0 0 0" />

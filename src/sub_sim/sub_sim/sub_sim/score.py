@@ -12,13 +12,10 @@ where it stopped.
 """
 
 import argparse
-import contextlib
-import ctypes
+import itertools
 import json
 import math
-import os
 import random
-import re
 import shutil
 import signal
 import statistics
@@ -26,8 +23,6 @@ import subprocess
 import sys
 import threading
 import time
-import uuid
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -35,19 +30,19 @@ from pathlib import Path
 
 import yaml
 
-from sub_description.domain import own_domain
+from sub_common.domain import own_domain
 from sub_description.vehicle import load_vehicle
 from sub_sim.conditions import Conditions, pretended
-from sub_sim.referee import BLEW_UP
+from sub_sim.processes import launched
+from sub_sim.referee import BLEW_UP, clock
 
-START_TIMEOUT = 90.0  # [s] for the simulator's first odometry
-STALL_TIMEOUT = 30.0  # [s] without simulated progress
-# What ros2 launch says of a node that died, and sub_mission_restart of a mission that died in a run
-DIED = re.compile("process has died|Starting the mission again")
-MARK = "SUB_SIM_SCORE_RUN"  # in the environment of all that a run starts
+START_TIMEOUT = 90.0  # [s]
+STALL_TIMEOUT = 30.0  # [s]
+NODE_DIED = "process has died"
 TASKS = ("gate", "slalom", "bins", "torpedoes", "octagon", "home", "pinger", "time")
-ENOUGH = 24  # runs, before their mean and their worst say what to expect
-LIBC = ctypes.CDLL(None)  # loaded before any fork
+KEPT = ("score", "tasks", "time", "ended", "touched", "held")
+KEPT += ("real_time_factor", "events", "start", "errors")
+ENOUGH_RUNS = 24
 
 
 @dataclass(frozen=True)
@@ -63,124 +58,69 @@ class Run:
 
 
 class Broken(Exception):
-    """The run says nothing about the mission."""
+    pass
 
 
 def runs_of(args: argparse.Namespace) -> list[Run]:
-    runs = []
-    for seed in args.seeds:
-        for course in args.courses:
-            for role in args.roles:
-                flip = args.coin_flip
-                if flip == "random":
-                    flip = random.Random(f"{course} {role} {seed}").choice(("heads", "tails"))
-                runs.append(Run(course, role, seed, flip))
-    return runs
+    def coin(course: str, role: str, seed: int) -> str:
+        if args.coin_flip != "random":
+            return args.coin_flip
+        return random.Random(f"{course} {role} {seed}").choice(("heads", "tails"))
+
+    return [
+        Run(course, role, seed, coin(course, role, seed))
+        for seed, course, role in itertools.product(args.seeds, args.courses, args.roles)
+    ]
 
 
-def interrupted_with_us() -> None:
-    """In the child: SIGINT when we die, however we do, so that launch still stops its nodes. As a
-    script's background job we ignore it, and it would inherit that."""
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
-    pr_set_pdeathsig = 1
-    LIBC.prctl(pr_set_pdeathsig, signal.SIGINT)
+class Progress:
+    """By the clock on sim_referee's reports. Times are on the wall [s]."""
 
+    def __init__(self, timeout: float):
+        self._timeout = timeout
+        self._began = self._moved = time.monotonic()
+        self._first: tuple[float, float] | None = None  # wall, simulated
+        self._simulated = -math.inf
 
-def marked(mark: str) -> list[int]:
-    """The processes a run started that still exist, wherever they went."""
-    pids = []
-    for environ in Path("/proc").glob("[0-9]*/environ"):
-        with contextlib.suppress(OSError):  # gone, or not ours
-            if f"{MARK}={mark}".encode() in environ.read_bytes():
-                pids.append(int(environ.parent.name))
-    return pids
+    def note(self, now: float, simulated: float) -> None:
+        if simulated > self._simulated:
+            self._simulated, self._moved = simulated, now
+            self._first = self._first or (now, simulated)
 
+    def real_time_factor(self, now: float) -> float | None:
+        wall = now - self._first[0]
+        return round((self._simulated - self._first[1]) / wall, 2) if wall > 0.0 else None
 
-def stop(process: subprocess.Popen, mark: str) -> None:
-    """SIGINT is what ros2 launch stops its nodes on; whatever is left after that is ended by
-    hand."""
-    if process.poll() is None:
-        process.send_signal(signal.SIGINT)
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            process.wait(timeout=20.0)
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        deadline = time.monotonic() + 5.0
-        for pid in marked(mark):
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, sig)
-        while marked(mark) and time.monotonic() < deadline:
-            time.sleep(0.1)
-            process.poll()  # reaps it
-    process.wait()
-
-
-@contextlib.contextmanager
-def launched(
-    command: list[str], folder: Path, domain: int
-) -> Iterator[tuple[subprocess.Popen, Path]]:
-    """The process and its log. Nothing it started outlives this."""
-    mark, scratch, log = uuid.uuid4().hex, folder / "tmp", folder / "launch.log"
-    scratch.mkdir(parents=True, exist_ok=True)
-    env = {
-        **os.environ,
-        MARK: mark,
-        "ROS_DOMAIN_ID": str(domain),
-        "ROS_LOG_DIR": str(folder / "ros"),
-        "TMPDIR": str(scratch),
-        "PYTHONUNBUFFERED": "1",
-    }
-    with open(log, "wb") as out:
-        process = subprocess.Popen(
-            command,
-            stdin=subprocess.DEVNULL,
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            env=env,
-            start_new_session=True,  # Ctrl-C is for us: we stop it in order
-            preexec_fn=interrupted_with_us,
-        )
-        try:
-            yield process, log
-        finally:
-            stop(process, mark)
-            shutil.rmtree(scratch, ignore_errors=True)
+    def fail_if_stuck(self, now: float) -> None:
+        if self._first is None and now - self._began > START_TIMEOUT:
+            raise Broken(f"no odometry in {START_TIMEOUT:.0f} s")
+        if self._first and now - self._moved > STALL_TIMEOUT:
+            at = f"at {self._simulated:.0f} s"
+            raise Broken(f"no simulated progress for {STALL_TIMEOUT:.0f} s, {at}")
+        if now - self._began > self._timeout:
+            raise Broken(f"not over after {self._timeout:.0f} s")
 
 
 def watch(
     process: subprocess.Popen, log: Path, scores: Path, timeout: float, stopping: threading.Event
 ) -> dict:
-    """sim_referee's report once the run is over, with the real-time factor."""
-    began = moved = time.monotonic()
-    first: tuple[float, float] | None = None  # wall and simulated time of the first report
-    simulated, read = -math.inf, 0
-    while not stopping.wait(0.1):
-        now = time.monotonic()
-        with open(log, errors="replace") as lines:
-            lines.seek(read)
-            for line in lines:
-                if DIED.search(line):
+    progress = Progress(timeout)
+    with open(log, errors="replace") as new_lines:
+        while not stopping.wait(0.1):
+            now = time.monotonic()
+            for line in new_lines:
+                if NODE_DIED in line:
                     raise Broken(line.strip())
-            read = lines.tell()
-        report = json.loads(scores.read_text()) if scores.exists() else None
-        if report and report["clock"] > simulated:
-            simulated, moved = report["clock"], now
-            first = first or (now, simulated)
-        if report and report["state"] == "over":
-            if report["ended"].startswith(BLEW_UP):
-                raise Broken(f"{report['ended']} after {report['time']:.0f} s")
-            wall, start = now - first[0], first[1]
-            report["real_time_factor"] = (
-                round((simulated - start) / wall, 2) if wall > 0.0 else None
-            )
-            return report
-        if process.poll() is not None:
-            raise Broken(f"the launch ended by itself ({process.returncode})")
-        if first is None and now - began > START_TIMEOUT:
-            raise Broken(f"no odometry in {START_TIMEOUT:.0f} s")
-        if first and now - moved > STALL_TIMEOUT:
-            raise Broken(f"no simulated progress for {STALL_TIMEOUT:.0f} s, at {simulated:.0f} s")
-        if now - began > timeout:
-            raise Broken(f"not over after {timeout:.0f} s")
+            if scores.exists():
+                report = json.loads(scores.read_text())
+                progress.note(now, report["clock"])
+                if report["state"] == "over":
+                    if report["ended"].startswith(BLEW_UP):
+                        raise Broken(f"{report['ended']} after {report['time']:.0f} s")
+                    return {**report, "real_time_factor": progress.real_time_factor(now)}
+            if process.poll() is not None:
+                raise Broken(f"the launch ended by itself ({process.returncode})")
+            progress.fail_if_stuck(now)
     raise KeyboardInterrupt
 
 
@@ -193,7 +133,6 @@ class Batch:
         self._lock = threading.Lock()
 
     def done(self) -> dict[str, dict]:
-        """The results there are by the runs' names, a later one replacing an earlier."""
         if not self.results.exists():
             return {}
         lines = self.results.read_text().splitlines()
@@ -212,7 +151,6 @@ class Batch:
             "conditions": args.conditions,
             "realtime_factor": args.realtime_factor,
             "score_dir": folder,
-            # Nobody watches
             "foxglove_port": 0,
             "groot_port": 0,
         }
@@ -235,27 +173,21 @@ class Batch:
             return watch(process, log, folder / "score.json", self.args.timeout, self.stopping)
 
     def execute(self, run: Run) -> None:
-        began, broken = time.monotonic(), []
-        for attempt in (1, 2):
-            folder = self.out / (run.name if attempt == 1 else f"{run.name}_again")
+        began, broken, report = time.monotonic(), [], None
+        while report is None and len(broken) < 2:
+            folder = self.out / (f"{run.name}_again" if broken else run.name)
             try:
                 report = self.attempt(run, folder)
             except Broken as why:
                 broken.append(str(why))
-                self.say(f"{run.name}: {why}" + (", trying again" if attempt == 1 else ""))
-                continue
-            kept = ("score", "tasks", "time", "ended", "touched", "held")
-            kept += ("real_time_factor", "events", "start", "errors")
-            result = {k: report[k] for k in kept} | {"took": report["role"]}
-            break
-        else:
-            result = {}
-        result = {"name": run.name, **result, **asdict(run), "broken": broken}
+                self.say(f"{run.name}: {why}" + (", trying again" if len(broken) == 1 else ""))
+        found = {**{k: report[k] for k in KEPT}, "took": report["role"]} if report else {}
+        result = {"name": run.name, **found, **asdict(run), "broken": broken}
         result["wall"] = round(time.monotonic() - began, 1)
         # At once: whatever ends this process leaves whole lines
         with self._lock, open(self.results, "ab", buffering=0) as lines:
             lines.write(json.dumps(result).encode() + b"\n")
-        self.say(row(result) if "score" in result else f"{run.name}: gave up")
+        self.say(row(result) if report else f"{run.name}: gave up")
 
     def say(self, text: str) -> None:
         with self._lock:
@@ -272,12 +204,8 @@ class Batch:
                 for future in running:
                     future.result()
             except BaseException:
-                self.stopping.set()  # the rest stop what they launched
+                self.stopping.set()
                 raise
-
-
-def clock(seconds: float) -> str:
-    return f"{int(seconds // 60)}:{int(seconds % 60):02d}"
 
 
 def header() -> str:
@@ -297,7 +225,6 @@ def row(result: dict) -> str:
 
 
 def summary(results: list[dict]) -> dict:
-    """Of the runs that scored, and what became of the others."""
     scored = [result for result in results if "score" in result]
     scores = [result["score"] for result in scored]
     if not scores:
@@ -335,8 +262,10 @@ def print_summary(results: list[dict], total: dict, assumed: str) -> None:
             f"{total['worst_tenth']:g}, worst {total['worst']:g}, best {total['best']:g}, spread "
             f"{total['spread']:g}"
         )
-        if total["runs"] < ENOUGH:
-            print(f"  too few to say what to expect: that takes {ENOUGH}, over several courses")
+        if total["runs"] < ENOUGH_RUNS:
+            print(
+                f"  too few to say what to expect: that takes {ENOUGH_RUNS}, over several courses"
+            )
         print(
             f"  held by something in {total['held']}, cut short during a task in "
             f"{total['cut_short']}, touched something in {total['touched']}"
@@ -351,7 +280,6 @@ def print_summary(results: list[dict], total: dict, assumed: str) -> None:
 
 
 def print_comparison(results: list[dict], other: Path, ours: dict) -> None:
-    """Run by run: what the props and the noise make of a score is then mostly the same in both."""
     about = other.with_name("batch.json")
     theirs = json.loads(about.read_text()) if about.exists() else {}
     if changed := [name for name in ours if theirs and theirs.get(name) != ours[name]]:
@@ -422,7 +350,6 @@ def parse(argv: list[str]) -> argparse.Namespace:
         parser.error("that makes no runs: seed 0 alone is --seeds 1, or --seeds 0,")
     if bad := [argument for argument in args.launch_arguments if ":=" not in argument]:
         parser.error(f"not name:=value: {' '.join(bad)}")
-    # They would be told to the launch, and not to who reads the table
     for name in ("mission", "pinger", "conditions"):
         if any(argument.startswith(f"{name}:=") for argument in args.launch_arguments):
             parser.error(f"say --{name} instead of {name}:=")
@@ -433,15 +360,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
 
 
 def settings(args: argparse.Namespace) -> dict:
-    """What a score is made with besides the runs themselves, as JSON gives it back. Two scores compare
-    if they have the same."""
     given = dict(argument.split(":=", 1) for argument in args.launch_arguments)
     vehicle = load_vehicle()
     conditions = Conditions.load(args.conditions, given)
     told = {
         "mission": args.mission,
         "pinger": args.pinger,
-        # Recorded or not, a run is the same
         "launch_arguments": [
             argument for argument in args.launch_arguments if not argument.startswith("record:=")
         ],
@@ -454,11 +378,22 @@ def settings(args: argparse.Namespace) -> dict:
 
 
 def described(settings: dict) -> str:
-    """For people, above the scores."""
     text = yaml.safe_dump(settings, sort_keys=False, default_flow_style=None)
     if settings["pretended"]:
         text += f"as if it had {', '.join(settings['pretended'])}, WHICH IS NOT FITTED\n"
     return text
+
+
+def claim(out: Path, assumed: dict) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    about = out / "batch.json"
+    if about.exists() and json.loads(about.read_text()) != assumed:
+        sys.exit(f"{out} holds a batch with other settings: {about.read_text()}")
+    about.write_text(json.dumps(assumed))
+
+
+def interrupt(*_) -> None:
+    raise KeyboardInterrupt
 
 
 def main() -> None:
@@ -467,19 +402,11 @@ def main() -> None:
         assumed = settings(args)
     except ValueError as wrong:
         sys.exit(str(wrong))
-    args.out.mkdir(parents=True, exist_ok=True)
-    batch, about = Batch(args), args.out / "batch.json"
-    if about.exists() and json.loads(about.read_text()) != assumed:
-        sys.exit(f"{args.out} holds a batch with other settings: {about.read_text()}")
-    about.write_text(json.dumps(assumed))
-
-    def interrupt(*_):
-        raise KeyboardInterrupt
-
+    claim(args.out, assumed)
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupt)
 
-    runs = runs_of(args)
+    batch, runs = Batch(args), runs_of(args)
     done = batch.done()
     left = [run for run in runs if "score" not in done.get(run.name, {})]
     print(described(assumed))

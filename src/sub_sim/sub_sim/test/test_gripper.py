@@ -1,5 +1,3 @@
-"""What the octagon's objects are worth to a vehicle with a gripper, by the handbook."""
-
 import numpy as np
 import pytest
 from pilot import GAME, VEHICLE, Pilot
@@ -14,8 +12,6 @@ FROM_GRASP = at(*(-distance for distance in GRASP))
 
 
 class Gripper(Pilot):
-    """SURVEY's, past the gate."""
-
     def __init__(self):
         truth = nominal_truth("D1")
         super().__init__(Referee(truth, GAME, VEHICLE, "SURVEY", gate_passed=True), truth)
@@ -32,7 +28,6 @@ class Gripper(Pilot):
             self.judge.object(name, self.time, place)
 
     def deliver(self, name: str, role: str) -> None:
-        """From the table over the surface to a basket."""
         self.jump(at(*self.objects[name]) @ FROM_GRASP)
         self.held = name
         self.surface(45.0)
@@ -68,8 +63,6 @@ CARRIED = P["octagon_with_object"] + P["octagon_drop_object"]
     ],
 )
 def test_objects_in_the_baskets(delivered, pictures, turned, turns):
-    """The turns are to tell how many there are, and so is the picture that it surfaces before: the
-    second of `pictures`, as the first is only the role's."""
     gripper = Gripper()
     gripper.turn(360)
     assert gripper.earned() == 0.0

@@ -1,6 +1,3 @@
-"""The batch runner against a pretend `ros2 launch`: what it makes of runs that end, break, hang or are
-interrupted, and that nothing is left running."""
-
 import contextlib
 import json
 import os
@@ -19,8 +16,7 @@ from pilot import VEHICLE
 from sub_description.vehicle import Actuators
 from sub_sim import score
 
-# Plays `ros2 launch`: reports a run after a while, or fails, as $FAKE says of each course's tries. It
-# starts a child in a session of its own that ignores SIGINT, as a hung node would.
+# Does as $FAKE says of each course's tries; its child ignores SIGINT, as a hung node would
 FAKE_ROS2 = """
     import json, os, subprocess, sys, time
     from pathlib import Path
@@ -49,7 +45,7 @@ FAKE_ROS2 = """
     if how == "a node dies":
         print("[ERROR] [sub_control-4]: process has died [pid 7, exit code -11]", flush=True)
     if how == "the mission dies":
-        print("[restart-8] [WARN] [1.2]: Starting the mission again (1 of 3).", flush=True)
+        print("[ERROR] [mission-8]: process has died [pid 8, exit code -6]", flush=True)
     if how == "exits":
         sys.exit(3)
     if how in ("a node dies", "the mission dies", "is silent"):
@@ -65,14 +61,12 @@ FAKE_ROS2 = """
 
 @pytest.fixture
 def batch(tmp_path, monkeypatch):
-    """Runs the command in this process with the pretend ros2; gives its exit status."""
     folder = tmp_path / "bin"
     folder.mkdir()
     monkeypatch.setenv("HOME", str(tmp_path))
     (folder / "ros2").write_text(f"#!{sys.executable}\n" + textwrap.dedent(FAKE_ROS2))
     (folder / "ros2").chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
-    # Whatever is fitted to the real one by now
     vehicle = replace(VEHICLE, devices={}, actuators=Actuators(2, 2, False))
     monkeypatch.setattr(score, "load_vehicle", lambda: vehicle)
 
@@ -102,7 +96,7 @@ def results(out: Path) -> dict[str, dict]:
 
 
 BROKEN = {
-    "A1": (["the mission dies"], "Starting the mission again"),
+    "A1": (["the mission dies"], "[mission-8]: process has died"),
     "A2": (["a node dies"], "[sub_control-4]: process has died"),
     "B2": (["exits"], "the launch ended by itself (3)"),
     "C1": (["blows up"], "the simulation blew up after 61 s"),
@@ -110,7 +104,6 @@ BROKEN = {
 
 
 def test_a_batch_counts_the_runs_that_say_something_about_the_mission(batch, out, capsys):
-    """One that breaks is tried once more, and then told apart."""
     fine = {"C2": ["a node dies", "ends"], "D1": ["is held"], "D2": ["is cut short"]}
     courses = {**{course: tries for course, (tries, _) in BROKEN.items()}, **fine}
     named = ",".join(courses)
@@ -125,7 +118,7 @@ def test_a_batch_counts_the_runs_that_say_something_about_the_mission(batch, out
     run = found["D1_SURVEY_3_none"]
     assert (run["score"], run["ended"], run["broken"]) == (1030.0, "mission finished", [])
     assert (run["start"], run["errors"]) == ({"x": 1.0}, {"bearing": 3})
-    assert 1.0 < run["real_time_factor"] <= 8.0 / 0.1  # 8 s in no less than it takes to look twice
+    assert 1.0 < run["real_time_factor"] <= 8.0 / 0.1
 
     total = json.loads((out / "summary.json").read_text())
     assert (total["runs"], total["mean"], total["worst"]) == (3, 1030.0, 1030.0)
@@ -148,7 +141,7 @@ def test_a_batch_counts_the_runs_that_say_something_about_the_mission(batch, out
     ],
 )
 def test_a_run_that_hangs_is_given_up(batch, out, monkeypatch, how, limit, why):
-    monkeypatch.setattr(score, limit, 0.4)  # [s] on the wall
+    monkeypatch.setattr(score, limit, 0.4)  # [s]
     assert batch(D1=[how]) == 2
     [run] = results(out).values()
     assert run["broken"] == [why, why]
@@ -156,13 +149,13 @@ def test_a_run_that_hangs_is_given_up(batch, out, monkeypatch, how, limit, why):
 
 def test_who_asks_for_nothing_gets_a_pool_and_is_told_what_it_assumes(batch, tmp_path, capsys):
     assert batch("--pinger", "random", "grabber:=true", out=None) == 0
-    [out] = (tmp_path / ".ros" / "score").iterdir()  # at home
+    [out] = (tmp_path / ".ros" / "score").iterdir()
     arguments = json.loads((out / "D1_SURVEY_0_none" / "arguments.json").read_text())
     expected = {"headless": "true", "mission": "competition", "course": "D1", "seed": "0"}
     expected |= {"conditions": "pool", "pinger": "random", "grabber": "true"}
     assert expected.items() <= arguments.items()
     shown = capsys.readouterr().out
-    for part in shown.split("runs to go"):  # what people copy is the table at the end
+    for part in shown.split("runs to go"):
         assert "  name: pool\n" in part
         assert "as if it had grabber, WHICH IS NOT FITTED" in part
 
@@ -175,10 +168,9 @@ def test_it_carries_on_where_it_stopped_and_compares(batch, out, tmp_path, capsy
     asked = ("--courses", "D1,A1", "--seeds", "2", "--jobs", "3", "--min-score")
     assert batch(*asked, "1005", "--against", str(before)) == 0
     names = [json.loads(line)["name"] for line in (out / "results.jsonl").read_text().splitlines()]
-    assert names.count("D1_SURVEY_0_none") == 1  # not again
+    assert names.count("D1_SURVEY_0_none") == 1
     assert names.count("A1_SURVEY_0_none") == 2
     shown = capsys.readouterr().out
-    # 100 and 79 more
     assert "+90 +-10 over 2 runs" in shown and "made with other settings" not in shown
 
     (tmp_path / "batch.json").write_text('{"mission": "competition", "pinger": "random"}')
@@ -222,11 +214,10 @@ def test_what_cannot_be_run_is_refused(batch, capsys, arguments, says):
     [
         (signal.SIGINT, signal.SIGQUIT),
         (signal.SIGTERM, signal.SIGQUIT),
-        (signal.SIGKILL, signal.SIGINT),  # which a script's background job ignores
+        (signal.SIGKILL, signal.SIGINT),
     ],
 )
 def test_interrupted_it_takes_everything_along(batch, out, how, ignored):
-    """Even killed outright: then launch gets a SIGINT, and stops what it can."""
     code = "from sub_sim.score import main; main()"
     process = subprocess.Popen(
         [sys.executable, "-c", code, "--out", str(out), "--seeds", "3"],
@@ -238,7 +229,6 @@ def test_interrupted_it_takes_everything_along(batch, out, how, ignored):
     process.send_signal(how)
     process.wait(timeout=60)
     if how == signal.SIGKILL:
-        # The pretend launch dies of it and leaves its child, which the real one does not
         os.kill(int(child.read_text()), signal.SIGKILL)
     else:
         assert process.returncode == 130
@@ -248,9 +238,8 @@ def test_interrupted_it_takes_everything_along(batch, out, how, ignored):
 
 
 def _running(folder: str) -> list[str]:
-    """The commands that have it in their arguments."""
     commands = []
     for command in Path("/proc").glob("[0-9]*/cmdline"):
-        with contextlib.suppress(OSError):  # gone
+        with contextlib.suppress(OSError):
             commands.append(command.read_text(errors="replace"))
     return [command for command in commands if folder in command]

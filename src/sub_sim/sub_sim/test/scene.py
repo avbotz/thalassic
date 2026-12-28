@@ -1,5 +1,4 @@
-"""The true course as things that a network has labels for, and as OpenCV projects them into the
-vehicle's cameras."""
+"""The true course, projected into the vehicle's cameras by OpenCV instead of sub_sim."""
 
 import math
 from dataclasses import dataclass
@@ -13,27 +12,23 @@ from sub_description.vehicle import Transform
 from sub_sim.truth import at
 from sub_vision.detection import KEYPOINTS
 
-SHEET = (0.178, 0.26)  # [m] the picture in a basket, along and across the table
+BASKET_PICTURE = (0.178, 0.26)  # [m]
 WHOLE_SQUARE = (0.0, 0.0, 1.0, 1.0)
 
 
 @dataclass(frozen=True)
 class Thing:
-    """Something that a network has a label for. In `pose` x is the way it is looked at, or if it lies
-    face up, along it."""
-
     label: str
     pose: Transform
-    corners: np.ndarray  # around the origin of `pose`, in the order of the label's keypoints
+    corners: np.ndarray
     lies: bool = False
     any_side: bool = False
-    box_alone: bool = False  # no network gives keypoints of it
-    art: tuple = WHOLE_SQUARE  # of a picture: right, up, width and height on its square, in sides
-    window: tuple = ()  # seen through an opening: how far above it, and half its length and width
+    box_alone: bool = False
+    art: tuple = WHOLE_SQUARE
+    window: tuple = ()  # [m]
 
     @cached_property
     def outline(self) -> np.ndarray:
-        """In the pool frame."""
         if self.art == WHOLE_SQUARE:
             return _moved(self.pose, self.corners)
         right, up, width, height = self.art
@@ -57,7 +52,6 @@ def lying(length: float, width: float) -> np.ndarray:
 
 
 def scene(truth) -> list[Thing]:
-    """All that there is on the run's own course."""
     places = truth.named(GAME)
     things = [*_gate(truth, places["gate"]), *_slalom(places), *_board(truth, places)]
     path, square = GAME.props["path"], GAME.props["octagon"]["picture"]["size"]
@@ -129,7 +123,7 @@ def _on_the_table(role, places) -> list[Thing]:
     (length, width), depth = table["baskets"]["size"], table["baskets"]["depth"]
     floor = places[f"basket_{role.name}"] @ at(0.0, 0.0, -depth)
     window = depth, length / 2, width / 2
-    things = [Thing(role.basket, floor, lying(*SHEET), lies=True, window=window)]
+    things = [Thing(role.basket, floor, lying(*BASKET_PICTURE), lies=True, window=window)]
     for i, art in enumerate(role.objects):
         size = table["objects"][table["object_shapes"][art]]
         side = size.get("diameter") or size["side"]
@@ -140,8 +134,6 @@ def _on_the_table(role, places) -> list[Thing]:
 
 
 class Look:
-    """What a camera has of a thing from where the vehicle is."""
-
     def __init__(self, camera: str, vehicle: Transform, thing: Thing):
         self.thing, self.label = thing, thing.label
         self._spec = VEHICLE.devices[f"{camera}_camera"].camera
@@ -163,13 +155,12 @@ class Look:
 
     @cached_property
     def angle(self) -> float:
-        """Between the line of sight and what is square to the thing [deg]; over 90 from behind."""
+        """[deg] off square to the thing; over 90 from behind."""
         x, y, z = self._from_thing
         return math.degrees(math.acos((z if self.thing.lies else -x) / math.hypot(x, y, z)))
 
     @cached_property
     def hidden(self) -> float:
-        """How much of a picture the sides of its crate or basket are in front of."""
         if not self.thing.window:
             return 0.0
         (x, y, z), (above, *half) = self._from_thing, self.thing.window
@@ -182,7 +173,6 @@ class Look:
 
     @property
     def is_plain(self) -> bool:
-        """Nobody would miss it."""
         far, oblique = self._limits(8.0, 4.5), self._oblique > 65
         if self._depths.min() < 0.25 or self._away > far or oblique or self.hidden > 0.3:
             return False
@@ -190,7 +180,6 @@ class Look:
 
     @property
     def is_nowhere(self) -> bool:
-        """Nobody could see it."""
         far, oblique = self._limits(12.5, 8.5), self._oblique > 81
         if self._depths.max() < 0.0 or self._away > far or oblique or self.hidden > 0.7:
             return True
@@ -202,7 +191,7 @@ class Look:
 
     @cached_property
     def _oblique(self) -> float:
-        if self.label == "gate":  # which is found from behind as well
+        if self.label == "gate":
             return min(self.angle, 180 - self.angle)
         return 0.0 if self.thing.any_side else self.angle
 
@@ -219,7 +208,6 @@ class Look:
         return np.array([self._spec.width, self._spec.height])
 
     def is_shown_by(self, detection) -> bool:
-        """A box is smaller than a picture's frame, as nothing is drawn into the corners."""
         size, off = self.box[2:] - self.box[:2], detection.box - self.box
         if self.label in GAME.role_of:
             middle = np.abs(off[:2] + off[2:]) / 2
@@ -228,17 +216,15 @@ class Look:
         return np.abs(off).max() < 3 + 0.02 * size.max()
 
     def corners_off(self, detection) -> float:
-        """How far its keypoints are from where they should be, at most [px]. A corner that is not in
-        the image is at its edge, with a score that says so."""
+        """[px] at most. One outside the image has to be at its edge, with a low score."""
         if self.thing.box_alone:
             return 0.0 if detection.keypoints is None else math.inf
         corners = self.thing.corners
-        if self.label == "gate" and self.angle > 90:  # a network names what it sees: left is right
+        if self.label == "gate" and self.angle > 90:
             corners = corners[[1, 0, 3, 2, 9, 8, 11, 10, 5, 4, 7, 6]]
         true = self.project(_moved(self.thing.pose, corners))
         at_edge = np.clip(true, 0.0, self._size)
         expected = np.column_stack([at_edge, np.where((at_edge == true).all(axis=1), 0.9, 0.05)])
-        # The two ends of a path look the same
         turns = (0, 2) if self.label == "path" else (0,)
         found = [np.roll(detection.keypoints, turn, axis=0) for turn in turns]
         return min(np.abs(each - expected).max() for each in found)

@@ -1,117 +1,159 @@
+from __future__ import annotations
+
 import math
 import random
 import tempfile
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
+import yaml
 from ament_index_python.packages import get_package_share_directory
 from jinja2 import StrictUndefined, Template
 
 from sub_description.game import DEFAULT_GAME
+from sub_sim.courses import Area, Course, Spot, load_course
 from sub_sim.truth import EXACT, PINGER_TASKS, Errors, Placed, Truth
 
 PINGERS = ("off", "random")
+START_DEPTH = 0.25  # [m]
+OCTAGON_JITTER = 0.05  # [m]
+# [m], ahead and to the left
+FROM_THE_BOARD = (-0.3, -0.55)
+FROM_THE_TABLE = (0.0, -0.75)
 
 
-def vary_limited(rng, low, high, base, vary_factor):
-    effective_low = base - (base - low) * vary_factor
-    effective_high = base + (high - base) * vary_factor
+class NoChance(random.Random):
+    def uniform(self, a, b):
+        return (a + b) / 2
 
-    # weigh the triangular distribution towards the base value
-    return rng.triangular(effective_low, effective_high, base)
-
-
-def moved(at: dict, ahead: float, left: float) -> dict[str, float]:
-    """A point ahead and to the left of `at` (x, y, yaw), in the simulator's world."""
-    c, s = math.cos(at["yaw"]), math.sin(at["yaw"])
-    x, y = at["x"] + c * ahead + s * left, at["y"] + s * ahead - c * left
-    return {"x": x, "y": y, "yaw": at["yaw"]}
+    def choice(self, seq):
+        return seq[0]
 
 
-def from_start(dock: dict, layout: dict) -> dict:
-    """A layout measured from the start as one of the template's areas, for a start at this dock.
-    The paths were not measured: the first is 1.8 m from the gate on the way to the slalom, the
-    second 1 m past the slalom, pointing at the bins."""
-    start = {**dock, "yaw": dock["yaw"] - math.pi / 2}  # base_link_ned's y points back
+class Placer:
+    """The order of the draws makes a seed its course."""
 
-    def place(ahead: float, left: float, degrees: float) -> dict[str, float]:
-        return moved(start, ahead, left) | {"yaw": start["yaw"] - math.radians(degrees)}
+    def __init__(self, rng: random.Random, limits: dict[str, float], appearance: float):
+        self.placed: list[Placed] = []
+        self._rng = rng
+        self._limits = limits
+        self._appearance = appearance
+        path = Path(get_package_share_directory("sub_sim")) / "config" / "props.yaml"
+        props = yaml.safe_load(path.read_text())
+        self._kinds, self._objects = props["kinds"], props["objects"]
+        self._light, self._print = props["light"], props["print"]
 
-    def towards(here: dict, there: dict) -> dict[str, float]:
-        return here | {"yaw": math.atan2(there["y"] - here["y"], there["x"] - here["x"])}
+    def draw_light(self) -> dict[str, float]:
+        return {name: self._vary(**between) for name, between in self._light.items()}
 
-    area = {kind: place(*layout[kind]) for kind in ("gate", "slalom", "bin", "torpedo", "octagon")}
-    past = moved(moved(area["slalom"], *layout["rows"][-1]), 1.0, 0.0)
-    area["paths"] = [
-        moved(towards(area["gate"], area["slalom"]), 1.8, 0.0),
-        towards(past, area["bin"]),
-    ]
-    area["slalom"]["sets"] = [[0.0, 0.0], *layout["rows"]]
-    area["octagon"]["table_yaw"] = place(0.0, 0.0, layout["table_yaw"])["yaw"]
-    return area
+    def place_course(self, course: Course, errors: Errors) -> None:
+        for name, area in course.areas.items():
+            if name == course.area:
+                area = _off_the_map(area, errors)
+                self._place_area(name, area, objects=True, posts=course.measured)
+            else:
+                self._place_area(name, area, objects=False, posts=False)
+
+    def _place_area(self, name: str, area: Area, objects: bool, posts: bool) -> None:
+        octagon = area.octagon and self._near(area.octagon, OCTAGON_JITTER)
+        self._place(name, "gate", area.gate)
+        for path in area.paths:
+            self._place(name, "path", path)
+        for ahead, left in area.slalom_sets:
+            self._place(name, "slalom", area.slalom.moved(ahead, left))
+        self._place(name, "bin", area.bin)
+        if octagon is None:
+            return
+        board = self._place(name, "torpedo", area.torpedo)
+        self._place(name, "octagon", octagon)
+        table = self._place(name, "table", octagon._replace(yaw=area.table_yaw))
+        if objects:
+            self._place_objects(name, table)
+        for spot in (board.moved(*FROM_THE_BOARD), table.moved(*FROM_THE_TABLE)):
+            if posts:
+                self._place(name, "pinger", spot)
+            else:
+                self._place(name, "pinger", spot._replace(yaw=0.0), file="")
+
+    def _place_objects(self, area: str, table: Spot) -> None:
+        for name, on in self._objects.items():
+            spot = table.moved(on["ahead"], on["left"])
+            file = f"tasks/octagon_task/{name}/{name}.scn"
+            self._place(area, "object", spot._replace(yaw=spot.yaw - on["turn"]), file)
+
+    def _place(self, area: str, kind: str, spot: Spot, file: str | None = None) -> Spot:
+        like = self._kinds[kind]
+        if file is None:
+            file = like.get("file") or self._rng.choice(like["files"])
+        at = {"x": spot.x, "y": spot.y, "z": like["depth"], "yaw": spot.yaw}
+        for axis, jitter in like["jitter"].items():
+            at[axis] = self._off(at[axis], self._limit(jitter))
+        at["z"] = max(at["z"], 0.0)
+        args = {"gray": self._vary(**self._print)} if like.get("faded") else {}
+        for name, options in like.get("args", {}).items():
+            args[name] = self._rng.choice(options)
+        self.placed.append(Placed(kind, area, file, **at, args=args))
+        return Spot(at["x"], at["y"], at["yaw"])
+
+    def _limit(self, jitter: float | str) -> float:
+        """`DYAW / 2` is half of the conditions' DYAW."""
+        if isinstance(jitter, float):
+            return jitter
+        name, _, parts = jitter.partition(" / ")
+        return self._limits[name] / int(parts or 1)
+
+    def _near(self, spot: Spot, limit: float) -> Spot:
+        return Spot(self._off(spot.x, limit), self._off(spot.y, limit), spot.yaw)
+
+    def _off(self, value: float, limit: float) -> float:
+        return value + self._rng.uniform(-limit, limit)
+
+    def _vary(self, low: float, usual: float, high: float) -> float:
+        low = usual - (usual - low) * self._appearance
+        high = usual + (high - usual) * self._appearance
+        return self._rng.triangular(low, high, usual)
 
 
-def _render(
-    course: str,
-    start_turn: float,
-    render_robot: Callable[..., str],
-    errors: Errors,
-    **variables,
-) -> tuple[str, dict]:
-    """The scenario, and what it holds as Truth has it: its area, start and props."""
-    found = {"area": "", "start": {}, "props": []}
+def _off_the_map(area: Area, errors: Errors) -> Area:
 
-    def start(area: str, **pose) -> str:
-        pose["x"] += errors.start_x
-        pose["y"] += errors.start_y
-        pose["yaw"] += math.radians(errors.start_turn)
-        found["area"] = area
-        found["start"] = {k: pose[k] for k in ("x", "y", "z", "yaw")} | {"turn": start_turn}
-        return render_robot(**pose)
+    def off(spot: Spot, name: str) -> Spot:
+        x, y, turn = (getattr(errors, f"{name}_{way}") for way in ("x", "y", "turn"))
+        return Spot(spot.x + x, spot.y + y, spot.yaw + math.radians(turn))
 
-    def off_the_map(area: dict) -> dict:
-        """The run's own area, with the props that the jitter leaves alone where the errors have
-        them."""
-
-        def off(at: dict, name: str, *yaws: str) -> dict:
-            x, y, turn = (getattr(errors, f"{name}_{way}") for way in ("x", "y", "turn"))
-            turned = {yaw: at.get(yaw, 0) + math.radians(turn) for yaw in yaws}
-            return at | {"x": at["x"] + x, "y": at["y"] + y} | turned
-
-        paths = [off(path, f"path_{i + 1}", "yaw") for i, path in enumerate(area["paths"])]
-        moved = {"paths": paths, "slalom": off(area["slalom"], "slalom", "yaw")}
-        if "octagon" in area:
-            moved["octagon"] = off(area["octagon"], "octagon", "yaw", "table_yaw")
-        return area | moved
-
-    def record(area: str, kind: str, file: str, x, y, z, yaw, args: dict) -> str:
-        found["props"].append(Placed(kind, area, file, x, y, z, yaw, dict(args)))
-        return ""
-
-    def beside(kind: str, ahead: float, left: float) -> dict[str, float]:
-        """A point ahead and to the left of the last prop of this kind."""
-        prop = next(p for p in reversed(found["props"]) if p.kind == kind)
-        return moved({"x": prop.x, "y": prop.y, "yaw": prop.yaw}, ahead, left)
-
-    template = Path(get_package_share_directory("sub_sim")) / "scenarios" / "woollett.scn.j2"
-    text = Template(template.read_text(), undefined=StrictUndefined).render(
-        PI=math.pi,
-        course=course,
-        start_turn=start_turn,
-        render_robot=start,
-        record=record,
-        beside=beside,
-        moved=moved,
-        from_start=from_start,
-        off_the_map=off_the_map,
-        **variables,
+    return replace(
+        area,
+        paths=[off(path, f"path_{i + 1}") for i, path in enumerate(area.paths)],
+        slalom=off(area.slalom, "slalom"),
+        octagon=area.octagon and off(area.octagon, "octagon"),
+        table_yaw=area.table_yaw + math.radians(errors.octagon_turn),
     )
-    return text, found
 
 
-def truth_file(scenario: Path | str) -> Path:
-    """The ground truth of a rendered scenario (truth.Truth), beside it: remove the two together."""
-    return Path(scenario).with_suffix(".json")
+def _start_pose(course: Course, turn: float, errors: Errors) -> dict[str, float]:
+    return {
+        "x": course.start.x + errors.start_x,
+        "y": course.start.y + errors.start_y,
+        "z": START_DEPTH,
+        "yaw": course.start.yaw + turn + math.radians(errors.start_turn),
+    }
+
+
+def nominal_truth(course: str, game: str = DEFAULT_GAME) -> Truth:
+    layout = load_course(course)
+    placer = Placer(NoChance(), dict.fromkeys(("DX", "DY", "DZ", "DYAW"), 0.0), appearance=0.0)
+    placer.place_course(layout, EXACT)
+    return Truth(
+        game=game,
+        seed=None,
+        course=course,
+        area=layout.area,
+        coin_flip="none",
+        pinger="off",
+        random_pinger=False,
+        start={**_start_pose(layout, 0.0, EXACT), "turn": 0.0},
+        props=placer.placed,
+    )
 
 
 def randomize_scenario_locations(
@@ -132,74 +174,45 @@ def randomize_scenario_locations(
     conditions: str = "ideal",
     errors: Errors = EXACT,
 ) -> Path:
-    """Renders the scenario, and its ground truth into truth_file(). `errors` are the run's, drawn
-    from the `conditions` of that name; of theirs this needs the start's and the props'."""
     if pinger not in PINGERS:
         raise ValueError(f"pinger must be one of {', '.join(PINGERS)}, not {pinger!r}")
-
-    appearance = max(min(appearance, 1.0), 0.0)
-
-    rng = random.Random(seed)
-
-    def fuzz(base, mag):
-        return base + rng.uniform(-mag, mag)
-
-    def fuzz_z(base, mag):
-        return max(0.0, fuzz(base, mag))
-
-    def vary(low, high, base):
-        return vary_limited(rng, low, high, base, appearance)
-
-    rendered, found = _render(
-        course,
-        start_turn,
-        render_robot,
-        errors,
-        fuzz=fuzz,
-        fuzz_z=fuzz_z,
-        choose=rng.choice,
-        vary=vary,
-        DX=DX,
-        DY=DY,
-        DZ=DZ,
-        DYAW=DYAW,
-        robot_name=robot_name,
-    )
-    # A draw of its own, so that asking for a random pinger moves no prop
-    first = random.Random(f"pinger {seed}").choice(PINGER_TASKS) if pinger == "random" else pinger
-
-    with tempfile.NamedTemporaryFile("w", prefix="woollett", suffix=".scn", delete=False) as f:
-        f.write(rendered)
-    scenario = Path(f.name)
-    Truth(
+    layout = load_course(course)
+    limits = {"DX": DX, "DY": DY, "DZ": DZ, "DYAW": DYAW}
+    placer = Placer(random.Random(seed), limits, appearance)
+    light = placer.draw_light()
+    placer.place_course(layout, errors)
+    pose = _start_pose(layout, start_turn, errors)
+    truth = Truth(
         game=game,
         seed=seed,
         course=course,
+        area=layout.area,
         coin_flip=coin_flip,
-        pinger=first,
+        # A draw of its own: asking for a random pinger moves no prop
+        pinger=random.Random(f"pinger {seed}").choice(PINGER_TASKS)
+        if pinger == "random"
+        else "off",
         random_pinger=pinger == "random",
+        start={**pose, "turn": start_turn},
+        props=placer.placed,
         conditions=conditions,
         errors=errors,
-        **found,
-    ).save(truth_file(scenario))
+    )
+    template = Path(get_package_share_directory("sub_sim")) / "scenarios" / "woollett.scn.j2"
+    text = Template(template.read_text(), undefined=StrictUndefined).render(
+        light=light,
+        robot=render_robot(**pose),
+        robot_name=robot_name,
+        divider=layout.before_finals,
+        props=[prop for prop in truth.props if prop.file],
+        objects=[prop.name for prop in truth.of("object")],
+    )
+    with tempfile.NamedTemporaryFile("w", prefix="woollett", suffix=".scn", delete=False) as f:
+        f.write(text)
+    scenario = Path(f.name)
+    truth.save(truth_file(scenario))
     return scenario
 
 
-def nominal_truth(course: str, game: str = DEFAULT_GAME) -> Truth:
-    """The course as drawn or measured, before anything is moved at random."""
-    _, found = _render(
-        course,
-        0.0,
-        lambda **_: "",
-        EXACT,
-        fuzz=lambda base, _: base,
-        fuzz_z=lambda base, _: base,
-        choose=lambda options: options[0],
-        vary=lambda low, high, base: base,
-        DX=0.0,
-        DY=0.0,
-        DZ=0.0,
-        DYAW=0.0,
-        robot_name="",
-    )
-    return Truth(game, None, course, coin_flip="none", pinger="off", random_pinger=False, **found)
+def truth_file(scenario: Path | str) -> Path:
+    return Path(scenario).with_suffix(".json")

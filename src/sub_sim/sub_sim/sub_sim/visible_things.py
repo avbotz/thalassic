@@ -1,6 +1,3 @@
-"""What there is to find on each kind of prop: its outline, its keypoints and the side that shows
-it. No ROS here."""
-
 from __future__ import annotations
 
 import math
@@ -21,14 +18,30 @@ from sub_sim.truth import (
 )
 from sub_vision.detection import CORNERS, KEYPOINTS
 
-FLAT_LIMIT = math.cos(math.radians(70.0))  # the most oblique view a flat thing is found in
+MIN_FACING_COSINE = math.cos(math.radians(70.0))  # the most oblique view a flat thing is found in
 PATH_LIMIT = math.cos(math.radians(80.0))
+
+# Normals, in the prop's frame
+FRONT = (-1.0, 0.0, 0.0)
+BEHIND = (1.0, 0.0, 0.0)
+ABOVE = (0.0, 0.0, 1.0)
+
+# Share of a side beyond a picture's ends: gives training's boxes (remora's pose/props.py) to 15 %
+CUT = 0.35
+
+# Width and height of the art, as a share of the object's side
+OBJECT_ART = {
+    "nut_bolt": (0.62, 0.62),
+    "plug": (0.33, 0.72),
+    "pill": (0.62, 0.62),
+    "bandage": (0.72, 0.72),
+}
+BASKET_PICTURE = (0.26, 0.178)  # [m]
+SHEET_ART = (0.15, 0.15)
 
 
 @dataclass(frozen=True)
 class Window:
-    """An opening above what lies in a crate or a basket: its middle, half its sides, its height."""
-
     middle: tuple[float, float]
     half: tuple[float, float]
     height: float
@@ -36,44 +49,28 @@ class Window:
 
 @dataclass(frozen=True)
 class Thing:
-    """Something a network finds, in the frame of the prop it is on (x ahead, y left, z up)."""
+    """In the frame of the prop it is on: x ahead, y left, z up [m]."""
 
-    name: str  # its own among the prop's, for its random numbers
+    name: str  # unique on the prop: seeds its random numbers
     label: str
-    outline: np.ndarray  # (N, 3) points its box goes around
+    outline: np.ndarray  # (N, 3) its box goes around
     keypoints: np.ndarray | None = None  # (K, 3) in KEYPOINTS[label]'s order
-    normal: tuple[float, float, float] | None = None  # out of the side that shows it
-    limit: float = FLAT_LIMIT  # cosine of the most oblique view
+    normal: tuple[float, float, float] | None = None
+    min_facing_cosine: float = MIN_FACING_COSINE
     window: Window | None = None
-    mistake: bool = False  # it is not one, and only a perfect network knows
+    is_lookalike: bool = False  # only a perfect network knows that it is none
 
 
 def picture_outline(corners: np.ndarray) -> np.ndarray:
-    """The outline of a picture that reaches the sides of this rectangle: without its corners, as a
-    network's box of a turned drop is much smaller than that of the rectangle around the drop."""
+    """Without corners: a network's box of a turned drop is smaller than the rectangle's."""
     along = np.roll(corners, -1, axis=0) - corners
     return np.concatenate([corners + CUT * along, corners + (1.0 - CUT) * along])
-
-
-FRONT, BEHIND, ABOVE = (-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)
-# How much of a side a picture does not reach at each end: the boxes are then those that training
-# takes from the pictures themselves (pose/props.py in remora, whose tests compare the two), to 15 %
-CUT = 0.35
-# The width and height of the art as a share of the object's side, and the baskets' sheets [m], as in the
-# textures
-OBJECT_ART = {
-    "nut_bolt": (0.62, 0.62),
-    "plug": (0.33, 0.72),
-    "pill": (0.62, 0.62),
-    "bandage": (0.72, 0.72),
-}
-SHEET, SHEET_ART = (0.26, 0.178), (0.15, 0.15)
 
 
 def _on_gate(prop: Placed, game: Game) -> list[Thing]:
     points, names = game.gate_keypoints, KEYPOINTS["gate"]
     corners = np.array([points[name] for name in names])
-    # From behind left is right, a network names what it sees, and the panels are blank
+    # A network names what it sees: from behind left is right, and the panels are blank
     mirror = {"left": "right", "right": "left"}
     seen = ["_".join(mirror.get(word, word) for word in name.split("_")) for name in names]
     behind = np.array([points[name] for name in seen])
@@ -87,12 +84,11 @@ def _on_gate(prop: Placed, game: Game) -> list[Thing]:
             things.append(
                 Thing(art, art, picture_outline(art_on(panel, game.art["gate"][art])), panel, FRONT)
             )
-    # Red and upright: ffc_rs_26 and slalom_redpoles_osu both take these for a slalom's poles
     divider = ((0.0, 0.0, 0.0), (0.0, 0.0, -game.props["gate"]["divider"]))
     legs = [(points[f"upper_{side}"], points[f"lower_{side}"]) for side in ("left", "right")]
     for name, ends in zip(("divider", "left leg", "right leg"), (divider, *legs), strict=True):
         outline = _pole(np.array(ends), game.props["slalom"]["pole_diameter"] / 2)
-        things.append(Thing(name, "red_pole", outline, np.array(ends), mistake=True))
+        things.append(Thing(name, "red_pole", outline, np.array(ends), is_lookalike=True))
     return things
 
 
@@ -169,21 +165,20 @@ def _on_table(prop: Placed, game: Game) -> list[Thing]:
         rim += table["height"]
         floor = (x, y, rim - baskets["depth"])
         window = Window((x, y), half, rim)
-        outline, sheet = picture_outline(lying(floor, *SHEET_ART)), lying(floor, *SHEET)
+        outline, sheet = picture_outline(lying(floor, *SHEET_ART)), lying(floor, *BASKET_PICTURE)
         things.append(Thing(art, art, outline, sheet, ABOVE, window=window))
     return things
 
 
-def _object(art: str, game: Game) -> Thing:
-    """The picture on an object's top, in the frame of its middle."""
-    table = game.props["table"]
+def _on_object(prop: Placed, game: Game) -> list[Thing]:
+    art, table = prop.name, game.props["table"]
     shape = table["object_shapes"][art]
     size = table["objects"][shape]
     side = size.get("diameter") or size["side"]
     top = (0.0, 0.0, object_height(game, art) / 2)
     width, height = OBJECT_ART[art]
     printed = picture_outline(lying(top, width * side, height * side))
-    return Thing(art, art, printed, lying(top, side, side), ABOVE)
+    return [Thing(art, art, printed, lying(top, side, side), ABOVE)]
 
 
 ON = {
@@ -194,7 +189,7 @@ ON = {
     "torpedo": _on_board,
     "octagon": _on_octagon,
     "table": _on_table,
-    "object": lambda prop, game: [_object(prop.name, game)],
+    "object": _on_object,
 }
 
 

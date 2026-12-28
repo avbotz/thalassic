@@ -1,5 +1,3 @@
-"""What sim_launch.py's arguments make of a run."""
-
 import math
 import random
 from collections.abc import Mapping
@@ -21,11 +19,10 @@ SIMULATION_RATE = 500.0  # [Hz]
 @dataclass(frozen=True)
 class Scenario:
     seed: int
-    file: Path  # Stonefish's
+    file: Path
     truth_file: Path
     truth: Truth
-    files: tuple[Path, ...]  # all that was written for it
-    # What the crew tells the vehicle, and what the mission can count on
+    files: tuple[Path, ...]
     start_heading: str
     left_role: str
     course_map: str
@@ -37,16 +34,13 @@ class Scenario:
 
 
 def prepare(arguments: Mapping[str, str]) -> Scenario:
-    """Draws the run's errors, and writes its scenario."""
     vehicle = load_vehicle()
     seed = int(arguments["seed"] or random.randrange(2**31))
-    # DX to DYAW and course_map win over what the conditions say.
     conditions = Conditions.load(arguments["conditions"], arguments)
     errors = conditions.draw(f"{arguments['course']} {seed}")
     robot_files = []
 
     def render_robot(**pose: float) -> str:
-        """The scenario's template calls it with the vehicle's pose."""
         robot_files.append(
             render_robot_scenario(
                 vehicle,
@@ -97,8 +91,8 @@ def prepare(arguments: Mapping[str, str]) -> Scenario:
 
 
 def _start_turn(coin_flip: str, seed: int) -> float:
-    """[rad] The handbook's coin flip: heads is parallel to the gate, either way, tails facing away."""
+    """[rad] The handbook's coin flip: heads is parallel to the gate, either way, tails away."""
     rng = random.Random(seed)
-    rng.random()  # not used: without it every seed would turn the vehicle another way than before
+    rng.random()  # unused, but every seed's turn depends on this draw
     side = rng.choice([-0.5, 0.5])
     return {"none": 0.0, "heads": side * math.pi, "tails": math.pi}[coin_flip]

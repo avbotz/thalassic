@@ -2,7 +2,7 @@
 
     ros2 run sub_sim course_map M1 > maps/M1.yaml
 
-The positions are the scenario template's, before the launch moves the props at random: a map is as
+The positions are those of config/courses.yaml, before the launch moves the props at random: a map is as
 far off as the real ones are. sim_launch.py makes the one of its course.
 """
 
@@ -12,10 +12,9 @@ from sub_description.game import load_game
 from sub_sim.randomize_locs import nominal_truth
 from sub_sim.truth import at
 
-# [m] The launch moves props by 0.25 m on each axis at most, or 0.5 m in a pool's conditions, and
-# turns the gate that they are placed from
+# [m] The launch moves props by up to 0.5 m, and turns the gate that they are placed from
 SIGMA = 0.5
-# Measured on the day. The rest follows from these once vision has read what they show
+# Measured on the day; the rest follows once vision has read what these show
 PROPS = ("path_", "slalom_", "bin_", "torpedo_board", "octagon", "table")
 
 

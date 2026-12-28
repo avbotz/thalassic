@@ -1,5 +1,4 @@
-"""One of sub_sim's nodes and the topics around it: the simulator's, the vehicle's and the mission's. All in one
-process and in lockstep with simulated time. A Pilot can fly in front of it as in front of a referee."""
+"""In lockstep with simulated time. A Pilot flies in front of a World as of a Referee."""
 
 import contextlib
 import json
@@ -22,18 +21,16 @@ from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 from sub_control_interfaces.msg import PoseReset
 from sub_description.vehicle import Transform
 from sub_mission_interfaces.msg import MissionStatus
-from sub_sim.truth import Truth, at
+from sub_sim.truth import Truth, at, from_ned
 
 os.environ["ROS_AUTOMATIC_DISCOVERY_RANGE"] = "OFF"
 LATCHED = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-FLIP = np.diag((1.0, -1.0, -1.0))  # the simulator's world has y to the right and z down
+FLIP = np.diag((1.0, -1.0, -1.0))  # to the simulator's world: y right, z down
 CAMERAS = ("front_camera", "down_camera")
 
 
 class Executor(SingleThreadedExecutor):
     def settle(self) -> None:
-        """Runs callbacks until there is nothing left to do. Within a process, what is published has
-        arrived when publish() returns."""
         idle = False
         while not idle:
             idle = True
@@ -41,13 +38,11 @@ class Executor(SingleThreadedExecutor):
                 while True:
                     callback, *_ = self.wait_for_ready_callbacks(timeout_sec=0)
                     callback()
-                    callback.result()  # raises what the callback raised
+                    callback.result()
                     idle = False
 
 
 class World:
-    """`parameters` are the node's, but for its truth file, which goes into `folder`."""
-
     def __init__(self, make_node, truth: Truth, folder, **parameters):
         self.truth = truth
         truth.save(folder / "truth.json")
@@ -61,7 +56,6 @@ class World:
         self.executor.add_node(self.under_test)
         self._listens_to = {s.topic_name for s in self.under_test.subscriptions}
         self._publishers = {}
-        # The pool frame in odom, as the vehicle estimates it
         self.odom = truth.start_frame.inverse()
         self.time = 0.0
         self.scores = self.hear(String, "sim/score", LATCHED)
@@ -78,8 +72,6 @@ class World:
         self.under_test.destroy_node()
         self.node.destroy_node()
 
-    # Topics
-
     def hear(self, kind, topic: str, qos=10) -> list:
         heard = []
         self.node.create_subscription(kind, topic, heard.append, qos)
@@ -87,7 +79,6 @@ class World:
         return heard
 
     def say(self, topic: str, msg, qos=LATCHED) -> None:
-        """If the node listens to it."""
         if topic not in self._publishers:
             self._publishers[topic] = self.node.create_publisher(type(msg), topic, qos)
             self._meet()
@@ -95,7 +86,6 @@ class World:
             self._publishers[topic].publish(msg)
 
     def _meet(self) -> None:
-        """Waits until the two nodes' publishers and subscriptions have found each other."""
         nodes, deadline = (self.node, self.under_test), time.monotonic() + 10.0
         for one, other in (nodes, nodes[::-1]):
             for publisher in one.publishers:
@@ -105,20 +95,18 @@ class World:
                     time.sleep(0.001)
         self.executor.settle()
 
-    # What a Pilot tells its judge
-
     def vehicle(self, t: float, pose: Transform) -> None:
         self.time, self.pose = t, pose
         self.say("sim/odometry", self._drawn(pose, t), 100)
         estimate = self.odom @ pose
         self.say("odometry/filtered", self._odometry(estimate, t), 10)
-        if self._estimated:  # it is a sample behind the simulator
+        if self._estimated:
             self._tf.sendTransform(self._estimated)
         self._estimated = self._transform(estimate, "odom", "base_link")
         self.executor.settle()
 
     def torpedo(self, i: int, t: float, pose: Transform) -> None:
-        self.say(f"sim/torpedo_{i}/odometry", self._drawn(pose, t), 200)
+        self.say(f"sim/torpedo_{i}/odometry", self._odometry(from_ned(pose), t), 200)
 
     def marker(self, i: int, t: float, position: np.ndarray) -> None:
         self.say(f"sim/dropper_ball_{i}/odometry", self._drawn(at(*position), t), 100)
@@ -135,8 +123,7 @@ class World:
         self.executor.settle()
 
     def pose_reset(self, origin: Transform | None = None) -> Transform:
-        """As sub_control does it: odom now begins at `origin` of the old one, or for a new run where
-        the vehicle is. Gives the old frame in the new one."""
+        """As sub_control: odom moves to `origin` in it or to the vehicle. Gives the old in it."""
         msg = PoseReset(new_run=origin is None)
         msg.header.stamp = self.stamp()
         if origin is None:
@@ -153,8 +140,6 @@ class World:
         self.executor.settle()
         return json.loads(self.scores[-1].data)
 
-    # Messages
-
     def stamp(self, t: float | None = None):
         return Time(nanoseconds=round((self.time if t is None else t) * 1e9)).to_msg()
 
@@ -166,7 +151,7 @@ class World:
         return msg
 
     def _drawn(self, pose: Transform, t: float) -> Odometry:
-        """As the simulator has it, whose meshes have x to the right, y back and z down."""
+        """As base_link_ned: x right, y back, z down."""
         ahead, left, up = pose.M[:3, :3].T
         matrix = np.identity(4)
         matrix[:3, :3] = FLIP @ np.column_stack([-left, -ahead, -up])
@@ -183,7 +168,7 @@ class World:
 
 def _fill(position, orientation, matrix: np.ndarray) -> None:
     position.x, position.y, position.z = matrix[:3, 3].tolist()
-    axis = cv2.Rodrigues(matrix[:3, :3])[0][:, 0]  # as long as the angle
+    axis = cv2.Rodrigues(matrix[:3, :3])[0][:, 0]
     angle = math.hypot(*axis)
     x, y, z = (axis * np.sinc(angle / math.tau) / 2).tolist()
     orientation.x, orientation.y, orientation.z, orientation.w = x, y, z, math.cos(angle / 2)
