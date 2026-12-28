@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>sub_common</name>
+  <version>0.0.0</version>
+  <description>What the Python nodes and their tests have in common</description>
+  <maintainer email="software@avbotz.com">AVBotz</maintainer>
+  <license>MIT</license>
+
+  <exec_depend>domain_coordinator</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+  <test_depend>std_msgs</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
