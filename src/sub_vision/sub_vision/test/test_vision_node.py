@@ -1,6 +1,3 @@
-"""The node aboard: pictures, odometry, and what the crew and the mission say come in; props,
-detections, course maps and diagnostics go out."""
-
 import math
 import signal
 import subprocess
@@ -18,7 +15,7 @@ from std_srvs.srv import Trigger
 from swim import Odometry
 from vehicle import NAMESPACE, Vehicle, matrix_of, stamp_of
 
-from sub_description.domain import own_domain
+from sub_common.domain import own_domain
 from sub_mission_interfaces.msg import MissionStatus
 from sub_vision import detector, vision_node
 from sub_vision.course import CourseMap
@@ -38,7 +35,6 @@ def domain():
 
 @pytest.fixture
 def aboard(tmp_path):
-    """A function that starts the node on a vehicle at a course."""
     vehicles = []
 
     def start(course: Course, **options) -> Vehicle:
@@ -51,12 +47,10 @@ def aboard(tmp_path):
 
 
 def to_the_gate(course: Course, seconds=3.0) -> list:
-    """Slowly enough to be sure of it."""
     return [course.near("gate", -3.4, 0.2), (*course.near("gate", -2.6, 0.2), seconds)]
 
 
 def test_what_the_cameras_see_becomes_props(aboard):
-    """In a pool that is deeper than the game's, which only the DVL tells."""
     course = Course(FEW, floor=-2.9)
     vehicle = aboard(course, needs=FEW, start_heading=0.0)
     over = [course.near("path_1", 0.0, 0.0), course.near("slalom_1", -1.2, 0.7)]
@@ -66,7 +60,6 @@ def test_what_the_cameras_see_becomes_props(aboard):
         assert vehicle.off(name) < 0.12 and abs(vehicle.error(name)[2]) < 0.06, name
     assert vehicle.props["gate"].labels == {"left_panel": "SURVEY", "right_panel": "SEARCH"}
 
-    # Where each detection is by its picture alone, seen from the camera
     [red] = [d for d in vehicle.detections["front"].detections if d.pose_valid]
     assert red.detection.results[0].hypothesis.class_id == "red_pole"
     pose, view = red.pose.pose, vehicle.views["front"]
@@ -99,7 +92,7 @@ def test_a_picture_counts_where_odometry_has_it_and_not_without(aboard):
     for view in late:
         vehicle.sense(view)
     vehicle.until(lambda: any(map(vehicle.is_answered, late)))
-    # The newest was looked at, and one that odometry never comes to is let go
+    # The newest was looked at; one that odometry never comes to is dropped
     vehicle.until(lambda: vehicle.dropped(FRONT, "no pose"), lambda: (show(), vehicle.wait(2.5)))
     assert vehicle.dropped(FRONT, "newer came")
 
@@ -109,7 +102,7 @@ def test_the_cameras_take_turns_when_there_is_too_much_to_look_at(aboard, monkey
     detect = vision_node.look.detect
 
     def slowly(view, *more):
-        if order or view.camera == FRONT:  # one of the other's may still wait from the start
+        if order or view.camera == FRONT:
             order.append(view.camera)
             done.acquire()
         return detect(view, *more)
@@ -123,7 +116,7 @@ def test_the_cameras_take_turns_when_there_is_too_much_to_look_at(aboard, monkey
             vehicle.listen(0.05)
 
     vehicle.until(lambda: order, lambda: show(FRONT))
-    for _ in range(4):  # while that one is looked at
+    for _ in range(4):
         show(FRONT, DOWN)
     for looked in (2, 3):
         done.release()
@@ -169,7 +162,7 @@ def test_a_new_frame_moves_the_props_and_a_new_run_forgets_them(aboard):
     late = vehicle.show(FRONT, np.array(there))
     vehicle.has_odometry = True
     vehicle.begin_at(1.0, -2.0, 0.7)
-    vehicle.sense(late)  # taken before it, but placed after it: that would put the gate elsewhere
+    vehicle.sense(late)
     moved = vehicle.swim(there, (*there, 1.0), rate=4.0, cameras=[FRONT])["gate"]
     assert moved.id == first.id and moved.times_seen > first.times_seen
     assert vehicle.off("gate") < 0.12
@@ -183,8 +176,7 @@ def test_what_the_mission_needs_is_looked_for_in_every_picture(aboard):
     vehicle = aboard(course)
     there = np.array(course.near("gate", -2.6, 0.2))
 
-    def finds_the_gate() -> float:
-        """In what share of the pictures."""
+    def share_with_the_gate() -> float:
         found = 0
         for _ in range(8):
             vehicle.look(there, cameras=[FRONT])
@@ -195,16 +187,15 @@ def test_what_the_mission_needs_is_looked_for_in_every_picture(aboard):
             found += "gate" in [label.class_id for label in labels]
         return found / 8
 
-    assert finds_the_gate() == 1.0
+    assert share_with_the_gate() == 1.0
     vehicle.need("bin_*")
     vehicle.wait(0.5)
-    assert finds_the_gate() < 0.5
+    assert share_with_the_gate() < 0.5
 
 
 def test_a_camera_that_nobody_calibrated_goes_by_its_field_of_view_and_says_so(aboard, monkeypatch):
-    """If anybody knows that. The other one's pictures are no use."""
-    monkeypatch.setattr("sub_vision.camera.MAX_INFO_WAIT", 0.0)  # [s] for the driver to say it
-    monkeypatch.setattr("sub_vision.vision_node.BLIND_AFTER", 0.0)
+    monkeypatch.setattr("sub_vision.camera.MAX_INFO_WAIT", 0.0)  # [s]
+    monkeypatch.setattr("sub_vision.diagnostics.BLIND_AFTER", 0.0)
     course, unknown = Course(FEW), {"down_camera.horizontal_fov": 0.0}
     vehicle = aboard(course, calibrated=False, answers=("front",), **unknown)
     vehicle.swim(*to_the_gate(course, 4.0), rate=4.0, cameras=[FRONT])
@@ -215,7 +206,7 @@ def test_a_camera_that_nobody_calibrated_goes_by_its_field_of_view_and_says_so(a
     )
     down = vehicle.diagnostics["down_camera"]
     assert down.level == DiagnosticStatus.ERROR and "no calibration" in down.message
-    monkeypatch.setattr("sub_vision.vision_node.BLIND_AFTER", 60.0)
+    monkeypatch.setattr("sub_vision.diagnostics.BLIND_AFTER", 60.0)
     vehicle.wait(4.0)
     front = vehicle.diagnostics["front_camera"]
     assert front.level == DiagnosticStatus.WARN and "no camera_info" in front.message
@@ -228,8 +219,7 @@ def test_a_camera_that_nobody_calibrated_goes_by_its_field_of_view_and_says_so(a
 def test_a_camera_whose_stamps_are_off_is_an_error_that_says_to_restart_its_driver(
     aboard, monkeypatch, off, says
 ):
-    """Rather than that no frame is processed, which follows from it."""
-    monkeypatch.setattr("sub_vision.vision_node.BLIND_AFTER", 0.0)
+    monkeypatch.setattr("sub_vision.diagnostics.BLIND_AFTER", 0.0)
     vehicle = aboard(Course(FEW))
     picture, _ = vehicle.pictures[FRONT]
 
@@ -243,7 +233,6 @@ def test_a_camera_whose_stamps_are_off_is_an_error_that_says_to_restart_its_driv
 
     vehicle.until(lambda: says in report().message, show)
     assert report().level == DiagnosticStatus.ERROR and "restart its driver" in report().message
-    # Nor is anything placed by the pose from another moment, of which there is one for 3 s ago
 
     def count(key: str) -> int:
         return next((int(value.value) for value in report().values if value.key == key), 0)
@@ -251,9 +240,6 @@ def test_a_camera_whose_stamps_are_off_is_an_error_that_says_to_restart_its_driv
     processed, dropped = count("processed"), count("dropped: clock off")
     vehicle.until(lambda: count("dropped: clock off") >= dropped + 2, show)
     assert count("processed") == processed
-
-
-# --- Course maps, and what the crew chooses
 
 
 def test_a_missions_run_leaves_one_map_and_the_next_run_goes_by_it(aboard, tmp_path):
@@ -264,12 +250,11 @@ def test_a_missions_run_leaves_one_map_and_the_next_run_goes_by_it(aboard, tmp_p
         vehicle.mission.publish(MissionStatus(state=state, start_heading=start_heading))
         vehicle.wait(0.5)
 
-    # The mission knows better than the crew's 1.0
     says(MissionStatus.RUNNING, course.bearing)
     vehicle.swim(*course.way("gate"), course.near("slalom_1", -1.0, 0.7), rate=3.0, speed=0.8)
     assert vehicle.seen() >= {"gate", "slalom_1"}
-    says(MissionStatus.RUNNING, course.bearing)  # as it does every second
-    says(MissionStatus.WAITING)  # another one, for the release after this run
+    says(MissionStatus.RUNNING, course.bearing)
+    says(MissionStatus.WAITING)
     assert not vehicle.maps()
     says(MissionStatus.SUCCEEDED)
     vehicle.until(vehicle.maps)
@@ -278,7 +263,6 @@ def test_a_missions_run_leaves_one_map_and_the_next_run_goes_by_it(aboard, tmp_p
     vehicle.kill_switch.publish(Bool(data=True))
     says(MissionStatus.STOPPED)
     assert not vehicle.maps()
-    # For the next run, which begins with the release
     path = str(tmp_path / "course.yaml")
     assert vehicle.set(course_map=path).successful
     vehicle.expect_run(course.bearing)
@@ -319,16 +303,13 @@ def test_a_drive_by_hand_is_saved_at_the_kill_and_whenever_somebody_asks(aboard)
             vehicle.kill_switch.publish(Bool(data=killed))
             vehicle.wait(0.25)
 
-    assert not vehicle.call(vehicle.save_map, Trigger.Request()).success  # there is no gate yet
+    assert not vehicle.call(vehicle.save_map, Trigger.Request()).success
     kill(True, False)
     vehicle.swim(*course.way("gate"), rate=3.0, speed=0.8, cameras=[FRONT])
-    kill(True, True)  # it is said again and again
+    kill(True, True)
     vehicle.until(vehicle.maps)
     [path] = vehicle.maps()
     assert CourseMap.load(path).props.keys() <= FEW.keys()
-
-
-# --- Its beginning and its end
 
 
 @pytest.mark.parametrize(
@@ -345,7 +326,6 @@ def test_a_wrong_parameter_stops_it_at_the_start(name, value):
 
 
 def test_a_network_that_keeps_failing_ends_the_node_which_says_why(aboard, monkeypatch, capfd):
-    """Launch starts it again."""
     vehicle, run = aboard(Course(FEW)), detector.Runner.run
 
     def run_all_but_gate_pose(runner, blob):
@@ -364,7 +344,6 @@ def test_a_network_that_keeps_failing_ends_the_node_which_says_why(aboard, monke
 
 
 def test_without_its_networks_it_runs_and_says_so_until_it_is_interrupted(tmp_path):
-    """The whole program, as launch starts it."""
     code = "from sub_vision.vision_node import main; main()"
     arguments = ["--ros-args", "-r", f"__ns:=/{NAMESPACE}", "-p", f"model_dir:={tmp_path}"]
     words = [sys.executable, "-c", code, *arguments]
@@ -380,7 +359,7 @@ def test_without_its_networks_it_runs_and_says_so_until_it_is_interrupted(tmp_pa
             program.send_signal(signal.SIGINT)
             _, said = program.communicate(timeout=15.0)
         finally:
-            program.kill()  # one that is left behind is heard by whoever comes to its domain
+            program.kill()
             rclpy.try_shutdown()
     assert program.returncode == 0 and "Traceback" not in said
     assert "gate_pose.onnx" in said and "fetch-weights" in said

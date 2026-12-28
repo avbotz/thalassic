@@ -1,6 +1,3 @@
-"""Which networks look at which pictures, and at which parts of them, on a computer that is fast
-enough for some of them and on one that is not."""
-
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,10 +6,10 @@ from pool import GAME, Camera, pixels
 
 from sub_vision.detector import Class
 from sub_vision.models import CAMERAS, Spec
-from sub_vision.schedule import EXTRA, Schedule
+from sub_vision.schedule import EXTRA_SHARE, Schedule
 
-FAST, SLOW = 0.011, 0.5  # [s] a look takes on the Orin and on a CPU
-PERIOD = {"front": 1 / 24, "down": 1 / 5}  # [s] between a camera's pictures
+FAST, SLOW = 0.011, 0.5  # [s]
+PERIOD = {"front": 1 / 24, "down": 1 / 5}  # [s]
 VIEWS = {name: Camera(name).view(np.array([0.0, 0.0, -1.0, 0.0])) for name in CAMERAS}
 FAR = np.array([10.0, 1.0, -0.5])
 
@@ -37,12 +34,10 @@ def networks(cost: float) -> list[SimpleNamespace]:
 
 
 class Worker:
-    """The thread that looks: a picture that comes while it is busy waits, and only the newest."""
-
     def __init__(self, cost=FAST, focus=(), known=None):
         self.schedule, self.known = Schedule(networks(cost), GAME), known or {}
         self.unknown = self.schedule.focus_on(focus)
-        self.looks = {camera: [] for camera in CAMERAS}  # at each picture that was looked at
+        self.looks = {camera: [] for camera in CAMERAS}
         self.busy = 0.0  # [s]
 
     def work(self, seconds: float) -> None:
@@ -62,7 +57,6 @@ class Worker:
                 self.looks[camera].append(looks)
 
     def whole(self, camera: str) -> list[str]:
-        """The networks that looked at whole pictures."""
         return [x.network.name for looks in self.looks[camera] for x in looks if not x.region]
 
     def closer(self) -> list:
@@ -84,15 +78,14 @@ def test_what_is_needed_looks_at_every_picture_and_the_rest_in_what_time_is_left
     names = worker.whole("front")
     assert pictures >= 20.0 / max(PERIOD["front"], 3.0 * cost) - 2
     assert names.count("gate") == names.count("art") == pictures
-    # Closer looks go on however slow it is, and none of the others is forgotten
     extras = len(names) + len(worker.closer()) - 2 * pictures
     assert len(worker.closer()) >= extras // 2 > 0
     if cost == SLOW:
-        assert extras / (2 * pictures) == pytest.approx(EXTRA, abs=0.06)
+        assert extras / (2 * pictures) == pytest.approx(EXTRA_SHARE, abs=0.06)
     else:
         assert {"poles", "path"} <= set(names)
     if cost == FAST:
-        assert worker.busy < 0.85 * 20.0  # it is not to use up all that is left
+        assert worker.busy < 0.85 * 20.0
 
 
 @pytest.mark.parametrize("cost", [FAST, SLOW])
@@ -105,11 +98,10 @@ def test_without_a_focus_all_take_turns(cost):
 
 
 def test_the_time_of_a_long_pause_is_not_saved_up():
-    """A camera that was silent for a minute does not come back to pictures that take seconds."""
     worker = Worker(focus=["slalom_1"], known={"slalom_1": sure(FAR)})
     worker.schedule.idle(60.0)
     looks = [len(worker.schedule.plan(VIEWS["front"], worker.known)) for _ in range(10)]
-    assert max(looks) <= 3 and sum(looks) <= 10 + 2 + EXTRA * 10
+    assert max(looks) <= 3 and sum(looks) <= 10 + 2 + EXTRA_SHARE * 10
 
 
 @pytest.mark.parametrize("place", [(10.0, 1.0, -0.5), (7.0, -3.0, -1.4), (14.0, 5.0, 0.3)])
@@ -118,14 +110,13 @@ def test_a_closer_look_shows_the_prop_and_as_much_around_it_as_its_network_wants
     worker.work(3.0)
     assert {(x.network.name, x.target) for x in worker.closer()} == {("art", "octagon")}
     region, view = worker.closer()[0].region, VIEWS["front"]
-    # 2.2 m around it, or as far as the picture goes
     ends, _ = pixels(place + np.array([(0, 1.1, 1.1), (0, -1.1, -1.1)]), view)
     low, high = np.clip(ends, 0, view.size)
     assert region.x <= low[0] + 1 and region.x + region.width >= high[0] - 1
     assert region.y <= low[1] + 1 and region.y + region.height >= high[1] - 1
     assert 0 <= region.x <= view.size[0] - region.width
     assert 0 <= region.y <= view.size[1] - region.height
-    assert region.width < view.size[0] / 2  # or it would show little more than the whole
+    assert region.width < view.size[0] / 2
 
 
 def test_what_is_near_or_out_of_view_needs_no_closer_look():
@@ -142,7 +133,7 @@ def test_what_nobody_knows_well_enough_is_searched_for_along_the_horizon(known):
     parts = sorted({(x.region.x, x.region.x + x.region.width) for x in worker.closer()})
     assert parts[0][0] == 0 and parts[-1][1] == VIEWS["front"].size[0]
     middles = [sum(part) / 2 for part in parts]
-    assert max(np.diff(middles)) <= 320  # what is small is whole in one of them
+    assert max(np.diff(middles)) <= 320
     horizon, _ = pixels(np.array([1000.0, 0.0, -1.0]), VIEWS["front"])
     assert all(abs(x.region.y + x.region.height / 2 - horizon[0, 1]) < 3 for x in worker.closer())
 

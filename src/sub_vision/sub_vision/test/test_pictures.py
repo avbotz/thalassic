@@ -1,6 +1,3 @@
-"""What is read off the pictures themselves: the prints on the gate and on the torpedo board, and
-the corners of the path's marker."""
-
 from functools import cache
 from pathlib import Path
 
@@ -38,14 +35,12 @@ def prints(name: str) -> np.ndarray:
 
 @cache
 def grain(size: tuple[int, int]) -> np.ndarray:
-    """The noise of a camera's chip."""
     cv2.setRNGSeed(1)
     return cv2.randn(np.empty((*size[::-1], 3), np.int16), (0, 0, 0), (6, 6, 6))
 
 
 @cache
 def sand(size: tuple[int, int]) -> np.ndarray:
-    """A floor with caustics on it."""
     waves = np.random.default_rng(3).random((24, 32), np.float32)
     waves = cv2.resize(waves, size, interpolation=cv2.INTER_CUBIC)
     image = np.full((*size[::-1], 3), SAND, np.uint8)
@@ -54,8 +49,6 @@ def sand(size: tuple[int, int]) -> np.ndarray:
 
 
 def swim_reading(course: Course, prop: str, label: str, hung: list, distortion) -> dict[str, str]:
-    """Only things of ``label`` are found on the way to the prop, and its pictures are ``hung``
-    between corners of it. Returns what is read off them."""
     swim = Swim(course, errors=Errors(false=0.0), distortion=distortion)
     swim.report = lambda _, found: [d for d in found if d.label == label]
 
@@ -80,7 +73,6 @@ NOISE = cv2.resize(np.random.default_rng(1).integers(0, 256, (12, 12, 3), np.uin
     [("v1", CURVED), ("v2", STRAIGHT), ("upside down", STRAIGHT), ("noise", CURVED)],
 )
 def test_the_boards_layout_is_read_off_its_sheet(shown, distortion):
-    """Through a straight or a curved lens, and not off anything else."""
     layout = shown if shown in GAME.layouts else "v1"
     sheet = {"noise": NOISE, "upside down": prints("torpedo_board_v1")[::-1, ::-1]}.get(shown)
     sheet = prints(f"torpedo_board_{layout}") if sheet is None else sheet
@@ -106,18 +98,15 @@ def test_whose_panels_hang_on_which_side_of_the_gate_is_read_off_them(shown):
     assert read == dict(zip(("left_panel", "right_panel"), shown, strict=False))
 
 
-# --- The marker
-
 PATH = GAME.props["path"]
 SIZE = PATH["length"], PATH["width"]
 TOP = FLOOR + PATH["height"]
-# Blue, green, red of the marker, of the floor and of its brightest caustics; and what water leaves
+# BGR of the marker, the floor and its caustics; and the shares that water leaves
 ORANGE, SAND, LIGHT = (30.0, 110.0, 230.0), (190.0, 170.0, 120.0), (235.0, 235.0, 215.0)
 TINTS = (1.0, 1.0, 1.0), (1.0, 0.7, 0.25), (0.6, 1.0, 0.3)
 
 
 def draw(view, outline: np.ndarray, tint=TINTS[0]) -> np.ndarray:
-    """Something orange on it."""
     image = sand(view.size).copy()
     corners = (pixels(outline, view)[0] * 16).round().astype(np.int32)
     cv2.fillConvexPoly(image, corners, ORANGE, cv2.LINE_AA, 4)
@@ -132,8 +121,6 @@ def corners_of(view, image, outline, top=TOP):
 
 @pytest.mark.parametrize(("name", "ahead", "count"), [("down", 0.23, 36), ("front", 4.0, 16)])
 def test_the_markers_corners_are_found_however_it_lies(name, ahead, count):
-    """In any water, the end that is higher in the picture first. If it is not whole they may be
-    none, and those that are out of the picture say so."""
     random, camera = np.random.default_rng(2), Camera(name, (0.05, 0.0, 0.001, 0.0, 0.0))
     whole, off = 0, []
     for _ in range(count):
@@ -166,9 +153,7 @@ def test_other_orange_things_are_not_the_marker():
     assert is_marker(*SIZE)
     assert not is_marker(0.18, 0.034) and not is_marker(0.2, 0.2)
     third = SIZE[0] / 3, SIZE[1] / 3
-    assert not is_marker(*third) and is_marker(
-        *third, top=None
-    )  # unless nobody knows how far it is
+    assert not is_marker(*third) and is_marker(*third, top=None)
     nothing = np.full((*view.size[::-1], 3), SAND, np.uint8)
     for box in ((300, 300, 700, 700), (10, 10, 12, 12), (2000, 10, 2100, 60), (-50, -50, -10, -10)):
         assert marker.corners(nothing, np.array(box, dtype=float), view, SIZE, TOP) is None

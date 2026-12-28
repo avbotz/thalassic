@@ -1,5 +1,4 @@
-"""Which of the things that look alike is the prop, and which is ours. ``Swim`` checks that whatever
-is published is really there, under that name and on our course; here is where that is hard."""
+"""``Swim`` checks that what is published is there and ours: here that is hard."""
 
 import math
 from collections.abc import Callable
@@ -30,14 +29,11 @@ def boxes_only(_, found):
 
 
 def left_is_red(view, found):
-    """The leftmost pole in the picture is, at first."""
     poles = sorted((d for d in found if d.label.endswith("pole")), key=lambda d: d.box[0])
     if view.stamp < 2.0 and poles:
         return [*poles[1:], replace(poles[0], label="red_pole")]
     return found
 
-
-# --- The gate
 
 IN_LANE = [RELEASE, (1.0, 0.0, -1.1, 0.0), (1.0, 0.0, -1.1, 0.0, 14.0)]
 SPIN = [RELEASE, (0.0, 0.0, -1.1, 1.3 * math.tau)]
@@ -51,15 +47,13 @@ FAR_AWAY = tuple(
 
 @dataclass(frozen=True)
 class Gate:
-    """Our gate's place, what the crew said of it, and what else there is."""
-
     name: str
     way: list
-    ours: bool  # whether it is seen in the end; else none is
+    ours: bool
     place: tuple = (3.8, 0.4, 0.1)
-    heading: float | None = None
+    heading: float | None = None  # [rad]
     mapped: bool = False
-    other: tuple | None = None  # the next course's
+    other: tuple | None = None
     decoys: tuple[Decoy, ...] = ()
     report: Callable = lambda _, found: found
 
@@ -67,13 +61,10 @@ class Gate:
 GATES = (
     Gate("a false one beside it", IN_LANE, True, decoys=(BESIDE,)),
     Gate("ten beyond it", [RELEASE, (1, 0, -1.1, 0, 4)], True, decoys=FAR_AWAY),
-    # Such a box may be of a gate that is turned one way or the other
     Gate("only a box, and aside", [(0, 0, -1.1, -0.9), (0, 0, -1.1, -0.9, 9)], True, (4, -3, 0),
          report=boxes_only),
-    # From the dock the next course's is in view before ours is
     Gate("the next course's", STILL, False, (0.5, -5, -1.57), other=(9.5, 1, 0)),
     Gate("one in another direction", STILL, False, (0.5, -5, -1.57), -1.57, other=(5, 0.5, 0)),
-    # Heads left for heads right: a turn on the spot finds it
     Gate("the crew was wrong", SPIN, True, heading=math.pi),
     Gate("the crew was wrong, with a map", SPIN, True, heading=math.pi / 2, mapped=True),
     Gate("one farther than the map's", IN_LANE, False, (3, 0.2, 0), 0.0, True,
@@ -98,7 +89,7 @@ def test_only_our_gate_is_the_gate(gate):
 
 def test_a_false_gate_that_was_there_first_gives_way_to_ours():
     swim = Swim(Course({"gate": (6.5, -0.5, 0.0)}), errors=Errors(false=0.0))
-    swim.surest = None  # until ours is known the other one is as good
+    swim.surest = None
     swim.networks.decoys.append(Decoy("gate", (4.5, 1.8, -0.9), (2.9, 1.5), until=6.0))
     there = (0.0, 0.0, -1.1, 0.5)
     assert swim.swim(there, (*there, 4.0), rate=8.0, cameras=[FRONT])["gate"].pose[1] > 1.0
@@ -107,7 +98,6 @@ def test_a_false_gate_that_was_there_first_gives_way_to_ours():
 
 
 def test_what_looks_like_a_gate_behind_ours_is_not_the_way_home():
-    """It is as near as ours may drift to in ten minutes."""
     course = Course(seed=3)
     swim, near = Swim(course, errors=Errors(false=0.0)), course.near
     behind = tuple(on(course.poses["gate"], (4.5, 0.3, -0.7)))
@@ -119,23 +109,17 @@ def test_what_looks_like_a_gate_behind_ours_is_not_the_way_home():
     assert swim.off("gate") < 0.2
 
 
-# --- Everything else
-
-
 @dataclass(frozen=True)
 class Scene:
-    """What there is, what of it is found on the way, and what then has to be published as seen, and
-    what never may be."""
-
     name: str
     places: dict
     way: Callable[[Course], list]
     report: Callable = lambda _, found: found
     sees: tuple = ()
-    never: tuple = ()  # how the names start
+    never: tuple = ()
     mapped: bool = False
-    lamps: tuple = ()  # how far beside the board's middle [m]
-    miss: float = 0.1  # of what is in view
+    lamps: tuple = ()  # [m]
+    miss: float = 0.1
 
 
 def at(*places: str) -> dict:
@@ -143,17 +127,14 @@ def at(*places: str) -> dict:
 
 
 def before(prop: str, *points, z=-1.1) -> Callable[[Course], list]:
-    """Waypoints in the prop's frame."""
     return lambda course: [course.near(prop, *point, z=z) for point in points]
 
 
 BOARD, WITH_A_MAP = at("torpedo_board"), at("gate", "torpedo_board")
 AROUND_THE_GATE = (-4, 0), (-2, 0.9), (-1.6, -0.8), (-3.5, -2.9, 0.1), (-1.5, -2.2, 0.1)
-# From close by there are only two openings in the image, as there may be two of anything
 CLOSE = before("torpedo_board", (-2, 0.4, 0.2), (-1.8, 0, 0.1), (-2, 0.4, 0.2), z=-0.9)
 
 SCENES = (
-    # Networks take the divider and the legs for red poles, from farther away than the gate is known
     Scene("the gate's posts are no slalom", {"gate": (8, 0, 0.1)},
           lambda c: [RELEASE, (6.5, 0.4, -1, 0.1), c.near("gate", 0.5, 0.7)],
           sees=("gate",), never=("slalom",)),
@@ -166,7 +147,6 @@ SCENES = (
     Scene("the gate's pictures are not the octagon's", at("gate"),
           before("gate", *AROUND_THE_GATE), without("gate", "compass"),
           never=("octagon", "image")),
-    # From a dock across the pool it is as far away, and by one panel nobody knows the gate
     Scene("nor are those of one panel", {"gate": (15, 0, 0)},
           before("gate", (-4, 0.7), (-2, 0.7)), only("compass", "hammer_and_wrench"),
           never=("octagon", "image"), miss=0.0),
@@ -178,7 +158,6 @@ SCENES = (
           sees=("torpedo_board",), mapped=True),
     Scene("two lamps are no board where the map has one", WITH_A_MAP,
           before("torpedo_board", (-4, 0), (-2, 0)), decoys_only, mapped=True, lamps=(-0.2, 0.2)),
-    # Lined up on a white pole the vehicle would run into it
     Scene("a white pole that is called red for two seconds", {"slalom_1": (8.5, 0, 0)},
           lambda _: [(3, 1.2, -1.1, 0), (6, 0.9, -1.1, 0)], left_is_red, sees=("slalom_1",)),
     Scene("one picture of the octagon", at("octagon"),
@@ -210,11 +189,10 @@ INSIDE = before("octagon", *((0, 0, yaw) for yaw in (-0.8, 2.3, 5.4, 7.0)), z=-0
 
 @pytest.mark.parametrize("unseen", ["compass", "buoy"])
 def test_the_last_picture_of_the_octagon_hangs_where_the_others_do_not(unseen):
-    """In whatever order: the handbook leaves that open, and here two have changed places."""
     course = Course(at("gate", "octagon"), seed=8)
     swapped = {"compass": "sos", "sos": "compass"}
     swim = Swim(course, seed=8)
-    swim.surest = None  # as the course has them the other way round
+    swim.surest = None
 
     def report(_, found):
         named = [replace(d, label=swapped.get(d.label, d.label)) for d in found]
@@ -230,7 +208,6 @@ def test_the_last_picture_of_the_octagon_hangs_where_the_others_do_not(unseen):
     truth = course.poses[image(swapped.get(unseen, unseen))]
     off = swim.props[image(unseen)].pose - truth
     assert np.linalg.norm(off[:3]) < 0.15 and abs(math.remainder(off[3], math.tau)) < 0.1
-    # From behind none of them is missed, and one that is given up does not take the others along
     swim.report = lambda *_: []
     behind = before("octagon", (4.0, 0.0, math.pi), (3.0, 0.0, math.pi), z=-0.6)(course)
     swim.swim(*behind, cameras=[FRONT])
@@ -244,7 +221,6 @@ def test_the_last_picture_of_the_octagon_hangs_where_the_others_do_not(unseen):
 
 
 def test_the_next_courses_octagon_is_not_ours_for_having_been_seen_first():
-    """Nor is one put together from parts of both."""
     course, other = Course(seed=8), Course({"octagon": (16.5, 8.5, 2.0)}, seed=9)
     swim = Swim(course, other, errors=Errors(false=0.0), seed=8)
     swim.swim(*course.way("gate"), cameras=[FRONT])
@@ -263,7 +239,7 @@ def test_the_next_courses_octagon_is_not_ours_for_having_been_seen_first():
 def test_a_row_that_is_found_late_takes_its_place_in_the_order():
     course = Course(at("gate", "slalom_1", "slalom_2"), seed=9)
     swim, first = Swim(course, errors=Errors(false=0.0), seed=9), course.poses["slalom_1"][0]
-    swim.surest = None  # the second is the first until that turns up
+    swim.surest = None
     swim.report = lambda view, found: [d for d in found if not d.label.endswith("pole")]
     swim.swim(*course.way("gate"), cameras=[FRONT])
     swim.report = lambda _, found: found
@@ -275,11 +251,7 @@ def test_a_row_that_is_found_late_takes_its_place_in_the_order():
     assert swim.off("slalom_1") < 0.1 and swim.off("slalom_2") < 0.1
 
 
-# --- The bins, seen from above
-
-
 def test_what_was_seen_once_may_be_a_crate():
-    """The mission stays over it until it was seen often enough, or it was nothing."""
     course = Course(at("gate", "bins"), seed=12)
     crate = course.poses["bin_SURVEY_1"]
     above = (*crate[:2], -0.65, 0.0)
@@ -304,7 +276,6 @@ def test_what_was_seen_once_may_be_a_crate():
 
 @pytest.mark.parametrize("moved", ["all of them a little", "one of them far"])
 def test_crates_that_do_not_stand_as_drawn_are_where_their_pictures_are(moved):
-    """A marker has to go where a crate is, not where it should be."""
     course = Course(at("gate", "bins"), seed=12)
     crates = [thing for thing in course.things if thing.prop.startswith("bin_")]
     for thing in crates:
@@ -315,22 +286,17 @@ def test_crates_that_do_not_stand_as_drawn_are_where_their_pictures_are(moved):
         thing.outline = thing.outline + by * (1, 1, 0)
         course.poses[thing.prop][:2] += by[:2]
     swim = Swim(course, seed=12)
-    swim.surest = None  # until its own picture is known one is where the others say
+    swim.surest = None
     swim.swim(*course.way("gate", "bins"), rate=8.0, cameras=[DOWN])
     for name in (thing.prop for thing in crates):
         assert swim.props[name].labels == {"which": "known"} and swim.off(name) < 0.06, name
 
 
-# --- The table: no network finds its pictures yet, nor has the vehicle a gripper
-
-
 def test_baskets_and_objects_are_not_mixed_up_for_being_misread():
-    """For the first two seconds a network takes the baskets for each other, and the plug for the
-    bandage. Then the plug is taken away."""
     course, gone = Course(at("octagon"), seed=13), []
     other = {"warning": "helmet", "helmet": "warning", "plug": "bandage"}
     swim = Swim(course, errors=Errors(false=0.0), seed=13)
-    swim.surest = None  # how the table is turned the baskets tell
+    swim.surest = None
     swim.report = lambda view, found: [
         replace(d, label=other.get(d.label, d.label)) if view.stamp < 2.0 else d
         for d in found

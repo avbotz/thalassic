@@ -1,4 +1,4 @@
-# Stamp and frame_id of the source image.
+# As the source image's.
 std_msgs/Header header
 
 Detection[] detections

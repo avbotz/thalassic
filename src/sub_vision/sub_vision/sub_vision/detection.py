@@ -1,41 +1,43 @@
-"""What a detector reports, whether a neural network or the simulator, and the view it was seen in. No ROS here."""
+"""What a detector, network or simulator, reports. No ROS here."""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 
-# A square picture's or a sheet's corners, as it is meant to be looked at
+CAMERAS = ("front", "down")
+# Of a picture or a sheet as it is meant to be looked at
 CORNERS = ("upper_left", "upper_right", "lower_right", "lower_left")
 
-# Everything a detector may find, with the order of its keypoints where a model gives them. A box is around the thing itself:
-# for a picture, its printed art (not the white square it is on); for an opening, the ring around it.
+_PICTURES_ON_GATE_AND_OCTAGON = ("compass", "hammer_and_wrench", "buoy", "sos")
+_PICTURES_IN_BINS_AND_ON_TORPEDO_BOARD = ("fire", "blood", "fire_truck", "ambulance")
+_PICTURES_ON_OBJECTS = ("nut_bolt", "plug", "pill", "bandage")
+_PICTURES_IN_BASKETS = ("warning", "helmet")
+
+# By label, in a model's order. Boxes are around a picture's print, and an opening's ring
 KEYPOINTS: dict[str, tuple[str, ...]] = {
     "gate": (
         *CORNERS,
         *(f"left_panel_{c}" for c in CORNERS),
         *(f"right_panel_{c}" for c in CORNERS),
     ),
-    # The marker's corners, the end towards the next task unknown: either way round
     "path": CORNERS,
     "red_pole": ("top", "bottom"),
     "white_pole": ("top", "bottom"),
     "torpedo_board": CORNERS,
     "opening": (),
     "table": CORNERS,
-    "crate": CORNERS,  # the rim
-    # Pictures: the corners of the square they are printed on
+    "crate": CORNERS,
+    # Of the square that each picture is printed on
     **dict.fromkeys(
         (
-            # On the gate's panels and in the octagon
-            *("compass", "hammer_and_wrench", "buoy", "sos"),
-            # In the bins and on the torpedo board
-            *("fire", "blood", "fire_truck", "ambulance"),
-            # On the octagon's objects
-            *("nut_bolt", "plug", "pill", "bandage"),
-            # In the baskets
-            *("warning", "helmet"),
+            *_PICTURES_ON_GATE_AND_OCTAGON,
+            *_PICTURES_IN_BINS_AND_ON_TORPEDO_BOARD,
+            *_PICTURES_ON_OBJECTS,
+            *_PICTURES_IN_BASKETS,
         ),
         CORNERS,
     ),
@@ -45,24 +47,38 @@ LABELS = tuple(KEYPOINTS)
 
 @dataclass(frozen=True)
 class Detection:
-    """In image pixels: ``box`` is ``[x1, y1, x2, y2]`` and ``keypoints``, if the model gives them, ``(K, 3)`` rows of
-    ``[x, y, score]`` in ``KEYPOINTS[label]``'s order."""
-
     label: str
     score: float
-    box: np.ndarray
-    keypoints: np.ndarray | None = None
+    box: np.ndarray  # [px] x1, y1, x2, y2
+    keypoints: np.ndarray | None = None  # (K, 3): x, y [px] and score, in KEYPOINTS[label]'s order
 
 
 @dataclass(frozen=True)
 class View:
-    """Where and how a frame was taken. ``rotation`` takes the camera's optical frame (x right, y down, z ahead) to odom and
-    ``position`` is the camera's, there; ``size`` is width, height."""
-
-    camera: str  # front or down
+    camera: str
     stamp: float  # [s]
-    rotation: np.ndarray
-    position: np.ndarray
+    rotation: np.ndarray  # from the camera's optical frame (x right, y down, z ahead) to odom
+    position: np.ndarray  # [m], the camera's in odom
     matrix: np.ndarray
     distortion: np.ndarray
-    size: tuple[int, int]
+    size: tuple[int, int]  # width, height
+
+    @property
+    def is_finite(self) -> bool:
+        numbers = (self.rotation, self.position, self.matrix, self.distortion, self.stamp)
+        return all(np.isfinite(n).all() for n in numbers)
+
+    @property
+    def heading(self) -> float:
+        """[rad] the yaw of what is ahead in a front image, or up in a down one."""
+        ahead = self.rotation @ ((0, 0, 1) if self.camera == "front" else (0, -1, 0))
+        return math.atan2(ahead[1], ahead[0])
+
+    def rays(self, pixels: np.ndarray) -> np.ndarray:
+        """``(N, 2)`` as x and y in the camera's axes, one metre ahead."""
+        return cv2.undistortPoints(pixels[:, None], self.matrix, self.distortion)[:, 0]
+
+    def pixels(self, points: np.ndarray) -> np.ndarray:
+        """Of ``points`` ``(N, 3)`` in the camera's axes."""
+        still = np.zeros(3)
+        return cv2.projectPoints(points, still, still, self.matrix, self.distortion)[0][:, 0]

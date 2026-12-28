@@ -1,5 +1,3 @@
-"""The networks of config/models.yaml: what each finds in which camera, and running them."""
-
 from __future__ import annotations
 
 import os
@@ -13,32 +11,29 @@ import numpy as np
 import yaml
 
 from sub_vision import detector
-from sub_vision.detection import LABELS, Detection
+from sub_vision.detection import CAMERAS, LABELS, Detection
 from sub_vision.detector import Class, Picture
 
-CAMERAS = ("front", "down")
-# Stands in for a dynamic ONNX input
 INPUT_SHAPE = (1, 3, 640, 640)
-MAX_FAILURES_IN_A_ROW = 5  # of a network, at which sub_vision ends
-# A GPU's first inferences are slow, and some capture its graph: at most this many, this long [s]
-WARM_UP_RUNS, WARM_UP_TIME = 20, 1.0
+MAX_FAILURES_IN_A_ROW = 5
+# A GPU's first inferences are slow, and some capture its graph
+WARM_UP_RUNS = 20
+WARM_UP_TIME = 1.0  # [s]
+TIMED = 200
 
 
 def workspace_path(path: str | Path) -> Path:
-    """``path``, resolved against the pixi workspace root if relative."""
+    """Relative ones are from the pixi workspace's root."""
     return Path(os.environ.get("PIXI_PROJECT_ROOT", "."), Path(path).expanduser())
 
 
 @dataclass(frozen=True)
 class Spec:
-    """A network's entry in models.yaml. ``spans`` are, by prop (a name or a prefix ending in
-    ``*``), how many metres around it a closer look should show, and ``zoom`` how many times it may
-    magnify the camera's pixels."""
-
     file: str
     cameras: tuple[str, ...]
-    classes: tuple[Class, ...]  # in the file's order
+    classes: tuple[Class, ...]
     keypoints: bool = False
+    # [m] around a prop (a name, or a prefix ending in *) for a closer look
     spans: Mapping[str, float] = field(default_factory=dict)
     zoom: float = 1.0
 
@@ -67,11 +62,10 @@ class Spec:
 @dataclass(frozen=True)
 class Config:
     networks: tuple[Spec, ...]
-    providers: dict[str, dict[str, str]]  # ONNX Runtime's options by provider
+    providers: dict[str, dict[str, str]]
 
     @classmethod
     def load(cls, path: Path) -> Config:
-        """Raises ValueError naming what is wrong in the file."""
         try:
             data = yaml.safe_load(Path(path).read_text())
             config = cls(
@@ -101,9 +95,7 @@ class Config:
 
 
 class Network:
-    """A model, on the CPU if no GPU gets through the first inferences: slow sight beats none.
-    ``problem`` says what is wrong with how it runs, if anything, and ``degraded`` that a GPU was
-    asked for and it runs on the CPU."""
+    """On the CPU if no GPU gets through the first inferences: slow sight beats none."""
 
     def __init__(
         self,
@@ -113,32 +105,32 @@ class Network:
         options: Mapping[str, Mapping[str, str]],
         log: Callable[[str], None],
     ):
-        """Raises FileNotFoundError without the file, and ValueError if it is not the model that
-        ``spec`` describes."""
         self.spec = spec
         self.name = Path(spec.file).stem
-        self.error = ""  # what stopped the last inference
+        self.error = ""
         self.failures = 0
         self.failures_in_a_row = 0
-        # What a look takes with everything around the inference [s]: the last ones and their median
-        self.seconds: deque[float] = deque(maxlen=200)
+        self.seconds: deque[float] = deque(maxlen=TIMED)  # [s]
         self.cost = 0.0
+        self._problems: list[str] = []
 
         path = str(Path(model_dir) / spec.file)
-        reasons: list[str] = []
         try:
-            self._start(path, device, options, reasons)
-        except (FileNotFoundError, ValueError):  # which is not the device's fault
+            self._start(path, device, options)
+        except (FileNotFoundError, ValueError):
             raise
         except Exception as error:
             if device == "cpu":
                 raise
-            reasons.append(str(error))
-            self._start(path, "cpu", options, reasons)
+            self._problems.append(str(error))
+            self._start(path, "cpu", options)
         self.degraded = device == "gpu" and self._runner.provider == detector.CPU_PROVIDER
-        self.problem = "; ".join(reasons)
-        if reasons:
+        if self._problems:
             log(f"{self.name} on {self.provider}: {self.problem}")
+
+    @property
+    def problem(self) -> str:
+        return "; ".join(self._problems)
 
     @property
     def provider(self) -> str:
@@ -149,7 +141,6 @@ class Network:
         return self._detector.input_size
 
     def infer(self, picture: Picture) -> list[Detection]:
-        """See :meth:`Detector.infer`. Raises whatever stopped it."""
         start = time.perf_counter()
         try:
             found = self._detector.infer(picture)
@@ -167,27 +158,22 @@ class Network:
     def close(self) -> None:
         self._runner.close()
 
-    def _start(
-        self,
-        path: str,
-        device: str,
-        options: Mapping[str, Mapping[str, str]],
-        reasons: list[str],
-    ) -> None:
-        """Opens it and warms it up, adding to ``reasons`` why it does not run as it should."""
+    def _start(self, path: str, device: str, options: Mapping[str, Mapping[str, str]]) -> None:
         self._runner = detector.open_runner(path, device, INPUT_SHAPE, options)
         if left := self._runner.on_cpu:
             names = ", ".join(f"{n} {op}" for op, n in left.most_common())
-            reasons.append(f"{left.total()} operators are left to the CPU: {names}")
+            self._problems.append(f"{left.total()} operators are left to the CPU: {names}")
         try:
             self._detector = detector.Detector(self._runner, self.spec.classes, self.spec.keypoints)
         except (AttributeError, KeyError, SyntaxError, TypeError, ValueError) as error:
             raise ValueError(f"{self.spec.file} is not what models.yaml says: {error}") from error
+        self._warm_up()
 
+    def _warm_up(self) -> None:
         blank = np.zeros((*reversed(self.input_size), 3), np.uint8)
-        seconds: deque[float] = deque(maxlen=self.seconds.maxlen)
-        while len(seconds) < WARM_UP_RUNS and sum(seconds) < WARM_UP_TIME:
+        self.seconds.clear()
+        while len(self.seconds) < WARM_UP_RUNS and sum(self.seconds) < WARM_UP_TIME:
             start = time.perf_counter()
             self._detector.infer(Picture(blank))
-            seconds.append(time.perf_counter() - start)
-        self.seconds, self.cost = seconds, float(np.median(seconds))
+            self.seconds.append(time.perf_counter() - start)
+        self.cost = float(np.median(self.seconds))

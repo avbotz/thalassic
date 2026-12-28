@@ -1,5 +1,3 @@
-"""``ros2 run sub_vision detect`` and ``benchmark``, with networks that find what a picture says."""
-
 import json
 
 import cv2
@@ -23,7 +21,6 @@ BOX = [600.0, 300.0, 700.0, 420.0]
 
 @pytest.fixture
 def run(tmp_path):
-    """Runs one of the two with files of its own, and returns its exit code."""
     config, weights, pictures = (tmp_path / name for name in ("models.yaml", "weights", "pictures"))
     config.write_text(CONFIG)
     weights.mkdir()
@@ -48,7 +45,7 @@ def run(tmp_path):
 
 def test_detect_draws_and_lists_what_it_finds(run, capsys):
     (run.pictures / "c.jpg").write_text("broken")
-    assert run(detect, run.pictures, "--out", run.out) == 1  # as one of them was
+    assert run(detect, run.pictures, "--out", run.out) == 1
     said = capsys.readouterr()
     assert "c.jpg: not a picture" in said.err and "lost.onnx" in said.err
     assert said.out.splitlines()[-1].startswith("In all: {'fire': 2}")

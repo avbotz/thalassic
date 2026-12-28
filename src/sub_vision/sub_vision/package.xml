@@ -23,6 +23,7 @@
   <depend>diagnostic_msgs</depend>
   <depend>diagnostic_updater</depend>
   <depend>sub_control_interfaces</depend>
+  <depend>sub_common</depend>
   <depend>sub_description</depend>
   <depend>sub_mission_interfaces</depend>
   <depend>sub_vision_interfaces</depend>

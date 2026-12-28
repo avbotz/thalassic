@@ -1,5 +1,3 @@
-"""The geometry that everything else stands on, where there is another way to work it out."""
-
 import math
 
 import cv2
@@ -18,7 +16,7 @@ GATE = np.array(list(GAME.gate_keypoints.values()))
 
 
 def random_camera(random) -> tuple[Camera, np.ndarray]:
-    """Somewhere, looking about level; and what turns odom into its axes (x right, y down)."""
+    """About level; and the rotation from odom to its axes (x right, y down)."""
     level = np.array([[0, -1, 0], [0, 0, -1], [1, 0, 0.0]])
     lean = cv2.Rodrigues(random.normal(0, 0.15, 3))[0]
     into = level @ lean @ turned(np.eye(3), random.uniform(-3, 3))
@@ -26,7 +24,6 @@ def random_camera(random) -> tuple[Camera, np.ndarray]:
 
 
 def test_a_pose_is_found_from_what_opencv_projects():
-    """Of all keypoints or of some, from any side, and one that is quite wrong does not throw it."""
     random, thrown = np.random.default_rng(0), []
     for i in range(150):
         camera, into = random_camera(random)
@@ -77,7 +74,6 @@ def test_what_does_not_fix_a_pose_gives_none(seen):
 
 
 def test_a_calibration_counts_if_it_is_of_this_picture_or_of_a_smaller_one():
-    """Else the camera goes by its field of view, and says why."""
 
     def calibration(width=1280, height=720, focal=900.0, lens="plumb_bob") -> CameraInfo:
         info = CameraInfo(width=width, height=height, distortion_model=lens, d=[0.1, 0, 0, 0, 0])
@@ -104,14 +100,13 @@ ERRORS = {"GYRO_SCALE": "scale", "GYRO_DRIFT": "drift", "WAY_SCALE": "share"}
 
 @pytest.mark.parametrize("error", ERRORS)
 def test_what_odometry_gets_wrong_moves_a_prop_by_what_is_said_of_it(monkeypatch, error):
-    """Against dead reckoning that is off by just that, on a way with turns and spins."""
-    for other in {"GYRO_SCALE", "GYRO_DRIFT", "WAY_SCALE", "WAY_TURN"} - {error}:
+    for other in {"GYRO_SCALE", "GYRO_DRIFT", "WAY_SCALE", "MOUNT_TURN"} - {error}:
         monkeypatch.setattr(drift, other, 0.0)
     monkeypatch.setattr(drift, "WANDER", (0.0, 0.0, 0.0))
     odometry = Odometry(**{ERRORS[error]: getattr(drift, error)})
     base, here, prop = np.zeros(4), np.zeros(4), np.array([6.0, -4.0, -1.2, 0.4])
     odometry.go(0.0, base)
-    moments, places = [Moment(0.0, 0.0, 0.0)], [prop]  # how far it has come, and the prop in odom
+    moments, places = [Moment(0.0, 0.0, 0.0)], [prop]
     for i in range(1, 600):
         spins = i % 160 > 135
         base[3] += 0.5 if spins else 0.075 * math.sin(0.1 * i)
@@ -125,7 +120,6 @@ def test_what_odometry_gets_wrong_moves_a_prop_by_what_is_said_of_it(monkeypatch
         off = away(places[-1], places[since])[[0, 1, 3]]
         said = 3.0 * moments[-1].drift(moments[since], places[since])[np.ix_((0, 1, 3), (0, 1, 3))]
         np.testing.assert_allclose(said, np.outer(off, off), atol=0.15 * off @ off)
-    # From another prop that was seen before it only what lies between the two sightings counts
     first, second = (Fix(places[i], 1e-9 * np.eye(4), moments[i]) for i in (250, 450))
     _, covariance = second.seen_from(first)
     assert np.trace(covariance) == pytest.approx(

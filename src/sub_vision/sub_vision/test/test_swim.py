@@ -1,5 +1,4 @@
-"""What missions are told of the props as the vehicle swims along a course. After every step
-``Swim`` checks the laws, and that nothing is farther off than Perception says that it may be."""
+"""``Swim`` checks after every step that nothing is farther off than Perception says."""
 
 import itertools
 import math
@@ -13,14 +12,13 @@ from swim import Odometry, Swim
 
 from sub_vision.detection import Detection
 
-# What a gyro and a DVL are off by at most, by their data sheets
+# The largest errors of a gyro and a DVL, by their data sheets
 SCALE, DRIFT, SHARE = 0.003, math.radians(1.0) / 60.0, 0.01
-# The optical axes of a level camera: right, down, ahead
+# A level camera's axes: right, down, ahead
 LOOKING_AHEAD = np.array([[0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]])
 
 
 def swim_everywhere(turned_by=0.0, frames_move=(), **options) -> Swim:
-    """Along the whole course, with another one on either side."""
     course = Course(layout="v2", seed=1, turned_by=turned_by)
     others = [Course(aside=side, seed=50, turned_by=turned_by) for side in (NEIGHBOUR, -NEIGHBOUR)]
     swim, frames_move = Swim(course, *others, seed=1, **options), list(frames_move)
@@ -41,7 +39,7 @@ def test_every_prop_is_found_where_it_is(tour):
     for name in tour.props:
         x, y, z, yaw = np.abs(tour.error(name))
         assert math.hypot(x, y) < 0.12 and z < 0.06, name
-        assert yaw < 0.1 or name.startswith("object"), name  # which way those lie nobody asks
+        assert yaw < 0.1 or name.startswith("object"), name
     crates = [f"bin_{role}_{i}" for role in GAME.roles for i in (1, 2)]
     assert {name: prop.labels for name, prop in tour.props.items() if prop.labels} == {
         "gate": {"left_panel": "SURVEY", "right_panel": "SEARCH"},
@@ -53,12 +51,10 @@ def test_every_prop_is_found_where_it_is(tour):
 
 
 def test_no_direction_no_order_and_no_origin_is_special(tour):
-    """The same course again, but it lies another way from the release, the detections of every
-    picture come in another order, and odom's origin is moved four times on the way."""
     twin = swim_everywhere(turned_by=2.2, frames_move=(4.0, 15.0, 30.0, 60.0), order=1)
     assert twin.props.keys() == tour.props.keys()
     turn = np.eye(4)
-    turn[:3, :3] = turned(np.eye(3), 2.2 + twin.odometry.yaw).T  # from the first odom to this one
+    turn[:3, :3] = turned(np.eye(3), 2.2 + twin.odometry.yaw).T
     for name, prop in twin.props.items():
         first = tour.props[name]
         assert (prop.times_seen, prop.labels) == (first.times_seen, first.labels)
@@ -67,22 +63,16 @@ def test_no_direction_no_order_and_no_origin_is_special(tour):
         np.testing.assert_allclose(prop.covariance, expected, atol=0.02 * first.covariance.max())
 
 
-# --- How well
-
-
 @dataclass(frozen=True)
 class Approach:
-    """Waypoints in the prop's frame, and what to expect at their end: half of the runs come within
-    ``near`` [m] and ``turn`` [deg], and all of them within three times that."""
-
     name: str
     prop: str
     way: tuple
-    near: float
-    turn: float
+    near: float  # [m]
+    turn: float  # [deg]
     z: float = -1.1
     camera: str = FRONT
-    only: tuple[str, ...] = ()  # the labels that are found, if not all
+    only: tuple[str, ...] = ()
     course: dict = field(default_factory=dict)
 
 
@@ -90,7 +80,6 @@ FROM_AHEAD = ((-4.8, 0.2), (-2.5, 0.1))
 BOARD = {"prop": "torpedo_board", "z": -1.2}
 APPROACHES = (
     Approach("gate by its pictures", "gate", FROM_AHEAD, 0.07, 3.5, only=tuple(GAME.art["gate"])),
-    # In 2026 its panels hung 0.78 m to either side, not where the drawing has them
     Approach("gate", "gate", FROM_AHEAD, 0.05, 2.5, course={"hung": (0.062, 0.09)}),
     Approach("gate from aside", "gate", ((-3.7, -2.0), (-2.3, -1.8)), 0.08, 3.0),
     Approach("row", "slalom_1", ((-3.5, 0.6), (-1.2, 0.7)), 0.035, 1.5),
@@ -102,7 +91,6 @@ APPROACHES = (
         "board from aside", way=((-2.8, 2.3, -0.7), (-1.7, 1.4, -0.7)), near=0.04, turn=3.0,
         **BOARD,
     ),
-    # What last season's network finds of it, from one place: watching for longer makes it no surer
     Approach(
         "board, still", way=((-2.4, 0.0), (-2.4, 0.0, 0.0, 12.0)), near=0.04, turn=5.0,
         only=("fire", "blood", "opening"), **BOARD,
@@ -112,7 +100,6 @@ APPROACHES = (
 
 @pytest.mark.parametrize("approach", APPROACHES, ids=lambda approach: approach.name)
 def test_an_approach_ends_as_near_as_missions_need_and_as_sure_as_it_may(approach):
-    """With errors that are the same all the way in, or for some seconds."""
     off, surprises = [], []
     for seed in range(6):
         left, layout = ("SURVEY", "SEARCH")[seed % 2], ("v1", "v2")[seed % 2]
@@ -141,18 +128,16 @@ def test_an_approach_ends_as_near_as_missions_need_and_as_sure_as_it_may(approac
 
 
 def test_what_the_released_network_made_of_a_gate_places_it():
-    """gate_pose on renders of the simulator's gate, every half metre on the way in. Beyond 10 m it
-    is up to 4 m and 49 degrees off."""
     recorded = np.load(Path(__file__).parent / "gate_pose_approaches.npz")
     names = ("approach", "gate", "keypoints", "score")
-    for approach, first in (("A", 14.0), ("B", 11.0)):  # [m] from the gate
+    for approach, first in (("A", 14.0), ("B", 11.0)):  # [m]
         swim = Swim(Course({"gate": (14.5, 0.0, 0.0)}), gate_within=20.0)
         swim.course.poses["gate"][2] = -0.25
         camera, noise = swim.cameras["front"], np.random.default_rng(0)
         for name, gate, keypoints, score in zip(*(recorded[n] for n in names), strict=True):
             if name != approach or gate[0] > first:
                 continue
-            for _ in range(8):  # pictures from each place
+            for _ in range(8):
                 swim.time += 0.125
                 points = keypoints + noise.normal(size=(12, 3)) * (1.0, 1.0, 0.0)
                 box = box_of(points[:, :2])
@@ -165,20 +150,15 @@ def test_what_the_released_network_made_of_a_gate_places_it():
         assert swim.off("gate") < 0.06 and abs(swim.error("gate")[3]) < math.radians(2.0)
 
 
-# --- What is lost for a while
-
-
 @dataclass(frozen=True)
 class Loss:
-    """Nothing is found of a prop, right in front of it, for so many ``seconds``."""
-
     name: str
     seconds: float
-    gone: bool  # by the end of that
+    gone: bool
     prop: str = "torpedo_board"
-    camera: str = FRONT  # whose pictures come meanwhile
-    finds: tuple[str, ...] = ()  # the only labels that were found of it, if not all
-    looks_for: frozenset[str] | None = None  # what the networks look for meanwhile, None: all
+    camera: str = FRONT
+    finds: tuple[str, ...] = ()
+    looks_for: frozenset[str] | None = None
 
 
 OPENINGS, PICTURES = frozenset({"opening"}), frozenset({"fire", "blood"})
@@ -189,7 +169,6 @@ LOSSES = (
     Loss("its networks have no turn", 9.0, False, looks_for=frozenset({"red_pole"})),
     Loss("a network that never found it", 9.0, False, finds=("opening",), looks_for=PICTURES),
     Loss("the network that found it", 1.5, True, finds=("opening",), looks_for=OPENINGS),
-    # Its networks miss it often, and nothing is better than the only one
     Loss("the gate", 9.0, False, prop="gate"),
 )
 
@@ -213,18 +192,15 @@ def test_what_is_not_seen_where_it_should_be_is_given_up_and_found_again(loss):
     assert after.id == before.id and after.times_seen > before.times_seen
 
 
-# Whichever way both errors add up, and by more than a gate is thought to be off
 @pytest.mark.parametrize(("seconds", "turns", "drift"), [(300, 4, DRIFT), (600, -8, -DRIFT)])
 def test_odometry_drifts_and_the_way_home_is_found_all_the_same(seconds, turns, drift):
-    """For as long as nobody sees them props become as unsure as they are off, and the gate that is
-    seen from behind then is the one that was passed on the way out."""
     course = Course(seed=3)
     swim = Swim(course, seed=3, odometry=Odometry(SCALE, drift, SHARE))
     before = swim.swim(*course.way("gate", "slalom"), cameras=[FRONT])["gate"]
     swim.surprises.clear()
     swim.away(seconds, turns)
     assert swim.off("gate") > 1.2 and 0.5 < np.mean(swim.surprises) < 2.0
-    swim.surest = None  # by now one row of the slalom may be where another was
+    swim.surest = None
     home = [course.near("gate", x, 0.5, math.pi) for x in (6.0, 1.6)]
     swim.swim(*home, cameras=[FRONT])
     after = swim.props["gate"]
@@ -246,12 +222,8 @@ def test_what_odometry_drifted_from_is_the_same_prop_when_it_is_seen_again(prop)
     assert swim.off(prop) < 0.1
 
 
-# --- Anything at any time
-
-
 @pytest.mark.parametrize("seed", range(4))
 def test_whatever_happens_on_the_way_what_it_says_is_right(seed):
-    """The story is printed if it is not."""
     random = np.random.default_rng(seed)
     left, layout = str(random.choice(list(GAME.roles))), str(random.choice(GAME.layouts))
     direction, floor = random.uniform(-3.0, 3.0), random.uniform(-3.5, -2.0)
@@ -264,7 +236,7 @@ def test_whatever_happens_on_the_way_what_it_says_is_right(seed):
     no_number = Detection("gate", 0.9, np.full(4, np.nan))
     print(f"{direction=:.2f} {floor=:.2f} {left} {layout} map: {seed % 2} by way of {places}")
 
-    dark = dict.fromkeys(CAMERAS, 0.0)  # until when [s]
+    dark = dict.fromkeys(CAMERAS, 0.0)
     way = course.way(*places)
     for a, b in itertools.pairwise(way):
         event = random.choice(["a camera is dark", "odom moves", "nothing is found", "no numbers"])
@@ -285,7 +257,6 @@ def test_whatever_happens_on_the_way_what_it_says_is_right(seed):
             swim.report = lambda view, found, until=until: found if view.stamp > until else []
         cameras = tuple(camera for camera in CAMERAS if swim.time >= dark[camera])
         swim.swim(a, b, cameras=cameras or [FRONT])
-    # Once all is well it finds what there is
     swim.report = lambda _, found: found
     swim.swim(way[-1], *way[-3:])
     last = {"slalom": "slalom_3", "bins": "bin_SURVEY_1"}.get(places[-1], places[-1])

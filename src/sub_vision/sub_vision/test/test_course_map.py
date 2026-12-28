@@ -1,5 +1,4 @@
-"""What a course map adds: props that nobody has seen, and which of those seen are ours. ``Swim``
-checks what only the map tells as well: that is no farther off than it says, if the map is right."""
+"""``Swim`` checks that what only a right map tells is no farther off than it says."""
 
 import math
 
@@ -15,7 +14,6 @@ from sub_vision.perception import Perception
 
 @pytest.mark.parametrize("seed", range(2))
 def test_the_map_places_what_nobody_has_seen(seed):
-    """From the release on, if somebody says where the gate is, and better the more was seen."""
     course = Course(turned_by=2.0 * seed, seed=seed)
     swim = Swim(course, known=course.measured(seed=seed), heading=course.bearing, seed=seed)
     assert Perception(GAME, course.measured()).props() == []
@@ -30,8 +28,6 @@ def test_the_map_places_what_nobody_has_seen(seed):
 
 
 def test_a_map_from_the_courses_other_end():
-    """The gate is beyond everything else and shows its blank side, and the way leads through it
-    from there. What is which only the map knows."""
     places = {
         "gate": (15.0, 0.0, math.pi),
         "slalom_1": (11.0, 0.3, math.pi),
@@ -41,7 +37,7 @@ def test_a_map_from_the_courses_other_end():
     }
     course = Course(places, seed=17)
     for name in places.keys() - {"octagon"}:
-        course.poses[name][3] = 0.0  # both ways through look the same
+        course.poses[name][3] = 0.0
     swim = Swim(course, known=course.measured(), heading=course.bearing, seed=17)
     way = [
         (0, 0, -1, 1.2),
@@ -56,11 +52,9 @@ def test_a_map_from_the_courses_other_end():
 
 
 def test_the_board_alone_puts_the_map_right():
-    """The networks of 2026 do not recognize the gate, and the crew is wrong about where it is by
-    nine degrees: that turns everything around the release until one thing far away is seen."""
     course = Course()
     swim = Swim(course, known=course.measured(), heading=course.bearing + math.radians(9.0))
-    swim.surest = 15.0  # nobody told of the 9 degrees
+    swim.surest = 15.0
     swim.report = lambda _, found: [d for d in found if d.label == "opening" or d.label == "fire"]
     others = ("gate", "slalom_1", "bin_SURVEY_1", "octagon")
     swim.swim(course.near("gate", -4.0, 0.0), course.near("gate", -3.8, 0.0), cameras=[FRONT])
@@ -83,7 +77,6 @@ def test_of_two_boards_the_maps_is_ours_though_the_other_is_nearer():
     swim = Swim(course, other, known=course.measured(), heading=course.bearing)
     swim.swim(*way, cameras=[FRONT])
     assert "torpedo_board" in swim.seen()
-    # Without the map it is the one in our lane
     swim = Swim(course, other, heading=course.bearing)
     swim.surest = None
     swim.swim(*way, cameras=[FRONT])
@@ -91,7 +84,6 @@ def test_of_two_boards_the_maps_is_ours_though_the_other_is_nearer():
 
 
 def test_what_the_map_has_there_is_believed_sooner_and_for_longer():
-    """A row that a network finds in one picture of ten."""
     course, perfect = Course(), Errors(miss=0.0, false=0.0)
     way = [course.near("slalom_1", -4.5, 0.3), course.near("slalom_1", -3.2, 0.3)]
     seen = {}
@@ -101,18 +93,13 @@ def test_what_the_map_has_there_is_believed_sooner_and_for_longer():
         steps = swim.to(way[0], (*way[1], 14.0), rate=8.0, cameras=[FRONT])
         seen[known is not None] = [swim.time for props in steps if "slalom_1" in swim.seen()]
     assert len(seen[False]) < 0.2 * len(seen[True]) and seen[True][-1] > 13.0
-    # And there, too, it is given up if it is not found any more
     swim.report = lambda *_: []
     swim.swim(way[1], (*way[1], 25.0), cameras=[FRONT])
     assert "slalom_1" not in swim.seen() and "slalom_1" in swim.props
 
 
-# --- Which crate is which only the map can tell
-
-
 @pytest.mark.parametrize("name", ["bin_SURVEY_1", "bin_SEARCH_2"])
 def test_a_lone_crate_has_the_name_that_the_map_means_and_places_the_others(name):
-    """By its height: the map is so far off that its twin seems to be nearer."""
     course = Course({"gate": PLACES["gate"], "bins": PLACES["bins"]}, seed=12)
     known, crate = course.measured(), course.poses[name]
     twin = f"{name[:-1]}{3 - int(name[-1])}"
@@ -123,7 +110,6 @@ def test_a_lone_crate_has_the_name_that_the_map_means_and_places_the_others(name
     swim.surest = None
 
     def right_below(view, found):
-        """Of the role's two pictures only the one below the camera."""
         ours = [d for d in found if GAME.role_of[d.label] in name]
         middle = np.array(view.size) / 2
         return sorted(ours, key=lambda d: math.dist((d.box[:2] + d.box[2:]) / 2, middle))[:1]
@@ -140,7 +126,7 @@ def test_a_lone_crate_has_the_name_that_the_map_means_and_places_the_others(name
     assert swim.seen() == {name} and swim.off(name) < 0.1
     others = [n for n in course.poses if n.startswith("bin_") and n != name]
     assert all(swim.off(n) < 0.25 for n in others)
-    assert "which" not in swim.props[name].labels  # a guess all the same
+    assert "which" not in swim.props[name].labels
     swim.report = lambda _, found: found
     swim.swim(*course.way("gate", "bins")[2:], cameras=[DOWN])
     assert all(
@@ -149,12 +135,11 @@ def test_a_lone_crate_has_the_name_that_the_map_means_and_places_the_others(name
 
 
 def test_two_crates_tell_where_all_four_are_if_a_map_says_how_they_are_turned():
-    """Seen from one place, where nobody knows their heights."""
     course, known = Course({name: PLACES[name] for name in ("gate", "bins")}, seed=12), {}
     unseen = {"bin_SURVEY_2", "bin_SEARCH_2"}
     course.things = [thing for thing in course.things if thing.prop not in unseen]
     x, y = (course.poses["bin_SURVEY_1"] + course.poses["bin_SEARCH_1"])[:2] / 2
-    above = (x + 0.23, y - 0.08, -0.65, 0.0)  # the camera is behind the vehicle's middle
+    above = (x + 0.23, y - 0.08, -0.65, 0.0)
     for mapped in (None, course.measured()):
         swim = Swim(course, known=mapped, errors=Errors(false=0.0), seed=12)
         swim.perception.set_start_heading(course.bearing)
@@ -164,8 +149,6 @@ def test_two_crates_tell_where_all_four_are_if_a_map_says_how_they_are_turned():
         assert all(swim.off(name) < 0.1 for name in crates)
     assert known == {False: 0, True: 4}
 
-
-# --- The file
 
 WRONG_FILES = {
     "missing key 'props'": "sigma: 0.5",

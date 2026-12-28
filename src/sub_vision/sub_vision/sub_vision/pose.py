@@ -1,5 +1,4 @@
-"""Where a prop is, from points on it found in an image. Props stand upright and the IMU levels the
-camera, so only the prop's position and yaw in odom are unknown."""
+"""Props' ``[x, y, z, yaw]`` in odom: they stand upright, and the IMU levels the camera."""
 
 from __future__ import annotations
 
@@ -8,8 +7,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-# Residuals beyond this many sigma pull no harder than one there (Huber): about 6 px on a keypoint
-HUBER = 1.5
+HUBER = 1.5  # [sigma], beyond which a residual pulls no harder: 6 px on a keypoint
+MOST_STEPS = 20
 _YAWS = np.radians(np.arange(-180.0, 180.0, 5.0))
 _YAW_BASIS = np.column_stack([np.ones(len(_YAWS)), np.cos(_YAWS), np.sin(_YAWS)])
 
@@ -23,25 +22,52 @@ def wrap(angle):
     return np.remainder(angle + np.pi, 2.0 * np.pi) - np.pi
 
 
+def mean_angle(angles) -> float:
+    return math.atan2(np.sin(angles).sum(), np.cos(angles).sum())
+
+
 def apart(a, b) -> float:
-    """Between two places, whatever their heights [m]."""
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
 def spread(covariance: np.ndarray) -> float:
-    """The largest sigma of a place across the water [m], which missions go by."""
     return math.sqrt(np.linalg.eigvalsh(covariance[:2, :2])[-1])
 
 
+def turn_covariance(covariance: np.ndarray, yaw: float) -> np.ndarray:
+    """Of ``[x, y, z, yaw]``, turned by ``yaw`` with all around it."""
+    rotation = np.eye(4)
+    rotation[:3, :3] = rot_z(yaw)
+    return rotation @ covariance @ rotation.T
+
+
+def at_arm(covariance: np.ndarray, x: float, y: float) -> np.ndarray:
+    lever = np.eye(4)
+    lever[0, 3], lever[1, 3] = -y, x
+    return lever @ covariance @ lever.T
+
+
+def x_y_yaw(pose: np.ndarray) -> tuple[float, float, float]:
+    x, y, _, yaw = pose.tolist()
+    return x, y, yaw
+
+
+def in_frame(origin, place) -> tuple[float, float]:
+    """x and y of ``place`` in the frame at ``origin`` ``(x, y, yaw)``."""
+    c, s = math.cos(origin[2]), math.sin(origin[2])
+    x, y = float(place[0] - origin[0]), float(place[1] - origin[1])
+    return c * x + s * y, c * y - s * x
+
+
 def relative(pose: np.ndarray, origin) -> np.ndarray:
-    """``pose`` ``[x, y, z, yaw]`` in a level frame that is at ``origin`` ``(x, y, yaw)``."""
+    """``[x, y, z, yaw]`` in the level frame at ``origin`` ``(x, y, yaw)``."""
     x, y, yaw = origin
     return np.array([*(rot_z(-yaw) @ (pose[:3] - (x, y, 0.0))), wrap(pose[3] - yaw)])
 
 
 @dataclass(frozen=True)
 class Camera:
-    """The camera's pose in odom when the image was taken, and its focal length [px]."""
+    """In odom, when the image was taken; ``focal`` is in pixels."""
 
     rotation: np.ndarray
     position: np.ndarray
@@ -50,9 +76,7 @@ class Camera:
 
 @dataclass(frozen=True)
 class Fit:
-    """``state`` is ``[x, y, z, yaw]`` of the prop in odom."""
-
-    state: np.ndarray
+    state: np.ndarray  # [x, y, z, yaw] of the prop in odom
     covariance: np.ndarray
     rms_px: float
 
@@ -60,9 +84,9 @@ class Fit:
 def project(
     state: np.ndarray, points: np.ndarray, across: np.ndarray, camera: Camera
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Where the prop's ``points`` ``(N, 3)`` are along ``across`` ``(N, 3)``, the image axis in
-    odom that each is measured on: as normalized rays, with their Jacobian by ``state`` ``(N, 4)``
-    and the points' depths."""
+    """``points`` ``(N, 3)`` as normalized rays on ``across`` ``(N, 3)``, their Jacobian by
+    ``state`` ``(N, 4)``, and their depths.
+    """
     c, s = math.cos(state[3]), math.sin(state[3])
     offset = points @ np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])
     from_camera = offset + (state[:3] - camera.position)
@@ -76,9 +100,7 @@ def project(
 
 
 def _seeds(points, rays, across, weights, camera: Camera) -> list[np.ndarray]:
-    """In closed form: for a given yaw, putting the points on their rays is linear in the position,
-    and what is left over is linear in the yaw's cosine and sine, so its cost over all yaws takes
-    one small matrix."""
+    """For a given yaw the position is linear, and the rest is linear in its cosine and sine."""
     a = (across - rays[:, None] * camera.rotation[:, 2]) * weights[:, None]
     b = np.empty((len(points), 3))
     b[:, 0] = a[:, 2] * points[:, 2]
@@ -95,8 +117,7 @@ def _seeds(points, rays, across, weights, camera: Camera) -> list[np.ndarray]:
 
 
 def _refine(state, points, rays, across, weights, camera: Camera):
-    """Levenberg-Marquardt with Huber weights. Returns the state, the cost, the normal matrix and the
-    residuals [sigma]; None when a point falls behind the camera."""
+    """Levenberg-Marquardt with Huber weights, residuals in sigmas; None if a point is behind."""
 
     def evaluate(at):
         ray, jacobian, depth = project(at, points, across, camera)
@@ -109,7 +130,7 @@ def _refine(state, points, rays, across, weights, camera: Camera):
     cost, residuals, jacobian = evaluate(state)
     if not np.isfinite(cost):
         return None
-    for _ in range(20):
+    for _ in range(MOST_STEPS):
         weighted = jacobian * np.minimum(1.0, HUBER / np.maximum(np.abs(residuals), 1e-9))[:, None]
         normal = weighted.T @ jacobian
         damped = normal + np.diag(damping * np.diag(normal))
@@ -130,10 +151,9 @@ def _refine(state, points, rays, across, weights, camera: Camera):
 def fit(
     points: np.ndarray, rays: np.ndarray, camera: Camera, sigma_px: float | np.ndarray
 ) -> Fit | None:
-    """The prop pose that best reprojects ``points`` (``(N, 3)`` in the prop frame) onto ``rays``
-    (``(N, 2)``, undistorted and normalized). ``sigma_px`` broadcasts to ``rays``.
-
-    None if the points do not fix the pose, or every solution puts one behind the camera."""
+    """From ``points`` ``(N, 3)`` in the prop's frame and their undistorted, normalized ``rays``
+    ``(N, 2)``.
+    """
     sigma = np.broadcast_to(np.asarray(sigma_px, dtype=float), rays.shape)
     axis = np.tile([0, 1], len(points))
     return solve(np.repeat(points, 2, axis=0), axis, rays.ravel(), sigma.ravel(), camera)
@@ -142,8 +162,7 @@ def fit(
 def solve(
     points: np.ndarray, axis: np.ndarray, rays: np.ndarray, sigma: np.ndarray, camera: Camera
 ) -> Fit | None:
-    """As :func:`fit`, from single image coordinates: ``rays[i]`` is ``points[i]``'s on ``axis[i]``
-    (0: x, 1: y). A few wrong ones do not throw it."""
+    """As :func:`fit`: ``rays[i]`` is ``points[i]``'s on image axis ``axis[i]`` (0: x, 1: y)."""
     if len(points) < 4 or not np.isfinite(rays).all():
         return None
     weights = camera.focal / sigma

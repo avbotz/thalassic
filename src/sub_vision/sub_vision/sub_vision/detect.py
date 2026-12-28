@@ -13,6 +13,7 @@ import json
 import math
 import sys
 from collections import Counter
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 import cv2
@@ -21,13 +22,13 @@ from ament_index_python.packages import get_package_share_directory
 
 from sub_description.game import DEFAULT_GAME, load_game
 from sub_vision import crops, detector, look
-from sub_vision.camera import intrinsics
-from sub_vision.detection import Detection, View
-from sub_vision.models import CAMERAS, Config, Network, workspace_path
+from sub_vision.camera import nominal_matrix
+from sub_vision.detection import CAMERAS, Detection, View
+from sub_vision.models import Config, Network, workspace_path
 from sub_vision.schedule import Look, Schedule
 
 SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp"}
-# From the optical frame to a level vehicle's: ahead, and down with ahead at the top of the image
+# From the optical frame to a level vehicle's; the down image has ahead at its top
 LEVEL = {
     "front": np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]),
     "down": np.array([[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]]),
@@ -35,9 +36,20 @@ LEVEL = {
 
 
 def level_view(camera: str, size: tuple[int, int], horizontal_fov: float) -> View:
-    """Of a level vehicle's camera, wherever it is."""
-    matrix, distortion, _ = intrinsics(None, size, horizontal_fov)
-    return View(camera, 0.0, LEVEL[camera], np.zeros(3), matrix, distortion, size)
+    matrix = nominal_matrix(size, horizontal_fov)
+    return View(camera, 0.0, LEVEL[camera], np.zeros(3), matrix, np.zeros(5), size)
+
+
+def looks_at(view: View, networks: Sequence[Network], only_whole: bool) -> list[Look]:
+    looks = [Look(network) for network in networks]
+    if only_whole:
+        return looks
+    return looks + [
+        Look(network, region)
+        for network in networks
+        if network.spec.spans
+        for region in crops.sweep(view, network.input_size)
+    ]
 
 
 def draw(image: np.ndarray, detections: list[Detection]) -> np.ndarray:
@@ -56,7 +68,36 @@ def draw(image: np.ndarray, detections: list[Detection]) -> np.ndarray:
     return out
 
 
-def main(argv=None) -> int:
+def as_json(d: Detection) -> dict:
+    keypoints = {} if d.keypoints is None else {"keypoints": d.keypoints.round(2).tolist()}
+    box = np.round(d.box, 1).tolist()
+    return {"label": d.label, "score": round(d.score, 3), "box": box, **keypoints}
+
+
+def find_pictures(paths: Iterable[Path]) -> list[Path]:
+    files = []
+    for path in paths:
+        found = sorted(path.iterdir()) if path.is_dir() else [path]
+        files += [f for f in found if f.suffix.lower() in SUFFIXES]
+    return files
+
+
+def open_networks(args: argparse.Namespace) -> list[Network]:
+    config = Config.load(args.networks)
+    networks = []
+    for spec in config.networks:
+        if args.camera not in spec.cameras or (args.only and Path(spec.file).stem not in args.only):
+            continue
+        try:
+            networks.append(Network(spec, args.model_dir, args.device, config.providers, print))
+        except FileNotFoundError as error:
+            print(f"{error}: pixi run fetch-weights", file=sys.stderr)
+    return networks
+
+
+def parse_arguments(
+    argv: Sequence[str] | None,
+) -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -77,68 +118,43 @@ def main(argv=None) -> int:
     parser.add_argument("--networks", type=Path, default=share / "config" / "models.yaml")
     parser.add_argument("--model-dir", type=Path, default=workspace_path("weights"))
     parser.add_argument("--game", default=DEFAULT_GAME)
-    args = parser.parse_args(argv)
+    return parser, parser.parse_args(argv)
 
-    files = []
-    for path in args.pictures:
-        found = sorted(path.iterdir()) if path.is_dir() else [path]
-        files += [f for f in found if f.suffix.lower() in SUFFIXES]
-    if not files:
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser, args = parse_arguments(argv)
+    if not (files := find_pictures(args.pictures)):
         parser.error("no pictures there")
     if args.out.resolve() in {file.resolve().parent for file in files}:
         parser.error(f"the copies in {args.out} would replace the pictures")
-    config = Config.load(args.networks)
-    networks = []
-    for spec in config.networks:
-        if args.camera not in spec.cameras or (args.only and Path(spec.file).stem not in args.only):
-            continue
-        try:
-            networks.append(Network(spec, args.model_dir, args.device, config.providers, print))
-        except FileNotFoundError as error:
-            print(f"{error}: pixi run fetch-weights", file=sys.stderr)
-    if not networks:
+    if not (networks := open_networks(args)):
         parser.error("no networks to look with")
 
     game = load_game(args.game)
     labels = Schedule(networks, game).labels(args.camera)
     args.out.mkdir(parents=True, exist_ok=True)
-    seen, totals, failed = {}, Counter(), False
+    seen, totals, has_failed = {}, Counter(), False
     for file in files:
         image = cv2.imread(str(file))
         if image is None:
             print(f"{file}: not a picture", file=sys.stderr)
-            failed = True
+            has_failed = True
             continue
         view = level_view(args.camera, (image.shape[1], image.shape[0]), math.radians(args.fov))
-        looks = [Look(network) for network in networks]
-        if not args.whole:
-            looks += [
-                Look(network, region)
-                for network in networks
-                if network.spec.spans
-                for region in crops.sweep(view, network.input_size)
-            ]
+        looks = looks_at(view, networks, args.whole)
         detections, _, errors = look.detect(view, image, looks, labels, game, None)
         for error in errors:
             print(f"{file}: a network failed: {error}", file=sys.stderr)
-            failed = True
+            has_failed = True
         name = file.name if file.name not in seen else str(file).replace("/", "_")
         cv2.imwrite(str(args.out / name), draw(image, detections))
-        seen[name] = [
-            {
-                "label": d.label,
-                "score": round(d.score, 3),
-                "box": np.round(d.box, 1).tolist(),
-                **({} if d.keypoints is None else {"keypoints": d.keypoints.round(2).tolist()}),
-            }
-            for d in detections
-        ]
+        seen[name] = [as_json(d) for d in detections]
         found = Counter(d.label for d in detections)
         totals += found
         print(f"{file}: " + (", ".join(f"{n} {label}" for label, n in found.items()) or "nothing"))
     (args.out / "detections.json").write_text(json.dumps(seen, indent=1))
     print(f"In all: {dict(totals.most_common())}. See {args.out}/")
-    return 1 if failed else 0
+    return 1 if has_failed else 0
 
 
 if __name__ == "__main__":

@@ -1,7 +1,4 @@
-"""Networks for ONNX Runtime that find what a picture says is in it: the detections are written into
-a corner of the picture, and the network reads them there. So everything between a camera's message
-and vision/props runs as it does on the vehicle, but for what the released networks would make of
-water."""
+"""ONNX networks that read their detections from a corner of the picture."""
 
 from __future__ import annotations
 
@@ -14,18 +11,17 @@ from sub_vision.detection import KEYPOINTS, LABELS, Detection
 from sub_vision.models import Spec
 
 CUDA = "CUDAExecutionProvider"
-INPUT = 320  # [px] both sides of a network's input
-ROWS = 16  # detections in a picture
-CELL = 4  # [px] a number's place there
+INPUT = 320  # [px]
+ROWS = 16
+CELL = 4  # [px]
 CORNER = (4, 76)  # x, y [px] of the first number
 POINTS = max(map(len, KEYPOINTS.values()))
 COLUMNS = 6 + 3 * POINTS  # box, score, label, then each keypoint's x, y and score
 SCALE = np.array([INPUT] * 4 + [1, 100] + [INPUT, INPUT, 1] * POINTS, dtype=np.float32)
-MARK = np.tile([200, 100], COLUMNS)[:COLUMNS]  # the blue of the cells: there is something to read
+MARK = np.tile([200, 100], COLUMNS)[:COLUMNS]
 
 
 def write(image_rgb: np.ndarray, detections: list[Detection]) -> None:
-    """Of pixels in the image. The letterbox shrinks it a whole number of times, and centres it."""
     height, width = image_rgb.shape[:2]
     shrink = max(width, height) // INPUT
     pad = np.array([INPUT - width / shrink, INPUT - height / shrink]) / 2
@@ -43,11 +39,11 @@ def write(image_rgb: np.ndarray, detections: list[Detection]) -> None:
     image_rgb[y : y + ROWS * size, x : x + COLUMNS * size] = strip
 
 
-# --- ONNX files, by https://github.com/onnx/onnx/blob/main/onnx/onnx.proto
+# https://github.com/onnx/onnx/blob/main/onnx/onnx.proto
 
 
 def _field(number: int, value) -> bytes:
-    """A protobuf's: an int, or something with a length."""
+    """In protobuf: an int, or something with a length."""
     if isinstance(value, int):
         return _varint(number << 3) + _varint(value & (2**64 - 1))
     value = value.encode() if isinstance(value, str) else value
@@ -79,7 +75,7 @@ def _node(operator: str, inputs: str, outputs: str, **attributes: int) -> bytes:
     out = b"".join(_field(1, name) for name in inputs.split())
     out += b"".join(_field(2, name) for name in outputs.split()) + _field(4, operator)
     for name, value in attributes.items():
-        out += _field(5, _field(1, name) + _field(3, value) + _field(20, 2))  # an INT
+        out += _field(5, _field(1, name) + _field(3, value) + _field(20, 2))
     return out
 
 
@@ -89,7 +85,6 @@ def _value(name: str, shape: tuple[int, ...]) -> bytes:
 
 
 def save(path: Path, spec: Spec) -> None:
-    """The network that an entry of models.yaml describes."""
     classes = [c.label for c in spec.classes]
     points = POINTS if spec.keypoints else 0
     of_label = [classes.index(label) if label in classes else -1 for label in LABELS]
@@ -117,7 +112,6 @@ def save(path: Path, spec: Spec) -> None:
         _node("ReduceSum", "parts one", "shares", keepdims=0),
         _node("Mul", "shares scale", "numbers"),
         _node("Split", "numbers columns", "box score label points", axis=2),
-        # Whether there is anything to read: a closer look has something else there
         _node("Gather", "cells blue", "blues", axis=1),
         _node("Squeeze", "blues one", "blue_row"),
         _node("Sub", "blue_row mark", "off"),
@@ -151,12 +145,9 @@ def save(path: Path, spec: Spec) -> None:
 
 
 class Gpu:
-    """A GPU that ONNX Runtime has, on which a network is opened if it ``opens`` and runs if it
-    ``works``. What it runs is really run by the CPU."""
-
     def __init__(self, monkeypatch, exists=True, opens=True, works=True):
         self.opens, self.works = opens, works
-        self.opened: list[str] = []  # on what, in that order
+        self.opened: list[str] = []
         self._runner = detector.Runner
         there = [name for name in (CUDA, detector.CPU_PROVIDER) if exists or name != CUDA]
         monkeypatch.setattr(detector.ort, "get_available_providers", lambda: there)

@@ -1,6 +1,3 @@
-"""The course maps that a run writes, and what becomes of a map that turns out to be another
-course's."""
-
 import math
 
 import numpy as np
@@ -21,8 +18,6 @@ def save(swim: Swim, tmp_path) -> CourseMap:
 
 
 def test_the_next_run_finds_everything_where_the_last_one_saw_it(tmp_path):
-    """Though odometry had drifted by metres when the gate was seen again on the way home, and the
-    crew was wrong about where that is."""
     course = Course(left="SEARCH", seed=6)
     swim = Swim(course, odometry=Odometry(GYRO_SCALE, GYRO_DRIFT), seed=6)
     with pytest.raises(ValueError, match="no gate"):
@@ -45,7 +40,7 @@ def test_the_next_run_finds_everything_where_the_last_one_saw_it(tmp_path):
     assert {"gate", "path_1", "slalom_1", "slalom_3"} <= again.props.keys() and not again.seen()
     assert again.props["gate"].labels == {"left_role": "SEARCH"}
     assert all(again.off(name) < 0.3 for name in ("gate", "path_1", "slalom_1"))
-    assert again.perception.course_map() == saved.to_dict()  # it saw nothing that it could add
+    assert again.perception.course_map() == saved.to_dict()
 
 
 def test_a_run_makes_a_map_neither_surer_nor_less_sure_of_what_nobody_saw(tmp_path):
@@ -81,11 +76,8 @@ def test_another_courses_map_is_found_out_and_a_right_one_is_not(moved):
     assert swim.perception.map_refuted == is_wrong
     assert {"slalom_1", "torpedo_board"} <= swim.seen() and swim.off("torpedo_board") < 0.2
     assert ("octagon" in swim.props) != is_wrong or "octagon" in swim.seen()
-    swim.perception.reset()  # the next run may be on that course
+    swim.perception.reset()
     assert not swim.perception.map_refuted
-
-
-# --- The crates, which are four on a map and one on the drawing
 
 
 @pytest.mark.parametrize(

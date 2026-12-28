@@ -3,8 +3,9 @@
     pixi run calibrate front_camera bags/2027-07-20_10-00-00 --board 9x6
 
 Under water: the window and the water are part of the lens. For a minute or two, hold a stiff and
-matt board so that it fills a third of the picture, tilt it every way by some 30 degrees, and take it
-into every corner. --board is how many corners there are inside it, one less than squares each way.
+matt board so that it fills a third of the picture, tilt it every way by some 30 degrees, and take
+it into every corner. --board is how many corners there are inside it, one less than squares each
+way.
 
 It writes calibration/<camera>.yaml beside the vehicle's description, which the next deploy takes.
 """
@@ -31,16 +32,15 @@ CALIBRATIONS = Path(
     f"src/sub_description/vehicles/{DEFAULT_VEHICLE}/calibration",
 )
 IMAGE_INTERVAL = 500_000_000  # [ns]
-MIN_MOVEMENT = 0.04  # of the image's width, for another view of the board
-MIN_VIEWS = 3  # that OpenCV can make anything of
+MIN_MOVEMENT = 0.04
+MIN_VIEWS = 3
 MAX_FOCAL_DEVIATION = 0.01  # of the focal length: more if the board was hardly tilted
-# The focal length over the lens's in air: a flat window makes it 1.33 times longer under water. If the
-# board was never tilted, OpenCV finds one many times too long, with a small deviation.
-FOCAL_RATIOS = (0.75, 1.6)
+# Focal length by the lens's in air, 1.33 under water: far more if the board was never tilted
+MIN_FOCAL_RATIO = 0.75
+MAX_FOCAL_RATIO = 1.6
 
 
 def read_images(bag: Path, camera: str) -> Iterator[np.ndarray]:
-    """In grey."""
     topic = f"/{DEFAULT_VEHICLE}/{camera}/image_raw"
     types = {topic: Image, f"{topic}/compressed": CompressedImage}
     reader = rosbag2_py.SequentialReader()
@@ -60,7 +60,6 @@ def read_images(bag: Path, camera: str) -> Iterator[np.ndarray]:
 
 
 def find_views(images: Iterable[np.ndarray], board: tuple[int, int]) -> list[np.ndarray]:
-    """The board's corners [px], each time that it has moved."""
     views = []
     for image in images:
         found, corners = cv2.findChessboardCornersSB(
@@ -90,6 +89,24 @@ def camera_info(camera: str, size: tuple[int, int], matrix, distortion) -> dict:
     }
 
 
+def calibrate(
+    views: list[np.ndarray], board: tuple[int, int], size: tuple[int, int]
+) -> tuple[np.ndarray, np.ndarray, float]:
+    columns, rows = board
+    corners = np.zeros((columns * rows, 3), np.float32)
+    corners[:, :2] = np.mgrid[:columns, :rows].T.reshape(-1, 2)
+    # Without k3, which runs wild where the board was not
+    error, matrix, distortion, _, _, deviations, *_ = cv2.calibrateCameraExtended(
+        [corners] * len(views), views, size, None, None, flags=cv2.CALIB_FIX_K3
+    )
+    focal_deviation = deviations[0, 0]
+    print(
+        f"{len(views)} views, focal length {matrix[0, 0]:.0f} +-{focal_deviation:.1f} px, "
+        f"corners off by {error:.2f} px"
+    )
+    return matrix, distortion, focal_deviation
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -102,24 +119,13 @@ def main() -> None:
 
     described = load_vehicle().devices[args.camera].camera
     size = (described.width, described.height)
-
     views = find_views(read_images(args.bag, args.camera), (columns, rows))
     if len(views) < MIN_VIEWS:
         sys.exit(f"The whole board was found in only {len(views)} places")
-
-    corners = np.zeros((columns * rows, 3), np.float32)
-    corners[:, :2] = np.mgrid[:columns, :rows].T.reshape(-1, 2)  # in squares
-    # Without k3, which runs wild where the board was not
-    error, matrix, distortion, _, _, deviations, *_ = cv2.calibrateCameraExtended(
-        [corners] * len(views), views, size, None, None, flags=cv2.CALIB_FIX_K3
-    )
-    focal_length, focal_deviation = matrix[0, 0], deviations[0, 0]
-    print(
-        f"{len(views)} views, focal length {focal_length:.0f} +-{focal_deviation:.1f} px, "
-        f"corners off by {error:.2f} px"
-    )
+    matrix, distortion, focal_deviation = calibrate(views, (columns, rows), size)
+    focal_length = matrix[0, 0]
     in_air = described.width / 2 / math.tan(math.radians(described.horizontal_fov) / 2)
-    is_plausible = FOCAL_RATIOS[0] < focal_length / in_air < FOCAL_RATIOS[1]
+    is_plausible = MIN_FOCAL_RATIO < focal_length / in_air < MAX_FOCAL_RATIO
     if not is_plausible or focal_deviation > MAX_FOCAL_DEVIATION * focal_length:
         sys.exit("Not to be trusted: tilt the board more, and take it into every corner")
 

@@ -1,6 +1,3 @@
-"""From a picture to the detections of all networks that look at it, whole or closer; the entries of
-models.yaml; and the released networks themselves."""
-
 import itertools
 import tomllib
 from collections import Counter
@@ -26,14 +23,13 @@ from sub_vision.schedule import Look, Schedule
 PACKAGE = Path(__file__).resolve().parents[1]
 SHIPPED = PACKAGE / "config" / "models.yaml"
 WEIGHTS = PACKAGE.parents[2] / "weights"
-# What things are painted in [RGB], by the label that they have
+# What things are painted in [RGB], by label
 PAINT = {"fire": (250, 0, 0), "blood": (0, 0, 250), "opening": (0, 250, 0), "sos": (250, 250, 0)}
 NAMES = tuple(PAINT)
 
 
 class Painted:
-    """A network's file that finds what is painted, and says so as Ultralytics' models do: ``raw``
-    or end to end, for an input of any shape and type."""
+    """Finds what is painted, as Ultralytics' models do: ``raw`` or end to end."""
 
     def __init__(self, shape=(1, 3, 640, 640), dtype=np.float32, raw=False, task="detect"):
         self.input_shape, self.dtype, self.raw, self.extra = shape, dtype, raw, 0
@@ -61,7 +57,6 @@ class Painted:
         found = np.array(rows, dtype=np.float32).reshape(-1, 6 + self.extra)
         if not self.raw:
             return [np.pad(found, ((0, 9), (0, 0)))[None]]
-        # Every one twice, the worse one a little aside; and noise that is below any threshold
         out = np.zeros((1, 4 + len(NAMES) + self.extra, 300), dtype=np.float32)
         out[0, 4 : 4 + len(NAMES)] = 0.05
         for i, row in enumerate([*found, *(found - np.eye(1, 6 + self.extra, 4) * 0.2)]):
@@ -72,7 +67,6 @@ class Painted:
 
 
 def network(runner=None, labels=NAMES, keypoints=False, grow=1.0):
-    """As a Network has it."""
     classes = [Class(name, name if name in labels else None, 0.5, grow) for name in NAMES]
     found = Detector(runner or Painted(), classes, keypoints)
     spec = Spec("painted.onnx", ("front",), tuple(classes))
@@ -105,11 +99,9 @@ FORMATS = {
     ("kind", "size"), zip(FORMATS, itertools.cycle([(1920, 1080), (1281, 1023), (640, 480)]))
 )
 def test_things_are_found_where_they_are_in_the_picture(kind, size):
-    """By any kind of network, in the whole of it or in a part."""
     random, image = np.random.default_rng(3), np.full((*size[::-1], 3), 90, np.uint8)
     things = []
     for i, label in enumerate(NAMES * 2):
-        # In a grid, so that they are apart
         corner = np.array([i % 4, i // 4]) * size / (4, 2) + random.uniform(10, 40, 2)
         box = np.array([*corner, *corner + random.uniform(40, 90, 2)]).round().astype(int)
         things.append((label, tuple(box)))
@@ -122,7 +114,6 @@ def test_things_are_found_where_they_are_in_the_picture(kind, size):
     for label, box in things:
         off = [np.abs(d.box - box).max() for d in found if d.label == label]
         assert min(off) < 1.5 * pixel, label
-    # A part alone shows what is whole in it, and does not count as having looked for anything
     x, y, right, bottom = part.x, part.y, part.x + part.width, part.y + part.height
     inside = [
         b
@@ -145,9 +136,6 @@ def test_keypoints_come_back_in_the_pictures_pixels_and_boxes_as_large_as_the_la
 
 
 def test_what_two_networks_say_of_one_thing_is_one_detection():
-    """The likelier label, with the box of whoever looked closer. What means nothing to the camera
-    is left out. Networks that fail do not stop the others, nor does one whose GPU does not say so:
-    that would pass for having found nothing."""
     image = np.full((1080, 1920, 3), 90, np.uint8)
     paint_on(image, [("fire", (900, 500, 961, 561)), ("sos", (300, 300, 400, 400))])
     eyes, broken, silent = network(), network(labels=("blood",)), Painted()
@@ -175,10 +163,7 @@ def test_a_network_that_sees_a_thing_everywhere_does_not_drown_the_rest():
     paint_on(image, [("blood", (1800, 500, 1860, 560))])
     found, looked_for, _ = detect(image, [Look(network())])
     assert Counter(d.label for d in found) == {"fire": look.MOST, "blood": 1}
-    assert "fire" not in looked_for  # which ones are missing nobody can say
-
-
-# --- models.yaml
+    assert "fire" not in looked_for
 
 
 def test_the_shipped_networks_have_weights_and_name_props_of_the_game():
@@ -193,7 +178,6 @@ def test_the_shipped_networks_have_weights_and_name_props_of_the_game():
 
 @pytest.mark.parametrize("spec", Config.load(SHIPPED).networks, ids=lambda spec: spec.file)
 def test_a_released_network_is_what_its_entry_says(monkeypatch, spec):
-    """Another one is refused, but first on the vehicle, which then has no vision."""
     if not (WEIGHTS / spec.file).is_file():
         pytest.skip("not here: pixi run fetch-weights")
     monkeypatch.setattr(models, "WARM_UP_RUNS", 1)
@@ -258,8 +242,6 @@ def test_another_model_than_its_entry_describes_is_refused(monkeypatch, says):
     assert says in str(error.value)
 
 
-# --- What runs them
-
 SAVED = Spec("saved.onnx", ("front",), (FIRE,))
 
 
@@ -287,7 +269,6 @@ def test_the_gpu_runs_a_network_if_it_can_and_else_it_says_why(
 
 
 def test_a_good_picture_starts_the_count_of_failures_in_a_row_again(monkeypatch, tmp_path):
-    """While it stays where it was opened."""
     monkeypatch.setattr(models, "WARM_UP_RUNS", 1)
     gpu, picture = Gpu(monkeypatch), Picture(np.zeros((48, 64, 3), np.uint8))
     networks.save(tmp_path / SAVED.file, SAVED)
@@ -303,7 +284,6 @@ def test_a_good_picture_starts_the_count_of_failures_in_a_row_again(monkeypatch,
 
 
 def test_fixed_buffers_give_what_a_plain_run_does(monkeypatch, tmp_path):
-    """What CUDA runs with, here with ONNX Runtime's own memory on the CPU."""
     networks.save(tmp_path / SAVED.file, SAVED)
     path, image = str(tmp_path / SAVED.file), np.zeros((320, 320, 3), np.uint8)
     networks.write(image, [Detection("fire", 0.9, np.array([10.0, 20.0, 60.0, 80.0]))])

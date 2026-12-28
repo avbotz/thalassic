@@ -1,7 +1,4 @@
-"""A course in a pool, the vehicle's cameras, and what networks find in their pictures.
-
-Sizes and places come from sub_description. Where a thing shows in a picture is worked out here from
-scratch, so that sub_vision's own geometry is never its own witness."""
+"""A course, cameras and networks from scratch: sub_vision's geometry is not its own witness."""
 
 from __future__ import annotations
 
@@ -21,16 +18,16 @@ from sub_vision.detection import Detection, View
 GAME = load_game()
 MARLIN = load_vehicle("marlin_v3")
 CAMERAS = FRONT, DOWN = "front", "down"
-FLOOR = -2.1  # z of the props' feet [m]
-# The props that a course map holds; the others are on these
+FLOOR = -2.1  # [m]
+# The others are on these
 MAPPED = {
     name
     for name in GAME.prop_names()
     if name.startswith(("gate", "path", "slalom", "bin", "torpedo_board", "octagon", "table"))
 }
-NEIGHBOUR = 13.0  # [m] to the next course, which has the same props
+NEIGHBOUR = 13.0  # [m]
 
-# x, y [m] and yaw [rad] from the release, x towards the gate: one of the courses of 2026
+# x, y [m] and yaw [rad] from the release, x towards the gate: a course of 2026
 PLACES = {
     "gate": (5.0, -0.3, 0.08),
     "path_1": (6.8, -0.4, 0.15),
@@ -42,12 +39,12 @@ PLACES = {
     "torpedo_board": (17.0, 3.6, 0.35),
     "octagon": (19.2, 0.0, 0.4),
 }
-# How far away networks find a thing [m], other things up to 5 m, and all of them from above
+# How far away networks find a thing [m], ahead (others 5 m) and from above
 REACH = {"gate": 12.0, "torpedo_board": 7.0, "table": 7.0, "red_pole": 6.0, "white_pole": 6.0}
 REACH_FRONT, REACH_DOWN = 5.0, 2.6
-FLAT = math.cos(math.radians(70.0))  # the most oblique view of a flat thing
-INTO_A_CRATE = math.cos(math.radians(27.0))  # beyond it the crate's wall hides the picture
-# What networks find now and then where there is nothing
+FLAT = math.cos(math.radians(70.0))
+INTO_A_CRATE = math.cos(math.radians(27.0))
+# What networks find where there is nothing
 FALSE_FINDS = "gate", "red_pole", "white_pole", "opening", "fire", "blood", "compass", "sos"
 
 
@@ -58,25 +55,17 @@ def turned(points: np.ndarray, yaw: float) -> np.ndarray:
 
 
 def on(pose: np.ndarray, points) -> np.ndarray:
-    """``points`` of a prop that stands at ``pose`` [x, y, z, yaw]."""
     return turned(points, pose[3]) + pose[:3]
 
 
 def away(pose, truth) -> np.ndarray:
-    """From the one to the other: x, y, z and yaw, by the short way."""
     off = np.asarray(pose, dtype=float) - truth
     off[3] = math.remainder(off[3], math.tau)
     return off
 
 
-# --- The course
-
-
 @dataclass
 class Thing:
-    """Something that networks know. ``outline`` and ``keypoints`` are in the pool, ``normal`` is of
-    the side that shows it, and ``behind`` are the keypoints as they are named from there."""
-
     label: str
     prop: str
     outline: np.ndarray
@@ -84,11 +73,10 @@ class Thing:
     behind: np.ndarray | None = None
     normal: np.ndarray | None = None
     limit: float = FLAT
-    camera: str | None = None  # the only one that finds it
+    camera: str | None = None
 
 
 def print_of(corners: np.ndarray) -> np.ndarray:
-    """The outline of a picture on this sheet, which leaves the sheet's corners white."""
     side = np.roll(corners, -1, axis=0) - corners
     return np.concatenate([corners + 0.25 * side, corners + 0.75 * side])
 
@@ -105,20 +93,15 @@ def pole_of(top, bottom) -> np.ndarray:
 
 
 class Course:
-    """``poses`` [x, y, z, yaw] are where the props are, by the names that missions use, and the
-    bins' pipeline. ``left`` is the role on the gate's left panel, ``hung`` how far aside its two
-    panels hang [m]; ``aside`` [m] and ``turned_by`` [rad] move the whole course around the
-    release."""
-
     def __init__(
         self,
         places=PLACES,
         left="SURVEY",
         layout="v1",
         floor=FLOOR,
-        aside=0.0,
-        hung=(0.0, 0.0),
-        turned_by=0.0,
+        aside=0.0,  # [m] of the whole course
+        hung=(0.0, 0.0),  # [m]
+        turned_by=0.0,  # [rad] of the whole course around the release
         seed=0,
     ):
         random = np.random.default_rng(seed)
@@ -126,7 +109,7 @@ class Course:
         self.poses: dict[str, np.ndarray] = {}
         self.things: list[Thing] = []
         props = GAME.props
-        heights = {  # and how well the crew keeps them
+        heights = {  # [m]
             "gate": (-0.25, 0.1),
             "path": (floor + props["path"]["height"], 0.05),
             "slalom": (-1.2, 0.1),
@@ -144,16 +127,13 @@ class Course:
 
     @property
     def bearing(self) -> float:
-        """The gate's from the release [rad], which the crew knows after the coin flip."""
         return math.atan2(*self.poses["gate"][1::-1])
 
     def near(self, place: str, x: float, y: float, yaw=0.0, z=-1.1) -> tuple[float, ...]:
-        """A waypoint at ``x``, ``y`` of a prop's frame, turned by ``yaw`` from it."""
         pose = self.poses[place]
         return *on(pose, (x, y, 0.0))[:2], z, pose[3] + yaw
 
     def way(self, *places: str) -> list[tuple[float, ...]]:
-        """How a mission goes from the release past these, or past everything."""
         low = self.floor + 1.45
         points = {
             "gate": [("gate", -2.6, 0.2), ("gate", 1.0, 0.75)],
@@ -205,7 +185,6 @@ class Course:
             for art in GAME.roles[role].images:
                 picture = print_of(art_on(panel, GAME.art["gate"][art]))
                 self._add(art, name, pose, picture, normal=(-1, 0, 0), **front)
-        # Networks take the red divider and the red part of the legs for poles
         leg = points["lower_left"][1]
         for y, low in ((0.0, -GAME.props["gate"]["divider"]), (leg, -1.4), (-leg, -1.4)):
             post = pole_of((0.0, y, -0.15 * (y != 0.0)), (0.0, y, low))
@@ -274,7 +253,7 @@ class Course:
             self._add(art, part, top, print_of(lying((x, y, spec["height"]), side, side)), **above)
 
     def measured(self, sigma=0.5, off=0.3, seed=0) -> CourseMap:
-        """The course map of a team that is ``off`` by so much [m]. The crates hang on one frame."""
+        """By a team ``off`` by so much [m]. The crates hang on one frame."""
         random, gate = np.random.default_rng(seed), self.poses["gate"]
         props, errors = {}, {}
         for name, pose in self.poses.items():
@@ -288,28 +267,22 @@ class Course:
         return CourseMap(props, sigma, np.array(from_start))
 
 
-# --- What networks find
-
-
 @dataclass(frozen=True)
 class Errors:
-    """Of the detections, one sigma each. Those that last are the same for ``fade`` seconds."""
+    """One sigma each. Those that last are the same for ``fade`` seconds."""
 
-    white: float = 2.5  # [px] of every edge and point, in every picture
-    point: float = 3.0  # [px] of every edge and point, lasting
-    shift: float = 3.0  # [px] of all of a thing together, lasting
-    scale: float = 0.015  # of its size, lasting
+    white: float = 2.5  # [px]
+    point: float = 3.0  # [px]
+    shift: float = 3.0  # [px]
+    scale: float = 0.015
     fade: float = math.inf
-    mounted: float = 0.2  # [deg] of the camera
-    miss: float = 0.1  # of what is in view
-    false: float = 0.02  # finds in a picture that are nothing
+    mounted: float = 0.2  # [deg]
+    miss: float = 0.1
+    false: float = 0.02
 
 
 @dataclass(frozen=True)
 class Decoy:
-    """Something flat, ``size`` [m] wide and high, that networks take for a ``label`` for a
-    while."""
-
     label: str
     at: tuple[float, float, float]
     size: tuple[float, float]
@@ -318,8 +291,6 @@ class Decoy:
 
 
 class Camera:
-    """One of the vehicle's, as its description has it, but for its lens's ``distortion``."""
-
     def __init__(self, name: str, distortion=(0.0,) * 5):
         spec, pose = MARLIN.devices[f"{name}_camera"].camera, MARLIN.pose(f"{name}_camera_optical")
         self.name, self.size = name, (spec.width, spec.height)
@@ -329,7 +300,6 @@ class Camera:
         self.mount, self.distortion = pose.M, np.array(distortion)
 
     def view(self, base: np.ndarray, stamp=0.0, lean=(0.0, 0.0)) -> View:
-        """From a vehicle at ``base`` [x, y, z, yaw] that leans by so much [rad]."""
         c, s = np.cos(lean), np.sin(lean)
         roll = np.array([[1, 0, 0], [0, c[0], -s[0]], [0, s[0], c[0]]])
         pitch = np.array([[c[1], 0, s[1]], [0, 1, 0], [-s[1], 0, c[1]]])
@@ -339,13 +309,11 @@ class Camera:
 
 
 def pixels(points: np.ndarray, view: View) -> tuple[np.ndarray, np.ndarray]:
-    """Where these are in its picture, and how far ahead of it [m]."""
     seen, still = (np.atleast_2d(points) - view.position) @ view.rotation, np.zeros(3)
     return cv2.projectPoints(seen, still, still, view.matrix, view.distortion)[0][:, 0], seen[:, 2]
 
 
 def paint(image: np.ndarray, view: View, corners: np.ndarray, picture: np.ndarray) -> None:
-    """Hangs ``picture`` between these (upper left first, clockwise), as metres of water show it."""
     height, width = picture.shape[:2]
     square = np.float32([[0, 0], [width, 0], [width, height], [0, height]])
     transform = cv2.getPerspectiveTransform(square, np.float32(pixels(corners, view)[0]))
@@ -359,8 +327,6 @@ def box_of(points: np.ndarray) -> np.ndarray:
 
 
 class Networks:
-    """All of them together, looking at ``courses``. ``decoys`` may be added at any time."""
-
     def __init__(self, courses: Iterable[Course], errors: Errors, seed: int):
         self.random, self.errors = np.random.default_rng([seed, 1]), errors
         self.things = [thing for course in courses for thing in course.things]
@@ -375,7 +341,6 @@ class Networks:
         }
         for camera, reach in self.reach.items():
             reach[[t.camera not in (None, camera) for t in self.things]] = 0.0
-        # Of each: two for the shift, one for the size, four edges, x and y of up to 12 points
         self.lasting = self.random.normal(size=(len(self.things), 31))
         self.last_seen = np.zeros(len(self.things))
         turns = math.radians(errors.mounted) * self.random.normal(size=(2, 3))
@@ -430,7 +395,7 @@ class Networks:
             inside = ((points > 0) & (points < view.size)).all(axis=1)
             scored = np.where(inside, 0.9, 0.2)
             keypoints = np.column_stack([np.clip(points, 0, view.size), scored])
-            if thing.label == "path":  # whose ends look the same
+            if thing.label == "path":
                 keypoints = np.roll(keypoints, 2 * random.integers(2), axis=0)
         return Detection(thing.label, float(random.uniform(0.5, 0.95)), box, keypoints)
 

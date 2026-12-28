@@ -1,5 +1,3 @@
-"""What Perception takes and gives, as ROS messages."""
-
 from __future__ import annotations
 
 import math
@@ -35,7 +33,7 @@ def rotation_matrix(q: Quaternion) -> np.ndarray:
     return tft.quaternion_matrix((q.x, q.y, q.z, q.w))[:3, :3]
 
 
-# The rows and columns of a message's covariance
+# Rows and columns of a message's covariance
 XYZ = [0, 1, 2]
 XYZ_YAW = [0, 1, 2, 5]
 
@@ -51,7 +49,6 @@ def _place(
 def detection_array(
     header: Header, view: View, detections: Sequence[Detection], measured: Iterable[Measurement]
 ) -> DetectionArray:
-    """``header`` is the image's; ``measured`` is what ``Perception.process`` made of them."""
     of = {i: measurement for measurement in measured for i in measurement.detections}
     out = DetectionArray(header=header)
     for i, found in enumerate(detections):

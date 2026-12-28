@@ -1,4 +1,4 @@
-"""sub_vision: both cameras' frames through the networks and Perception to vision/props."""
+"""Both cameras' frames through the networks and Perception to vision/props."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from pathlib import Path
 import numpy as np
 import yaml
 from ament_index_python.packages import get_package_share_directory
-from diagnostic_msgs.msg import DiagnosticStatus
 from diagnostic_updater import DiagnosticStatusWrapper, Updater
 from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.executors import ExternalShutdownException
@@ -22,135 +21,75 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image, Range
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, Header
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
 
+from sub_common.node import LATCHED, spin
 from sub_control_interfaces.msg import PoseReset
-from sub_description.floor import Floor
 from sub_description.game import DEFAULT_GAME, load_game
-from sub_description.node import LATCHED, spin
 from sub_mission_interfaces.msg import MissionStatus
-from sub_vision import detector, look
-from sub_vision.camera import MAX_CLOCK_ERROR, Camera
-from sub_vision.course import CourseMap
-from sub_vision.detection import View
+from sub_vision import detector, diagnostics, look
+from sub_vision.camera import NOT_NEEDED, Arrivals, Camera
+from sub_vision.course import CourseMap, kind_of
+from sub_vision.detection import CAMERAS, Detection, View
+from sub_vision.floor import Floor
+from sub_vision.laid_map import MAPPED_KINDS
 from sub_vision.messages import detection_array, prop_array, rotation_matrix
-from sub_vision.models import CAMERAS, MAX_FAILURES_IN_A_ROW, Config, Network, workspace_path
-from sub_vision.perception import MAPPED, WRONG_MAP, Perception
+from sub_vision.models import MAX_FAILURES_IN_A_ROW, Config, Network, workspace_path
+from sub_vision.perception import WRONG_MAP, Perception
+from sub_vision.runs import Runs
 from sub_vision.schedule import Schedule
 from sub_vision_interfaces.msg import DetectionArray, Focus, PropArray
 
-# Newest frame only: with sensor-data QoS's depth of 5 a slow node works through a stale backlog.
+# A depth of 5 (sensor-data QoS) makes a slow node work through a stale backlog
 FRAME_QOS = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
-# vision/props goes out this often [s] without frames, and never less than twice a second
-PROPS_PERIOD = 0.3
-# Odometry between the last sample of the old frame and the first of the new one means nothing [s]
-RESET_MARGIN = 0.1
-# A camera is silent, or blind, after this long [s], and a mission gone, which speaks every second
-SILENT_AFTER, BLIND_AFTER, GONE_AFTER = 1.0, 5.0, 3.0
+PROPS_PERIOD = 0.3  # [s]
+RESET_MARGIN = 0.1  # [s]
 DETECTIONS = {"front": "vision/detections", "down": "vision/detections_down"}
-
-OK, WARN, ERROR = DiagnosticStatus.OK, DiagnosticStatus.WARN, DiagnosticStatus.ERROR
+FAILED = "failed"
+BEFORE_THE_RESET = "before the pose reset"
 
 
 class VisionNode(Node):
-    """Callbacks only store what comes in; one thread looks at the frames, so that none of them
-    waits for a network."""
+    """Callbacks only store what comes in; one thread looks, as networks are slow."""
 
     def __init__(self, **options):
         super().__init__("sub_vision", **options)
-        share = Path(get_package_share_directory("sub_vision"))
         self._game = load_game(self._fixed("game", DEFAULT_GAME))
         self._maps_dir = workspace_path(self._fixed("maps_dir", "maps"))
         model_dir = workspace_path(self._fixed("model_dir", "weights"))
         device = self._fixed("device", "auto")
         if device not in detector.DEVICES:
             raise ValueError(f"device '{device}' is not one of {detector.DEVICES}")
-        config = Config.load(share / "config" / "models.yaml")
-        self._cameras = {
-            name: Camera(name, math.radians(self._fixed(f"{name}_camera.horizontal_fov", 0.0)))
+        self._cameras = [
+            Camera(name, math.radians(self._fixed(f"{name}_camera.horizontal_fov", 0.0)))
             for name in CAMERAS
-        }
+        ]
         self._gate_within = float(self._fixed("gate_within", 7.0))
-        # What the next run begins with: the crew may choose another map for it, and tells the mission
-        # after the coin flip where the gate is from the vehicle's heading at the release [rad]
+        # The crew's choices are for the next run
         self._course = self._load(self.declare_parameter("course_map", "").value)
-        self._start_heading = math.nan  # by mission/status
+        self._start_heading = math.nan  # [rad]
         self._perception = self._blank(self._course)
+        self._runs = Runs()
 
-        # Before subscribing: opening and warming up takes seconds
-        self._networks: list[Network] = []
-        self._missing: list[str] = []
-        for spec in config.networks:
-            try:
-                self._networks.append(
-                    Network(spec, model_dir, device, config.providers, self.get_logger().warn)
-                )
-            except FileNotFoundError as error:
-                self._missing.append(spec.file)
-                self.get_logger().error(f"{error}: pixi run fetch-weights")
-            if not self.context.ok():
-                raise ExternalShutdownException()
+        self._networks, self._missing = self._open_networks(model_dir, device)
         self._schedule = Schedule(self._networks, self._game)
 
-        # Perception, the schedule and _valid_from
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # of Perception, the schedule and _valid_from
         self._props = self._perception.props()
-        self._valid_from = 0  # [ns], when the pose was last zeroed
-        self._ran = -math.inf  # monotonic [s], when the mission last said that it runs
-        self._killed = self._saved = False  # and whether this run's map was written
+        self._valid_from = 0  # [ns]
         self._floor = Floor()
-        # The cameras' frames, and notified of new ones
-        self._arrival = threading.Condition()
-        self._stopping = False
-        self._last_camera: Camera | None = None
-        self._mapless: Perception | None = None  # the last one that was reported to have no map
-        self._last_props = -math.inf
+        self._arrivals = Arrivals(self._cameras, self._now)
+        self._reported: Perception | None = None
+        self._last_props = -math.inf  # monotonic [s]
 
         namespace = self.get_namespace().strip("/")
         self._odom_frame = f"{namespace}/odom" if namespace else "odom"
         self._tf = Buffer()
         self._tf_listener = TransformListener(self._tf, self)
-
-        self._detections_pub = {
-            camera: self.create_publisher(DetectionArray, topic, qos_profile_sensor_data)
-            for camera, topic in DETECTIONS.items()
-        }
-        self._props_pub = self.create_publisher(PropArray, "vision/props", 10)
-        for name, camera in self._cameras.items():
-            self.create_subscription(
-                Image,
-                f"{name}_camera/image_raw",
-                self._guarded(partial(self._on_frame, camera)),
-                FRAME_QOS,
-            )
-            self.create_subscription(
-                CameraInfo,
-                f"{name}_camera/camera_info",
-                camera.calibrate,
-                qos_profile_sensor_data,
-            )
-        for kind, topic, callback, qos in (
-            (Focus, "vision/focus", self._on_focus, LATCHED),
-            (PoseReset, "control/pose_reset", self._on_pose_reset, LATCHED),
-            (MissionStatus, "mission/status", self._on_mission_status, LATCHED),
-            (Bool, "kill_switch", self._on_kill_switch, LATCHED),
-            (Range, "altitude", self._on_altitude, qos_profile_sensor_data),
-        ):
-            self.create_subscription(kind, topic, self._guarded(callback), qos)
-        self.create_service(Trigger, "vision/save_map", self._save_map)
-        self.add_on_set_parameters_callback(self._on_set_parameters)
-        self.create_timer(PROPS_PERIOD / 2, self._guarded(self._on_timer))
-
-        self._diagnostics = Updater(self, period=2.0)
-        self._diagnostics.setHardwareID(namespace)
-        for camera in self._cameras.values():
-            self._report(f"{camera.name}_camera", partial(self._diagnose_camera, camera))
-        for network in self._networks:
-            self._report(network.name, partial(self._diagnose_network, network))
-        self._report("networks", self._diagnose_networks)
-        self._report("props", self._diagnose_props)
+        self._connect()
+        self._diagnose(namespace)
 
         self._worker = threading.Thread(target=self._work, name="look", daemon=True)
         self._worker.start()
@@ -159,67 +98,101 @@ class VisionNode(Node):
         )
 
     def _fixed(self, name: str, default):
-        """A parameter that only a restart can change."""
         return self.declare_parameter(name, default, ParameterDescriptor(read_only=True)).value
 
+    def _open_networks(self, model_dir: Path, device: str) -> tuple[list[Network], list[str]]:
+        share = Path(get_package_share_directory("sub_vision"))
+        config = Config.load(share / "config" / "models.yaml")
+        networks, missing = [], []
+        for spec in config.networks:
+            try:
+                networks.append(
+                    Network(spec, model_dir, device, config.providers, self.get_logger().warn)
+                )
+            except FileNotFoundError as error:
+                missing.append(spec.file)
+                self.get_logger().error(f"{error}: pixi run fetch-weights")
+            if not self.context.ok():
+                raise ExternalShutdownException()
+        return networks, missing
+
+    def _connect(self) -> None:
+        self._detections_pub = {
+            camera: self.create_publisher(DetectionArray, topic, qos_profile_sensor_data)
+            for camera, topic in DETECTIONS.items()
+        }
+        self._props_pub = self.create_publisher(PropArray, "vision/props", 10)
+        subscriptions = [
+            (Focus, "vision/focus", self._on_focus, LATCHED),
+            (PoseReset, "control/pose_reset", self._on_pose_reset, LATCHED),
+            (MissionStatus, "mission/status", self._on_mission_status, LATCHED),
+            (Bool, "kill_switch", self._on_kill_switch, LATCHED),
+            (Range, "altitude", self._on_altitude, qos_profile_sensor_data),
+        ]
+        for camera in self._cameras:
+            topic, on_frame = f"{camera.name}_camera", partial(self._arrivals.put, camera)
+            subscriptions += [
+                (Image, f"{topic}/image_raw", on_frame, FRAME_QOS),
+                (CameraInfo, f"{topic}/camera_info", camera.calibrate, qos_profile_sensor_data),
+            ]
+        for kind, topic, callback, qos in subscriptions:
+            self.create_subscription(kind, topic, self._guarded(callback), qos)
+        self.create_service(Trigger, "vision/save_map", self._on_save_map)
+        self.add_on_set_parameters_callback(self._on_set_parameters)
+        self.create_timer(PROPS_PERIOD / 2, self._guarded(self._on_timer))
+
+    def _diagnose(self, hardware_id: str) -> None:
+        self._diagnostics = Updater(self, period=2.0)
+        self._diagnostics.setHardwareID(hardware_id)
+        reports = {f"{c.name}_camera": partial(diagnostics.of_camera, c) for c in self._cameras}
+        reports |= {n.name: partial(diagnostics.of_network, n) for n in self._networks}
+        reports["networks"] = partial(diagnostics.of_networks, self._networks, self._missing)
+        reports["props"] = lambda stat: diagnostics.of_props(self._props, self._perception, stat)
+        for name, report in reports.items():
+            self._diagnostics.add(name, partial(self._report, report))
+
     @staticmethod
-    def _load(course_map: str) -> CourseMap | None:
-        """Raises OSError or ValueError if there is no such map."""
-        return CourseMap.load(workspace_path(course_map)) if course_map else None
-
-    def _blank(self, course: CourseMap | None) -> Perception:
-        """Raises ValueError if the map has props that the game has not."""
-        perception = Perception(self._game, course, self._gate_within)
-        perception.set_start_heading(self._start_heading)
-        return perception
-
-    def _begin(self, blank: Perception) -> None:
-        """Forgets all but the pool's depth. Under the lock."""
-        blank.floor = self._perception.floor
-        self._perception = blank
-        self._props = blank.props(self._now() * 1e-9)
+    def _report(report, stat: DiagnosticStatusWrapper) -> DiagnosticStatusWrapper:
+        try:
+            report(stat)
+        except Exception as error:
+            stat.summary(diagnostics.ERROR, f"no report: {error}")
+        return stat
 
     def _guarded(self, callback):
-        """An exception escaping a callback would end the node, or the worker's thread."""
+        """An exception would end the node, or the worker's thread."""
 
         def guarded(*args):
             try:
                 callback(*args)
             except Exception:
-                if self.context.ok():  # else it is only that the program ends
+                if self.context.ok():
                     self.get_logger().error(traceback.format_exc(), throttle_duration_sec=5.0)
 
         return guarded
 
-    def _report(self, name: str, diagnose) -> None:
-        """A task for /diagnostics, whose exceptions would end the node as well."""
+    # Runs, in the executor's thread
 
-        def task(stat: DiagnosticStatusWrapper) -> DiagnosticStatusWrapper:
-            try:
-                diagnose(stat)
-            except Exception as error:
-                stat.summary(ERROR, f"no report: {error}")
-            return stat
+    @staticmethod
+    def _load(course_map: str) -> CourseMap | None:
+        return CourseMap.load(workspace_path(course_map)) if course_map else None
 
-        self._diagnostics.add(name, task)
+    def _blank(self, course: CourseMap | None) -> Perception:
+        perception = Perception(self._game, course, self._gate_within)
+        perception.set_start_heading(self._start_heading)
+        return perception
 
-    # Callbacks, in the executor's thread
-
-    def _on_frame(self, camera: Camera, message: Image) -> None:
-        with self._arrival:
-            camera.receive(message, self._now(), time.monotonic())
-            self._arrival.notify()
-
-    def _on_focus(self, msg: Focus) -> None:
-        with self._lock:
-            unknown = self._schedule.focus_on(msg.props)
-        if unknown:
-            self.get_logger().warn(f"vision/focus names no prop of the game: {unknown}")
+    def _begin(self, blank: Perception) -> None:
+        """Under the lock."""
+        blank.floor = self._perception.floor
+        self._perception = blank
+        self._props = blank.props(self._now() * 1e-9)
 
     def _on_pose_reset(self, msg: PoseReset) -> None:
         blank = None
         if msg.new_run:
-            self._end_run()  # whose mission died, or it would have said so
+            if self._runs.end():
+                self._keep_map()
             blank = self._blank(self._course)
         with self._lock:
             self._valid_from = Time.from_msg(msg.header.stamp).nanoseconds + int(RESET_MARGIN * 1e9)
@@ -230,42 +203,71 @@ class VisionNode(Node):
                 self._props = self._perception.props(self._now() * 1e-9)
         self._publish_props()
 
-    def _mission_runs(self) -> bool:
-        return time.monotonic() - self._ran < GONE_AFTER
-
     def _on_mission_status(self, msg: MissionStatus) -> None:
-        if msg.state == MissionStatus.WAITING:  # about the next release
+        if msg.state == MissionStatus.WAITING:
             self._start_heading = msg.start_heading
-            if self._mission_runs():
+            if self._runs.is_mission_running:
                 return
         with self._lock:
             self._perception.set_start_heading(msg.start_heading)
-        if msg.state != MissionStatus.RUNNING:
-            self._end_run()
-        elif not self._killed:  # else its last word is still on the way
-            self._ran = time.monotonic()
+        if self._runs.hear_mission(is_running=msg.state == MissionStatus.RUNNING):
+            self._keep_map()
 
     def _on_kill_switch(self, msg: Bool) -> None:
-        """A drive by hand ends with a kill, and nobody else says so."""
-        if msg.data and not self._killed:
-            self._end_run(killed=True)
-        elif self._killed and not msg.data:
-            self._saved = False
-        self._killed = msg.data
+        seen = {kind_of(prop.name) for prop in self._props if prop.times_seen}
+        has_driven = "gate" in seen and not seen.isdisjoint(MAPPED_KINDS)
+        if self._runs.hear_kill_switch(msg.data, has_driven):
+            self._keep_map()
 
-    def _end_run(self, killed: bool = False) -> None:
-        """Keeps what a mission's run found, or a drive by hand that was past our gate and more.
-        Once: what is seen after a mission is over may be the way to the dock."""
-        seen = {prop.name for prop in self._props if prop.times_seen}
-        driven = "gate" in seen and any(name.startswith(MAPPED) for name in seen)
-        if self._ran == -math.inf and not (killed and driven and not self._saved):
-            return
-        self._ran, self._saved = -math.inf, True
-        saved = self._save_map(None, Trigger.Response())
+    def _on_set_parameters(self, parameters) -> SetParametersResult:
+        """Another map is for the next run: now, unless a mission is running."""
+        told = {parameter.name: parameter.value for parameter in parameters}
+        if "course_map" in told:
+            try:
+                course = self._load(told["course_map"])
+                blank = self._blank(course)
+            except Exception as error:
+                return SetParametersResult(successful=False, reason=str(error))
+            self._course = course
+            if not self._runs.is_mission_running:
+                with self._lock:
+                    self._begin(blank)
+        return SetParametersResult(successful=True)
+
+    def _on_save_map(self, _request, response: Trigger.Response) -> Trigger.Response:
+        try:
+            path = self._write_map()
+            response.success, response.message = True, f"saved the course map to {path}"
+        except Exception as error:
+            response.message = f"no course map was saved: {error}"
+        return response
+
+    def _keep_map(self) -> None:
+        saved = self._on_save_map(None, Trigger.Response())
+        log = self.get_logger()
         if saved.success:
-            self.get_logger().info(saved.message)
+            log.info(saved.message)
         else:
-            self.get_logger().warn(saved.message)
+            log.warn(saved.message)
+
+    def _write_map(self) -> Path:
+        with self._lock:
+            course = self._perception.course_map()
+        path = self._maps_dir / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w") as file:
+            file.write(yaml.safe_dump(course, sort_keys=False))
+            file.flush()
+            os.fsync(file.fileno())  # the battery may be unplugged next
+        return path
+
+    # Other callbacks, in the executor's thread
+
+    def _on_focus(self, msg: Focus) -> None:
+        with self._lock:
+            unknown = self._schedule.focus_on(msg.props)
+        if unknown:
+            self.get_logger().warn(f"vision/focus names no prop of the game: {unknown}")
 
     def _on_altitude(self, msg: Range) -> None:
         if not msg.min_range <= msg.range <= msg.max_range:
@@ -277,43 +279,13 @@ class VisionNode(Node):
         at = dvl.translation
         self._floor.measure((at.x, at.y, at.z), rotation_matrix(dvl.rotation)[2, 2], msg.range)
         with self._lock:
-            self._perception.floor = self._floor.z
+            if self._floor.z is not None:
+                self._perception.floor = self._floor.z
             self._perception.heard_dvl(Time.from_msg(msg.header.stamp).nanoseconds * 1e-9)
 
-    def _save_map(self, _request, response: Trigger.Response) -> Trigger.Response:
-        try:
-            with self._lock:
-                course = self._perception.course_map()
-            text = yaml.safe_dump(course, sort_keys=False)
-            path = self._maps_dir / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.yaml"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("w") as file:
-                file.write(text)
-                file.flush()
-                os.fsync(file.fileno())  # the battery may be unplugged next
-            response.success, response.message = True, f"saved the course map to {path}"
-        except Exception as error:  # whoever asked is told
-            response.message = f"no course map was saved: {error}"
-        return response
-
-    def _on_set_parameters(self, parameters) -> SetParametersResult:
-        """Another map is for the next run: that is now, unless a mission is running."""
-        told = {parameter.name: parameter.value for parameter in parameters}
-        if "course_map" in told:
-            try:
-                course = self._load(told["course_map"])
-                blank = self._blank(course)
-            except Exception as error:
-                return SetParametersResult(successful=False, reason=str(error))
-            self._course = course
-            if not self._mission_runs():
-                with self._lock:
-                    self._begin(blank)
-        return SetParametersResult(successful=True)
-
     def _on_timer(self) -> None:
-        if self._perception.map_refuted and self._mapless is not self._perception:
-            self._mapless = self._perception  # this run's: the next has another
+        if self._perception.map_refuted and self._reported is not self._perception:
+            self._reported = self._perception
             self.get_logger().error(f"{WRONG_MAP}: going on without it")
         if time.monotonic() - self._last_props < PROPS_PERIOD * 0.75:
             return
@@ -324,50 +296,30 @@ class VisionNode(Node):
     # Looking, in the worker's thread
 
     def _work(self) -> None:
-        look = self._guarded(self._look)
-        while not self._stopping and self.context.ok():
-            look()
+        look_at_next = self._guarded(self._look_at_next)
+        while not self._arrivals.is_stopped and self.context.ok():
+            look_at_next()
             self._end_if_broken()
 
     def _end_if_broken(self) -> None:
-        """Launch starts the node again, and with it the networks."""
+        """Launch starts it again, with its networks."""
         for network in self._networks:
             if network.failures_in_a_row >= MAX_FAILURES_IN_A_ROW:
                 failed = f"{network.name} failed {network.failures_in_a_row} times in a row"
                 self.get_logger().fatal(f"giving up, {failed}: {network.error}")
                 self.context.try_shutdown()
 
-    def _look(self) -> None:
-        """At the next frame."""
-        if not (taken := self._next()):
-            return
-        camera, frame = taken
-        dropped = "failed"
-        try:
-            dropped = self._process(camera, frame)
-        finally:
-            if dropped:
-                camera.drop(dropped)
-            else:
-                camera.processed += 1
-            if dropped in ("", "not needed"):
-                camera.why, camera.last_attended = dropped, time.monotonic()
-
-    def _next(self) -> tuple[Camera, Image] | None:
-        """Waits for a frame that can be placed: the front camera's first, unless it had the last
-        turn. None once the node stops."""
+    def _look_at_next(self) -> None:
         began = time.monotonic()
-        with self._arrival:
-            while not self._stopping:
-                for camera in sorted(self._cameras.values(), key=lambda c: c is self._last_camera):
-                    if frame := camera.next(self._has_pose, self._now()):
-                        self._last_camera = camera
-                        self._schedule.idle(time.monotonic() - began)
-                        return camera, frame
-                # Odometry does not notify: a frame that waits for it is looked at again
-                waiting = any(camera.waiting for camera in self._cameras.values())
-                self._arrival.wait(0.01 if waiting else 0.5)
-        return None
+        if (taken := self._arrivals.take(self._has_pose)) is None:
+            return
+        self._schedule.idle(time.monotonic() - began)
+        camera, frame = taken
+        dropped = FAILED
+        try:
+            dropped = self._look_at(camera, frame)
+        finally:
+            camera.attend(dropped)
 
     def _has_pose(self, frame: Image) -> bool:
         header = frame.header
@@ -375,22 +327,46 @@ class VisionNode(Node):
             return self._tf.can_transform(
                 self._odom_frame, header.frame_id, Time.from_msg(header.stamp)
             )
-        except Exception:  # its frame id or stamp is none at all
+        except Exception:
             return False
 
-    def _process(self, camera: Camera, frame: Image) -> str:
-        """Returns why the frame was dropped, or nothing."""
-        header = frame.header
+    def _look_at(self, camera: Camera, frame: Image) -> str:
+        if self._is_before_the_reset(frame.header):
+            return BEFORE_THE_RESET
+        if (view := self._view_of(camera, frame)) is None:
+            return "no calibration"
+        with self._lock:
+            known = {p.name: (p.pose[:3], p.covariance[:3, :3]) for p in self._props}
+            looks = self._schedule.plan(view, known)
+            floor = self._perception.floor
+        if not looks:
+            # Foxglove waits for the detections of every picture
+            self._detections_pub[camera.name].publish(DetectionArray(header=frame.header))
+            return NOT_NEEDED
+        image = camera.read(frame)
+        labels = self._schedule.labels(camera.name)
+        detections, looked_for, errors = look.detect(view, image, looks, labels, self._game, floor)
+        for error in errors:
+            self.get_logger().error(f"a network failed: {error}", throttle_duration_sec=5.0)
+        if len(errors) == len(looks):
+            return FAILED
+        if not self._take_in(frame.header, view, image, detections, looked_for):
+            return BEFORE_THE_RESET
+        camera.ages.append(self._now() * 1e-9 - view.stamp)
+        return ""
+
+    def _is_before_the_reset(self, header: Header) -> bool:
+        return Time.from_msg(header.stamp).nanoseconds < self._valid_from
+
+    def _view_of(self, camera: Camera, frame: Image) -> View | None:
+        header, size = frame.header, (frame.width, frame.height)
         stamp = Time.from_msg(header.stamp)
-        if stamp.nanoseconds < self._valid_from:
-            return "before the pose reset"
         pose = self._tf.lookup_transform(self._odom_frame, header.frame_id, stamp).transform
-        size = frame.width, frame.height
         matrix, distortion = camera.intrinsics(size)
         if matrix is None:
-            return "no calibration"
+            return None
         at = pose.translation
-        view = View(
+        return View(
             camera.name,
             stamp.nanoseconds * 1e-9,
             rotation_matrix(pose.rotation),
@@ -399,33 +375,24 @@ class VisionNode(Node):
             distortion,
             size,
         )
-        with self._lock:
-            known = {p.name: (p.pose[:3], p.covariance[:3, :3]) for p in self._props}
-            looks = self._schedule.plan(view, known)
-            labels = self._schedule.labels(camera.name)
-            floor = self._perception.floor
-        if not looks:
-            # Foxglove shows a picture with what was found in it: it would wait for this one's
-            self._detections_pub[camera.name].publish(DetectionArray(header=header))
-            return "not needed"
-        image = camera.read(frame)
-        floor = -self._game.pool_depth if floor is None else floor
-        detections, looked_for, errors = look.detect(view, image, looks, labels, self._game, floor)
-        for error in errors:
-            self.get_logger().error(f"a network failed: {error}", throttle_duration_sec=5.0)
-        if len(errors) == len(looks):
-            return "failed"
 
+    def _take_in(
+        self,
+        header: Header,
+        view: View,
+        image: np.ndarray,
+        detections: list[Detection],
+        looked_for: frozenset[str],
+    ) -> bool:
         with self._lock:
-            if stamp.nanoseconds < self._valid_from:
-                return "before the pose reset"
+            if self._is_before_the_reset(header):
+                return False
             measured = self._perception.process(view, detections, image, looked_for)
             message = detection_array(header, view, detections, measured)
-            self._detections_pub[camera.name].publish(message)
+            self._detections_pub[view.camera].publish(message)
             self._props = self._perception.props(self._now() * 1e-9)
         self._publish_props()
-        camera.ages.append((self._now() - stamp.nanoseconds) * 1e-9)
-        return ""
+        return True
 
     # Either thread
 
@@ -436,66 +403,8 @@ class VisionNode(Node):
         self._last_props = time.monotonic()
         self._props_pub.publish(prop_array(self._odom_frame, self._props))
 
-    # /diagnostics
-
-    def _diagnose_camera(self, camera: Camera, stat: DiagnosticStatusWrapper) -> None:
-        now = time.monotonic()
-        silent = now - camera.last_received
-        blind = now - max(camera.last_attended, camera.appeared)
-        if silent > SILENT_AFTER:
-            stat.summary(ERROR, "no images" if math.isinf(silent) else f"silent for {silent:.0f} s")
-        elif abs(camera.clock_error) > MAX_CLOCK_ERROR:
-            stat.summary(ERROR, f"its clock is {camera.clock_error:+.1f} s off: restart its driver")
-        elif blind > BLIND_AFTER:
-            why = camera.why or "too slow"
-            stat.summary(ERROR, f"no frame processed for {blind:.0f} s: {why}")
-        elif camera.problem:
-            # What it measures by its nominal field of view is less exact, but no reason to stay
-            stat.summary(WARN, camera.problem)
-        else:
-            stat.summary(OK, camera.why or "looking")
-        stat.add("received", str(camera.received))
-        stat.add("processed", str(camera.processed))
-        for reason, count in dict(camera.dropped).items():  # the worker adds to it
-            stat.add(f"dropped: {reason}", str(count))
-        if ages := list(camera.ages):
-            stat.add("frame_age_p95_ms", f"{np.percentile(ages, 95) * 1e3:.0f}")
-
-    def _diagnose_network(self, network: Network, stat: DiagnosticStatusWrapper) -> None:
-        if network.error:
-            stat.summary(ERROR, f"failing: {network.error}")
-        elif network.degraded:
-            stat.summary(ERROR, f"on the CPU (a reboot may bring the GPU back): {network.problem}")
-        elif network.problem:
-            stat.summary(WARN, network.problem)
-        else:
-            stat.summary(OK, network.provider)
-        p50, p95 = np.percentile(list(network.seconds), (50, 95)) * 1e3
-        stat.add("provider", network.provider)
-        stat.add("p50_ms", f"{p50:.1f}")
-        stat.add("p95_ms", f"{p95:.1f}")
-        stat.add("failures", str(network.failures))
-
-    def _diagnose_networks(self, stat: DiagnosticStatusWrapper) -> None:
-        if self._missing:
-            stat.summary(ERROR, f"missing {', '.join(self._missing)}: pixi run fetch-weights")
-        else:
-            stat.summary(OK, f"{len(self._networks)} networks")
-
-    def _diagnose_props(self, stat: DiagnosticStatusWrapper) -> None:
-        seen = [prop for prop in self._props if prop.times_seen]
-        stat.summary(OK, f"{len(seen)} seen, {len(self._props) - len(seen)} from the course map")
-        if self._perception.map_refuted:
-            stat.summary(WARN, WRONG_MAP)
-        for prop in seen:
-            stat.add(prop.name, str(prop.times_seen))
-        for reason, count in dict(self._perception.skipped).items():
-            stat.add(f"skipped: {reason}", str(count))
-
     def destroy_node(self) -> None:
-        self._stopping = True
-        with self._arrival:
-            self._arrival.notify()
+        self._arrivals.stop()
         self._worker.join(timeout=10.0)
         if not self._worker.is_alive():
             for network in self._networks:

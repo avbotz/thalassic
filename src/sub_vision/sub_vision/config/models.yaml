@@ -1,19 +1,13 @@
 # The networks sub_vision runs: Ultralytics detect, pose or segment models as ONNX, from weights/ (weights/manifest.toml).
-# One that is not what its entry says stops the node; without its file the node runs with the others and reports an ERROR.
-#
-# cameras    which images it looks at: front, down
-# classes    in the file's order: [its name there, what it is here (detection.py's LABELS; null: ignored), lowest score to believe,
+# cameras    front, down
+# classes    in the file's order: [its name there, its label (detection.py's LABELS; null: ignored), lowest score to believe,
 #            how many times larger than the network's box the thing is that the label means (1)]
 # keypoints  whether to use them (pose models)
-# spans      how many metres around a prop (a name, or a prefix ending in *) a closer look should show: what the network finds
-#            best is neither lost in a wide view nor fills it. Without one it only sees whole frames
+# spans      [m] around a prop (a name, or a prefix ending in *) that a closer look shows; without one it sees only whole frames
 # zoom       how many times a closer look may magnify the camera's own pixels
-#
-# Every score here is unproven in real water: they and the spans come from renders and from small, partly drawn-on pictures of the
-# 2026 finals. Try them on footage of the pool with `ros2 run sub_vision detect`; `... benchmark` says how long they take here.
-# Released ones that are left out, as they find in bare pool walls what they look for: torp_find, slalom and gate.onnx.
+# Left out, as they find in bare pool walls what they look for: torp_find, slalom and gate.onnx.
 networks:
-  # The gate and its two panels. Trained on the simulator only; in the finals' pictures it sees gates at up to 0.83 where none is.
+  # Trained on the simulator only; in the finals' pictures it sees gates at up to 0.83 where none is.
   - file: gate_pose.onnx
     cameras: [front]
     keypoints: true
@@ -21,8 +15,7 @@ networks:
       - [gate, gate, 0.8]
     spans: {gate: 7.0}
 
-  # Trained on real footage, but in the finals' pictures it only found the torpedo board's openings from close by. Its poles are
-  # the red ones, and the gate's legs and divider.
+  # In the finals' pictures it only found the board's openings, from close by.
   - file: ffc_rs_26.onnx
     cameras: [front, down]
     classes:
@@ -37,8 +30,7 @@ networks:
     spans: {gate: 2.2, slalom_*: 3.6, torpedo_board: 1.6, octagon: 2.2, image_*: 1.5}
     zoom: 2.0
 
-  # The board's openings from 2 to 12 m; closer they are ffc_rs_26's part. Trained on the simulator only, yet the one that works on
-  # real pictures, lamps and drains included. Its boxes are around the hole, not the ring. Its board is wrong in every real picture.
+  # Its boxes are around the hole, not the ring. Its board is wrong in every real picture.
   - file: torp.onnx
     cameras: [front]
     classes:
@@ -62,7 +54,7 @@ networks:
     classes:
       - [blood, blood, 0.7]
 
-  # Also finds other orange things, which marker.py tells from the path's marker by their shape.
+  # Also finds other orange things, which marker.py tells from the marker by their shape.
   - file: path_marker.onnx
     cameras: [front, down]
     classes:

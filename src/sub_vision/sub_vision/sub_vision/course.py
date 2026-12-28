@@ -1,5 +1,4 @@
-"""The course map: where the props are expected, as the team measured them or as an earlier run
-found them."""
+"""Where the props are expected, as measured or as an earlier run found them."""
 
 from __future__ import annotations
 
@@ -12,40 +11,33 @@ import numpy as np
 import yaml
 
 from sub_description.game import Game
-from sub_vision.pose import apart, rot_z, spread, wrap
+from sub_vision.pose import apart, mean_angle, rot_z, spread, wrap
 
-# How far off a map's yaws [rad] and heights [m] are; its positions by the map's own sigma
-YAW_SIGMA, HEIGHT_SIGMA = 0.15, 0.1
-# Props this many sigma from where the others put them count for less
-OUTLIER = 2.0
-# The crates hang on one frame: how well a map has them to each other across the water [m], in height
-# [m] and in yaw [rad]
-CRATES_ASIDE, CRATES_UP, CRATES_TURNED = 0.1, 0.03, 0.05
-# Yaws known worse than this [rad] do not turn the map, nor do those farther off: the crates look much
-# the same from the other side
-MAX_YAW_SIGMA = 0.6
-# The sigma of the yaw of what was not seen turned [rad]
-ANY_YAW = 2.0
-# The two crates of a role were measured one by one if they are as far apart as drawn, but for this [m]
-MEASURED = 0.5
+YAW_SIGMA = 0.15  # [rad]
+HEIGHT_SIGMA = 0.1  # [m]
+OUTLIER = 2.0  # sigmas, beyond which a prop counts for less
+# The crates to each other, which hang on one frame
+CRATES_ASIDE = 0.1  # [m]
+CRATES_UP = 0.03  # [m]
+CRATES_TURNED = 0.05  # [rad]
+MAX_YAW_SIGMA = 0.6  # [rad]
+UNKNOWN_YAW_SIGMA = 2.0  # [rad]
+MAX_OFF_THE_DRAWING = 0.5  # [m]
+MIN_BASELINE = 2.0  # [m]
+MOST_ROUNDS = 5
 
-# [x, y, z, yaw] in odom, and its covariance
-Pose = tuple[np.ndarray, np.ndarray]
-# The gate in its own frame, which everything else in a map is measured from, and at its height in odom
-AT_THE_GATE, GATE_BAR = (np.zeros(4), 1e-6 * np.eye(4)), np.array([0.0, 0.0, -0.3, 0.0])
+Pose = tuple[np.ndarray, np.ndarray]  # [x, y, z, yaw] in odom, and its covariance
+AT_THE_GATE: Pose = (np.zeros(4), 1e-6 * np.eye(4))
+GATE_BAR = np.array([0.0, 0.0, -0.3, 0.0])
 
 
 @dataclass(frozen=True)
 class CourseMap:
-    """``props`` are ``[x, y, z, yaw]``: x, y and yaw in the gate's frame, z in odom. ``sigma`` [m]
-    is how far off they may be, but for those that have one of their own in ``sigmas``. ``gate`` is
-    ``[x, y, yaw]`` from where the vehicle is released, x being straight towards the gate, and
-    ``left_role`` the role whose pictures hang on its left side."""
-
-    props: Mapping[str, np.ndarray]
-    sigma: float
+    props: Mapping[str, np.ndarray]  # x, y and yaw in the gate's frame, z in odom
+    sigma: float  # [m]
+    # [x, y, yaw] from the release, x being straight towards the gate
     gate: np.ndarray | None = None
-    sigmas: Mapping[str, float] = field(default_factory=dict)
+    sigmas: Mapping[str, float] = field(default_factory=dict)  # [m]
     left_role: str | None = None
 
     @classmethod
@@ -58,8 +50,7 @@ class CourseMap:
                 raise ValueError(f"unknown {', '.join(sorted(map(str, unknown)))}")
             gate, props = data.get("gate"), data["props"] or {}
             own = {name: values["sigma"] for name, values in props.items() if "sigma" in values}
-            # A crew may leave out the crates' yaw: with_crates_turned() finds it
-            props = {k: {"yaw": 0.0, **v} if k.startswith("bin_") else v for k, v in props.items()}
+            props = {k: {"yaw": 0.0, **v} if kind_of(k) == "bin" else v for k, v in props.items()}
             return cls(
                 props={
                     k: _numbers(k, v, ("x", "y", "z", "yaw"), "sigma") for k, v in props.items()
@@ -75,8 +66,6 @@ class CourseMap:
             raise ValueError(f"{path}: {e}") from e
 
     def to_dict(self) -> dict:
-        """As :meth:`load` reads it from YAML."""
-
         def flow(keys, values) -> dict[str, float]:
             return {k: round(float(v), 3) for k, v in zip(keys, values, strict=True)}
 
@@ -91,10 +80,14 @@ class CourseMap:
     def sigma_of(self, name: str) -> float:
         return self.sigmas.get(name, self.sigma)
 
+    def checked(self, game: Game) -> CourseMap:
+        if unknown := set(self.props) - set(game.prop_names()):
+            raise ValueError(f"the course map has unknown props: {', '.join(sorted(unknown))}")
+        if self.left_role not in (None, *game.roles):
+            raise ValueError(f"the course map's left_role is no role: {self.left_role}")
+        return self.with_crates_turned(game)
+
     def with_crates_turned(self, game: Game) -> CourseMap:
-        """The map with its crates turned as the two of each role stand in it: the yaw beside them may
-        be from the file that somebody copied. Which end of the pipeline is which their heights tell,
-        or their names if those are the same."""
         ways = []
         for role in game.roles:
             pair = [self.props.get(f"bin_{role}_{n}") for n in (1, 2)]
@@ -102,124 +95,81 @@ class CourseMap:
             if any(crate is None for crate in pair):
                 continue
             (a, b), drawn = pair, np.subtract(two.at, one.at)
-            if abs(apart(a, b) - math.hypot(*drawn)) < MEASURED:
+            if abs(apart(a, b) - math.hypot(*drawn)) < MAX_OFF_THE_DRAWING:
                 higher, meant = b[2] - a[2], two.rim - one.rim
                 x, y = (a - b if higher * meant < -(meant**2) / 2.0 else b - a)[:2]
                 ways.append(math.atan2(y, x) - math.atan2(drawn[1], drawn[0]))
         if not ways or math.cos(ways[0] - ways[-1]) < 0.0:
             return self
-        yaw = math.atan2(sum(map(math.sin, ways)), sum(map(math.cos, ways)))
+        yaw = mean_angle(ways)
         turned = {
             name: np.array([*pose[:3], yaw])
             for name, pose in self.props.items()
-            if name.startswith("bin_")
+            if kind_of(name) == "bin"
         }
         return replace(self, props={**self.props, **turned})
 
     def from_start(self) -> np.ndarray:
-        """Where the vehicle is released, from the gate, and which way the map has the gate there."""
+        """The release in the gate's frame, its yaw straight to the gate."""
         x, y = rot_z(-self.gate[2])[:2, :2] @ -self.gate[:2]
         return np.array([x, y, 0.0, wrap(-self.gate[2])])
 
     def place(
         self, seen: Mapping[str, Pose], start: Pose | None = None
     ) -> tuple[dict[str, Pose], dict[str, float]]:
-        """Every prop of the map in odom, by the turn and shift that best fit those ``seen``, the
-        gate among them; none while they do not say how the map is turned. And how many sigmas
-        those seen are off the map's places all the same, by :func:`together`.
-
-        Without the gate they are those seen and the ``start``: where the vehicle was released, and
-        which way the gate was said to be from there. All that is off about the gate then turns
-        around the start, so that one prop that was seen far away puts all the others right. The gate
-        is placed as well."""
-        fixed = {"gate": np.zeros(4)} | ({} if start is None else {"start": self.from_start()})
-        seen = seen if start is None else {**seen, "start": start}
+        """None if the turn stays open; and how many sigmas they are off."""
+        props, fixed = {**self.props}, {"gate": np.zeros(4)}
+        if start is not None:
+            # The gate's error then turns around the start: one prop far away puts it right
+            props, seen = {**props, "gate": GATE_BAR}, {**seen, "start": start}
+            fixed["start"] = self.from_start()
         names = [name for name in seen if name in fixed or name in self.props]
-        if not names or not (self.props or start is not None):
+        if not names or not props:
             return {}, {}
         there = np.array([fixed[n] if n in fixed else self.props[n] for n in names])
-        here = np.array([seen[n][0] for n in names])
-        covariances = np.array([seen[n][1] for n in names])
-        yaw_known = covariances[:, 3, 3] < MAX_YAW_SIGMA**2
-
-        turn = self._turn(there, here, yaw_known, [together(name) for name in names])
-        if turn is None:
+        sigmas = np.array([0.0 if name == "gate" else self.sigma_of(name) for name in names])
+        laid = _lay(there, [seen[name] for name in names], sigmas, [together(n) for n in names])
+        if laid is None:
             return {}, {}
-        shift = np.mean(here[:, :2] - there[:, :2] @ rot_z(turn)[:2, :2].T, axis=0)
-        # Weighted least squares over the shift and the turn. All else is measured from the gate,
-        # which has no error of its own
-        own = np.array([0.0 if n == "gate" else self.sigma_of(n) ** 2 for n in names])
-        weights = np.linalg.inv(covariances[:, :2, :2] + own[:, None, None] * np.eye(2))
-        yaw_weights = yaw_known / (covariances[:, 3, 3] + YAW_SIGMA**2)
-        jacobian = np.zeros((len(names), 2, 3))
-        jacobian[:, 0, 0] = jacobian[:, 1, 1] = 1.0
-        for _ in range(5):
-            arm = there[:, :2] @ rot_z(turn)[:2, :2].T
-            off = here[:, :2] - shift - arm
-            yaw_off = wrap(here[:, 3] - there[:, 3] - turn)
-            jacobian[:, 0, 2], jacobian[:, 1, 2] = -arm[:, 1], arm[:, 0]
-            size = np.sqrt((off * (weights @ off[:, :, None])[:, :, 0]).sum(axis=1))
-            trust = np.minimum(1.0, OUTLIER / np.maximum(size, 1e-9))
-            weighted = (trust[:, None, None] * weights @ jacobian).reshape(-1, 3).T
-            normal, gradient = weighted @ jacobian.reshape(-1, 3), weighted @ off.ravel()
-            agreed = yaw_weights * (np.abs(yaw_off) < MAX_YAW_SIGMA)
-            normal[2, 2] += agreed.sum()
-            gradient[2] += agreed @ yaw_off
-            step = np.linalg.solve(normal, gradient)
-            shift, turn = shift + step[:2], turn + step[2]
-            if np.abs(step).max() < 1e-4:
-                break
-        covariance = np.linalg.inv(normal)
-        misses: dict[str, list[float]] = {}
-        for name, miss in zip(names, size.tolist(), strict=True):
-            if name not in fixed:
-                misses.setdefault(together(name), []).append(miss)
-        off = {what: math.sqrt(np.mean(np.square(some))) for what, some in misses.items()}
-        # If those are so many times farther off than the map says, so are the others. Of three or
-        # more the worst may be something else
-        counted = sorted(off.values())[: max(2, len(off) - 1)]
-        worse = max(1.0, math.sqrt(np.mean(np.square(counted)))) if counted else 1.0
+        misses = dict(zip(names, laid.misses.tolist(), strict=True))
+        off = _off_together({name: miss for name, miss in misses.items() if name not in fixed})
+        placed = self._placed(props, laid, _scale(list(off.values())))
+        crates = {name: pose for name, pose in placed.items() if kind_of(name) == "bin"}
+        return placed | _by_the_others(crates, seen), off
 
-        props = {**self.props} if start is None else {**self.props, "gate": GATE_BAR}
+    def _placed(
+        self, props: Mapping[str, np.ndarray], laid: _Laid, scale: float
+    ) -> dict[str, Pose]:
         poses = np.array(list(props.values()))
-        poses[:, :2] = poses[:, :2] @ rot_z(turn)[:2, :2].T
+        poses[:, :2] = poses[:, :2] @ rot_z(laid.turn)[:2, :2].T
         jacobian = np.zeros((len(props), 4, 3))
         jacobian[:, 0, 0] = jacobian[:, 1, 1] = jacobian[:, 3, 2] = 1.0
         jacobian[:, 0, 2], jacobian[:, 1, 2] = -poses[:, 1], poses[:, 0]
-        doubts = jacobian @ covariance @ jacobian.transpose(0, 2, 1)
+        doubts = jacobian @ laid.covariance @ jacobian.transpose(0, 2, 1)
         sigmas = [0.0 if name == "gate" else self.sigma_of(name) for name in props]
         doubts[:, 0, 0] += np.square(sigmas)
         doubts[:, 1, 1] += np.square(sigmas)
         doubts[:, 2, 2], doubts[:, 3, 3] = HEIGHT_SIGMA**2, doubts[:, 3, 3] + YAW_SIGMA**2
-        doubts[:, :2, :2] *= worse**2
-        poses[:, :2] += shift
-        poses[:, 3] = wrap(turn + poses[:, 3])
-        placed = dict(zip(props, zip(poses, doubts, strict=True), strict=True))
-        crates = {name: pose for name, pose in placed.items() if name.startswith("bin_")}
-        return placed | _by_the_others(crates, seen), off
+        doubts[:, :2, :2] *= scale**2
+        poses[:, :2] += laid.shift
+        poses[:, 3] = wrap(laid.turn + poses[:, 3])
+        return dict(zip(props, zip(poses, doubts, strict=True), strict=True))
 
     def corrected(self, seen: Mapping[str, Pose], sigma: float) -> CourseMap:
-        """The map as a run leaves it that has ``seen`` props from the gate, each of them off by
-        ``sigma`` [m] more than it knows. The others are where those put them, and known as well as
-        makes the next run say of them what this one does, if it sees the same: no better for that
-        nobody saw them, and no worse from run to run."""
+        """What nobody saw gets neither surer nor less sure from run to run."""
         gate = {"gate": AT_THE_GATE}
         alone, _ = self.place(gate)
-        # What was seen worse than the map has it is no news. Nor does a map take what it does not have if
-        # nobody saw how that is turned
-        seen = {
-            name: (pose, covariance)
-            for name, (pose, covariance) in seen.items()
-            if (
-                spread(covariance) < spread(alone[name][1])
-                if name in alone
-                else covariance[3, 3] < ANY_YAW**2
-            )
-        }
+
+        def is_news(name: str, covariance: np.ndarray) -> bool:
+            if name in alone:
+                return spread(covariance) < spread(alone[name][1])
+            return covariance[3, 3] < UNKNOWN_YAW_SIGMA**2
+
+        seen = {name: pose for name, pose in seen.items() if is_news(name, pose[1])}
         placed, _ = self.place(gate | seen)
         poses = {name: pose.copy() for name, (pose, _) in (placed | seen).items()}
         for name, (_, covariance) in seen.items():
-            if covariance[3, 3] >= ANY_YAW**2:
+            if covariance[3, 3] >= UNKNOWN_YAW_SIGMA**2:
                 poses[name][3] = placed[name][0][3]
         sigmas = {name: math.hypot(sigma, spread(doubt)) for name, (_, doubt) in seen.items()}
         course = CourseMap(poses, sigma, sigmas=sigmas)
@@ -230,74 +180,124 @@ class CourseMap:
         return replace(course, sigmas=sigmas)
 
     def without_props(self) -> CourseMap:
-        """What is left of a map that is another course's: where the gate was found is not in doubt."""
         return replace(self, props={}, sigmas={}, left_role=None)
 
-    @staticmethod
-    def _turn(there, here, yaw_known: np.ndarray, kinds: list[str]) -> float | None:
-        """A first turn of the map: from the yaws that most ``kinds`` of props agree on, else from the
-        two props farthest apart."""
-        if yaw_known.any():
-            turns = (here - there)[yaw_known, 3]
-            agree = np.abs(wrap(turns[:, None] - turns)) < MAX_YAW_SIGMA
-            # Where it is the crates' word against another's they are not believed
-            weights = [(0.9 if kind == "bin" else 1.0) / kinds.count(kind) for kind in kinds]
-            weights = np.array(weights)[yaw_known]
-            turns = turns[agree[int(np.argmax(agree @ weights))]]
-            return math.atan2(np.sin(turns).sum(), np.cos(turns).sum())
-        apart = there[:, None, :2] - there[:, :2]
-        i, j = np.unravel_index(np.argmax((apart**2).sum(axis=2)), apart.shape[:2])
-        if np.hypot(*apart[i, j]) < 2.0:
-            return None
-        (x, y), (u, v) = apart[i, j], (here[i] - here[j])[:2]
-        return math.atan2(v, u) - math.atan2(y, x)
+
+@dataclass(frozen=True)
+class _Laid:
+    turn: float  # [rad]
+    shift: np.ndarray  # [m]
+    covariance: np.ndarray
+    misses: np.ndarray  # [sigma]
 
 
-def _by_the_others(frame: Mapping[str, Pose], seen: Mapping[str, Pose]) -> dict[str, Pose]:
-    """The crates of the ``frame`` that nobody saw: they are off their places as those are that were
-    ``seen``. How far it is turned those tell by where they are from each other, and by their own
-    yaws."""
-    aside, height, yaw = CRATES_ASIDE, CRATES_UP, CRATES_TURNED
-    known = [name for name in frame if name in seen]
-    if not known or len(known) == len(frame):
+def _lay(there: np.ndarray, seen: list[Pose], sigmas: np.ndarray, kinds: list[str]) -> _Laid | None:
+    """Weighted least squares from places ``there`` on the map to those ``seen``; None if the turn
+    stays open.
+    """
+    here = np.array([pose for pose, _ in seen])
+    covariances = np.array([covariance for _, covariance in seen])
+    yaw_known = covariances[:, 3, 3] < MAX_YAW_SIGMA**2
+    turn = _first_turn(there, here, yaw_known, kinds)
+    if turn is None:
+        return None
+    shift = np.mean(here[:, :2] - there[:, :2] @ rot_z(turn)[:2, :2].T, axis=0)
+    own = sigmas[:, None, None] ** 2 * np.eye(2)
+    weights = np.linalg.inv(covariances[:, :2, :2] + own)
+    yaw_weights = yaw_known / (covariances[:, 3, 3] + YAW_SIGMA**2)
+    jacobian = np.zeros((len(seen), 2, 3))
+    jacobian[:, 0, 0] = jacobian[:, 1, 1] = 1.0
+    for _ in range(MOST_ROUNDS):
+        arm = there[:, :2] @ rot_z(turn)[:2, :2].T
+        off = here[:, :2] - shift - arm
+        yaw_off = wrap(here[:, 3] - there[:, 3] - turn)
+        jacobian[:, 0, 2], jacobian[:, 1, 2] = -arm[:, 1], arm[:, 0]
+        misses = np.sqrt((off * (weights @ off[:, :, None])[:, :, 0]).sum(axis=1))
+        trust = np.minimum(1.0, OUTLIER / np.maximum(misses, 1e-9))
+        weighted = (trust[:, None, None] * weights @ jacobian).reshape(-1, 3).T
+        normal, gradient = weighted @ jacobian.reshape(-1, 3), weighted @ off.ravel()
+        agreed = yaw_weights * (np.abs(yaw_off) < MAX_YAW_SIGMA)
+        normal[2, 2] += agreed.sum()
+        gradient[2] += agreed @ yaw_off
+        step = np.linalg.solve(normal, gradient)
+        shift, turn = shift + step[:2], turn + step[2]
+        if np.abs(step).max() < 1e-4:
+            break
+    return _Laid(turn, shift, np.linalg.inv(normal), misses)
+
+
+def _first_turn(there, here, yaw_known: np.ndarray, kinds: list[str]) -> float | None:
+    if yaw_known.any():
+        turns = (here - there)[yaw_known, 3]
+        agree = np.abs(wrap(turns[:, None] - turns)) < MAX_YAW_SIGMA
+        weights = [(0.9 if kind == "bin" else 1.0) / kinds.count(kind) for kind in kinds]
+        weights = np.array(weights)[yaw_known]
+        turns = turns[agree[int(np.argmax(agree @ weights))]]
+        return mean_angle(turns)
+    between = there[:, None, :2] - there[:, :2]
+    i, j = np.unravel_index(np.argmax((between**2).sum(axis=2)), between.shape[:2])
+    if np.hypot(*between[i, j]) < MIN_BASELINE:
+        return None
+    (x, y), (u, v) = between[i, j], (here[i] - here[j])[:2]
+    return math.atan2(v, u) - math.atan2(y, x)
+
+
+def _off_together(misses: Mapping[str, float]) -> dict[str, float]:
+    of: dict[str, list[float]] = {}
+    for name, miss in misses.items():
+        of.setdefault(together(name), []).append(miss)
+    return {what: math.sqrt(np.mean(np.square(some))) for what, some in of.items()}
+
+
+def _scale(off: list[float]) -> float:
+    """Of three or more the worst may be false."""
+    counted = sorted(off)[: max(2, len(off) - 1)]
+    return max(1.0, math.sqrt(np.mean(np.square(counted)))) if counted else 1.0
+
+
+def _by_the_others(crates: Mapping[str, Pose], seen: Mapping[str, Pose]) -> dict[str, Pose]:
+    known = [name for name in crates if name in seen]
+    if not known or len(known) == len(crates):
         return {}
-    doubt = frame[known[0]][1]  # much the same for all of them
-    there = np.array([frame[name][0] for name in known])
+    doubt = crates[known[0]][1]
+    there = np.array([crates[name][0] for name in known])
     here = np.array([seen[name][0] for name in known])
     covariances = np.array([seen[name][1] for name in known])
     off = here - there
     off[:, 3] = wrap(off[:, 3])
-    weights = 1.0 / (np.trace(covariances[:, :2, :2], axis1=1, axis2=2) / 2.0 + aside**2)
-    up = 1.0 / (covariances[:, 2, 2] + height**2)
+    level = np.trace(covariances[:, :2, :2], axis1=1, axis2=2) / 2.0
+    weights = 1.0 / (level + CRATES_ASIDE**2)
+    up = 1.0 / (covariances[:, 2, 2] + CRATES_UP**2)
     # From the other side they look much the same
     right_way = (covariances[:, 3, 3] < MAX_YAW_SIGMA**2) & (np.abs(off[:, 3]) < MAX_YAW_SIGMA)
-    round_ = right_way / (covariances[:, 3, 3] + yaw**2)
+    by_yaw = right_way / (covariances[:, 3, 3] + CRATES_TURNED**2)
     middle = weights @ there[:, :2] / weights.sum()
     total = weights.sum() + 1.0 / doubt[0, 0]
     lifted = up.sum() + 1.0 / doubt[2, 2]
     shift = weights @ off[:, :2] / total
     arms = there[:, :2] - middle
     now = arms + off[:, :2] - weights @ off[:, :2] / weights.sum()
-    # Two that have each other's names say nothing of that
-    stiff = max(0.0, weights @ (arms * now).sum(axis=1)) + round_.sum() + 1.0 / YAW_SIGMA**2
+    stiff = max(0.0, weights @ (arms * now).sum(axis=1)) + by_yaw.sum() + 1.0 / YAW_SIGMA**2
     across = weights @ (arms[:, 0] * now[:, 1] - arms[:, 1] * now[:, 0])
-    turn = float((across + round_ @ off[:, 3]) / stiff)
+    turn = float((across + by_yaw @ off[:, 3]) / stiff)
+    own = np.diag([CRATES_ASIDE**2, CRATES_ASIDE**2, CRATES_UP**2, CRATES_TURNED**2])
     placed = {}
-    for name in frame.keys() - seen.keys():
-        pose, _ = frame[name]
+    for name in crates.keys() - seen.keys():
+        pose, _ = crates[name]
         x, y = rot_z(turn)[:2, :2] @ (pose[:2] - middle)
-        covariance = np.diag([1.0 / total, 1.0 / total, 1.0 / lifted, 1.0 / stiff])
-        covariance += np.diag([aside**2, aside**2, height**2, yaw**2])
+        covariance = np.diag([1.0 / total, 1.0 / total, 1.0 / lifted, 1.0 / stiff]) + own
         covariance[:2, :2] += np.outer((-y, x), (-y, x)) / stiff
         z = pose[2] + up @ off[:, 2] / lifted
         placed[name] = np.array([*(middle + shift + (x, y)), z, wrap(pose[3] + turn)]), covariance
     return placed
 
 
+def kind_of(name: str) -> str:
+    return name.split("_")[0]
+
+
 def together(name: str) -> str:
-    """What a prop was put up with, and measured with: the rows of the slalom, the crates of the
-    bins. If one of them is not where the map has it, none is."""
-    kind = name.split("_")[0]
+    kind = kind_of(name)
     return {"table": "octagon", "path": name}.get(kind, kind)
 
 
@@ -308,7 +308,6 @@ def _sigma(name: str, value: float) -> float:
 
 
 def _numbers(name: str, values: Mapping, keys: tuple[str, ...], *more: str) -> np.ndarray:
-    """Those of ``keys``. It may have ``more``."""
     if missing := [k for k in keys if k not in values]:
         raise ValueError(f"{name} has no {', '.join(missing)}")
     if unknown := set(values) - set(keys) - set(more):

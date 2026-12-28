@@ -1,7 +1,3 @@
-"""The real sub_vision node aboard: the vehicle publishes what its cameras, its EKF and its DVL do,
-in simulated time and one picture at a time. Tests act and look only through topics, services and
-parameters, as the crew and the mission do."""
-
 from __future__ import annotations
 
 import array
@@ -40,8 +36,8 @@ from swim import Laws, Swim
 from tf2_ros import TransformBroadcaster
 from tf_transformations import quaternion_from_matrix, quaternion_matrix
 
+from sub_common.node import LATCHED
 from sub_control_interfaces.msg import PoseReset
-from sub_description.node import LATCHED
 from sub_mission_interfaces.msg import MissionStatus
 from sub_vision import detector
 from sub_vision.detection import Detection, View
@@ -53,9 +49,9 @@ from sub_vision_interfaces.msg import DetectionArray, Focus, PropArray
 PACKAGE = Path(__file__).resolve().parents[1]
 SHIPPED = PACKAGE.parents[1] / "sub_bringup" / "config" / "sub_vision.yaml"
 NAMESPACE = MARLIN.name
-YAWED = [0, 1, 2, 5]  # x, y, z and yaw of a message's covariance
+YAWED = [0, 1, 2, 5]
 WATER, ORANGE = (110, 170, 190), (230, 110, 30)
-LEAN = 0.2  # [rad] of the DVL
+LEAN = 0.2  # [rad]
 detector.CPU_THREADS = 1  # four for each of seven tiny networks only take memory
 
 
@@ -64,13 +60,12 @@ def stamp_of(seconds: float) -> TimeMsg:
 
 
 def estimates(message: PropArray) -> list[PropEstimate]:
-    """As Perception has them."""
     out = []
     for prop in message.props:
         at, q = prop.pose.pose.position, prop.pose.pose.orientation
         assert q.x == q.y == 0.0 and prop.header.frame_id == f"{NAMESPACE}/odom"
         covariance = np.reshape(prop.pose.covariance, (6, 6))
-        assert not covariance[3:5].any() and not covariance[:, 3:5].any()  # it stands upright
+        assert not covariance[3:5].any() and not covariance[:, 3:5].any()
         pose = np.array([at.x, at.y, at.z, 2.0 * np.arctan2(q.z, q.w)])
         pose[3] = np.arctan2(np.sin(pose[3]), np.cos(pose[3]))
         stamp = Time.from_msg(prop.header.stamp).nanoseconds * 1e-9
@@ -81,9 +76,6 @@ def estimates(message: PropArray) -> list[PropEstimate]:
 
 
 class Vehicle(Swim):
-    """Swims as ``Swim`` does, but its pictures go to the node, and the props come back from
-    there."""
-
     def __init__(
         self,
         folder: Path,
@@ -101,20 +93,18 @@ class Vehicle(Swim):
             networks.save(folder / spec.file, spec)
         self.pictures = {name: self._picture(camera) for name, camera in self.cameras.items()}
         self.water = {c: np.full_like(pixels, WATER) for c, (_, pixels) in self.pictures.items()}
-        self.detections: dict[str, DetectionArray] = {}  # the last ones, by camera
+        self.detections: dict[str, DetectionArray] = {}
         self.published: list[PropArray] = []
-        self._due = 0  # so many props messages have to be there once those after a picture are
+        self._due = 0
         self.diagnostics: dict[str, DiagnosticStatus] = {}
-        self.views: dict[str, View] = {}  # the last ones
+        self.views: dict[str, View] = {}
         self.has_odometry, self.is_calibrated = True, calibrated
-        self.answers = answers  # the cameras whose pictures the node can use
+        self.answers = answers
         self._join()
         self.need(*needs)
         self.start(**parameters)
 
     def _join(self) -> None:
-        """Everything that the node hears and says. It has the default context, which ends with
-        it."""
         self.context = rclpy.Context()
         rclpy.init(context=self.context)
         self.ros = rclpy.create_node("vehicle", namespace=NAMESPACE, context=self.context)
@@ -130,7 +120,7 @@ class Vehicle(Swim):
         self.focus = make(Focus, "vision/focus", LATCHED)
         self.resets = make(PoseReset, "control/pose_reset", LATCHED)
         self.kill_switch = make(Bool, "kill_switch", LATCHED)
-        # Those that are ready together are taken in this order: the detections before their props
+        # Taken in this order if ready together: detections before their props
         hear = self.ros.create_subscription
         for name, topic in (("front", "vision/detections"), ("down", "vision/detections_down")):
             hear(DetectionArray, topic, partial(self._on_detections, name), qos_profile_sensor_data)
@@ -142,7 +132,7 @@ class Vehicle(Swim):
 
     @staticmethod
     def _picture(camera) -> tuple[Image, np.ndarray]:
-        """A message to publish again and again, and its pixels as red, green and blue."""
+        """A message to publish again and again, and its pixels as RGB."""
         width, height = camera.size
         message = Image(width=width, height=height, step=3 * width)
         message.data = array.array("B", bytes(3 * width * height))
@@ -151,11 +141,7 @@ class Vehicle(Swim):
         rows = np.frombuffer(message.data, np.uint8).reshape(height, width, 3)
         return message, rows if camera.name == "front" else rows[..., ::-1]
 
-    # --- The node
-
     def start(self, start_heading=math.nan, **parameters) -> None:
-        """With the parameters that the vehicle ships with, but for these, and the gate's bearing as
-        the crew told the mission."""
         self.expect_run(start_heading)
         shipped = parameter_dict_from_yaml_file(str(SHIPPED), use_wildcard=True)
         values = {name: parameter_value_to_python(p.value) for name, p in shipped.items()}
@@ -171,7 +157,6 @@ class Vehicle(Swim):
         self._spinning.start()
         self.laws = Laws()
         self.until(lambda: self.setter.service_is_ready() and self.save_map.service_is_ready())
-        # Everybody has found everybody once a picture from the release has come through
         for camera in self.answers:
             view = self.cameras[camera].view(np.array([0.0, 0.0, -1.1, 0.0]), self.time)
             self.until(
@@ -186,7 +171,7 @@ class Vehicle(Swim):
             executor.spin()
 
     def stop(self) -> None:
-        rclpy.try_shutdown()  # which the node may have done
+        rclpy.try_shutdown()
         self._spinning.join()
         self.node.destroy_node()
 
@@ -195,10 +180,7 @@ class Vehicle(Swim):
         self.ros.destroy_node()
         rclpy.shutdown(context=self.context)
 
-    # --- The crew and the mission
-
     def need(self, *props: str) -> None:
-        """The mission does: they are looked for in every picture."""
         self.focus.publish(Focus(props=props))
 
     def call(self, client, request):
@@ -207,34 +189,27 @@ class Vehicle(Swim):
         return future.result()
 
     def set(self, **parameters) -> SetParametersResult:
-        """All of them or none."""
         messages = [Parameter(k, value=v).to_parameter_msg() for k, v in parameters.items()]
         return self.call(self.setter, SetParametersAtomically.Request(parameters=messages)).result
 
     def expect_run(self, start_heading: float) -> None:
-        """sub_mission_restart says it of the next release."""
         self.mission.publish(
             MissionStatus(state=MissionStatus.WAITING, start_heading=start_heading)
         )
 
     def maps(self) -> list[Path]:
-        """Those that were written, the oldest first."""
         return sorted((self.folder / "maps").glob("*.yaml"))
 
     def begin_at(self, x: float, y: float, yaw: float, new_run=False) -> None:
-        """sub_control moves the odom frame there."""
         self.odometry.begin_at(x, y, yaw)
-        self.time += 0.2  # until odometry is sure of itself
+        self.time += 0.2
         self.resets.publish(
             PoseReset(
                 header=Header(stamp=stamp_of(self.time - 0.15)), new_run=new_run, x=x, y=y, yaw=yaw
             )
         )
 
-    # --- Time
-
     def until(self, done, do=lambda: None, every=1.0) -> None:
-        """It comes about, by doing something again and again: what is large may get lost."""
         began, times = time.monotonic(), 0
         while not done():
             passed = time.monotonic() - began
@@ -245,7 +220,6 @@ class Vehicle(Swim):
             self.executor.spin_once(timeout_sec=0.01)
 
     def wait(self, seconds: float) -> None:
-        """Nothing comes from the cameras meanwhile."""
         for _ in range(round(seconds / 0.25)):
             self.time += 0.25
             self.clock.publish(ClockMsg(clock=stamp_of(self.time)))
@@ -256,13 +230,10 @@ class Vehicle(Swim):
         while (left := end - time.monotonic()) > 0.0:
             self.executor.spin_once(timeout_sec=left)
 
-    # --- What comes in and goes out
-
     def take_in(self, view: View, found: list[Detection]) -> None:
         self.until(lambda: self.is_answered(view), lambda: self.expose(view, found))
 
     def show(self, camera: str, base: np.ndarray) -> View:
-        """A picture taken from there. Whether it is ever looked at nobody waits for."""
         view = self.believed(self.cameras[camera].view(base, self.time))
         self.expose(view, self.report(view, self.networks.look(view)))
         return view
@@ -290,15 +261,14 @@ class Vehicle(Swim):
         np.copyto(pixels_rgb, self.water[view.camera])
         for thing in (thing for thing in self.networks.things if thing.label == "path"):
             outline, ahead = pixels(thing.outline, view)
-            if ahead.min() > 0.15:  # whose corners are looked for in the picture itself
+            if ahead.min() > 0.15:
                 corners = outline.round().astype(np.int32)
                 marker = cv2.fillConvexPoly(np.zeros(view.size[::-1], np.uint8), corners, 1)
                 pixels_rgb[marker > 0] = ORANGE
         networks.write(pixels_rgb, [replace(d, score=0.9) for d in found])
 
     def sense(self, view: View) -> None:
-        """What the EKF and the DVL say at the time of a picture. The DVL looks down, a little
-        askew."""
+        """What the EKF and the DVL say, which looks down a little askew."""
         down = cv2.Rodrigues(np.array([0.0, LEAN, 0.0]))[0] @ np.diag([1.0, -1.0, -1.0])
         frames = {f"{view.camera}_camera_optical": view.rotation, "dvl_link": down}
         self.tf.sendTransform(
@@ -318,7 +288,6 @@ class Vehicle(Swim):
         return estimates(self.published[-1])
 
     def dropped(self, camera: str, why: str) -> int:
-        """How many of its pictures, by what the diagnostics said last."""
         said = self.diagnostics.get(f"{camera}_camera", DiagnosticStatus()).values
         return sum(int(value.value) for value in said if value.key == f"dropped: {why}")
 

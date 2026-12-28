@@ -1,4 +1,4 @@
-"""From the looks at a frame to its detections: what is between a camera and Perception but ROS."""
+"""From the looks at a frame to its detections. No ROS here."""
 
 from __future__ import annotations
 
@@ -14,9 +14,7 @@ from sub_vision.detection import Detection, View
 from sub_vision.detector import Picture
 from sub_vision.schedule import Look
 
-# Of one label in a frame: all that three courses side by side show. A network that finds a hundred
-# openings in a wall would keep Perception busy for seconds
-MOST = 20
+MOST = 20  # of one label in a frame: a hundred would keep Perception busy for seconds
 
 
 def detect(
@@ -25,41 +23,58 @@ def detect(
     looks: Sequence[Look],
     labels: frozenset[str],
     game: Game,
-    floor: float | None,
+    floor: float | None,  # [m]
 ) -> tuple[list[Detection], frozenset[str], list[Exception]]:
-    """What ``looks`` find of ``labels`` in an image, one detection for each thing; the labels that
-    were looked for in all of it; and what stopped any of the networks. ``floor`` is the pool floor's z in odom, None if the view may be from anywhere."""
     found, looked_for, errors = [], set(), []
     whole = Picture(image_bgr)
     for look in looks:
-        network, region = look.network, look.region
-        size = (region.width, region.height) if region else view.size
-        pixel = crops.shrink(size, network.input_size)
         try:
-            if region:
-                seen = network.infer(Picture(region.of(image_bgr), (region.x, region.y)))
-                seen = crops.whole(seen, region, view, pixel)
-            else:
-                seen = network.infer(whole)
-                looked_for |= network.spec.labels
-        except Exception as error:  # the others go on
+            found += _found_by(look, view, whole, image_bgr)
+        except Exception as error:
             errors.append(error)
             continue
-        found += [(d, pixel) for d in seen if d.label in labels]
+        if not look.region:
+            looked_for |= look.network.spec.labels
+    merged = crops.merge((d, pixel) for d, pixel in found if d.label in labels)
+    counts = Counter(d.label for d in merged)
+    looked_for = {label for label in looked_for if counts[label] <= MOST}
 
-    detections, counts = [], Counter()
-    for d in crops.merge(found):  # the best first
-        counts[d.label] += 1
-        if counts[d.label] > MOST:
-            looked_for.discard(d.label)  # what is missing may be among the rest
-            continue
+    detections = []
+    for d in _best(merged):
         if d.label == "path" and d.keypoints is None:
-            path = game.props["path"]
-            top = None if floor is None else floor + path["height"]
-            size = path["length"], path["width"]
-            corners = marker.corners(image_bgr, d.box, view, size, top)
-            if corners is None:  # path_marker also finds other things that are orange
+            corners = _corners_of_path(view, image_bgr, d, game, floor)
+            if corners is None:  # path_marker also finds other orange things
                 continue
             d = replace(d, keypoints=corners)
         detections.append(d)
     return detections, frozenset(looked_for) & labels, errors
+
+
+def _found_by(
+    look: Look, view: View, whole: Picture, image_bgr: np.ndarray
+) -> list[tuple[Detection, float]]:
+    """Each with its image pixels per network pixel."""
+    network, region = look.network, look.region
+    if not region:
+        pixel = crops.shrink(view.size, network.input_size)
+        return [(d, pixel) for d in network.infer(whole)]
+    pixel = crops.shrink((region.width, region.height), network.input_size)
+    seen = network.infer(Picture(region.of(image_bgr), (region.x, region.y)))
+    return [(d, pixel) for d in crops.whole(seen, region, view, pixel)]
+
+
+def _best(detections: list[Detection]) -> list[Detection]:
+    counts, best = Counter(), []
+    for d in detections:
+        counts[d.label] += 1
+        if counts[d.label] <= MOST:
+            best.append(d)
+    return best
+
+
+def _corners_of_path(
+    view: View, image_bgr: np.ndarray, d: Detection, game: Game, floor: float | None
+) -> np.ndarray | None:
+    path = game.props["path"]
+    top = None if floor is None else floor + path["height"]
+    return marker.corners(image_bgr, d.box, view, (path["length"], path["width"]), top)
