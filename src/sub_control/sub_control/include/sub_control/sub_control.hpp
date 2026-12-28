@@ -1,23 +1,15 @@
-#ifndef SUB_CONTROL_SUB_CONTROL_HPP_
-#define SUB_CONTROL_SUB_CONTROL_HPP_
+#pragma once
 
-#include "sub_control/allocator.hpp"
 #include "sub_control/controller.hpp"
+#include "sub_control/hindrance.hpp"
+#include "sub_control/odom_frame.hpp"
 #include "sub_control/reference_generator.hpp"
-#include "sub_control/safety.hpp"
-// Generated from src/sub_control_parameters.yaml.
+#include "sub_control/run_marker.hpp"
+#include "sub_control/state_estimate.hpp"
 #include "sub_control/sub_control_parameters.hpp"
-#include "sub_control/utils.hpp"
-#include "sub_control_interfaces/msg/controller_status.hpp"
-#include "sub_control_interfaces/msg/error.hpp"
-#include "sub_control_interfaces/msg/motion_setpoint.hpp"
-#include "sub_control_interfaces/msg/pose_reset.hpp"
-#include "sub_control_interfaces/msg/thruster_command.hpp"
+#include "sub_control/thrusters.hpp"
 
 #include <diagnostic_updater/diagnostic_updater.hpp>
-
-#include <Eigen/Dense>
-#include <Eigen/Geometry>
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
@@ -26,174 +18,131 @@
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/range.hpp>
 #include <std_msgs/msg/bool.hpp>
-#include <std_msgs/msg/header.hpp>
 #include <std_srvs/srv/trigger.hpp>
+#include <sub_control_interfaces/msg/controller_status.hpp>
+#include <sub_control_interfaces/msg/error.hpp>
+#include <sub_control_interfaces/msg/motion_setpoint.hpp>
+#include <sub_control_interfaces/msg/pose_reset.hpp>
+#include <sub_control_interfaces/msg/thruster_command.hpp>
 #include <tf2_ros/buffer.hpp>
 #include <tf2_ros/transform_listener.hpp>
 
-#include <chrono>
-#include <cmath>
 #include <cstdint>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace sub_control {
 
-// Trajectory generator -> control law -> thrust allocation, plus arming and watchdogs.
-// See https://sw.avbotz.com/thalassic/control/.
+// https://sw.avbotz.com/thalassic/control/
 class SubControl : public rclcpp::Node {
    public:
     explicit SubControl(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
     ~SubControl() override;
 
    private:
+    enum class Phase {
+        NO_RUN,       // since the start, or since a kill before the pose was zeroed
+        TAKING_OVER,  // the run of a sub_control that crashed, once it may arm
+        ZEROING,      // armed, while the EKF zeroes the pose for a new run
+        RUNNING,
+        REZEROING,  // while the EKF zeroes the pose during the run
+        ENDED,
+    };
+    bool armed() const;
+    bool in_run_frame() const;
+    void enter(Phase phase);
+
+    struct Acknowledged {
+        std::uint64_t id{0};
+        bool rejected{false};
+        std::uint64_t last_rejected_id{0};
+    };
+
+    void take_over(const RunState& run);
+    void subscribe();
+    void advertise();
+    void apply_parameters(const Params& params);
+    void log_thruster_changes(const Thrusters& before) const;
+
     void odom_callback(const nav_msgs::msg::Odometry& msg, const rclcpp::MessageInfo& info);
     void imu_callback(const sensor_msgs::msg::Imu& msg);
     void dvl_callback(const geometry_msgs::msg::TwistWithCovarianceStamped& msg);
-    void altitude_callback(const sensor_msgs::msg::Range& msg);
     void kill_callback(const std_msgs::msg::Bool& msg);
-
-    // Not acknowledged while the pose is being re-zeroed: its frame is about to end, and it has to be given again.
     void motion_setpoint_callback(const sub_control_interfaces::msg::MotionSetpoint& msg);
+    void reset_pose_callback(std_srvs::srv::Trigger::Response& response);
 
     void run();
-    void update_measured(const rclcpp::Time& now);
-    bool try_arm(const rclcpp::Time& now);
-    void set_armed(bool armed);
-
-    // No thrust, whatever crashes or re-zeroes the pose, until a command asks for motion.
+    bool try_arm();
+    void mark_run();
+    std::string lost_estimate() const;
+    bool frame_is_settled(const rclcpp::Time& now);
+    void fly(const rclcpp::Time& now, double dt);
+    AxisFeedback choose_feedback();
+    ReferenceLimits reference_limits(const Vector6d& pose) const;
+    void look_for_hindrance(const rclcpp::Time& now, const Vector6d& pose);
+    Vector6d wrench(const ControlReference& reference, const AxisFeedback& feedback, double pose_z, double dt);
+    void stop_thrusters(const rclcpp::Time& now);
     void let_go();
-    void acknowledge(std::uint64_t id, bool rejected = false);
-    // Asks the EKF to zero x, y and yaw.
+
     void request_pose_reset(const rclcpp::Time& now);
-    void seed();
+    bool pose_reset_over(const rclcpp::Time& now);
+    void begin_run();
+    void continue_in_new_frame();
+
+    MotionCommand decode(const sub_control_interfaces::msg::MotionSetpoint& msg) const;
+    void warn_of_depth_limit(const MotionCommand& command) const;
+    void acknowledge(std::uint64_t id);
+    void reject(std::uint64_t id);
+    void drop_targets() { acknowledge(0); }
+
+    // With the altitude for z while that is tracked.
+    Vector6d tracked_pose() const;
+    Eigen::Vector2d pull() const;
+
+    void publish_thrusters(const rclcpp::Time& now);
     void publish_pose_reset(bool new_run);
-    void reset_pose_callback(const std::shared_ptr<std_srvs::srv::Trigger::Response>& response);
-    // Holds in the new frame, once the pose has been re-zeroed during a run.
-    void rebase();
-    void update_health();
-    void publish_thrusters(const rclcpp::Time& now, const ThrusterArray& command);
-    void publish_zero_thrusters(const rclcpp::Time& now);
-    // What the EKF expects between the DVL's readings, and takes for measured without them.
     void publish_expected_velocity(const rclcpp::Time& now);
-    void publish_diagnostics(const rclcpp::Time& now);
+    void publish_reckoned_velocity(const rclcpp::Time& now);
+    void publish_status(const rclcpp::Time& now);
+    sub_control_interfaces::msg::Error error_message() const;
+    sub_control_interfaces::msg::ControllerStatus status_message() const;
+    void log_arming_blockers();
+    void log_changes(const Measured& before, const Measured& after) const;
     void diagnose_arming(diagnostic_updater::DiagnosticStatusWrapper& status);
     void diagnose_sensors(diagnostic_updater::DiagnosticStatusWrapper& status);
     void diagnose_thrusters(diagnostic_updater::DiagnosticStatusWrapper& status);
 
-    Vector6d measured_pose() const;
-    // measured_pose() with z the altitude while z tracks it.
-    Vector6d tracked_pose() const;
-    // What Hindrance goes by.
-    Eigen::Vector2d pull() const;
-    // Since an event this node timed itself: infinite if none, or if the clock went back.
-    double seconds_since(const std::optional<rclcpp::Time>& stamp, const rclcpp::Time& now) const;
-    // By the IMU's own reference [rad]; NaN without a reading from about then.
-    double imu_heading(const rclcpp::Time& stamp) const;
-    // By message stamp (see message_age()).
-    double age(const std::optional<rclcpp::Time>& stamp, const rclcpp::Time& now) const;
-    // Its arrival if it has none.
-    rclcpp::Time stamp_of(const std_msgs::msg::Header& header) const;
-    double fresh_altitude(const rclcpp::Time& now) const;
-    bool altitude_fresh(const rclcpp::Time& now) const;
-    bool odometry_fresh(const rclcpp::Time& now) const;
-    // Heard: its messages come. Measured: by the EKF's covariance, it takes them up. x/y needs both, as expected
-    // velocities take the DVL's place; z does not, as the DVL's vertical velocity carries it for minutes.
-    bool dvl_heard(const rclcpp::Time& now) const;
-    bool dvl_measured(const rclcpp::Time& now) const;
-    bool depth_heard(const rclcpp::Time& now) const;
-    bool depth_measured() const;
-    // The EKF has confirmed the pose reset, or has had long enough to.
-    bool pose_reset_over(const rclcpp::Time& now);
-    ArmingInputs arming_inputs(const rclcpp::Time& now) const;
-    ArmingLimits arming_limits() const;
-
-    void apply_parameters(const Params& params);
-
-    // Parameters, as set and mapped onto the pipeline
     std::unique_ptr<ParamListener> param_listener_;
     Params params_;
-    ControlGains gains_;
-    VehicleModel model_;
     ReferenceLimits limits_;
-    ThrusterSettings thruster_settings_;
 
-    // Pipeline
+    StateEstimate estimate_;
     ReferenceGenerator generator_;
     MotionController controller_;
-    ThrusterAllocator allocator_;
-    AxisFlags controllable_{true, true, true, true, true, true};
-    bool straight_{true};  // it can push along x or y alone
-    Vector6d last_wrench_{Vector6d::Zero()};
-    ThrusterOutput last_output_;
+    Thrusters thrusters_;
+    Hindrance hindrance_;
+    OdomFrame frame_;
+    std::unique_ptr<RunMarker> marker_;
 
-    // Latest measurements, timed by their stamps
-    VehicleState state_;
-    std::optional<rclcpp::Time> odom_time_;
-    std::optional<rclcpp::Time> imu_time_;       // any IMU message: attitude is measured
-    std::optional<rclcpp::Time> imu_rate_time_;  // the gyro rate in state_ came from the IMU
-    std::optional<rclcpp::Time> dvl_time_;
-    std::optional<rclcpp::Time> depth_time_;
-    double altitude_{NAN};
-    std::optional<rclcpp::Time> altitude_time_;
-    // odometry/filtered's, which grow while the DVL or depth is not fused.
-    double xy_velocity_variance_{std::numeric_limits<double>::infinity()};
-    double z_variance_{std::numeric_limits<double>::infinity()};
-    double x_variance_{0.0};
-    // odometry/filtered's frames, and who publishes it.
-    std::string odom_frame_;
-    std::string base_frame_;
-    PublisherId ekf_{};
-    // [rad] base_link's by the IMU's own reference, and odometry's less that: only a new odom frame changes it.
-    double imu_yaw_{NAN};
-    std::optional<double> heading_offset_;
-
-    // Supervision
+    Phase phase_{Phase::NO_RUN};
     bool killed_{true};
-    bool kill_seen_{false};  // the kill switch has been engaged since startup
-    bool armed_{false};
+    bool kill_seen_{false};
+    bool commanded_{false};
+    Measured measured_;
+    std::string failsafe_reason_;
     std::vector<std::string> arming_blockers_;
-    rclcpp::Clock steady_clock_{RCL_STEADY_TIME};
-    bool seeded_{false};
+    Acknowledged acknowledged_;
+    std::uint32_t pose_resets_{0};
     std::optional<rclcpp::Time> reset_requested_;
     std::optional<rclcpp::Time> reset_done_;
-    // The origin of odometry's frame in the one that the run's targets were given in, if it jumped.
-    std::optional<Eigen::Isometry2d> frame_shift_;
-    // The origin after the last reset, in the frame before it.
-    Eigen::Isometry2d reset_origin_{Eigen::Isometry2d::Identity()};
-    std::uint32_t pose_resets_{0};
-    bool rebasing_{false};  // a reset during a run is waiting for the EKF
-    std::unique_ptr<RunMarker> marker_;
-    double marked_{0.0};      // [s] since boot
-    bool recovering_{false};  // the run of a process that died while armed
-    // Asked for motion since the release, and since it was last let go. No thrust before that.
-    bool commanded_{false};
-    bool failsafe_{false};
-    std::string failsafe_reason_;
-    bool imu_ok_{false};
-    bool dvl_ok_{false};
-    bool depth_ok_{false};
-    bool depth_heard_{false};
-    Hindrance hindrance_;
-    bool held_{false};
-    std::optional<rclcpp::Time> last_update_time_;
-    // The last MotionSetpoint taken up or rejected.
-    std::uint64_t command_id_{0};
-    bool command_rejected_{false};
-    std::uint64_t rejected_id_{0};
+    std::optional<rclcpp::Time> last_cycle_;
+    std::optional<Eigen::Quaterniond> imu_to_base_;
+    rclcpp::Clock steady_clock_{RCL_STEADY_TIME};
+    std::optional<rclcpp::Time> marked_;
 
-    rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
-    rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
-    rclcpp::Subscription<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr dvl_sub_;
-    rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr depth_sub_;
-    rclcpp::Subscription<sensor_msgs::msg::Range>::SharedPtr altitude_sub_;
-    rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr kill_sub_;
-    rclcpp::Subscription<sub_control_interfaces::msg::MotionSetpoint>::SharedPtr motion_setpoint_sub_;
-
+    std::vector<rclcpp::SubscriptionBase::SharedPtr> subscriptions_;
     rclcpp::Publisher<sub_control_interfaces::msg::ThrusterCommand>::SharedPtr thruster_pub_;
     rclcpp::Publisher<sub_control_interfaces::msg::Error>::SharedPtr error_pub_;
     rclcpp::Publisher<sub_control_interfaces::msg::ControllerStatus>::SharedPtr status_pub_;
@@ -201,18 +150,12 @@ class SubControl : public rclcpp::Node {
     rclcpp::Publisher<sub_control_interfaces::msg::PoseReset>::SharedPtr pose_reset_pub_;
     rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr expected_velocity_pub_;
     rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr reckoned_velocity_pub_;
-
     rclcpp::Client<robot_localization::srv::SetPose>::SharedPtr set_pose_client_;
     rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_pose_srv_;
-    std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
-    std::shared_ptr<tf2_ros::StaticTransformListener> tf_listener_;
-    std::optional<Eigen::Quaterniond> imu_to_base_;
-
+    tf2_ros::Buffer tf_buffer_;
+    std::unique_ptr<tf2_ros::StaticTransformListener> tf_listener_;
     rclcpp::TimerBase::SharedPtr control_timer_;
-    // Last, so it is destroyed before what it reads.
-    std::unique_ptr<diagnostic_updater::Updater> diagnostics_;
+    std::unique_ptr<diagnostic_updater::Updater> diagnostics_;  // last, as it reads the others
 };
 
-}  // namespace sub_control
-
-#endif  // SUB_CONTROL_SUB_CONTROL_HPP_
+}

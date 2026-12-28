@@ -1,12 +1,11 @@
-#ifndef SUB_CONTROL_TEST_HULL_HPP_
-#define SUB_CONTROL_TEST_HULL_HPP_
+#pragma once
 
-// Marlin's thruster layout, and a rigid body in water that differs from what the controller believes of it, as the real
-// one will.
+// Differs from what the controller believes of it, as the real one will.
 
 #include "sub_control/allocator.hpp"
 #include "sub_control/controller.hpp"
-#include "sub_control/utils.hpp"
+#include "sub_control/rotations.hpp"
+#include "sub_control/thruster_curve.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -35,15 +34,14 @@ inline ThrusterGeometries marlin_thrusters() {
 
 class HullModel {
    public:
-    // Not gains.yaml's: heavier, draggier, more buoyant, and trimmed a little nose-down.
-    Eigen::Vector3d mass{80.0, 85.0, 130.0};  // [kg] with the water it moves
+    Eigen::Vector3d mass{80.0, 85.0, 130.0};  // [kg]
     Eigen::Vector3d inertia{7.0, 9.5, 8.0};   // [kg m^2]
     Vector6d linear_drag{{38.0, 28.0, 80.0, 4.0, 5.0, 3.0}};
     Vector6d quadratic_drag{{130.0, 170.0, 60.0, 2.0, 3.0, 5.0}};
-    double weight{400.0}, buoyancy{414.0};                    // [N]
-    Eigen::Vector3d center_of_gravity{0.0, 0.0, 0.07};        // [m]
-    Eigen::Vector3d center_of_buoyancy{-0.002, 0.001, 0.15};  // the simulator's hull has it 6 cm higher
-    Eigen::Vector3d current_force{Eigen::Vector3d::Zero()};   // [N] in the pool's axes: a current, or the tether
+    double weight{400.0}, buoyancy{414.0};              // [N]
+    Eigen::Vector3d center_of_gravity{0.0, 0.0, 0.07};  // [m]
+    Eigen::Vector3d center_of_buoyancy{-0.002, 0.001, 0.15};
+    Eigen::Vector3d current_force{Eigen::Vector3d::Zero()};  // [N] in the pool's axes: a current, or the tether
     ThrusterArray effectiveness{1, 1, 1, 1, 1, 1, 1, 1};
     double wall{std::numeric_limits<double>::infinity()};  // [m] of x in the pool, which nothing gets past
 
@@ -76,11 +74,11 @@ class HullModel {
             }
             Eigen::Vector3d over_ground = state.orientation * state.linear_velocity;
             if (state.position.x() >= wall && over_ground.x() > 0.0) {
-                over_ground.setZero();  // it rubs along nothing: whatever it runs into holds it
+                over_ground.setZero();
                 state.linear_velocity.setZero();
             }
             state.position += h * over_ground;
-            if (state.position.z() > 0.0) {  // afloat
+            if (state.position.z() > 0.0) {
                 state.position.z() = 0.0;
                 over_ground.z() = std::min(over_ground.z(), 0.0);
                 state.linear_velocity = state.orientation.conjugate() * over_ground;
@@ -100,14 +98,13 @@ class HullModel {
     Vector6d thrust_of(const ThrusterArray& command) const {
         Vector6d wrench = Vector6d::Zero();
         const ThrusterGeometries thrusters = marlin_thrusters();
+        static const ThrusterCurve curve(16.0);
         for (int t = 0; t < NUM_THRUSTERS; ++t) {
             const Eigen::Vector3d force =
-                effectiveness[t] * thruster_force(command[t], thrusters[t].reversed) * thrusters[t].direction;
+                effectiveness[t] * curve.force(command[t], thrusters[t].reversed) * thrusters[t].direction;
             wrench.head<3>() += force;
             wrench.tail<3>() += (thrusters[t].position - center_of_gravity).cross(force);
         }
         return wrench;
     }
 };
-
-#endif  // SUB_CONTROL_TEST_HULL_HPP_

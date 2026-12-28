@@ -13,7 +13,6 @@ from pathlib import Path
 
 
 def read_table(path: Path) -> tuple[list[float], list[float], list[list[float]]]:
-    """Supply voltages [V], commands, and a curve over the commands per voltage."""
     with open(path, newline="") as f:
         rows = list(csv.reader(line for line in f if not line.startswith("#")))
     header, data = rows[0], rows[1:]

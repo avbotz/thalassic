@@ -1,5 +1,7 @@
 #include "sub_control/controller.hpp"
 
+#include "sub_control/rotations.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -7,60 +9,46 @@ namespace sub_control {
 
 namespace {
 
-// How much of the error to integrate while the reference moves at `speed`. Under way the error is mostly drag the model
-// has wrong; integrated, that is still pushing when the vehicle brakes, and carries it past its target. It is what
-// remains at rest (a current, buoyancy, trim) that the integrators are for.
-double integrated_share(double speed, double slow) { return 1.0 / (1.0 + (speed / slow) * (speed / slow)); }
-constexpr double SLOW_SPEED = 0.1;  // [m/s] half of it
+constexpr double MAX_LINEAR_INTEGRAL = 1.0;   // [m/s^2]
+constexpr double MAX_ANGULAR_INTEGRAL = 6.0;  // [rad/s^2]
+constexpr double ANTI_WINDUP_RATE = 5.0;
+// Of the reference, at which half of the error is integrated: under way it is mostly drag.
+constexpr double SLOW_SPEED = 0.1;  // [m/s]
 constexpr double SLOW_RATE = 0.3;   // [rad/s]
 
-// [1/s] Rate at which the integrators shed command that the thrusters did not produce.
-constexpr double ANTI_WINDUP = 5.0;
+double integrated_share(double speed, double slow) { return 1.0 / (1.0 + (speed / slow) * (speed / slow)); }
 
-// `integral` less what it had in a command that was not produced, `step` being that part of it, the other way round.
-// Never past zero: the rest was the reference asking for too much. An integrator that took that up would hold the
-// vehicle back for the whole move, and push it away from where it stopped without a DVL.
 double shed(double integral, double step) {
     return integral * step >= 0.0 ? integral
                                   : std::copysign(std::max(std::fabs(integral) - std::fabs(step), 0.0), integral);
 }
 
-}  // namespace
-
-Vector6d VehicleModel::inertia_vector() const {
-    Vector6d m;
-    m << mass, inertia;
-    return m;
 }
 
-Vector6d VehicleModel::restoring(const Eigen::Quaterniond& q) const {
-    // Weight acts at the centre of gravity, so only buoyancy has a moment about it.
-    const Eigen::Matrix3d R = q.toRotationMatrix();
+Vector6d VehicleState::pose() const {
+    Vector6d pose;
+    pose << position, rpy_from_quaternion(orientation);
+    return pose;
+}
+
+Vector6d VehicleModel::inertias() const {
+    Vector6d inertias;
+    inertias << mass, inertia;
+    return inertias;
+}
+
+Vector6d VehicleModel::drag(const Vector6d& velocity) const {
+    return linear_drag.cwiseProduct(velocity) + quadratic_drag.cwiseProduct(velocity.cwiseAbs()).cwiseProduct(velocity);
+}
+
+Vector6d VehicleModel::restoring(const Eigen::Quaterniond& attitude) const {
+    const Eigen::Matrix3d body_to_world = attitude.toRotationMatrix();
+    const auto world_to_body = body_to_world.transpose();
     Vector6d wrench;
-    wrench.head<3>() = R.transpose() * Eigen::Vector3d(0.0, 0.0, net_buoyancy);
+    wrench.head<3>() = world_to_body * Eigen::Vector3d(0.0, 0.0, net_buoyancy);
     wrench.tail<3>() =
-        (center_of_buoyancy - center_of_gravity).cross(R.transpose() * Eigen::Vector3d(0.0, 0.0, buoyancy));
+        (center_of_buoyancy - center_of_gravity).cross(world_to_body * Eigen::Vector3d(0.0, 0.0, buoyancy));
     return wrench;
-}
-
-Vector6d VehicleModel::restoring_hold(const Eigen::Quaterniond& q, const Eigen::Quaterniond& q_hold) const {
-    // Force at the actual attitude (a fixed world-vertical push); righting moment at the reference, so the hull's
-    // stiffness still pulls toward the reference instead of being cancelled.
-    Vector6d hold;
-    hold.head<3>() = -restoring(q).head<3>();
-    hold.tail<3>() = -restoring(q_hold).tail<3>();
-    return hold;
-}
-
-Vector6d VehicleModel::drag(const Vector6d& nu) const {
-    return linear_drag.cwiseProduct(nu) + quadratic_drag.cwiseProduct(nu.cwiseAbs()).cwiseProduct(nu);
-}
-
-void MotionController::clamp_integrals() {
-    const Eigen::Vector3d linear = gains_.integral_limit.head<3>();
-    const Eigen::Vector3d angular = gains_.integral_limit.tail<3>();
-    integral_world_ = integral_world_.cwiseMax(-linear).cwiseMin(linear);
-    integral_body_rotation_ = integral_body_rotation_.cwiseMax(-angular).cwiseMin(angular);
 }
 
 void MotionController::reset() {
@@ -74,102 +62,94 @@ void MotionController::rotate_world(double yaw) {
     clamp_integrals();
 }
 
+void MotionController::clamp_integrals() {
+    integral_world_ = integral_world_.cwiseMax(-MAX_LINEAR_INTEGRAL).cwiseMin(MAX_LINEAR_INTEGRAL);
+    integral_body_rotation_ = integral_body_rotation_.cwiseMax(-MAX_ANGULAR_INTEGRAL).cwiseMin(MAX_ANGULAR_INTEGRAL);
+}
+
 Vector6d MotionController::integral() const {
     Vector6d integral;
-    integral << rotation_.transpose() * integral_world_, integral_body_rotation_;
+    integral << body_to_world_.transpose() * integral_world_, integral_body_rotation_;
     return integral;
 }
 
+MotionController::BodyReference MotionController::in_body(const VehicleState& state,
+                                                          const ControlReference& reference) const {
+    const auto world_to_body = body_to_world_.transpose();
+    const Eigen::Vector3d rpy = reference.position.tail<3>();
+    const Eigen::Quaterniond attitude = quaternion_from_rpy(rpy);
+    const Eigen::Matrix3d reference_to_body = world_to_body * attitude.toRotationMatrix();
+
+    BodyReference body;
+    body.velocity << world_to_body * reference.velocity.head<3>(),
+        reference_to_body * euler_rates_to_body(rpy, reference.velocity.tail<3>());
+    body.acceleration << world_to_body * reference.acceleration.head<3>(),
+        reference_to_body * euler_rates_to_body(rpy, reference.acceleration.tail<3>());
+    body.position_error << world_to_body * (reference.position.head<3>() - state.position),
+        attitude_error(attitude, state.orientation.normalized());
+    body.velocity_error << body.velocity.head<3>() - state.linear_velocity,
+        body.velocity.tail<3>() - state.angular_velocity;
+    return body;
+}
+
 Vector6d MotionController::update(const VehicleState& state, const ControlReference& reference,
-                                  const std::array<bool, NUM_DOF>& active, double dt,
-                                  const std::array<bool, NUM_DOF>& held) {
-    const Eigen::Quaterniond q = state.orientation.normalized();
-    const Eigen::Matrix3d R = q.toRotationMatrix();
-    rotation_ = R;
-    active_ = active;
+                                  const AxisFeedback& feedback, double dt) {
+    body_to_world_ = state.orientation.normalized().toRotationMatrix();
+    feedback_ = feedback;
+    const BodyReference body = in_body(state, reference);
 
-    // Translation: world error, rotated into the body.
-    const Eigen::Vector3d linear_velocity_ref = R.transpose() * reference.velocity.head<3>();
-    const Eigen::Vector3d linear_acceleration_ref = R.transpose() * reference.acceleration.head<3>();
-    position_error_.head<3>() = R.transpose() * (reference.position.head<3>() - state.position);
-    velocity_error_.head<3>() = linear_velocity_ref - state.linear_velocity;
-
-    // Rotation: geodesic error, and the reference's Euler rates as body rates.
-    const Eigen::Vector3d rpy_ref = reference.position.tail<3>();
-    const Eigen::Quaterniond q_ref = quaternion_from_rpy(rpy_ref);
-    const Eigen::Matrix3d to_body = R.transpose() * q_ref.toRotationMatrix();
-    const Eigen::Vector3d angular_velocity_ref = to_body * euler_rates_to_body(rpy_ref, reference.velocity.tail<3>());
-    const Eigen::Vector3d angular_acceleration_ref =
-        to_body * euler_rates_to_body(rpy_ref, reference.acceleration.tail<3>());
-    position_error_.tail<3>() = attitude_error(q_ref, q);
-    velocity_error_.tail<3>() = angular_velocity_ref - state.angular_velocity;
-
-    Vector6d nu_ref;
-    nu_ref << linear_velocity_ref, angular_velocity_ref;
-    Vector6d acceleration_ref;
-    acceleration_ref << linear_acceleration_ref, angular_acceleration_ref;
-
-    // Servo law, in accelerations.
-    const Vector6d integral_body = integral();
-    Vector6d acceleration = acceleration_ref;
+    const Vector6d integral = this->integral();
+    Vector6d acceleration = body.acceleration;
     for (int axis = 0; axis < NUM_DOF; ++axis) {
-        if (active[axis]) {
-            acceleration[axis] += gains_.kp[axis] * position_error_[axis] + gains_.kd[axis] * velocity_error_[axis];
+        if (feedback[axis] == Feedback::FULL) {
+            acceleration[axis] +=
+                gains_.kp[axis] * body.position_error[axis] + gains_.kd[axis] * body.velocity_error[axis];
         }
-        if (active[axis] || held[axis]) {
-            acceleration[axis] += integral_body[axis];
+        if (feedback[axis] != Feedback::NONE) {
+            acceleration[axis] += integral[axis];
         }
     }
+    integrate(body, reference.velocity, dt);
 
-    // Integrate the position errors of the axes under feedback.
-    Eigen::Vector3d translation_step = Eigen::Vector3d::Zero();
-    for (int axis = 0; axis < NUM_DOF; ++axis) {
-        if (!active[axis]) {
-            continue;
-        }
-        const double share =
-            axis >= ROLL
-                ? integrated_share(angular_velocity_ref[axis - ROLL], SLOW_RATE)
-                : integrated_share(axis == Z ? reference.velocity[Z] : reference.velocity.head<2>().norm(), SLOW_SPEED);
-        const double step = gains_.ki[axis] * position_error_[axis] * share * dt;
-        if (axis < 3) {
-            translation_step[axis] = step;
-        } else {
-            integral_body_rotation_[axis - 3] += step;
-        }
-    }
-    integral_world_ += R * translation_step;
-    clamp_integrals();
-
-    // Model: inertia times the servo acceleration, plus drag and buoyancy holds along the reference.
-    const Vector6d inertia = model_.inertia_vector();
-    Vector6d wrench = inertia.cwiseProduct(acceleration) + model_.drag(nu_ref) + model_.restoring_hold(q, q_ref);
-    const Eigen::Vector3d spin = inertia.tail<3>().cwiseProduct(state.angular_velocity);
+    Vector6d wrench = model_.inertias().cwiseProduct(acceleration) + model_.drag(body.velocity);
+    wrench.head<3>() -= model_.restoring(state.orientation.normalized()).head<3>();
+    wrench.tail<3>() -= model_.restoring(quaternion_from_rpy(reference.position.tail<3>())).tail<3>();
+    const Eigen::Vector3d spin = model_.inertia.cwiseProduct(state.angular_velocity);
     wrench.tail<3>() += state.angular_velocity.cross(spin);
 
     command_ = wrench;
     return wrench;
 }
 
-void MotionController::achieved(const Vector6d& wrench, double dt) {
-    // Anti-windup.
-    const Vector6d shortfall = (wrench - command_).cwiseQuotient(model_.inertia_vector());
-    Eigen::Vector3d translation = Eigen::Vector3d::Zero();
+void MotionController::integrate(const BodyReference& reference, const Vector6d& world_velocity, double dt) {
+    Vector6d step = Vector6d::Zero();
     for (int axis = 0; axis < NUM_DOF; ++axis) {
-        if (!active_[axis]) {
+        if (feedback_[axis] != Feedback::FULL) {
             continue;
         }
-        const double step = ANTI_WINDUP * shortfall[axis] * dt;
-        if (axis < 3) {
-            translation[axis] = step;
-        } else {
-            integral_body_rotation_[axis - 3] = shed(integral_body_rotation_[axis - 3], step);
+        const double share = axis >= ROLL ? integrated_share(reference.velocity[axis], SLOW_RATE)
+                             : axis == Z  ? integrated_share(world_velocity[Z], SLOW_SPEED)
+                                          : integrated_share(world_velocity.head<2>().norm(), SLOW_SPEED);
+        step[axis] = gains_.ki[axis] * reference.position_error[axis] * share * dt;
+    }
+    integral_world_ += body_to_world_ * step.head<3>();
+    integral_body_rotation_ += step.tail<3>();
+    clamp_integrals();
+}
+
+void MotionController::achieved(const Vector6d& wrench, double dt) {
+    const Vector6d shortfall = (wrench - command_).cwiseQuotient(model_.inertias());
+    Vector6d step = Vector6d::Zero();
+    for (int axis = 0; axis < NUM_DOF; ++axis) {
+        if (feedback_[axis] == Feedback::FULL) {
+            step[axis] = ANTI_WINDUP_RATE * shortfall[axis] * dt;
         }
     }
-    translation = rotation_ * translation;
-    for (int axis = 0; axis < 3; ++axis) {
-        integral_world_[axis] = shed(integral_world_[axis], translation[axis]);
+    step.head<3>() = body_to_world_ * step.head<3>();
+    for (int i = 0; i < 3; ++i) {
+        integral_world_[i] = shed(integral_world_[i], step[i]);
+        integral_body_rotation_[i] = shed(integral_body_rotation_[i], step[ROLL + i]);
     }
 }
 
-}  // namespace sub_control
+}

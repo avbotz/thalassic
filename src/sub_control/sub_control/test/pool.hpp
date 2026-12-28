@@ -1,10 +1,8 @@
-#ifndef SUB_CONTROL_TEST_POOL_HPP_
-#define SUB_CONTROL_TEST_POOL_HPP_
+#pragma once
 
-// The real sub_control node in a simulated pool. The pool plays everything around it: the hull, the sensors, the EKF,
-// the crew and the mission. They share simulated time and take turns, one control cycle at a time, so a minute of
-// flight takes about a second and is the same every time. Tests act and look only through topics, services and
-// parameters, and at where the hull really is.
+// The real sub_control node. The pool plays everything around it: the hull, the sensors, the EKF, the crew and the
+// mission.
+// They share simulated time and take turns, so a run is the same every time.
 
 #include <gtest/gtest.h>
 
@@ -28,11 +26,9 @@ using sub_control_interfaces::msg::MotionSetpoint;
 
 constexpr double DEG = std::numbers::pi / 180.0;
 
-inline double yaw_of(const Eigen::Isometry2d& pose) { return Eigen::Rotation2Dd(pose.rotation()).smallestAngle(); }
-
 class Pool : public ::testing::Test {
    public:
-    static constexpr double DT = 0.02;  // [s] a control cycle
+    static constexpr double DT = 0.02;  // [s]
     static constexpr auto KEEP = MotionSetpoint::KEEP;
     static constexpr auto POSITION = MotionSetpoint::POSITION;
     static constexpr auto VELOCITY = MotionSetpoint::VELOCITY;
@@ -43,11 +39,8 @@ class Pool : public ::testing::Test {
     ~Pool() override;
     static void SetUpTestSuite();
     static void TearDownTestSuite();
-    // sub_control runs, killed, with the settings that the vehicle flies with.
     void SetUp() override;
     void TearDown() override;
-
-    // --- The crew
 
     void kill(bool killed);
     // Killed for a moment, then released: it is armed, the odom frame begins where it is, and nothing moves yet.
@@ -60,18 +53,14 @@ class Pool : public ::testing::Test {
     double get(const std::string& parameter) const;
     bool ask_for_pose_reset();
 
-    // --- The mission
-
     struct Target {
-        double x, y, z, yaw;  // odom [m, rad]
+        double x, y, z, yaw;
     };
     static MotionSetpoint to(const Target& target, double speed = 0.0);
-    static MotionSetpoint nothing();         // on any axis: lets go
-    std::uint64_t send(MotionSetpoint msg);  // its id
+    static MotionSetpoint nothing();
+    std::uint64_t send(MotionSetpoint msg);
     void go(const Target& target, double speed = 0.0) { send(to(target, speed)); }
     bool accepted() const { return status.command_id == id_ && !status.command_rejected; }
-
-    // --- Time
 
     void cycle();
     void fly(double seconds);
@@ -79,23 +68,20 @@ class Pool : public ::testing::Test {
     // The most that `what` comes to meanwhile.
     double most(double seconds, const std::function<double()>& what);
 
-    // --- What is so
-
     bool pushing() const;
     // Whether no thruster turns for so long.
     bool still(double seconds);
-    // Whether that diagnostic has the words, as it was last published.
     bool says(const std::string& diagnostic, const std::string& words);
     double tilt() const;
     // Where the hull really is, in the EKF's odom frame.
     Target place() const;
     double distance(const Target& target) const;
-    const Eigen::Isometry2d& odom() const { return odom_; }  // in the pool
-    double odom_since() const { return odom_since_; }        // [s] when it was last moved
-    double drift() const { return drift_.norm(); }           // [m] of the EKF's estimate
+    const Eigen::Isometry2d& odom() const { return odom_; }
+    double odom_since() const { return odom_since_; }  // [s]
+    double drift() const { return drift_.norm(); }     // [m]
 
     HullModel hull;
-    double bottom = -4.0;  // [m] of z
+    double bottom = -4.0;  // [m]
 
     sub_control_interfaces::msg::ControllerStatus status;
     sub_control_interfaces::msg::Error error;
@@ -103,14 +89,12 @@ class Pool : public ::testing::Test {
     std::vector<sub_control_interfaces::msg::PoseReset> resets;
     std::map<std::string, std::string> diagnostics;
 
-    // --- Faults
-
     struct Sensors {
         bool ekf{true}, imu{true}, dvl{true}, depth{true}, altitude{true};
     };
     Sensors sensors;
-    bool unsure_of_depth = false;  // the EKF is
-    bool garbled = false;          // every other odometry and IMU message has no numbers in it
+    bool unsure_of_depth = false;
+    bool garbled = false;
 
     // Another process, which counts from zero. Without its service nobody can move its frame.
     void start_ekf(bool with_set_pose = true);
@@ -119,7 +103,6 @@ class Pool : public ::testing::Test {
     void crash();
 
     static const std::vector<std::string>& thruster_names();
-    // It dies, or is mended; `told`: and sub_control is told.
     void break_thruster(int thruster, bool broken = true, bool told = true);
 
    private:
@@ -137,8 +120,7 @@ class Pool : public ::testing::Test {
     ThrusterArray thrust_{};
     ThrusterArray last_thrust_{};
 
-    // The EKF's: its frame in the pool, how far its estimate is off in that, and its velocity in the body. Between DVL
-    // readings it goes by what sub_control reckons.
+    // Between DVL readings it goes by what sub_control reckons.
     Eigen::Isometry2d odom_{Eigen::Isometry2d::Identity()};
     double odom_since_ = 0.0;
     Eigen::Vector2d drift_{Eigen::Vector2d::Zero()};
@@ -146,5 +128,3 @@ class Pool : public ::testing::Test {
     Eigen::Vector3d reckoned_{Eigen::Vector3d::Zero()};
     double since_dvl_ = 0.0, since_depth_ = 0.0;  // [s]
 };
-
-#endif  // SUB_CONTROL_TEST_POOL_HPP_

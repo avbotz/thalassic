@@ -1,7 +1,5 @@
-// The rotations and the trajectories that everything in sub_control stands on, for any input.
-
+#include "sub_control/rotations.hpp"
 #include "sub_control/trajectory.hpp"
-#include "sub_control/utils.hpp"
 
 #include <gtest/gtest.h>
 
@@ -27,20 +25,17 @@ TEST(Rotations, AreTheOnesThatEigenMakes) {
         ASSERT_LT(q.angularDistance(expected), 1e-9);
         ASSERT_TRUE(rpy_from_quaternion(q).isApprox(rpy, 1e-6)) << rpy.transpose();
 
-        // The error, turned about in the body, is what is missing, by the short way.
         const Vector3d other{angle(random), pitch(random), angle(random)};
         const Vector3d error = attitude_error(quaternion_from_rpy(other), q);
         ASSERT_LE(error.norm(), std::numbers::pi + 1e-9);
         ASSERT_LT((q * AngleAxisd(error.norm(), error.normalized())).angularDistance(quaternion_from_rpy(other)), 1e-6);
 
-        // Body rates, by a small step of the angles
         const Vector3d rates{angle(random), angle(random), angle(random)};
         const Vector3d turned = attitude_error(quaternion_from_rpy(rpy + 1e-6 * rates), q) / 1e-6;
         ASSERT_LT((euler_rates_to_body(rpy, rates) - turned).norm(), 1e-3);
     }
 }
 
-// Whatever it was doing when the target changed.
 TEST(Trajectories, ArriveStraightWithinTheLimitsAndDoNotOvershoot) {
     constexpr double DT = 0.02;
     std::mt19937 random(2);
@@ -55,7 +50,7 @@ TEST(Trajectories, ArriveStraightWithinTheLimitsAndDoNotOvershoot) {
             const Eigen::Vector2d target(place(random), place(random));
             const Eigen::Vector2d way = (target - start).normalized();
             const bool from_rest = leg != 1;
-            const int cycles = leg == 0 ? 100 : 4000;  // the first is broken off
+            const int cycles = leg == 0 ? 100 : 4000;
             Eigen::Vector2d last = shaper.acceleration();
             for (int c = 0; c < cycles; ++c) {
                 shaper.update_position(target, limits, DT);

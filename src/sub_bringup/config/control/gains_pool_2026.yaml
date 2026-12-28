@@ -1,21 +1,20 @@
-# The 2026 season's pool-tuned cascade in this controller's form (gains:=gains_pool_2026.yaml). In simulation it
-# rocks the vehicle by about 10 cm at 0.8 Hz: too stiff in x and y for a DVL velocity that is 0.1-0.2 s old.
+# The cascade that was tuned in the pool in 2026, in this controller's form: too stiff in x and y for a DVL velocity
+# that
+# is 0.1-0.2 s old. Units as in gains.yaml.
 /**:
   ros__parameters:
-    # [x, y, z, roll, pitch, yaw], base_link FLU (REP-103).
     model:
-      mass: [50.0, 60.0, 70.0]  # kg, rigid body + added, x y z
-      inertia: [1.5, 2.0, 2.0]  # kg m^2, rigid body + added, roll pitch yaw
+      mass: [50.0, 60.0, 70.0]  # [kg]
+      inertia: [1.5, 2.0, 2.0]  # [kg m^2]
       restoring:
-        net_buoyancy: 0.0                     # N, buoyancy - weight (+ floats)
-        buoyancy: 0.0                         # N, for the righting moment
-        center_of_gravity: [0.0, 0.0, 0.08]   # m
-        center_of_buoyancy: [0.0, 0.0, 0.08]  # m, above CG or there's no righting moment
-      drag:  # force opposes motion: F = -(linear*v + quadratic*|v|*v)
-        linear: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]     # N/(m/s), N m/(rad/s)
-        quadratic: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]  # N/(m/s)^2, N m/(rad/s)^2
+        net_buoyancy: 0.0  # [N]
+        buoyancy: 0.0  # [N]
+        center_of_gravity: [0.0, 0.0, 0.08]  # [m]
+        center_of_buoyancy: [0.0, 0.0, 0.08]  # [m]
+      drag:
+        linear: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]  # [N/(m/s)]
+        quadratic: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]  # [N/(m/s)^2]
 
-    # [max velocity, max acceleration, max jerk]
     trajectory:
       horizontal: [0.3, 0.15, 0.3]
       vertical: [0.25, 0.15, 0.3]

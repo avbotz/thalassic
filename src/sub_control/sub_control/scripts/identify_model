@@ -51,7 +51,6 @@ def smooth(values: np.ndarray, samples: int) -> np.ndarray:
 
 
 def least_squares(columns: dict[str, np.ndarray], target: np.ndarray, nonnegative: tuple[str, ...]):
-    """Least squares, dropping any `nonnegative` coefficient that comes out negative."""
     names = list(columns)
     while True:
         a = np.column_stack([columns[n] for n in names])
@@ -68,22 +67,21 @@ def least_squares(columns: dict[str, np.ndarray], target: np.ndarray, nonnegativ
 
 
 class Stopped(Exception):
-    """The vehicle was killed or let go. No propeller must start again for what was left to do here."""
+    pass
 
 
 class Identifier(Node):
     def __init__(self):
         super().__init__("identify_model")
         self.declare_parameter("axes", ["z", "x", "y", "yaw", "roll", "pitch"])
-        self.declare_parameter("depth", 1.5)  # [m] to work at
-        self.declare_parameter("min_depth", 0.5)  # [m] a step stops shallower than this
-        self.declare_parameter("max_tilt", 0.6)  # [rad] a step stops tilted more than this
-        self.declare_parameter("settle", 8.0)  # [s] holding between steps
-        self.declare_parameter("response_time", 0.15)  # [s] thrust lag behind the command
-        # [N], about the weight: turns fitted moments into a CB offset; 0 prints moments only.
+        self.declare_parameter("depth", 1.5)  # [m]
+        self.declare_parameter("min_depth", 0.5)  # [m]
+        self.declare_parameter("max_tilt", 0.6)  # [rad]
+        self.declare_parameter("settle", 8.0)  # [s]
+        self.declare_parameter("response_time", 0.15)  # [s]
+        # About the weight [N]: turns fitted moments into a CB offset; 0 prints the moments only.
         self.declare_parameter("buoyancy", 0.0)
         for axis, efforts, seconds in (
-            # Up to transit speed: drag fitted at 0.3 m/s was a quarter too low at 0.55 in simulation.
             ("x", [12.0, 30.0, 60.0], 6.0),
             ("y", [12.0, 30.0, 60.0], 6.0),
             ("z", [8.0, 16.0], 4.0),
@@ -91,16 +89,15 @@ class Identifier(Node):
             ("pitch", [1.5, 3.0], 5.0),
             ("yaw", [3.0, 10.0], 5.0),
         ):
-            self.declare_parameter(f"{axis}.efforts", efforts)  # [N] or [N m], each tried both ways
-            self.declare_parameter(f"{axis}.duration", seconds)  # [s] per step
-        # Fail now, not minutes in when that axis comes up.
+            self.declare_parameter(f"{axis}.efforts", efforts)  # [N]
+            self.declare_parameter(f"{axis}.duration", seconds)  # [s]
         unknown = [a for a in self.get_parameter("axes").value if a not in AXES]
         if unknown:
             raise ValueError(f"axes: unknown {unknown}; choose from {AXES}")
 
         self.status: ControllerStatus | None = None
         self.odom: Odometry | None = None
-        self.driving = False  # from the first command until somebody stops it
+        self.driving = False
         self.recording: list | None = None
         self.lock = threading.Lock()
         self.create_subscription(ControllerStatus, "control/status", self.on_status, 50)
@@ -112,7 +109,6 @@ class Identifier(Node):
 
     def on_status(self, msg: ControllerStatus):
         before, self.status = self.status, msg
-        # It says let_go until the first command gets through, too.
         if msg.killed or (before and msg.let_go and not before.let_go):
             self.driving = False
         o = self.odom
@@ -133,7 +129,6 @@ class Identifier(Node):
             *rpy,
             -o.pose.pose.position.z,
         )
-        # Checked under the lock: the main thread ends a recording by setting it to None.
         with self.lock:
             if self.recording is not None:
                 self.recording.append(row)
@@ -160,14 +155,12 @@ class Identifier(Node):
         self.publisher.publish(msg)
 
     def hold(self, depth: float):
-        """Hold x/y where they are, depth, level and the current heading."""
         self.send(
             [MotionSetpoint.HOLD] * 2 + [MotionSetpoint.POSITION] * 3 + [MotionSetpoint.HOLD],
             position=[0.0, 0.0, -depth, 0.0, 0.0, 0.0],
         )
 
     def held_wrench(self, seconds: float) -> np.ndarray:
-        """Average thrust while holding: what the vehicle needs to stay put."""
         with self.lock:
             self.recording = []
         self.sleep(seconds)
@@ -182,7 +175,7 @@ class Identifier(Node):
         modes = [MotionSetpoint.KEEP] * 6
         modes[index] = MotionSetpoint.EFFORT
         if index < 2:
-            modes[0] = modes[1] = MotionSetpoint.EFFORT  # x and y share a mode
+            modes[0] = modes[1] = MotionSetpoint.EFFORT
         with self.lock:
             self.recording = []
         end = self.sim_now() + seconds
@@ -202,7 +195,6 @@ class Identifier(Node):
         return data
 
     def fit(self, axis: str, runs: list[np.ndarray]) -> tuple[dict, float, float] | None:
-        """The axis's model, R^2 and rms residual; None if no run was long enough to fit."""
         index = AXES.index(axis)
         lag = self.get_parameter("response_time").value
         columns: dict[str, list] = {}
@@ -217,7 +209,7 @@ class Identifier(Node):
             tau = np.interp(t - lag, t, data[:, 1 + index])
             speed = smooth(data[:, 7 + index], samples)
             accel = np.gradient(speed, t)
-            keep = slice(samples, len(t) - samples)  # drop the smoothing's edges
+            keep = slice(samples, len(t) - samples)
             rows = {"inertia": accel, "linear_drag": speed}
             if axis in ("roll", "pitch"):
                 angle = data[:, 13 + index - 3]
@@ -323,7 +315,7 @@ class Identifier(Node):
 
 
 def main():
-    # rclpy's SIGINT handler would shut down before `finally` sends the hold ending a step.
+    # rclpy's SIGINT handler would shut down before `finally` sends the hold.
     rclpy.init(args=sys.argv, signal_handler_options=SignalHandlerOptions.NO)
     node = Identifier()
     executor = MultiThreadedExecutor()

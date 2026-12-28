@@ -1,21 +1,18 @@
-# The vehicle's gains, model and trajectory. Its thrusters' health, its safety limits and its battery are in vehicle.yaml.
 /**:
   ros__parameters:
     # [x, y, z, roll, pitch, yaw], base_link FLU (REP-103).
-    # TODO: Run identify_model in the pool and paste its result here. These are what the hull may be, not measurements:
-    # between its dry mass and the simulator's estimate, with the simulator's drag. The gains below hold still in
-    # simulation from 50/60/70 kg to 88/88/237 kg, so they are safe to start from.
+    # TODO: Run identify_model in the pool. These are guesses between the hull's dry mass and the simulator's.
     model:
-      mass: [70.0, 75.0, 110.0]  # kg, rigid body + added, x y z
-      inertia: [6.0, 8.0, 7.0]   # kg m^2, rigid body + added, roll pitch yaw
+      mass: [70.0, 75.0, 110.0]  # [kg] with the water's added mass
+      inertia: [6.0, 8.0, 7.0]  # [kg m^2] with the water's
       restoring:
-        net_buoyancy: 10.0                    # N, buoyancy - weight (+ floats)
-        buoyancy: 0.0                         # N, for the righting moment
-        center_of_gravity: [0.0, 0.0, 0.08]   # m
-        center_of_buoyancy: [0.0, 0.0, 0.08]  # m, above CG or there's no righting moment
-      drag:  # force opposes motion: F = -(linear*v + quadratic*|v|*v)
-        linear: [30.0, 21.0, 66.0, 0.0, 0.4, 0.5]       # N/(m/s), N m/(rad/s)
-        quadratic: [154.0, 147.0, 0.0, 0.0, 0.0, 3.5]   # N/(m/s)^2, N m/(rad/s)^2
+        net_buoyancy: 10.0  # [N], less the weight
+        buoyancy: 0.0  # [N]
+        center_of_gravity: [0.0, 0.0, 0.08]  # [m]
+        center_of_buoyancy: [0.0, 0.0, 0.08]  # [m]
+      drag:  # F = -(linear * v + quadratic * |v| * v)
+        linear: [30.0, 21.0, 66.0, 0.0, 0.4, 0.5]  # [N/(m/s)]
+        quadratic: [154.0, 147.0, 0.0, 0.0, 0.0, 3.5]  # [N/(m/s)^2]
 
     # [max velocity, max acceleration, max jerk]
     trajectory:
@@ -26,8 +23,9 @@
       yaw: [1.0, 1.0, 3.0]
 
     gains:
-      # 3w^2, w^3, 3w with w = 0.6 rad/s in x and y, 0.7 in z, 1.5 in roll and pitch, 1.0 in yaw. Once the model is
-      # identified z and yaw can go up. Not x and y: at 0.8 a DVL that is 0.2 s late leaves no margin.
+      # 3w^2, w^3, 3w with w = 0.6 rad/s in x and y, 0.7 in z, 1.5 in roll and pitch, 1.0 in yaw. In x and y 0.8 leaves
+      # no
+      # margin for a DVL that is 0.2 s late.
       x:     {kp: 1.08, ki: 0.216, kd: 1.8}
       y:     {kp: 1.08, ki: 0.216, kd: 1.8}
       z:     {kp: 1.47, ki: 0.343, kd: 2.1}

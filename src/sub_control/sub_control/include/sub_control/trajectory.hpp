@@ -1,5 +1,4 @@
-#ifndef SUB_CONTROL_TRAJECTORY_HPP_
-#define SUB_CONTROL_TRAJECTORY_HPP_
+#pragma once
 
 #include <Eigen/Dense>
 
@@ -8,18 +7,13 @@
 
 namespace sub_control {
 
-// Online jerk-limited shaping of a target that may jump (every frame, when visual servoing) into a smooth position,
-// velocity and acceleration reference. ArduPilot's laws (AP_Math/control.cpp): a square-root position controller
-// braking at half the acceleration limit, then a jerk-limited acceleration slew. Unlike ArduPilot (damping 0.7,
-// overshoots), the position gain is a quarter of the velocity gain, so the approach is critically damped.
-
 struct ShaperLimits {
     double max_velocity{0.5};
     double max_acceleration{0.25};
     double max_jerk{0.5};
 };
 
-// Limits apply to the vector's length, so a diagonal move is a straight line.
+// After ArduPilot's AP_Math/control.cpp. Limits are for the vector's length: a diagonal move is a straight line.
 template <int N>
 class KinematicShaper {
    public:
@@ -31,24 +25,20 @@ class KinematicShaper {
         acceleration_.setZero();
     }
 
-    // Advance by dt toward `target`, arriving at rest.
     void update_position(const Vector& target, const ShaperLimits& limits, double dt) {
         Vector velocity = scaled_sqrt(target - position_, position_gain(limits), 0.5 * limits.max_acceleration, dt);
         limit_length(velocity, limits.max_velocity);
         shape_velocity(velocity, limits, dt);
     }
 
-    // Where update_position() would command the current velocity: a hold latched here neither brakes nor pulls back.
-    Vector stopping_point(const ShaperLimits& limits) const { return position_ + velocity_ / position_gain(limits); }
-
-    // Advance by dt toward moving at `target` (position keeps integrating).
     void update_velocity(Vector target, const ShaperLimits& limits, double dt) {
         limit_length(target, limits.max_velocity);
         shape_velocity(target, limits, dt);
     }
 
-    // Moves the reference without disturbing its motion (leash, or rebase after an estimate jump).
-    void set_position(const Vector& position) { position_ = position; }
+    Vector stopping_point(const ShaperLimits& limits) const { return position_ + velocity_ / position_gain(limits); }
+
+    void move_to(const Vector& position) { position_ = position; }
 
     bool stopped(double velocity_tolerance, double acceleration_tolerance) const {
         return velocity_.norm() <= velocity_tolerance && acceleration_.norm() <= acceleration_tolerance;
@@ -69,26 +59,23 @@ class KinematicShaper {
         }
     }
 
-    // Velocity closing `error` braking at `accel`: linear (gain p) near zero, square-root (constant deceleration)
-    // farther out, never more than closes it in one dt, so it cannot chatter about zero.
-    static Vector scaled_sqrt(const Vector& error, double p, double accel, double dt) {
+    // Never closes more than `error` in one dt, so that it does not chatter about zero.
+    static Vector scaled_sqrt(const Vector& error, double gain, double deceleration, double dt) {
         const double length = error.norm();
         if (length <= 0.0) {
             return Vector::Zero();
         }
-        const double linear = accel / (p * p);
-        const double speed = length > linear ? std::sqrt(2.0 * accel * (length - linear / 2.0)) : length * p;
+        const double nearby = deceleration / (gain * gain);
+        const double speed = length > nearby ? std::sqrt(2.0 * deceleration * (length - nearby / 2.0)) : length * gain;
         return error * (std::min(speed, length / dt) / length);
     }
 
-    void shape_velocity(const Vector& velocity_target, const ShaperLimits& limits, double dt) {
-        Vector accel_target = scaled_sqrt(velocity_target - velocity_, velocity_gain(limits), limits.max_jerk, dt);
-        limit_length(accel_target, limits.max_acceleration);
-
-        Vector delta = accel_target - acceleration_;
-        limit_length(delta, limits.max_jerk * dt);
-        acceleration_ += delta;
-
+    void shape_velocity(const Vector& target, const ShaperLimits& limits, double dt) {
+        Vector acceleration = scaled_sqrt(target - velocity_, velocity_gain(limits), limits.max_jerk, dt);
+        limit_length(acceleration, limits.max_acceleration);
+        Vector change = acceleration - acceleration_;
+        limit_length(change, limits.max_jerk * dt);
+        acceleration_ += change;
         position_ += velocity_ * dt + 0.5 * acceleration_ * dt * dt;
         velocity_ += acceleration_ * dt;
     }
@@ -98,6 +85,4 @@ class KinematicShaper {
     Vector acceleration_{Vector::Zero()};
 };
 
-}  // namespace sub_control
-
-#endif  // SUB_CONTROL_TRAJECTORY_HPP_
+}

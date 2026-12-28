@@ -1,7 +1,5 @@
-// How a wrench becomes eight thruster commands, for any wrench and any thrusters left.
-
 #include "sub_control/allocator.hpp"
-#include "sub_control/utils.hpp"
+#include "sub_control/thrusters.hpp"
 
 #include <gtest/gtest.h>
 
@@ -16,6 +14,7 @@ using namespace sub_control;
 
 namespace {
 
+const ThrusterCurve CURVE(16.0);
 constexpr std::array<int, NUM_DOF> PRIORITY{Z, YAW, PITCH, X, Y, ROLL};
 const Eigen::Vector3d CENTER_OF_GRAVITY{0.0, 0.0, 0.08};
 
@@ -35,19 +34,18 @@ ThrusterOutput drive(const Vector6d& wrench, const ThrusterSettings& settings) {
     return drive_thrusters(marlin(), wrench, settings, {}, 0.02);
 }
 
-// What the thrusters do to the hull, worked out thruster by thruster.
 Vector6d wrench_of(const ThrusterArray& command) {
     Vector6d wrench = Vector6d::Zero();
     for (int t = 0; t < NUM_THRUSTERS; ++t) {
         const ThrusterGeometry thruster = marlin_thrusters()[t];
-        const Eigen::Vector3d force = thruster_force(command[t], thruster.reversed) * thruster.direction;
+        const Eigen::Vector3d force = CURVE.force(command[t], thruster.reversed) * thruster.direction;
         wrench.head<3>() += force;
         wrench.tail<3>() += (thruster.position - CENTER_OF_GRAVITY).cross(force);
     }
     return wrench;
 }
 
-}  // namespace
+}
 
 TEST(Thrust, WhatTheThrustersThatAreLeftCanDoIsDoneExactly) {
     std::mt19937 random(1);
@@ -66,7 +64,6 @@ TEST(Thrust, WhatTheThrustersThatAreLeftCanDoIsDoneExactly) {
         for (int t = 0; t < NUM_THRUSTERS; ++t) {
             ASSERT_TRUE(settings.health[t] > 0.0 || out.command[t] == 0.0) << t;
         }
-        // To within the curve's deadband, in which a thruster gives nothing.
         EXPECT_LT((wrench_of(out.command) - wrench).cwiseAbs().maxCoeff(), 0.35) << wrench.transpose();
         EXPECT_LT((out.achieved - wrench_of(out.command)).cwiseAbs().maxCoeff(), 1e-6);
     }
@@ -86,7 +83,6 @@ TEST(Thrust, OutOfReachItGivesUpSurgeThenHeadingAndNeverDepthOrLevel) {
         EXPECT_NEAR(out.achieved[ROLL], 0.0, 0.3);
         EXPECT_NEAR(out.achieved[PITCH], 0.0, 0.3);
     }
-    // The other way round: verticals at their limit do not drive it off sideways for the little roll there is in that.
     ThrusterSettings low = marlin_settings();
     low.power_limit = 0.6;
     const ThrusterOutput rolled = drive(Vector6d{{0, 0, -20.8, 40, 0, 0}}, low);
@@ -113,7 +109,7 @@ TEST(Thrust, OnlyTwoFailuresInOneGroupCostAnAxisAndNeverDepthOrHeading) {
             std::array<bool, NUM_THRUSTERS> usable;
             usable.fill(true);
             usable[i] = usable[j] = false;
-            const bool same = i != j && i / 4 == j / 4;  // both vertical, or both horizontal
+            const bool same = i != j && i / 4 == j / 4;
             const AxisFlags kept = marlin().controllable_axes(usable, PRIORITY);
             EXPECT_EQ(std::ranges::count(kept, true), same ? NUM_DOF - 1 : NUM_DOF) << i << "," << j;
             EXPECT_TRUE(kept[Z] && kept[YAW]) << i << "," << j;
@@ -135,18 +131,15 @@ TEST(Thrust, NoNumberTurnsAThrusterOffAndNotFullOn) {
 
 TEST(Thrust, TheCurveIsTheT200sForEitherHandAndVoltage) {
     // Blue Robotics' data at 16 V: 5.25 kgf ahead, 4.1 astern.
-    EXPECT_NEAR(thruster_force(1.0, false), 51.5, 0.5);
-    EXPECT_NEAR(thruster_force(-1.0, false), -40.2, 0.5);
-    EXPECT_NEAR(thruster_current(1.0, false), 31.2, 0.1);  // at 20 V
+    EXPECT_NEAR(CURVE.force(1.0, false), 51.5, 0.5);
+    EXPECT_NEAR(CURVE.force(-1.0, false), -40.2, 0.5);
+    EXPECT_NEAR(ThrusterCurve::current(1.0, false), 31.2, 0.1);
     for (double force = -39.0; force <= 51.0; force += 0.5) {
         for (const bool reversed : {false, true}) {
-            EXPECT_NEAR(thruster_force(thruster_command(force, reversed), reversed), force, 0.05) << reversed;
+            EXPECT_NEAR(CURVE.force(CURVE.command(force, reversed), reversed), force, 0.05) << reversed;
         }
         // A left-hand propeller is a right-hand one spun the other way.
-        EXPECT_NEAR(thruster_command(force, true), -thruster_command(force, false), 1e-12);
+        EXPECT_NEAR(CURVE.command(force, true), -CURVE.command(force, false), 1e-12);
     }
-    const double at_16 = thruster_force(0.6, false);
-    set_thruster_voltage(12.0);
-    EXPECT_LT(thruster_force(0.6, false), 0.8 * at_16);
-    set_thruster_voltage(DEFAULT_THRUSTER_VOLTAGE);
+    EXPECT_LT(ThrusterCurve(12.0).force(0.6, false), 0.8 * CURVE.force(0.6, false));
 }

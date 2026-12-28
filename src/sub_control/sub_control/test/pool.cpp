@@ -43,14 +43,14 @@ void put(const Eigen::Quaterniond& from, geometry_msgs::msg::Quaternion& to) {
     to.z = from.z();
 }
 
-}  // namespace
+}
 
 struct Pool::Ros {
-    std::string space = std::format("/test_{}", getpid());  // its own, as the run marker's name has it
+    std::string space = std::format("/test_{}", getpid());
     rclcpp::executors::SingleThreadedExecutor executor;
     rclcpp::Node::SharedPtr world = std::make_shared<rclcpp::Node>("world", space);
     std::shared_ptr<SubControl> control;
-    rclcpp::Time answered{0, 0, RCL_ROS_TIME};  // the last thruster command
+    rclcpp::Time answered{0, 0, RCL_ROS_TIME};
 
     rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr clock;
     rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr kill_switch;
@@ -206,7 +206,6 @@ void Pool::cycle() {
     rosgraph_msgs::msg::Clock clock;
     clock.clock = rclcpp::Time(time_ns_, RCL_ROS_TIME);
     ros_->clock->publish(clock);
-    // sub_control answers each tick of its clock with a thruster command.
     const auto deadline = std::chrono::steady_clock::now() + 5s;
     while (ros_->control && ros_->answered.nanoseconds() != time_ns_) {
         ros_->executor.spin_some();
@@ -313,15 +312,13 @@ void Pool::start_node(const std::map<std::string, double>& parameters) {
         all.emplace_back(name, value);
     }
     const std::string settings = CONTROL_CONFIG;
-    ros_->control = std::make_shared<SubControl>(
-        rclcpp::NodeOptions()
-            .parameter_overrides(all)
-            .use_clock_thread(false)  // the clock takes its turn with the rest
-            .arguments({"--ros-args", "-r", "__ns:=" + ros_->space, "--params-file", settings + "/vehicle.yaml",
-                        "--params-file", settings + "/gains.yaml"}));
+    ros_->control =
+        std::make_shared<SubControl>(rclcpp::NodeOptions().parameter_overrides(all).use_clock_thread(false).arguments(
+            {"--ros-args", "-r", "__ns:=" + ros_->space, "--params-file", settings + "/vehicle.yaml", "--params-file",
+             settings + "/gains.yaml"}));
     ros_->executor.add_node(ros_->control);
     connect();
-    kill(killed_);  // a latched message comes to a new node when it likes
+    kill(killed_);
     ros_->executor.spin_some();
 }
 
@@ -329,13 +326,13 @@ void Pool::stop_node() {
     if (ros_->control) {
         ros_->executor.remove_node(ros_->control);
         ros_->control.reset();
-        thrust_.fill(0.0);  // the board stops them within half a second
+        thrust_.fill(0.0);
         last_thrust_.fill(0.0);
         armed = false;
     }
 }
 
-// All that a crash leaves is the run marker, which an orderly end removes. It is kept by the wall clock.
+// All that a crash leaves is the run marker, which an orderly end removes.
 void Pool::crash() {
     std::this_thread::sleep_for(120ms);
     cycle();
@@ -386,7 +383,6 @@ void Pool::sense() {
     put(velocity_, odometry.twist.twist.linear);
     put(hull.state.angular_velocity, odometry.twist.twist.angular);
     odometry.pose.covariance[0] = odometry.pose.covariance[7] = 0.01 + 0.02 * since_dvl_;
-    // It is sure of z for as long as it has either depth or the DVL.
     odometry.pose.covariance[14] = unsure_of_depth ? 0.5 : 0.002 + 0.04 * std::min(since_dvl_, since_depth_);
     odometry.twist.covariance[0] = odometry.twist.covariance[7] = 0.005 + 0.02 * since_dvl_;
     if (sensors.depth) {
@@ -399,7 +395,7 @@ void Pool::sense() {
         sensor_msgs::msg::Imu imu;
         imu.header.stamp = now;
         imu.header.frame_id = "base_link";
-        put(hull.state.orientation, imu.orientation);  // its heading is the pool's, whatever the EKF's is
+        put(hull.state.orientation, imu.orientation);
         put(hull.state.angular_velocity, imu.angular_velocity);
         imu.orientation.w = spoilt ? NAN : imu.orientation.w;
         ros_->imu->publish(imu);
@@ -427,10 +423,10 @@ void Pool::check_laws() {
     for (int t = 0; t < NUM_THRUSTERS; ++t) {
         ASSERT_TRUE(std::isfinite(thrust_[t])) << "thruster " << t;
         ASSERT_LE(std::fabs(thrust_[t]), 1.0) << "thruster " << t;
-        if (thrust_[t] != 0.0) {  // it may stop at once
+        if (thrust_[t] != 0.0) {
             ASSERT_LE(std::fabs(thrust_[t] - last_thrust_[t]), 4.0 * DT + 1e-9) << "thruster " << t << " jumps";
         }
-        current += thruster_current(thrust_[t], marlin_thrusters()[t].reversed);
+        current += ThrusterCurve::current(thrust_[t], marlin_thrusters()[t].reversed);
     }
     last_thrust_ = thrust_;
     ASSERT_LE(current, 60.0 + 1e-6) << "[A] together";

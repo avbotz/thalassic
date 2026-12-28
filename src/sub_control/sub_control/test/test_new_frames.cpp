@@ -1,7 +1,3 @@
-// The odom frame moves in the middle of a run: the EKF restarts, somebody calls reset_pose, or sub_control itself
-// crashes and comes back. The vehicle keeps doing what it did, and whoever keeps positions in odom is told how to carry
-// them over.
-
 #include "pool.hpp"
 
 #include <chrono>
@@ -9,7 +5,6 @@
 
 class Interruptions : public Pool, public ::testing::WithParamInterface<std::string> {
    protected:
-    // Until sub_control has the vehicle in the new frame.
     void strike() {
         const std::size_t before = resets.size();
         old_ = odom();
@@ -47,7 +42,6 @@ TEST_P(Interruptions, LeaveItWhereItIs) {
     EXPECT_LT(std::fabs(wrap_angle(hull.rpy().z() - heading)), 3.0 * DEG);
     EXPECT_TRUE(pushing());
     EXPECT_FALSE(status.let_go);
-    // The command's targets went with the frame, which it says; it takes the next.
     EXPECT_EQ(status.command_id, 0U);
     go({0.0, 0.0, -1.0, 0.0});
     fly(12.0);
@@ -64,14 +58,12 @@ TEST_P(Interruptions, SayWhereTheNewFrameLiesInTheOld) {
     const auto& told = resets.back();
     EXPECT_LT((Eigen::Vector2d(told.x, told.y) - really.translation()).norm(), 0.1);
     EXPECT_LT(std::fabs(wrap_angle(told.yaw - yaw_of(really))), 3.0 * DEG);
-    if (GetParam() != "Crash") {  // in which nothing moves
-        // By this whoever keeps positions tells the old frame's from the new one's.
+    if (GetParam() != "Crash") {
         EXPECT_NEAR(told.header.stamp.sec + 1e-9 * told.header.stamp.nanosec, odom_since(), 0.05);
     }
 }
 
 TEST_P(Interruptions, StartNothingThatWasNotRunning) {
-    // Not told to do anything yet, then let go
     release();
     ASSERT_NO_FATAL_FAILURE(strike());
     EXPECT_TRUE(still(3.0));
@@ -111,7 +103,7 @@ TEST_F(Pool, ARunThatEndedLongAgoIsNotTakenUp) {
 
 TEST_F(Pool, LetsGoEvenWhileItsFrameIsBeingMoved) {
     release_at_depth(1.0);
-    sensors.ekf = false;  // so that it takes a while
+    sensors.ekf = false;
     ASSERT_TRUE(ask_for_pose_reset());
     ASSERT_TRUE(pushing());
     send(nothing());

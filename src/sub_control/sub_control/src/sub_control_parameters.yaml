@@ -1,9 +1,5 @@
-# A batch with any invalid value is rejected whole. Sizes are NUM_THRUSTERS (8) and NUM_DOF (6) from utils.hpp. A NaN that
-# gets past the bounds ends as a wrench that is not finite, and that stops the thrusters.
-# Values: in sub_bringup's config/control, vehicle.yaml and, for the model, gains and trajectory,
-# gains*.yaml (https://sw.avbotz.com/thalassic/control/#configuration).
+# The values are in sub_bringup's config/control: https://sw.avbotz.com/thalassic/control/#configuration
 sub_control:
-  # Only read at startup.
   control_rate_hz:
     type: double
     default_value: 50.0
@@ -11,13 +7,18 @@ sub_control:
     read_only: true
     validation: {gt<>: [0.0]}
 
+  ekf_acceleration_gain:
+    type: double
+    description: "Of the EKF's model, between DVL velocities, of the velocity that is asked for: v' = gain (control - v) [1/s]"
+    read_only: true
+    validation: {gt<>: [0.0]}
+
   thruster_voltage:
     type: double
     default_value: 16.0
     description: "Battery voltage the thrust curve is taken at [V]; the ESCs are open loop"
-    validation: {bounds<>: [10.0, 20.0]}  # data/t200_thrust.csv's range
-  # The firmware scales every thruster down together past 75 A counted at 18 V, without telling us or knowing the
-  # priorities: 60 A at 20 V stays below that.
+    validation: {bounds<>: [10.0, 20.0]}
+  # Below the firmware's own limit, 75 A counted at 18 V, which knows no priorities.
   current_limit:
     type: double
     default_value: 60.0
@@ -25,7 +26,6 @@ sub_control:
     validation: {gt_eq<>: [0.0]}
 
   allocation:
-    # From sub_description's vehicle.yaml via launch, base_link FLU; no default.
     thruster_positions:
       type: double_array
       description: "x, y, z per thruster in base_link [m]"
@@ -52,8 +52,6 @@ sub_control:
       description: "Priorities [x, y, z, roll, pitch, yaw] when the wrench is out of reach, per N and per N m"
       validation: {fixed_size<>: 6, lower_element_bounds<>: [1.0e-9]}
 
-  # From the vehicle description, like allocation. No health default either, so a thruster that
-  # config/control/vehicle.yaml does not name fails at startup.
   thruster_names:
     type: string_array
     description: "A name for each thruster, in allocation order"
@@ -109,7 +107,6 @@ sub_control:
         validation: {fixed_size<>: 6, lower_element_bounds<>: [0.0]}
 
   gains:
-    # No defaults: with a profile in an older format it would run, and without any feedback.
     x: &gains
       kp:
         type: double
@@ -129,7 +126,6 @@ sub_control:
     pitch: *gains
     yaw: *gains
 
-  # [max velocity, max acceleration, max jerk] per group, m and rad.
   trajectory:
     horizontal:
       type: double_array
@@ -157,20 +153,17 @@ sub_control:
       description: "[max velocity, max acceleration, max jerk]"
       validation: {fixed_size<>: 3, lower_element_bounds<>: [1.0e-9]}
 
-  # Arming and watchdogs (https://sw.avbotz.com/thalassic/control/#safety): ages [s]
-  # by message stamp, and variances from odometry/filtered's covariance.
+  # https://sw.avbotz.com/thalassic/control/#safety
   safety:
     require_kill_cycle:
       type: bool
       default_value: true
       description: "Arm only after the kill switch has been engaged since startup"
-    # What a respawned sub_control may take up again. Its thrusters have been off since it died.
     resume_after_crash:
       type: double
       default_value: 5.0
       description: "A sub_control that died while armed carries on with the run if it is back within this [s]; 0: never"
       validation: {gt_eq<>: [0.0]}
-    # A breach outside the octagon ends the run.
     min_depth:
       type: double
       default_value: 0.0

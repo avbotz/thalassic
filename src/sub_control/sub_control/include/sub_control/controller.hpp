@@ -1,112 +1,102 @@
-#ifndef SUB_CONTROL_CONTROLLER_HPP_
-#define SUB_CONTROL_CONTROLLER_HPP_
+#pragma once
 
-#include "sub_control/utils.hpp"
+#include "sub_control/axes.hpp"
 
 #include <array>
 
 #include <Eigen/Dense>
+#include <Eigen/Geometry>
 
 namespace sub_control {
 
-// Low-speed 6-DOF Fossen model (diagonal mass and drag, moments about the CG), body FLU. Feedforward only: its
-// errors are a disturbance the feedback and integrators remove.
+// Low-speed Fossen model with diagonal mass and drag, in the body, moments about the CG.
 struct VehicleModel {
-    Eigen::Vector3d mass{30.0, 30.0, 30.0};                      // rigid-body plus added mass per body axis [kg]
-    Eigen::Vector3d inertia{1.0, 1.0, 1.0};                      // rigid-body plus added inertia per body axis [kg m^2]
-    double net_buoyancy{0.0};                                    // buoyancy minus weight [N]; positive floats
-    double buoyancy{0.0};                                        // buoyancy alone [N], for its righting moment
-    Eigen::Vector3d center_of_gravity{Eigen::Vector3d::Zero()};  // base_link [m]
-    Eigen::Vector3d center_of_buoyancy{Eigen::Vector3d::Zero()};  // base_link [m]
+    Eigen::Vector3d mass{30.0, 30.0, 30.0};  // [kg] with the water's added mass
+    Eigen::Vector3d inertia{1.0, 1.0, 1.0};  // [kg m^2] with the water's
+    double net_buoyancy{0.0};
+    double buoyancy{0.0};                                         // [N]
+    Eigen::Vector3d center_of_gravity{Eigen::Vector3d::Zero()};   // [m] in base_link
+    Eigen::Vector3d center_of_buoyancy{Eigen::Vector3d::Zero()};  // [m] in base_link
     Vector6d linear_drag{Vector6d::Zero()};                       // [N/(m/s)], [N m/(rad/s)]
     Vector6d quadratic_drag{Vector6d::Zero()};                    // [N/(m/s)^2], [N m/(rad/s)^2]
 
-    // Wrench [N, N m] holding against net buoyancy at attitude q and the righting moment at q_hold.
-    Vector6d restoring_hold(const Eigen::Quaterniond& q, const Eigen::Quaterniond& q_hold) const;
-    // Restoring wrench on the vehicle at q: -restoring_hold(q, q).
-    Vector6d restoring(const Eigen::Quaterniond& q) const;
-    // Drag wrench resisting body velocity nu.
-    Vector6d drag(const Vector6d& nu) const;
-    Vector6d inertia_vector() const;
+    Vector6d inertias() const;
+    Vector6d drag(const Vector6d& velocity) const;
+    Vector6d restoring(const Eigen::Quaterniond& attitude) const;
 };
 
-// Per axis, normalized by mass/inertia: a = kp * position error + ki * integral + kd * velocity error.
-// A critically damped triple pole at -w is kp = 3w^2, ki = w^3, kd = 3w.
+// All three poles are at -w for 3w^2, w^3 and 3w.
 struct ControlGains {
-    Vector6d kp{Vector6d::Zero()};                                                     // [1/s^2]
-    Vector6d ki{Vector6d::Zero()};                                                     // [1/s^3]
-    Vector6d kd{Vector6d::Zero()};                                                     // [1/s]
-    Vector6d integral_limit{(Vector6d() << 1.0, 1.0, 1.0, 6.0, 6.0, 6.0).finished()};  // [m/s^2], [rad/s^2]
+    Vector6d kp{Vector6d::Zero()};
+    Vector6d ki{Vector6d::Zero()};
+    Vector6d kd{Vector6d::Zero()};
 };
 
-// Odom ENU pose, body FLU velocity at base_link.
+// Pose in odom (ENU), velocities of base_link in the body (FLU).
 struct VehicleState {
     Eigen::Vector3d position{Eigen::Vector3d::Zero()};
     Eigen::Quaterniond orientation{Eigen::Quaterniond::Identity()};
     Eigen::Vector3d linear_velocity{Eigen::Vector3d::Zero()};
     Eigen::Vector3d angular_velocity{Eigen::Vector3d::Zero()};
+
+    // x, y, z, roll, pitch, yaw
+    Vector6d pose() const;
 };
 
-// Odom ENU translation, ZYX Euler angles, and their rates.
+// Translation in odom, ZYX Euler angles, and their rates.
 struct ControlReference {
     Vector6d position{Vector6d::Zero()};
     Vector6d velocity{Vector6d::Zero()};
     Vector6d acceleration{Vector6d::Zero()};
 };
 
+enum class Feedback {
+    NONE,
+    INTEGRAL,
+    FULL,
+};
+using AxisFeedback = std::array<Feedback, NUM_DOF>;
+
 // Control law partitioning (Craig, "Introduction to Robotics", ch. 9; Fossen 2021, ch. 15):
-//
-//   tau = M a* + D(nu_ref) nu_ref + g_hold(q, q_ref) + w x J w
-//   a*  = a_ref + Kd (nu_ref - nu) + Kp e + I
-//
-// The model part decouples the axes into unit-mass double integrators, so one set of gains gives the same
-// response everywhere. e is the world position error rotated into the body plus the geodesic attitude error; all
-// body FLU. The integrators give up what they add to a command the thrusters cannot produce (achieved()), so they never
-// wind up.
+//   tau = M a* + D(v_ref) v_ref + holding(q, q_ref) + w x J w
+//   a*  = a_ref + Kd (v_ref - v) + Kp e + I
 class MotionController {
    public:
-    // Keep the integrators (accelerations: their force scales with a new mass).
     void set_model(const VehicleModel& model) { model_ = model; }
     void set_gains(const ControlGains& gains) { gains_ = gains; }
+    const VehicleModel& model() const { return model_; }
 
-    // Zeroes the integrators.
     void reset();
-
-    // Drops what the integrators have across the water, gathered against something that held the vehicle.
     void forget_level_forces() { integral_world_.head<2>().setZero(); }
-
-    // Turns the world-frame integrators by `yaw` about z, for when the frame turns (pose reset) but the forces don't.
     void rotate_world(double yaw);
 
-    // Body wrench for this cycle. Inactive axes get feedforward only, integrators frozen; the `held` ones among them
-    // also what their integrators have. While z tracks altitude, state.position.z() is the altitude.
-    Vector6d update(const VehicleState& state, const ControlReference& reference,
-                    const std::array<bool, NUM_DOF>& active, double dt, const std::array<bool, NUM_DOF>& held = {});
-
-    // What the thrusters produced of the last update(); feeds the anti-windup.
+    Vector6d update(const VehicleState& state, const ControlReference& reference, const AxisFeedback& feedback,
+                    double dt);
+    // Anti-windup.
     void achieved(const Vector6d& wrench, double dt);
 
-    // Body axes [m/s^2, rad/s^2].
     Vector6d integral() const;
 
    private:
+    struct BodyReference {
+        Vector6d velocity;
+        Vector6d acceleration;
+        Vector6d position_error;
+        Vector6d velocity_error;
+    };
+    BodyReference in_body(const VehicleState& state, const ControlReference& reference) const;
+    void integrate(const BodyReference& reference, const Vector6d& world_velocity, double dt);
     void clamp_integrals();
 
     VehicleModel model_;
     ControlGains gains_;
-
-    // World axes: buoyancy errors and currents are fixed in the world, so a yaw turn must not rotate them.
+    // Currents and buoyancy stay put in the world when the vehicle turns; what tilts it turns along.
     Eigen::Vector3d integral_world_{Eigen::Vector3d::Zero()};
     Eigen::Vector3d integral_body_rotation_{Eigen::Vector3d::Zero()};
 
-    // Last update(), kept for achieved().
     Vector6d command_{Vector6d::Zero()};
-    std::array<bool, NUM_DOF> active_{};
-    Eigen::Matrix3d rotation_{Eigen::Matrix3d::Identity()};
-    Vector6d position_error_{Vector6d::Zero()};
-    Vector6d velocity_error_{Vector6d::Zero()};
+    AxisFeedback feedback_{};
+    Eigen::Matrix3d body_to_world_{Eigen::Matrix3d::Identity()};
 };
 
-}  // namespace sub_control
-
-#endif  // SUB_CONTROL_CONTROLLER_HPP_
+}

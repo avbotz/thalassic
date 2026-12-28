@@ -28,7 +28,6 @@ find_package(tf2 REQUIRED)
 find_package(tf2_eigen REQUIRED)
 find_package(tf2_ros REQUIRED)
 
-# Thrust and current tables generated from the CSVs, the thrust one the simulator's too.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(THRUST_TABLE_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 add_custom_command(
@@ -39,13 +38,17 @@ add_custom_command(
   DEPENDS scripts/generate_thrust_table data/t200_thrust.csv data/t200_current.csv
   VERBATIM)
 
-# Free of ROS so the unit tests can drive it directly.
 add_library(${PROJECT_NAME}_core STATIC
   src/allocator.cpp
+  src/arming.cpp
   src/controller.cpp
+  src/hindrance.cpp
+  src/odom_frame.cpp
   src/reference_generator.cpp
-  src/safety.cpp
-  src/utils.cpp
+  src/rotations.cpp
+  src/run_marker.cpp
+  src/thruster_curve.cpp
+  src/thrusters.cpp
   ${THRUST_TABLE_DIR}/sub_control/thrust_table.hpp)
 target_include_directories(${PROJECT_NAME}_core PUBLIC include PRIVATE ${THRUST_TABLE_DIR})
 target_link_libraries(${PROJECT_NAME}_core PUBLIC Eigen3::Eigen)
@@ -53,7 +56,11 @@ set_target_properties(${PROJECT_NAME}_core PROPERTIES POSITION_INDEPENDENT_CODE 
 
 generate_parameter_library(${PROJECT_NAME}_parameters src/sub_control_parameters.yaml)
 
-add_library(${PROJECT_NAME}_node SHARED src/sub_control.cpp)
+add_library(${PROJECT_NAME}_node SHARED
+  src/parameters.cpp
+  src/reports.cpp
+  src/state_estimate.cpp
+  src/sub_control.cpp)
 target_link_libraries(${PROJECT_NAME}_node PUBLIC ${PROJECT_NAME}_core ${PROJECT_NAME}_parameters)
 ament_target_dependencies(${PROJECT_NAME}_node PUBLIC rclcpp rclcpp_components rmw sub_control_interfaces
   geometry_msgs nav_msgs sensor_msgs std_msgs std_srvs robot_localization tf2 tf2_eigen tf2_ros diagnostic_msgs
@@ -74,13 +81,11 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_gtest(${PROJECT_NAME}_test test/test_thrust.cpp test/test_motion_math.cpp)
   target_link_libraries(${PROJECT_NAME}_test ${PROJECT_NAME}_core)
-  # OFF: this node and a stack that is running are not to hear each other.
   ament_add_gtest(${PROJECT_NAME}_pool_test
     test/pool.cpp test/test_flight.cpp test/test_stopping.cpp test/test_new_frames.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF
     TIMEOUT 300)
   target_link_libraries(${PROJECT_NAME}_pool_test ${PROJECT_NAME}_node)
-  # The settings that the vehicle flies with, which are in a package that needs this one.
   target_compile_definitions(${PROJECT_NAME}_pool_test PRIVATE
     CONTROL_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/../../sub_bringup/config/control")
   ament_add_pytest_test(identify_model_test test/test_identify_model.py

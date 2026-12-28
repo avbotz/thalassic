@@ -1,13 +1,10 @@
-// What keeps the thrusters off, what stops them, and what must not start them again. Pool::check_laws() watches over
-// all of it in every cycle; here is what sub_control does about it.
+// Pool::check_laws() watches over all of it in every cycle; here is what sub_control does about it.
 
 #include "pool.hpp"
 
 #include <format>
 #include <limits>
 #include <random>
-
-// --- Before it arms
 
 struct Obstacle {
     const char* name;
@@ -28,7 +25,6 @@ INSTANTIATE_TEST_SUITE_P(All, Obstacles,
                                                     [](Pool& p) { p.sensors.depth = true; }, "depth"},
                                            Obstacle{"UnsureOfItsDepth", [](Pool& p) { p.unsure_of_depth = true; },
                                                     [](Pool& p) { p.unsure_of_depth = false; }, "depth"},
-                                           // A stack that is started with the switch out must not drive off.
                                            Obstacle{"ReleasedBeforeItStarted",
                                                     [](Pool& p) {
                                                         p.stop_node();
@@ -59,24 +55,22 @@ TEST_P(Obstacles, KeepItFromArmingAndItSaysSoAndArmsOnceTheyAreGone) {
     EXPECT_TRUE(until([this] { return pushing(); }, 1.0));
 }
 
-// --- In flight
-
 TEST_F(Pool, AKillStopsItInWhateverItDoesAndEndsTheRun) {
     const std::vector<std::function<void()>> doing = {
-        [] {},  // holding its place
+        [] {},
         [this] {
             go({4.0, 0.0, -1.5, 0.0});
             fly(3.0);
-        },  // on its way
+        },
         [this] {
             go({0.0, 0.0, -1.0, 3.0});
             fly(1.0);
-        },                                              // turning
-        [this] { EXPECT_TRUE(ask_for_pose_reset()); },  // its frame is being moved
+        },
+        [this] { EXPECT_TRUE(ask_for_pose_reset()); },
         [this] {
             sensors.imu = false;
             fly(2.0);
-        },  // in the failsafe
+        },
     };
     for (std::size_t k = 0; k < doing.size(); ++k) {
         SCOPED_TRACE(k);
@@ -89,7 +83,6 @@ TEST_F(Pool, AKillStopsItInWhateverItDoesAndEndsTheRun) {
         EXPECT_FALSE(armed);
         sensors = {};
         fly(2.0);
-        // It has drifted, and is let go again: that is the new origin, and the old run's target is forgotten.
         const std::size_t before = resets.size();
         kill(false);
         ASSERT_TRUE(until([&] { return resets.size() > before; }));
@@ -103,7 +96,7 @@ TEST_F(Pool, AKillStopsItInWhateverItDoesAndEndsTheRun) {
 struct Loss {
     const char* name;
     void (*sensors)(Pool&);
-    double stops_after;  // [s], or infinity: it does not
+    double stops_after;  // [s]
     const char* says;
     friend void PrintTo(const Loss& loss, std::ostream* out) { *out << loss.name; }
 };
@@ -144,7 +137,7 @@ TEST_P(Losses, StopItOnlyIfItCannotDoWithoutAndItGoesOnOnceTheyAreBack) {
     EXPECT_TRUE(says("sensors", loss.says)) << diagnostics["sensors"];
     sensors = {};
     fly(20.0);
-    EXPECT_LT(distance(target), 0.05 + drift());  // which a DVL that is back cannot take away
+    EXPECT_LT(distance(target), 0.05 + drift());
     EXPECT_LT(drift(), 1.0);
     EXPECT_EQ(diagnostics["sensors"], "all fresh");
 }
@@ -160,11 +153,9 @@ TEST_F(Pool, FloatsUpOnceNothingTellsItsDepth) {
 
 TEST_F(Pool, IgnoresWhatIsNoMeasurement) {
     release_at_depth(1.0);
-    garbled = true;  // every other message has a NaN or no orientation in it
+    garbled = true;
     EXPECT_LT(most(5.0, [&] { return distance({0.0, 0.0, -1.0, 0.0}); }), 0.05);
 }
-
-// --- Commands
 
 TEST_F(Pool, RejectsWhatMakesNoSenseAndGoesOnWithWhatItHad) {
     release_at_depth(1.0);
@@ -200,7 +191,7 @@ TEST_F(Pool, RejectsWhatMakesNoSenseAndGoesOnWithWhatItHad) {
 
 TEST_F(Pool, OnceLetGoOnlyACommandToMoveStartsIt) {
     release_at_depth(1.0);
-    MotionSetpoint half;  // of the axes, then the others
+    MotionSetpoint half;
     half.mode = {EFFORT, EFFORT, EFFORT, KEEP, KEEP, KEEP};
     MotionSetpoint rest;
     rest.mode = {KEEP, KEEP, KEEP, EFFORT, EFFORT, EFFORT};
@@ -217,7 +208,6 @@ TEST_F(Pool, OnceLetGoOnlyACommandToMoveStartsIt) {
         fly(DT);
         EXPECT_TRUE(status.let_go);
         EXPECT_TRUE(still(2.0));
-        // A mission's last words come late, a joystick is at rest, a sensor comes and goes.
         MotionSetpoint stop;
         stop.mode = {HOLD, HOLD, HOLD, POSITION, POSITION, HOLD};
         send(stop);
@@ -234,18 +224,14 @@ TEST_F(Pool, OnceLetGoOnlyACommandToMoveStartsIt) {
     EXPECT_TRUE(until([this] { return pushing() && !status.let_go; }, 1.0));
 }
 
-// --- Something in the way
-
 TEST_F(Pool, DoesNotDreamItselfThroughAWall) {
     release_at_depth(1.0);
     hull.wall = 1.5;
     go({5.0, 0.0, -1.0, 0.0});
     ASSERT_TRUE(until([this] { return says("sensors", "something holds the vehicle"); }, 20.0));
-    // Without the DVL the estimate goes by what sub_control says, and would walk on.
     sensors.dvl = false;
     fly(8.0);
     EXPECT_LT(drift(), 0.4);
-    // Sent back, it is off at once, and nothing of what pressed it there holds it.
     go({0.0, 0.0, -1.0, 0.0});
     fly(5.0);
     EXPECT_LT(place().x, 1.1);
@@ -255,9 +241,6 @@ TEST_F(Pool, DoesNotDreamItselfThroughAWall) {
     EXPECT_EQ(diagnostics["sensors"], "all fresh");
 }
 
-// --- Anything
-
-// Whatever happens in whatever order, the laws hold, and once all is well it flies.
 class Chaos : public Pool, public ::testing::WithParamInterface<unsigned> {};
 
 INSTANTIATE_TEST_SUITE_P(Seeds, Chaos, ::testing::Range(0U, 12U));

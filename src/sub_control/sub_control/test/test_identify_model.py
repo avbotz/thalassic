@@ -1,5 +1,3 @@
-"""identify_model, with a hull whose model is known in place of sub_control and the vehicle."""
-
 import importlib.machinery
 import importlib.util
 import re
@@ -19,19 +17,16 @@ from rosgraph_msgs.msg import Clock
 from sub_control_interfaces.msg import ControllerStatus, MotionSetpoint
 
 SCRIPT = str(Path(__file__).parents[1] / "scripts" / "identify_model")
-DT = 0.04  # [s] of the pool's time
-# x, y, z, roll, pitch, yaw
+DT = 0.04  # [s]
 MASS = np.array([82.0, 95.0, 140.0, 7.0, 9.0, 8.0])  # [kg, kg m^2]
 LINEAR = np.array([25.0, 32.0, 70.0, 5.0, 6.0, 4.0])
 QUADRATIC = np.array([120.0, 150.0, 90.0, 0.0, 0.0, 6.0])
 NET_BUOYANCY = 12.0  # [N]
-RIGHTING = 30.0  # [N m] per radian
+RIGHTING = 30.0  # [N m]
 LAG = 0.15  # [s] between a command and its thrust, as the script takes it to be
 
 
 class Pool:
-    """Each axis on its own. An axis that is not in EFFORT is brought back to where it should be."""
-
     def __init__(self):
         self.asked: list[MotionSetpoint] = []
         self.thrusts: list[np.ndarray] = []
@@ -66,7 +61,6 @@ class Pool:
         odometry.header.stamp = stamp
         at, turned = odometry.pose.pose.position, odometry.pose.pose.orientation
         at.x, at.y, at.z = self.position[:3]
-        # Turned about one axis at a time, by little
         turned.x, turned.y, turned.z = np.sin(self.position[3:] / 2)
         turned.w = float(np.sqrt(1 - np.sum(np.sin(self.position[3:] / 2) ** 2)))
         twist = odometry.twist.twist
@@ -92,7 +86,6 @@ def script():
 
 @pytest.fixture
 def flying(script):
-    """Runs identify_model in the pool: a function that lets time pass until something is so."""
     pool = Pool()
     identifier = script.Identifier()
     identifier.set_parameters(
@@ -134,7 +127,6 @@ def test_finds_the_model_of_the_hull_it_is_given(flying, capsys):
     }
     np.testing.assert_allclose(found["mass"] + found["inertia"], MASS, rtol=0.05)
     np.testing.assert_allclose(found["net_buoyancy"], NET_BUOYANCY, atol=0.5)
-    # What it pushes the hull up to, by the drag that it found and by the real one
     for axis, speed in enumerate([0.5, 0.4, 0.15, 0.2, 0.2, 0.8]):
         by_model = found["linear"][axis] * speed + found["quadratic"][axis] * speed**2
         assert by_model == pytest.approx(LINEAR[axis] * speed + QUADRATIC[axis] * speed**2, rel=0.2)
@@ -146,7 +138,6 @@ def test_finds_the_model_of_the_hull_it_is_given(flying, capsys):
     "stopped", [{"killed": True}, {"armed": True, "let_go": True}], ids=["killed", "let go"]
 )
 def test_what_was_stopped_is_not_started_again(flying, stopped):
-    # Let go until its first command, which is what sub_control says since the release
     assert flying.until(lambda: flying.asked, armed=True, let_go=True), "it never set out"
     assert not flying.until(lambda: flying.ended, limit=0.3, armed=True)
     assert flying.until(lambda: flying.ended, **stopped) and flying.ended == ["stopped"]

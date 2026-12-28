@@ -1,5 +1,3 @@
-// The hull goes where sub_control is told to take it, although it is not quite what gains.yaml says.
-
 #include "pool.hpp"
 
 struct Trip {
@@ -29,7 +27,7 @@ TEST_P(Trips, GoStraightAndLevelAndStayThere) {
 
     go(target, trip.speed);
     ASSERT_TRUE(accepted());
-    double aside = 0.0;    // [m] of the straight line
+    double aside = 0.0;    // [m]
     double fastest = 0.0;  // [m/s]
     double tilted = 0.0;
     double took = 0.0;
@@ -50,14 +48,12 @@ TEST_P(Trips, GoStraightAndLevelAndStayThere) {
     EXPECT_LT(aside, 0.1);
     EXPECT_LT(tilted, 5.0 * DEG);
     EXPECT_LT(fastest, 1.15 * 0.4 * pace) << "faster than gains.yaml's trajectory lets it";
-    // And it stays there, which control/error says as well.
     EXPECT_LT(most(10.0, [&] { return distance(target); }), 0.07);
     EXPECT_LT(distance(target), 0.02);
     EXPECT_NEAR(std::hypot(error.pos_error[0], error.pos_error[1], error.pos_error[2]), distance(target), 0.01);
     EXPECT_LT(std::fabs(error.att_error[2]), 1.0 * DEG);
 }
 
-// However it lies in the pool when it is released, that is straight ahead from then on.
 TEST_F(Pool, FliesTheSamePathWhateverItsHeadingAtTheRelease) {
     std::vector<Target> first;
     for (const double heading : {0.0, 1.3, 3.0, -2.2}) {
@@ -87,7 +83,7 @@ TEST_F(Pool, FliesTheSamePathWhateverItsHeadingAtTheRelease) {
 struct Pace {
     const char* name;
     std::uint8_t frame;
-    double x, y;            // asked for [m/s]
+    double x, y;
     double odom_x, odom_y;  // what comes of it, at a yaw of 90 degrees
     friend void PrintTo(const Pace& pace, std::ostream* out) { *out << pace.name; }
 };
@@ -113,7 +109,7 @@ TEST_P(Paces, AreKeptWithDepthAndHeadingUntilNobodyAsksAnyMore) {
     stream.velocity[Y] = pace.y;
     stream.velocity_frame = pace.frame;
     stream.timeout = 0.5;
-    for (int k = 0; k < 40; ++k) {  // for longer than the timeout
+    for (int k = 0; k < 40; ++k) {
         send(stream);
         ASSERT_TRUE(accepted());
         fly(0.2);
@@ -129,7 +125,6 @@ TEST_P(Paces, AreKeptWithDepthAndHeadingUntilNobodyAsksAnyMore) {
     EXPECT_NEAR(place().z, -1.5, 0.03);
     EXPECT_NEAR(place().yaw, std::numbers::pi / 2, 2.0 * DEG);
 
-    // The stream breaks off: it comes to rest, without going back for where it was when it did.
     fly(6.0);
     const Target rest = place();
     EXPECT_LT(most(5.0, [&] { return distance(rest); }), 0.03);
@@ -151,7 +146,6 @@ TEST_F(Pool, StaysInACurrentAndOnceItIsOver) {
     EXPECT_LT(distance(here), 0.03);
 }
 
-// As the mission asks for a barrel roll or a look down, on a hull that somebody has trimmed badly.
 TEST_F(Pool, TiltsAsItIsAskedToAndLevelsAgain) {
     hull.center_of_buoyancy = {0.015, -0.015, 0.15};
     release_at_depth(1.5);
@@ -167,7 +161,6 @@ TEST_F(Pool, TiltsAsItIsAskedToAndLevelsAgain) {
     }
 }
 
-// gains.yaml promises this of its gains for as long as nobody has measured the hull.
 TEST_F(Pool, HoldsStillWhateverTheHullWeighs) {
     for (const Eigen::Vector3d& mass : {Eigen::Vector3d(50, 60, 70), Eigen::Vector3d(88, 88, 237)}) {
         hull = {};
@@ -190,7 +183,7 @@ TEST_F(Pool, StaysBelowTheSurfaceUnlessItIsToSurface) {
         fly(8.0);
         return z;
     };
-    constexpr double MIN_DEPTH = 0.5;  // vehicle.yaml's
+    constexpr double MIN_DEPTH = 0.5;
     MotionSetpoint up = to({0.0, 0.0, 0.0, 0.0});
     EXPECT_NEAR(highest(up), -MIN_DEPTH, 0.03);
     MotionSetpoint climb;
@@ -213,7 +206,6 @@ TEST_F(Pool, FollowsTheBottomAndKeepsItsDepthOnceItCannotSeeThat) {
     fly(12.0);
     EXPECT_TRUE(error.altitude);
     EXPECT_NEAR(hull.state.position.z(), bottom + 1.5, 0.03);
-    // A slope
     EXPECT_LT(most(20.0,
                    [&] {
                        bottom += 0.03 * DT;
@@ -233,7 +225,6 @@ TEST_F(Pool, PushesAsHardAsItIsToldAndHoldsTheRest) {
     push.effort[X] = 25.0;
     send(push);
     fly(10.0);
-    // Where its drag is as large as that
     const double v = hull.state.linear_velocity.x();
     EXPECT_NEAR(hull.linear_drag[X] * v + hull.quadratic_drag[X] * v * v, 25.0, 1.5);
     EXPECT_NEAR(hull.state.position.z(), -1.0, 0.03);
@@ -242,8 +233,8 @@ TEST_F(Pool, PushesAsHardAsItIsToldAndHoldsTheRest) {
 
 struct Failure {
     std::vector<int> dead;
-    bool travels;  // it can still go anywhere
-    double tilt;   // [deg] that is all right on the way
+    bool travels;
+    double tilt;  // [deg] that is all right on the way
     friend void PrintTo(const Failure& failure, std::ostream* out) { *out << ::testing::PrintToString(failure.dead); }
 };
 
@@ -290,7 +281,7 @@ TEST_P(DeadThrusters, AreFlownAround) {
 TEST_F(Pool, ADeadThrusterThatNobodyHasNoticedDoesNotSinkIt) {
     release_at_depth(1.0);
     const Target here = place();
-    for (const int t : {0, 3, 4, 6}) {  // two that lift and two that drive
+    for (const int t : {0, 3, 4, 6}) {
         break_thruster(t, true, false);
         EXPECT_LT(most(20.0, [&] { return tilt(); }), 15.0 * DEG) << t;
         EXPECT_LT(distance(here), 0.1) << t;
@@ -311,7 +302,7 @@ TEST_F(Pool, GivesUpSpeedAndNotDepthWhenThereIsLittleCurrent) {
         deeper = std::max(deeper, std::fabs(hull.state.position.z() + 1.0));
         double sum = 0.0;
         for (int t = 0; t < NUM_THRUSTERS; ++t) {
-            sum += thruster_current(status.thruster_command[t], marlin_thrusters()[t].reversed);
+            sum += ThrusterCurve::current(status.thruster_command[t], marlin_thrusters()[t].reversed);
         }
         return status.current_limited ? sum : 0.0;
     });

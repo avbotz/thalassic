@@ -1,22 +1,20 @@
 /**:
   ros__parameters:
-    thruster_voltage: 16.0  # V, as sub_sim's render_robot_scenario gives the simulator's thrusters
+    thruster_voltage: 16.0  # V, the simulator's battery
 
-    # [x, y, z, roll, pitch, yaw], base_link FLU (REP-103).
-    # Identified from the simulator (identify_model), which does not read this.
+    # By identify_model in the simulator. Units as in gains.yaml.
     model:
-      mass: [125.3, 119.2, 278.0]     # kg, rigid body + added, x y z
-      inertia: [11.88, 17.23, 11.98]  # kg m^2, rigid body + added, roll pitch yaw
+      mass: [125.3, 119.2, 278.0]  # [kg]
+      inertia: [11.88, 17.23, 11.98]  # [kg m^2]
       restoring:
-        net_buoyancy: 20.8                           # N, buoyancy - weight (+ floats)
-        buoyancy: 389.7                              # N, for the righting moment
-        center_of_gravity: [0.0, 0.0, 0.08]          # m
-        center_of_buoyancy: [0.0004, 0.0001, 0.2212] # m, above CG or there's no righting moment
-      drag:  # force opposes motion: F = -(linear*v + quadratic*|v|*v)
-        linear: [10.41, 8.27, 82.62, 0.0, 0.44, 0.0]     # N/(m/s), N m/(rad/s)
-        quadratic: [240.5, 202.0, 0.0, 0.0, 0.0, 3.89]   # N/(m/s)^2, N m/(rad/s)^2
+        net_buoyancy: 20.8  # [N]
+        buoyancy: 389.7  # [N]
+        center_of_gravity: [0.0, 0.0, 0.08]  # [m]
+        center_of_buoyancy: [0.0004, 0.0001, 0.2212]  # [m]
+      drag:
+        linear: [10.41, 8.27, 82.62, 0.0, 0.44, 0.0]  # [N/(m/s)]
+        quadratic: [240.5, 202.0, 0.0, 0.0, 0.0, 3.89]  # [N/(m/s)^2]
 
-    # [max velocity, max acceleration, max jerk]
     trajectory:
       horizontal: [0.55, 0.3, 1.5]
       vertical: [0.45, 0.3, 1.2]
@@ -25,7 +23,6 @@
       yaw: [1.5, 1.5, 5.0]
 
     gains:
-      # 0.6 rad/s: at 0.8 a DVL that is 0.2 s late rocks the vehicle as it holds, and throws it 30 cm off in a fast spin.
       x:     {kp: 1.08, ki: 0.216, kd: 1.8}
       y:     {kp: 1.08, ki: 0.216, kd: 1.8}
       z:     {kp: 3.0,  ki: 1.0,   kd: 3.0}
@@ -35,9 +32,9 @@
 
     allocation:
       power_limit: 1.0
-      axis_weights: [1.0, 1.0, 100.0, 450.0, 450.0, 10.0]  # per N and N m: the verticals' lever is 0.22 m
+      axis_weights: [1.0, 1.0, 100.0, 450.0, 450.0, 10.0]
 
-    # In place of vehicle.yaml's: stamps are the simulator's clock's, and a laptop is slower to start a node again.
+    # In place of vehicle.yaml's, for the simulator's clock and a slower computer
     safety:
-      resume_after_crash: 5.0  # s
-      max_stamp_lead: 0.25     # s
+      resume_after_crash: 5.0  # [s]
+      max_stamp_lead: 0.25  # [s]

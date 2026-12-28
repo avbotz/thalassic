@@ -1,37 +1,30 @@
 /**:
   ros__parameters:
-    print_diagnostics: true  # on /diagnostics
+    print_diagnostics: true
+    frequency: 50.0  # [Hz]
+    sensor_timeout: 0.50  # [s]: the DVL can be as slow as 4 Hz
 
-    frequency: 50.0  # sub_control's rate
-    sensor_timeout: 0.50  # the DVL can be as slow as 4 Hz
-
-    # x, y, z, roll, pitch, yaw, vx, vy, vz, vroll, vpitch, vyaw, ax, ay, az.
-    # z and velocity start unknown: sub_control reads their variance as whether they are measured.
+    # x, y, z, roll, pitch, yaw, vx, vy, vz, vroll, vpitch, vyaw, ax, ay, az
+    # z and velocity start unknown: sub_control takes a small variance for measured.
     initial_estimate_covariance: [1e-9, 1e-9, 1.0, 1e-9, 1e-9, 1e-9, 1.0, 1.0, 1.0, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9]
-    # Added per second. How fast z and the x/y velocity grow while their sensors' readings are rejected is what
-    # sub_control's safety.depth and safety.dvl limits time.
-    # - z: small, so that the DVL's vertical velocity carries depth for minutes when the pressure sensor is lost.
-    # - yaw: small, as the IMU's heading and its gyro agree. How fast imu0's gate opens, below.
-    # - yaw rate: as fast as a turn begins and ends, so that the heading after a second without the IMU is believed at once.
-    # - accelerations: known (control, below), not estimated. Estimated ones ran on through a DVL dropout.
+    # Added per second. z's and the x/y velocity's set how soon sub_control notices that a sensor is gone.
+    # The accelerations are control's, below: estimated ones ran on through a DVL dropout.
     process_noise_covariance: [1e-3, 1e-3, 1e-4, 0.03, 0.03, 2e-6, 0.025, 0.025, 0.04, 0.01, 0.01, 0.3, 1e-6, 1e-6, 1e-6]
 
-    # What x, y and z do until the next DVL velocity, or without one: what sub_control is asking of the thrusters, not what
-    # they last did. control/expected_velocity, v' = gain (control - v).
+    # Between DVL velocities x, y and z follow control/expected_velocity: v' = gain (control - v)
     use_control: true
     stamped_control: true
-    control_timeout: 0.2  # s; then it coasts to a stop
+    control_timeout: 0.2  # [s]
     control_config: [true, true, true, false, false, false]  # vx, vy, vz, vroll, vpitch, vyaw
-    acceleration_gains: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]   # 1/s, as EKF_ACCELERATION_GAIN in sub_control.cpp
-    acceleration_limits: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]  # m/s^2, rad/s^2
+    acceleration_gains: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]  # [1/s], sub_control's ekf_acceleration_gain
+    acceleration_limits: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]  # [m/s^2]
     deceleration_gains: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     deceleration_limits: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
 
     # The DVL's velocity arrives 0.1-0.2 s after its stamp.
     smooth_lagged_data: true
-    history_length: 1.0 # s
+    history_length: 1.0  # [s]
 
-    # Use relative measurements for yaw
     imu0: imu/data
     imu0_config: [false, false, false,
                   false, false, true,
@@ -40,12 +33,11 @@
                   false, false, false]
     imu0_relative: true
     imu0_queue_size: 10
-    # Mahalanobis distance: some 10 degrees at once, and any heading that stays for 5 s. The driver carries it on over a
-    # restart of the module, so only a line that lost digits is that wrong, once. With a gate of 5, which is 0.05 degrees, a
-    # vehicle that had hit something hard went by the gyro alone for minutes, up to 50 degrees off.
+    # Mahalanobis distance: some 10 degrees at once. At 5 a hard knock left the heading to the gyro for minutes, up to
+    # 50
+    # degrees off.
     imu0_pose_rejection_threshold: 1000.0
 
-    # Use absolute measurements for roll and pitch
     imu1: imu/data
     imu1_config: [false, false, false,
                   true, true, false,
@@ -60,10 +52,10 @@
                     true, true, true,
                     false, false, false,
                     false, false, false]
-    # Mahalanobis distance, some 0.9 m/s: a vehicle that a pole stops gets in, nonsense does not.
+    # Mahalanobis distance, some 0.9 m/s: a vehicle that a pole stops is within it.
     twist0_rejection_threshold: 10.0
 
-    # While the DVL is silent, what sub_control expects of x and y stands in for it.
+    # In place of a DVL that is silent
     twist1: control/reckoned_velocity
     twist1_config: [false, false, false,
                     false, false, false,
@@ -78,6 +70,5 @@
                    false, false, false,
                    false, false, false]
     odom0_queue_size: 10
-    # About 1 m: only nonsense. z is so sure of itself between readings that a tighter gate would lock depth out after a
-    # false vertical velocity.
-    odom0_pose_rejection_threshold: 50.0  # Mahalanobis distance
+    # Mahalanobis distance, about 1 m: a tighter gate would lock depth out after one false vertical velocity.
+    odom0_pose_rejection_threshold: 50.0
