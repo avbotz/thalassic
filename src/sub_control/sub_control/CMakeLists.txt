@@ -15,6 +15,7 @@ find_package(diagnostic_msgs REQUIRED)
 find_package(diagnostic_updater REQUIRED)
 find_package(generate_parameter_library REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(lifecycle_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
 find_package(rmw REQUIRED)
@@ -61,13 +62,18 @@ add_library(${PROJECT_NAME}_node SHARED
   src/reports.cpp
   src/state_estimate.cpp
   src/sub_control.cpp)
-target_link_libraries(${PROJECT_NAME}_node PUBLIC ${PROJECT_NAME}_core ${PROJECT_NAME}_parameters)
-ament_target_dependencies(${PROJECT_NAME}_node PUBLIC rclcpp rclcpp_components rmw sub_control_interfaces
-  geometry_msgs nav_msgs sensor_msgs std_msgs std_srvs robot_localization tf2 tf2_eigen tf2_ros diagnostic_msgs
-  diagnostic_updater)
+target_link_libraries(${PROJECT_NAME}_node PUBLIC ${PROJECT_NAME}_core ${PROJECT_NAME}_parameters
+  diagnostic_msgs::diagnostic_msgs diagnostic_updater::diagnostic_updater geometry_msgs::geometry_msgs
+  nav_msgs::nav_msgs rclcpp::rclcpp rclcpp_components::component rmw::rmw robot_localization::robot_localization
+  sensor_msgs::sensor_msgs std_msgs::std_msgs std_srvs::std_srvs sub_control_interfaces::sub_control_interfaces
+  tf2::tf2 tf2_eigen::tf2_eigen tf2_ros::tf2_ros)
 
 rclcpp_components_register_node(${PROJECT_NAME}_node
   PLUGIN "sub_control::SubControl" EXECUTABLE ${PROJECT_NAME})
+
+add_executable(ekf_node src/ekf_node.cpp)
+target_link_libraries(ekf_node lifecycle_msgs::lifecycle_msgs rclcpp::rclcpp robot_localization::rl_lib)
+install(TARGETS ekf_node DESTINATION lib/${PROJECT_NAME})
 
 install(TARGETS ${PROJECT_NAME}_node
   ARCHIVE DESTINATION lib

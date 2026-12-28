@@ -4,8 +4,8 @@
     "build/sub_description",
     "build/sub_sim",
     "build/sub_vision",
-    "install/lib/python3.12/site-packages",
-    ".pixi/envs/default/lib/python3.12/site-packages"
+    "install/lib/python3.14/site-packages",
+    ".pixi/envs/default/lib/python3.14/site-packages"
   ],
   "include": [
     "src"

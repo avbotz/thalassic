@@ -101,6 +101,7 @@ def test_the_vehicle_starts_everything_with_its_settings(launch):
 
     ekf = nodes["/marlin_v3/ekf_filter_node"]
     assert ekf["odom_frame"] == ekf["world_frame"] == "marlin_v3/odom"
+    assert ekf["base_link_frame"] == ekf["base_link_frame_output"] == "marlin_v3/base_link"
     control = nodes["/marlin_v3/sub_control"]
     assert control["gains.x.kp"] == read_parameters(CONFIG / "control/gains.yaml")["gains.x.kp"]
     assert [*control["thruster_names"]] == [t.name for t in load_vehicle().thrusters]

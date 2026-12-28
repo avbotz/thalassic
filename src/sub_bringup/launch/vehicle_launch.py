@@ -16,7 +16,7 @@ def generate_launch_description():
     front_camera, down_camera = vehicle.devices["front_camera"], vehicle.devices["down_camera"]
     share = FindPackageShare("sub_bringup")
     devices = share / "config" / "devices"
-    camera_environment = {"FASTRTPS_DEFAULT_PROFILES_FILE": share / "config" / "camera_fastdds.xml"}
+    camera_environment = {"FASTDDS_DEFAULT_PROFILES_FILE": share / "config" / "camera_fastdds.xml"}
 
     def calibration_url(camera: str) -> str:
         """Empty if it is not calibrated: sub_vision then goes by its field of view."""

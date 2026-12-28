@@ -51,20 +51,20 @@ add_library(mission_core STATIC
 )
 target_include_directories(mission_core PUBLIC include)
 target_link_libraries(mission_core PRIVATE nlohmann_json::nlohmann_json)
-ament_target_dependencies(mission_core PUBLIC
-    "rclcpp"
-    "rmw"
-    "ament_index_cpp"
-    "behaviortree_cpp"
-    "nav_msgs"
-    "std_msgs"
-    "sub_control_interfaces"
-    "sub_driver_interfaces"
-    "sub_mission_interfaces"
-    "sub_vision_interfaces"
-    "tf2"
-    "tf2_geometry_msgs"
-    "tf2_ros"
+target_link_libraries(mission_core PUBLIC
+    rclcpp::rclcpp
+    rmw::rmw
+    ament_index_cpp::ament_index_cpp
+    behaviortree_cpp::behaviortree_cpp
+    nav_msgs::nav_msgs
+    std_msgs::std_msgs
+    sub_control_interfaces::sub_control_interfaces
+    sub_driver_interfaces::sub_driver_interfaces
+    sub_mission_interfaces::sub_mission_interfaces
+    sub_vision_interfaces::sub_vision_interfaces
+    tf2::tf2
+    tf2_geometry_msgs::tf2_geometry_msgs
+    tf2_ros::tf2_ros
 )
 
 add_executable(mission src/main.cpp)

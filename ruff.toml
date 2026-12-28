@@ -1,5 +1,5 @@
 line-length = 100
-target-version = "py312"  # Ubuntu 24.04's, as on the Jetson
+target-version = "py314"
 
 extend-exclude = [
     "src/sub_sim/stonefish_ros2",
@@ -14,7 +14,7 @@ select = [
     "E",    # pycodestyle errors
     "W",    # pycodestyle warnings
     "I",    # import ordering
-    "UP",   # constructs that are obsolete on 3.12
+    "UP",   # constructs that are obsolete on 3.14
     "B",    # bugbear: mutable defaults, loop-variable capture, ...
     "C4",   # comprehension rewrites
     "RUF",  # ruff's own checks

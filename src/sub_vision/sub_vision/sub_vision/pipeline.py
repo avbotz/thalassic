@@ -146,7 +146,7 @@ class Pipeline:
                 left_out = sum(_left_out(t) for t in tracks if t not in some)
                 for crates in self._crates_as_far_apart_as(some):
                     arts = [self._crates[i].art for i in crates]
-                    misread = sum(map(_misread, some, arts))
+                    misread = sum(map(_misread, some, arts, strict=True))
                     yield _Way(left_out + misread, some, crates)
 
     def _crates_as_far_apart_as(self, tracks: tuple[Track, ...]) -> Iterator[tuple[int, ...]]:

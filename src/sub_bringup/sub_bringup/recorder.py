@@ -25,10 +25,10 @@ CLOSING_TIME = 8.0  # [s], less than the 10 s after which launch kills this node
 class Recorder(Node):
     def __init__(self):
         super().__init__("recorder")
+        self.process: subprocess.Popen | None = None
         self.declare_parameter("record", False)
         BAGS.mkdir(exist_ok=True)
         self.exclude_regex = self.declare_parameter("exclude_regex", "").value
-        self.process: subprocess.Popen | None = None
         self.bag = Path()
         self.uncommitted = ""
         self.killed = True

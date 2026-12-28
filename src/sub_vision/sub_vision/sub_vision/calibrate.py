@@ -48,7 +48,7 @@ def read_images(bag: Path, camera: str) -> Iterator[np.ndarray]:
     reader.set_filter(rosbag2_py.StorageFilter(topics=list(types)))
     bridge, due = CvBridge(), 0
     while reader.has_next():
-        name, data, stamp = reader.read_next()
+        name, data, stamp, _ = reader.read_next_ext()
         if stamp < due:
             continue
         due = stamp + IMAGE_INTERVAL

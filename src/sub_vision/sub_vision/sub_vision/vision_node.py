@@ -8,7 +8,7 @@ import threading
 import time
 import traceback
 from datetime import datetime
-from functools import partial
+from functools import partial, wraps
 from pathlib import Path
 
 import numpy as np
@@ -56,6 +56,7 @@ class VisionNode(Node):
 
     def __init__(self, **options):
         super().__init__("sub_vision", **options)
+        self._worker: threading.Thread | None = None
         self._game = load_game(self._fixed("game", DEFAULT_GAME))
         self._maps_dir = workspace_path(self._fixed("maps_dir", "maps"))
         model_dir = workspace_path(self._fixed("model_dir", "weights"))
@@ -107,7 +108,7 @@ class VisionNode(Node):
         for spec in config.networks:
             try:
                 networks.append(
-                    Network(spec, model_dir, device, config.providers, self.get_logger().warn)
+                    Network(spec, model_dir, device, config.providers, self.get_logger().warning)
                 )
             except FileNotFoundError as error:
                 missing.append(spec.file)
@@ -162,6 +163,7 @@ class VisionNode(Node):
     def _guarded(self, callback):
         """An exception would end the node, or the worker's thread."""
 
+        @wraps(callback)  # rclpy looks at a callback's parameters
         def guarded(*args):
             try:
                 callback(*args)
@@ -248,7 +250,7 @@ class VisionNode(Node):
         if saved.success:
             log.info(saved.message)
         else:
-            log.warn(saved.message)
+            log.warning(saved.message)
 
     def _write_map(self) -> Path:
         with self._lock:
@@ -267,7 +269,7 @@ class VisionNode(Node):
         with self._lock:
             unknown = self._schedule.focus_on(msg.props)
         if unknown:
-            self.get_logger().warn(f"vision/focus names no prop of the game: {unknown}")
+            self.get_logger().warning(f"vision/focus names no prop of the game: {unknown}")
 
     def _on_altitude(self, msg: Range) -> None:
         if not msg.min_range <= msg.range <= msg.max_range:
@@ -284,6 +286,9 @@ class VisionNode(Node):
             self._perception.heard_dvl(Time.from_msg(msg.header.stamp).nanoseconds * 1e-9)
 
     def _on_timer(self) -> None:
+        if not self._worker.is_alive():
+            self.context.try_shutdown()  # launch starts it again, with its networks
+            return
         if self._perception.map_refuted and self._reported is not self._perception:
             self._reported = self._perception
             self.get_logger().error(f"{WRONG_MAP}: going on without it")
@@ -299,15 +304,16 @@ class VisionNode(Node):
         look_at_next = self._guarded(self._look_at_next)
         while not self._arrivals.is_stopped and self.context.ok():
             look_at_next()
-            self._end_if_broken()
+            if self._is_broken():
+                return
 
-    def _end_if_broken(self) -> None:
-        """Launch starts it again, with its networks."""
+    def _is_broken(self) -> bool:
         for network in self._networks:
             if network.failures_in_a_row >= MAX_FAILURES_IN_A_ROW:
                 failed = f"{network.name} failed {network.failures_in_a_row} times in a row"
                 self.get_logger().fatal(f"giving up, {failed}: {network.error}")
-                self.context.try_shutdown()
+                return True
+        return False
 
     def _look_at_next(self) -> None:
         began = time.monotonic()
@@ -404,12 +410,16 @@ class VisionNode(Node):
         self._props_pub.publish(prop_array(self._odom_frame, self._props))
 
     def destroy_node(self) -> None:
+        if self._worker is not None:
+            self._stop_looking()
+        super().destroy_node()
+
+    def _stop_looking(self) -> None:
         self._arrivals.stop()
         self._worker.join(timeout=10.0)
         if not self._worker.is_alive():
             for network in self._networks:
                 network.close()
-        super().destroy_node()
 
 
 def main():

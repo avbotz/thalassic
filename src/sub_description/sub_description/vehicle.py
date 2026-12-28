@@ -17,11 +17,11 @@ class Transform:
     M: np.ndarray
 
     @staticmethod
-    def identity() -> "Transform":
+    def identity() -> Transform:
         return Transform(np.identity(4))
 
     @staticmethod
-    def from_xyz_rpy(xyz: Vec3, rpy: Vec3) -> "Transform":
+    def from_xyz_rpy(xyz: Vec3, rpy: Vec3) -> Transform:
         """Fixed-axis R = Rz(yaw) Ry(pitch) Rx(roll), as URDF and Stonefish."""
         M = tft.euler_matrix(*rpy, axes="sxyz")
         M[:3, 3] = xyz
@@ -44,10 +44,10 @@ class Transform:
     def rotate(self, v: Vec3) -> Vec3:
         return tuple((self.M[:3, :3] @ v).tolist())
 
-    def __matmul__(self, other: "Transform") -> "Transform":
+    def __matmul__(self, other: Transform) -> Transform:
         return Transform(self.M @ other.M)
 
-    def inverse(self) -> "Transform":
+    def inverse(self) -> Transform:
         return Transform(tft.inverse_matrix(self.M))
 
 
@@ -160,7 +160,7 @@ class Vehicle:
         }
 
     @classmethod
-    def from_yaml(cls, name: str, description: dict[str, Any], directory: Path) -> "Vehicle":
+    def from_yaml(cls, name: str, description: dict[str, Any], directory: Path) -> Vehicle:
         def frame(f: str) -> str:
             return f"{name}/{f}"
 
@@ -223,7 +223,7 @@ class Vehicle:
         return vehicle
 
     @classmethod
-    def from_file(cls, path: Path) -> "Vehicle":
+    def from_file(cls, path: Path) -> Vehicle:
         path = Path(path)
         try:
             description = yaml.safe_load(path.read_text()) or {}

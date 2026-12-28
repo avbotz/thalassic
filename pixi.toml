@@ -3,7 +3,7 @@ name = "thalassic"
 version = "0.1.0"
 description = "ROS Codebase for AVBotz AUVs"
 channels = [
-  "https://prefix.dev/robostack-jazzy",
+  "https://prefix.dev/robostack-lyrical",
   "https://prefix.dev/conda-forge",
 ]
 platforms = [
@@ -25,8 +25,7 @@ platforms = ["linux-64-cuda", "linux-64", "linux-aarch64"]
 platforms = ["jetson"]
 
 [dependencies]
-# Holds ROS at its last 3.12 build: RoboStack has since moved Jazzy to 3.14 (RoboStack/robostack#61).
-python = ">=3.12,<3.13"
+python = ">=3.14,<3.15"
 
 c-compiler = ">=2,<3"
 cxx-compiler = ">=2,<3"
@@ -34,29 +33,29 @@ cmake = ">=4,<5"
 make = ">=4,<5"
 colcon-common-extensions = ">=0.3,<0.4"
 
-ros-jazzy-ros-core = ">=0.11,<0.12"
-ros-jazzy-robot-state-publisher = ">=3,<4"
-ros-jazzy-tf2-ros = ">=0.36,<0.37"
-ros-jazzy-ros2bag = ">=0.26,<0.27"
-ros-jazzy-rosbag2-py = ">=0.26,<0.27"
-ros-jazzy-rosbag2-storage-mcap = ">=0.26,<0.27"
-ros-jazzy-generate-parameter-library = ">=0.7,<0.8"
-ros-jazzy-tf2-geometry-msgs = ">=0.36,<0.37"
-ros-jazzy-foxglove-bridge = ">=3,<4"
-ros-jazzy-robot-localization = ">=3,<4"
-ros-jazzy-behaviortree-cpp = ">=4,<5"
-ros-jazzy-marine-acoustic-msgs = ">=2,<3"
-ros-jazzy-cv-bridge = ">=4,<5"
-ros-jazzy-vision-msgs = ">=4,<5"
-ros-jazzy-diagnostic-updater = ">=4,<5"
-ros-jazzy-diagnostic-aggregator = ">=4,<5"
-ros-jazzy-image-transport = ">=5,<6"
-ros-jazzy-compressed-image-transport = ">=4,<5"
-ros-jazzy-camera-info-manager = ">=5,<6"
-ros-jazzy-usb-cam = ">=0.8,<0.9"
-ros-jazzy-rclcpp-components = ">=28,<29"
-ros2-tf2-eigen = ">=0.36,<0.37"
-ros2-domain-coordinator = ">=0.12,<0.13"
+ros2-ros-core = ">=0.13,<0.14"
+ros2-robot-state-publisher = ">=3,<4"
+ros2-tf2-ros = ">=0.45,<0.46"
+ros2-ros2bag = ">=0.33,<0.34"
+ros2-rosbag2-py = ">=0.33,<0.34"
+ros2-rosbag2-storage-mcap = ">=0.33,<0.34"
+ros2-generate-parameter-library = ">=1,<2"
+ros2-tf2-geometry-msgs = ">=0.45,<0.46"
+ros2-foxglove-bridge = ">=3,<4"
+ros2-robot-localization = ">=3,<4"
+ros2-behaviortree-cpp = ">=4,<5"
+ros2-marine-acoustic-msgs = ">=2,<3"
+ros2-cv-bridge = ">=4,<5"
+ros2-vision-msgs = ">=4,<5"
+ros2-diagnostic-updater = ">=4,<5"
+ros2-diagnostic-aggregator = ">=4,<5"
+ros2-image-transport = ">=6,<7"
+ros2-compressed-image-transport = ">=6,<7"
+ros2-camera-info-manager = ">=6,<7"
+ros2-usb-cam = ">=0.8,<0.9"
+ros2-rclcpp-components = ">=32,<33"
+ros2-tf2-eigen = ">=0.45,<0.46"
+ros2-domain-coordinator = ">=0.15,<0.16"
 
 eigen = ">=5,<6"
 nlohmann_json = ">=3,<4"
@@ -66,19 +65,18 @@ ffmpeg = ">=9,<10"  # Spinnaker SDK runtime
 llvm-openmp = ">=23,<24"  # Spinnaker SDK runtime
 
 numpy = ">=2,<3"
-opencv = { version = ">=4,<5", build = "headless*" }
+opencv = { version = ">=5,<6", build = "headless*" }
 pyyaml = ">=6,<7"
 onnxruntime = ">=1.32,<2"
 setuptools = "<80"  # needed for colcon (see colcon/colcon-core#696 and RoboStack/ros-jazzy#103)
 
-# Jazzy's launch_testing pytest plugins fail to load under pytest 9 (fixed in Rolling by ros2/launch#972).
-pytest = ">=8,<9"
+pytest = ">=9,<10"
 ros2-tf-transformations = ">=1.1.1,<2"
 
 [feature.dev.dependencies]
-ros-jazzy-tf2-tools = ">=0.36,<0.37"
-ros-jazzy-ament-cmake-vendor-package = ">=2,<3"
-ros-jazzy-pcl-conversions = ">=2,<3"
+ros2-tf2-tools = ">=0.45,<0.46"
+ros2-ament-cmake-vendor-package = ">=2,<3"
+ros2-pcl-conversions = ">=2,<3"
 
 # Stonefish needs these
 pcl = ">=1,<2"

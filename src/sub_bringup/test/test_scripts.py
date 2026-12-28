@@ -93,7 +93,7 @@ if sys.argv[1] != "launch":
     sys.exit()
 with open(f"{root}/launched", "w") as log:
     print(*sys.argv[1:], file=log)
-nodes = [f"{root}/install/lib/sub_control/sub_control", f"{root}/.pixi/envs/default/lib/robot_localization/ekf_node"]
+nodes = [f"{root}/install/lib/sub_control/sub_control", f"{root}/.pixi/envs/default/lib/robot_state_publisher/robot_state_publisher"]
 children = [subprocess.Popen([node, "--ros-args"]) for node in nodes]
 def interrupted(*_):
     for child in children:
@@ -115,7 +115,9 @@ class Checkout:
         shutil.copytree(REPO / "deploy", root / "deploy")
         environment = root / ".pixi/envs/default"
         self.node = program(root / "install/lib/sub_control/sub_control", NODE)
-        self.ekf = program(environment / "lib/robot_localization/ekf_node", NODE)
+        self.publisher = program(
+            environment / "lib/robot_state_publisher/robot_state_publisher", NODE
+        )
         self.ros2 = program(environment / "bin/ros2", ROS2)
         bin = root / "bin"
         program(bin / "systemctl", '#!/bin/bash\necho "$*" >>"$CHECKOUT/systemctl"\n')
@@ -251,7 +253,7 @@ def test_reset_ends_this_checkouts_stack_and_nothing_else(checkout, tmp_path):
         ours = [
             launch,
             checkout.start(checkout.node, "--ros-args"),
-            checkout.start(checkout.ekf, "--ros-args"),
+            checkout.start(checkout.publisher, "--ros-args"),
             checkout.start(stubborn, "--ros-args"),
         ]
         environment = checkout.root / ".pixi/envs/default"

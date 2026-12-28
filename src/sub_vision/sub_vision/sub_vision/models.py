@@ -117,7 +117,7 @@ class Network:
         path = str(Path(model_dir) / spec.file)
         try:
             self._start(path, device, options)
-        except (FileNotFoundError, ValueError):
+        except FileNotFoundError, ValueError:
             raise
         except Exception as error:
             if device == "cpu":

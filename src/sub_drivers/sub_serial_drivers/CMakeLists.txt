@@ -41,9 +41,10 @@ add_library(${PROJECT_NAME} SHARED
   src/sub_low.cpp
   src/naviguider_imu.cpp)
 target_include_directories(${PROJECT_NAME} PUBLIC include)
-target_link_libraries(${PROJECT_NAME} depth_publisher serial_node_parameters sub_low_parameters)
-ament_target_dependencies(${PROJECT_NAME} diagnostic_msgs diagnostic_updater rclcpp rclcpp_components sensor_msgs
-  std_msgs sub_control_interfaces sub_driver_interfaces)
+target_link_libraries(${PROJECT_NAME} depth_publisher serial_node_parameters sub_low_parameters
+  diagnostic_msgs::diagnostic_msgs diagnostic_updater::diagnostic_updater rclcpp::rclcpp rclcpp_components::component
+  sensor_msgs::sensor_msgs std_msgs::std_msgs sub_control_interfaces::sub_control_interfaces
+  sub_driver_interfaces::sub_driver_interfaces)
 
 rclcpp_components_register_node(${PROJECT_NAME}
   PLUGIN "sub_serial_drivers::SubLow" EXECUTABLE sub_low)

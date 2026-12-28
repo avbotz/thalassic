@@ -144,8 +144,7 @@ void MissionTree::refresh_blackboard() {
 BlackboardEntries MissionTree::blackboard() {
     BlackboardEntries entries;
     const auto blackboard = tree_.rootBlackboard();
-    for (const auto& name : blackboard->getKeys()) {
-        const std::string key(name);
+    for (const auto& key : blackboard->getKeyNames()) {
         const auto entry = blackboard->getAnyLocked(key);
         if (entry->isNumber()) {
             entries[key] = entry->cast<double>();

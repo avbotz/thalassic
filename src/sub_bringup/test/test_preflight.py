@@ -28,7 +28,7 @@ class Stack:
         self.run = MissionStatus(mission="competition", role="SEARCH", start_heading=math.pi)
         self.count = 1
 
-    def __enter__(self) -> "Stack":
+    def __enter__(self) -> Stack:
         self.context = rclpy.Context()
         rclpy.init(context=self.context)
         self.executor = SingleThreadedExecutor(context=self.context)

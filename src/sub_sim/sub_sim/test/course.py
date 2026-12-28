@@ -57,14 +57,14 @@ class Solid:
     high: np.ndarray
 
     @classmethod
-    def of(cls, prop: Placed, points: np.ndarray) -> "Solid":
+    def of(cls, prop: Placed, points: np.ndarray) -> Solid:
         """`points` are in the prop's frame: x, right, down."""
         c, s = math.cos(prop.yaw), math.sin(prop.yaw)
         points = points @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]]) + (prop.x, prop.y, prop.z)
         outline = cv2.convexHull(points[:, :2].astype(np.float32))
         return cls(prop, outline, points.min(axis=0), points.max(axis=0))
 
-    def meets(self, other: "Solid") -> bool:
+    def meets(self, other: Solid) -> bool:
         if (self.low > other.high).any() or (other.low > self.high).any():
             return False
         return cv2.intersectConvexConvex(self.outline, other.outline)[0] > 1e-4

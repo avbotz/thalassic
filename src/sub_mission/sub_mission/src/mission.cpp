@@ -14,7 +14,7 @@ Mission::Mission(rclcpp::Node& node)
       logger(node.get_logger()),
       focus_publisher_(
           node.create_publisher<sub_vision_interfaces::msg::Focus>("vision/focus", rclcpp::QoS(1).transient_local())),
-      tf_listener_(tf_buffer_, &node, false) {}
+      tf_listener_(tf_buffer_, {node}, false) {}
 
 void Mission::forget_last_run() {
     vehicle.begin_anew();

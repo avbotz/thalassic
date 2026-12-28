@@ -60,7 +60,7 @@ def read(bag: Path) -> dict[str, list[bytes]]:
     reader.open_uri(str(bag))
     messages: dict[str, list[bytes]] = {}
     while reader.has_next():
-        topic, data, _ = reader.read_next()
+        topic, data, _, _ = reader.read_next_ext()
         messages.setdefault(topic, []).append(data)
     return messages
 

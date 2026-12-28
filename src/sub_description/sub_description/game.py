@@ -140,7 +140,7 @@ class Game:
         return (*names, "torpedo_board", "octagon", "table")
 
     @classmethod
-    def from_file(cls, path: Path) -> "Game":
+    def from_file(cls, path: Path) -> Game:
         try:
             data = yaml.safe_load(Path(path).read_text())
             game = cls(

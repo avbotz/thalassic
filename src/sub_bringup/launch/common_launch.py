@@ -104,7 +104,7 @@ def generate_launch_description():
                 ],
             ),
             Node(
-                package="robot_localization",
+                package="sub_control",
                 executable="ekf_node",
                 name="ekf_filter_node",
                 output="both",
@@ -117,6 +117,8 @@ def generate_launch_description():
                         # Nothing gives an absolute position, so the world is odom, not map
                         "world_frame": vehicle.frame("odom"),
                         "base_link_frame": vehicle.frame("base_link"),
+                        # The odometry's child frame: sub_control sends its commands in it, and the EKF ignores others.
+                        "base_link_frame_output": vehicle.frame("base_link"),
                     },
                 ],
                 remappings=[("cmd_vel", "control/expected_velocity")],

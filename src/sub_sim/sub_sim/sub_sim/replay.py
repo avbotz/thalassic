@@ -76,7 +76,7 @@ def read_bag(bag: Path, robot: str) -> tuple[np.ndarray, np.ndarray]:
     reader.set_filter(rosbag2_py.StorageFilter(topics=[command_topic, odometry_topic]))
     commands, odometry = [], []
     while reader.has_next():
-        topic, data, _ = reader.read_next()
+        topic, data, _, _ = reader.read_next_ext()
         if topic == command_topic:
             msg = deserialize_message(data, ThrusterCommand)
             commands.append([seconds(msg.header.stamp), *msg.command])

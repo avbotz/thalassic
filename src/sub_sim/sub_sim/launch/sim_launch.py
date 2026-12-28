@@ -163,7 +163,7 @@ def stonefish(config: dict, scenario: Scenario) -> Node:
         ],
         # The profile sets up localhost discovery itself, so rmw must not
         additional_env={
-            "FASTRTPS_DEFAULT_PROFILES_FILE": FindPackageShare("sub_sim")
+            "FASTDDS_DEFAULT_PROFILES_FILE": FindPackageShare("sub_sim")
             / "config"
             / "stonefish_fastdds.xml",
             "ROS_AUTOMATIC_DISCOVERY_RANGE": "SYSTEM_DEFAULT",

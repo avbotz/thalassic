@@ -3,15 +3,13 @@
 #include <algorithm>
 #include <filesystem>
 
-#include "ament_index_cpp/get_package_share_directory.hpp"
+#include "ament_index_cpp/get_package_share_path.hpp"
 
 namespace sub_mission {
 
 namespace {
 
-std::filesystem::path resources() {
-    return std::filesystem::path(ament_index_cpp::get_package_share_directory("sub_mission")) / "resources";
-}
+std::filesystem::path resources() { return ament_index_cpp::get_package_share_path("sub_mission") / "resources"; }
 
 }
 
