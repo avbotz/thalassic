@@ -1,8 +1,7 @@
-# Opens or closes a torpedo tube. Answers once the servo has had time to move and the torpedo to leave (1 s).
-# One servo serves both tubes and passes 0 on its way to 1, so 1 is refused while 0 is still loaded.
-# A kill closes both.
+# Answers once the torpedo has had time to leave. One servo serves both tubes and passes 0 on its way to 1, so 1 is
+# refused while 0 is loaded. A kill closes both.
 uint8 torpedo_id  # 0 or 1
-bool open         # true = open (launch), false = close (both)
+bool open         # false closes both
 ---
 bool success
 string message

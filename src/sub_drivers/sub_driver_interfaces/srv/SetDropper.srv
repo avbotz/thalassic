@@ -1,6 +1,5 @@
-# Opens or closes a marker dropper. Answers once the servo has had time to move and the marker to leave (1 s).
-# A kill closes both.
-bool open  # true = open (drop the ball), false = close (both)
+# Answers once the marker has had time to leave. A kill closes both.
+bool open  # false closes both
 uint8 dropper_id  # 0 or 1
 ---
 bool success

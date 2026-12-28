@@ -9,7 +9,6 @@
 
 using sub_serial_drivers::SerialPort;
 
-// Two drivers on one board would each stop what the other starts.
 TEST(SerialPort, HasOneOwnerAndIsASerialPort) {
     FakeDevice device;
     const SerialPort port(device.path());

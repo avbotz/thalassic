@@ -23,28 +23,22 @@ namespace sub_serial_drivers {
 
 using SteadyTime = std::chrono::steady_clock::time_point;
 
-// What arrives this soon after opening is dropped: a CDC-ACM board first delivers seconds of states from before.
+// A CDC-ACM board first delivers seconds of old states.
 constexpr std::chrono::milliseconds SETTLE_TIME{100};
 
-// A node for one serial device sending delimited records: text lines ('\n') or binary frames ('\0'). When the device
-// goes away, stops taking writes, or sends nothing handle_record() accepts for `data_timeout`, the port is closed and
-// retried every `reconnect_period`. Everything runs on the executor's thread.
+// Opens the port again when the device goes away, takes no writes, or sends nothing that handle_record() accepts.
 class SerialNode : public rclcpp::Node {
    protected:
     SerialNode(const std::string& name, const rclcpp::NodeOptions& options, char delimiter = '\n');
 
-    // One record, without its delimiter. True if it shows the device working.
+    // True if it shows that the device works.
     virtual bool handle_record(std::string_view record) = 0;
-    // Runs after each open, to set the device up.
     virtual void on_connect() {}
 
-    // False if not connected, or if the device would not take it, in which case the port is reopened.
     bool write(std::string_view data);
     bool connected() const { return port_ != nullptr; }
 
-    // Its "serial link" status is already added.
     std::unique_ptr<diagnostic_updater::Updater> diagnostics_;
-    // Rate check limits for /diagnostics: at least `rate` [Hz] over the last few updates, no upper limit.
     diagnostic_updater::FrequencyStatusParam min_rate(double rate);
 
    private:
@@ -60,25 +54,21 @@ class SerialNode : public rclcpp::Node {
 
     std::unique_ptr<SerialPort> port_;
     std::string received_;
-    // Dropping up to the next delimiter: the rest of a record cut off by SETTLE_TIME, or of one too long to be real.
     bool skip_record_{true};
     std::optional<SteadyTime> last_open_attempt_;
     SteadyTime connected_at_;
     std::optional<SteadyTime> last_data_;
     int disconnects_{0};
     rclcpp::TimerBase::SharedPtr poll_timer_;
-    // What min_rate() hands out: the rate checks keep pointers to their limits.
+    // The diagnostics keep pointers to their limits.
     std::deque<double> min_rates_;
     double no_max_rate_{std::numeric_limits<double>::infinity()};
 };
 
-// "never", or how long ago `time` was, for /diagnostics.
 std::string since(std::optional<SteadyTime> time);
 
-// `text` without the spaces and line endings around it.
 std::string_view trim(std::string_view text);
 
-// `text` (surrounding spaces allowed) as a number, if it is exactly one and finite.
 template <class T>
 std::optional<T> parse_number(std::string_view text) {
     text = trim(text);
@@ -96,4 +86,4 @@ std::optional<T> parse_number(std::string_view text) {
     return value;
 }
 
-}  // namespace sub_serial_drivers
+}

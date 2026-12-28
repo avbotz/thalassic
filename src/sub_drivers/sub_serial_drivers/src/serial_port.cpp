@@ -19,14 +19,13 @@ using namespace std::chrono_literals;
 namespace sub_serial_drivers {
 namespace {
 
-// The longest closing waits for what was last written to reach the device.
 constexpr auto DRAIN_TIMEOUT = 50ms;
 
 [[noreturn]] void fail(const char* what, const std::string& device) {
     throw std::system_error(errno, std::generic_category(), std::format("{} {}", what, device));
 }
 
-}  // namespace
+}
 
 SerialPort::SerialPort(const std::string& device) {
     fd_ = ::open(device.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
@@ -48,8 +47,7 @@ SerialPort::SerialPort(const std::string& device) {
         tio.c_cflag |= CLOCAL | CREAD;
         tio.c_cflag &= ~(CRTSCTS | CSTOPB);
 
-        // Non-blocking, so these never make read() wait. With VMIN 1 an empty read fails with EAGAIN; with VMIN 0 it
-        // would return 0, which read() takes as a hang-up.
+        // With VMIN 0 an empty read would return 0, which read() takes as a hang-up.
         tio.c_cc[VMIN] = 1;
         tio.c_cc[VTIME] = 0;
 
@@ -62,26 +60,24 @@ SerialPort::SerialPort(const std::string& device) {
         throw;
     }
 
-    // DTR and RTS stay raised, as opening left them: a CDC-ACM board can take DTR as "the host has the port open".
+    // DTR stays raised: a CDC-ACM board can take it as "the host has the port open".
 
-    // An FTDI adapter holds input for up to 16 ms (its latency timer) before passing it on; 1 ms in low-latency mode.
+    // An FTDI adapter holds input for up to 16 ms; 1 ms in low-latency mode.
     serial_struct serial{};
     if (::ioctl(fd_, TIOCGSERIAL, &serial) == 0) {
         serial.flags |= ASYNC_LOW_LATENCY;
         ::ioctl(fd_, TIOCSSERIAL, &serial);
     }
-    // Nothing from before this open counts.
     ::tcflush(fd_, TCIOFLUSH);
 }
 
 SerialPort::~SerialPort() {
-    // Let the last write (sub_low's stop on exit) reach the device: discarding output cancels even what is in flight.
     const auto deadline = std::chrono::steady_clock::now() + DRAIN_TIMEOUT;
     int queued = 0;
     while (::ioctl(fd_, TIOCOUTQ, &queued) == 0 && queued > 0 && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(1ms);
     }
-    // Then discard the rest: otherwise closing waits up to 30 s for a device that has stopped reading.
+    // Otherwise closing waits up to 30 s for a device that has stopped reading.
     ::tcflush(fd_, TCOFLUSH);
     ::close(fd_);
 }
@@ -98,7 +94,7 @@ bool SerialPort::read(std::string& buffer) {
         } else if (n < 0 && errno == EINTR) {
             continue;
         } else {
-            // Nothing more for now, or 0 (hung up) or an error such as EIO (gone).
+            // 0: hung up. An error such as EIO: gone.
             return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
         }
     }
@@ -118,7 +114,6 @@ bool SerialPort::write(std::string_view data, std::chrono::milliseconds timeout)
         if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
             return false;
         }
-        // Wait for room, up to the deadline.
         const auto left =
             std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
         if (left <= 0) {
@@ -132,4 +127,4 @@ bool SerialPort::write(std::string_view data, std::chrono::milliseconds timeout)
     return true;
 }
 
-}  // namespace sub_serial_drivers
+}

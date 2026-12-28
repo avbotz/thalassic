@@ -1,4 +1,3 @@
-# sub_low's parameters besides the link's (serial_node_parameters.yaml). Read once at startup, so read-only.
 sub_low:
   command_timeout:
     type: double

@@ -22,20 +22,28 @@ find_package(sub_control_interfaces REQUIRED)
 find_package(sub_driver_interfaces REQUIRED)
 find_package(tf2 REQUIRED)
 
-# Each generates sub_serial_drivers/<name>.hpp from its YAML.
 foreach(parameters serial_node_parameters sub_low_parameters)
   generate_parameter_library(${parameters} src/${parameters}.yaml)
 endforeach()
 
+add_library(depth_publisher SHARED src/depth_publisher.cpp)
+target_include_directories(depth_publisher PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_link_libraries(depth_publisher PUBLIC nav_msgs::nav_msgs rclcpp::rclcpp tf2::tf2)
+
 add_library(${PROJECT_NAME} SHARED
   src/serial_port.cpp
   src/serial_node.cpp
+  src/depth_zero.cpp
+  src/kill_watch.cpp
+  src/maritime_protocol.cpp
   src/sub_low.cpp
   src/naviguider_imu.cpp)
 target_include_directories(${PROJECT_NAME} PUBLIC include)
-target_link_libraries(${PROJECT_NAME} serial_node_parameters sub_low_parameters)
-ament_target_dependencies(${PROJECT_NAME} diagnostic_msgs diagnostic_updater nav_msgs rclcpp rclcpp_components
-  sensor_msgs std_msgs sub_control_interfaces sub_driver_interfaces tf2)
+target_link_libraries(${PROJECT_NAME} depth_publisher serial_node_parameters sub_low_parameters)
+ament_target_dependencies(${PROJECT_NAME} diagnostic_msgs diagnostic_updater rclcpp rclcpp_components sensor_msgs
+  std_msgs sub_control_interfaces sub_driver_interfaces)
 
 rclcpp_components_register_node(${PROJECT_NAME}
   PLUGIN "sub_serial_drivers::SubLow" EXECUTABLE sub_low)
@@ -46,17 +54,22 @@ install(TARGETS ${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin)
+install(TARGETS depth_publisher EXPORT ${PROJECT_NAME}Targets
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin)
+install(FILES include/${PROJECT_NAME}/depth_publisher.hpp DESTINATION include/${PROJECT_NAME})
+ament_export_targets(${PROJECT_NAME}Targets HAS_LIBRARY_TARGET)
+ament_export_dependencies(nav_msgs rclcpp tf2)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  # Discovery off: Fast DDS 2.14 can deadlock destroying a node while discovering another process (other tests).
   ament_add_gtest(${PROJECT_NAME}_test
     test/test_serial_port.cpp
     test/test_sub_low.cpp
     test/test_naviguider_imu.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF
     TIMEOUT 120)
-  # util: openpty()
   target_link_libraries(${PROJECT_NAME}_test ${PROJECT_NAME} util)
 endif()
 

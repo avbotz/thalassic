@@ -1,5 +1,3 @@
-// The NaviGuider driver against a pretend module on a pseudo-terminal, which turns, sends rubbish, and loses its power.
-
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -33,7 +31,7 @@ class NaviGuiderTest : public ::testing::Test {
         ASSERT_TRUE(eventually([this]() { return subscription->get_publisher_count() > 0; }));
     }
     // Whenever the driver connects it sets the module up, the orientation last. Then it drops everything for
-    // SETTLE_TIME, and the first line, as the end of one cut off.
+    // SETTLE_TIME.
     void set_up() {
         ASSERT_TRUE(module.wait_for(starts_with("s 15,")));
         commands = module.log();
@@ -50,13 +48,12 @@ class NaviGuiderTest : public ::testing::Test {
     std::string gyro(double z = 0.3, int accuracy = 3) {
         return std::format("\r{}, 4, 0.1, 0.2, {:.6f}, {}.000000\n", ticks += 320, z, accuracy);
     }
-    std::string orientation(double yaw) {  // pitched by 0.2 rad
+    std::string orientation(double yaw) {
         const double c = std::cos(yaw / 2.0);
         const double s = std::sin(yaw / 2.0);
         return std::format("\r{}, 15, {:.7f}, {:.7f}, {:.7f}, {:.7f}, 0.0\n", ticks += 320, -s * std::sin(0.1),
                            c * std::sin(0.1), s * std::cos(0.1), c * std::cos(0.1));
     }
-    // The message that comes of these lines and a reading of the gyro.
     Imu after(const std::string& lines) {
         const size_t before = received.size();
         module.send(lines + gyro());
@@ -74,7 +71,6 @@ class NaviGuiderTest : public ::testing::Test {
 
 TEST_F(NaviGuiderTest, PassesOnEveryReadingAndNothingElse) {
     ASSERT_NO_FATAL_FAILURE(start());
-    // Non-verbose, no meta events, data shown, no accelerometer: nothing that would crowd the link
     EXPECT_EQ(commands, (std::vector<std::string>{"M1", "V0", "J4", "m0", "D1", "s 1,0", "s 4,100", "s 15,50"}));
     const std::vector<std::string> rubbish = {
         "junk\n",
@@ -104,7 +100,6 @@ TEST_F(NaviGuiderTest, PassesOnEveryReadingAndNothingElse) {
         EXPECT_NEAR(messages[k].angular_velocity.z, 0.001 * k, 1e-6);
         EXPECT_EQ(messages[k].angular_velocity_covariance,
                   k % 4 >= 2 ? naviguider::GYRO_COVARIANCE : naviguider::GYRO_COVARIANCE_UNCALIBRATED);
-        // An orientation is given once, or the EKF would count it twice.
         EXPECT_EQ(messages[k].orientation_covariance[0] > 0.0, k == 0 || k == 45) << k;
         EXPECT_EQ(messages[k].linear_acceleration_covariance[0], -1.0);
     }
@@ -115,7 +110,6 @@ TEST_F(NaviGuiderTest, SaysNothingWithoutAnOrientation) {
     module.send(gyro(0.1) + orientation(0.0) + gyro(0.2));
     ASSERT_TRUE(eventually([this]() { return received.size() == 1; }));
     EXPECT_DOUBLE_EQ(received.items()[0].angular_velocity.z, 0.2);
-    // It goes quiet, while the gyro keeps coming.
     std::this_thread::sleep_for(300ms);
     module.send(gyro(0.3) + orientation(0.0) + gyro(0.4));
     ASSERT_TRUE(eventually([this]() { return received.size() == 2; }));
@@ -127,16 +121,16 @@ TEST_F(NaviGuiderTest, TheHeadingCarriesOnWhateverHappensToTheModule) {
     ASSERT_NO_FATAL_FAILURE(start());
     std::mt19937 random(6);
     std::uniform_real_distribution<double> turn(-1.5, 1.5);
-    double vehicle = 2.0;  // its heading
+    double vehicle = 2.0;
     double module_yaw = 2.0;
     for (int k = 0; k < 12; ++k) {
-        if (k % 4 == 1) {  // its port is gone for a moment
+        if (k % 4 == 1) {
             module.unplug();
             module.plug();
             ASSERT_NO_FATAL_FAILURE(set_up());
             ticks = 64000;
             module_yaw = turn(random);
-        } else if (k % 4 == 2) {  // it restarts without the port noticing
+        } else if (k % 4 == 2) {
             ticks = 0;
             module_yaw = turn(random);
         } else {
@@ -164,7 +158,6 @@ TEST_F(NaviGuiderTest, OnlyAModuleThatSaysNothingUsefulIsSetUpAgain) {
         return !module.log().empty();
     };
     EXPECT_FALSE(set_up_again([this]() { return orientation(0.0) + gyro(); }));
-    // Without one of the two there is nothing to publish.
     EXPECT_TRUE(set_up_again([this]() { return orientation(0.0); }));
     ASSERT_NO_FATAL_FAILURE(set_up());
     EXPECT_TRUE(set_up_again([this]() { return gyro(); }));

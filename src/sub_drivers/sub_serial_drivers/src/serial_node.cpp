@@ -10,18 +10,14 @@ using namespace std::chrono_literals;
 namespace sub_serial_drivers {
 namespace {
 
-// How often the port is read: the longest a record waits to be handled.
 constexpr auto POLL_PERIOD = 5ms;
-// The longest a write waits for a device that has stopped taking input.
 constexpr auto WRITE_TIMEOUT = 50ms;
-// Neither device sends records anywhere near this long.
 constexpr size_t MAX_RECORD_LENGTH = 256;
 
-}  // namespace
+}
 
 SerialNode::SerialNode(const std::string& name, const rclcpp::NodeOptions& options, char delimiter)
     : Node(name, options),
-      // Read-only, so the listener is not needed after this.
       serial_params_(serial_node::ParamListener(get_node_parameters_interface(), get_logger()).get_params()),
       reconnect_period_(serial_params_.reconnect_period),
       data_timeout_(serial_params_.data_timeout),
@@ -59,11 +55,11 @@ void SerialNode::poll() {
         return;
     }
     if (now - connected_at_ < SETTLE_TIME) {
-        // What the device kept from before the open: old, but it would look current.
+        // What the device kept from before the open is old, but would look current.
         received_.clear();
         return;
     }
-    // handle_record() may write, and a failed write disconnects: stop there.
+    // handle_record() may write, and a failed write disconnects.
     size_t start = 0;
     for (size_t end; port_ && (end = received_.find(delimiter_, start)) != std::string::npos; start = end + 1) {
         if (skip_record_) {
@@ -138,4 +134,4 @@ std::string_view trim(std::string_view text) {
     return text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
 }
 
-}  // namespace sub_serial_drivers
+}

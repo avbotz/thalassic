@@ -1,13 +1,10 @@
-# Every serial driver's link parameters (SerialNode). Read once at startup, so read-only.
 serial_node:
-  # No default: the launch file passes the udev name (deploy/udev).
   device:
     type: string
     description: "The serial device, such as /dev/maritime"
     read_only: true
   reconnect_period:
     type: double
-    # A device is back about 1 s after a USB glitch, its udev name a little later: not worth another second.
     default_value: 0.2
     description: "How often to try the port again while it is gone [s]"
     read_only: true

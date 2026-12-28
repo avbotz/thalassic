@@ -1,5 +1,5 @@
-# Opens or closes the grabber. Answers once the servo has had time to move (1 s).
-bool open  # true = open the jaws (let go), false = close them (grab)
+# Answers once the servo has had time to move.
+bool open
 ---
 bool success
 string message

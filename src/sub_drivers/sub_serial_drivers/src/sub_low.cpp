@@ -1,191 +1,56 @@
 #include "sub_serial_drivers/sub_low.hpp"
 
 #include <algorithm>
-#include <bit>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <format>
 #include <fstream>
 #include <system_error>
 #include <type_traits>
-#include <vector>
+#include <utility>
 
 #include <unistd.h>
 
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <diagnostic_updater/update_functions.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
-#include <tf2/LinearMath/Quaternion.hpp>
 
 using namespace std::chrono_literals;
 
 namespace sub_serial_drivers {
 
-namespace maritime {
-
 namespace {
 
-constexpr size_t STATE_SIZE = 18;
-constexpr std::uint8_t STATE_KILLED = 1 << 0;
-constexpr std::uint8_t STATE_DEPTH_VALID = 1 << 1;
-constexpr std::uint8_t STATE_ESC_INIT = 1 << 2;
-
-void put_u32(std::string& out, std::uint32_t value) {
-    for (int i = 0; i < 4; ++i) {
-        out += static_cast<char>(value >> (8 * i));
-    }
-}
-
-std::uint32_t get_u32(std::string_view in) {
-    std::uint32_t value = 0;
-    for (int i = 0; i < 4; ++i) {
-        value |= static_cast<std::uint32_t>(static_cast<std::uint8_t>(in[i])) << (8 * i);
-    }
-    return value;
-}
-
-}  // namespace
-
-std::string cobs_encode(std::string_view data) {
-    // Blocks of up to 254 nonzero bytes, each after a code byte of length + 1; a zero follows each not coded 0xFF.
-    std::string out(1, '\0');
-    size_t code_at = 0;
-    const auto finish = [&]() {
-        out[code_at] = static_cast<char>(out.size() - code_at);
-        code_at = out.size();
-        out += '\0';
-    };
-    for (const char byte : data) {
-        if (out.size() - code_at == 0xFF) {
-            finish();
-        }
-        if (byte == '\0') {
-            finish();
-        } else {
-            out += byte;
-        }
-    }
-    out[code_at] = static_cast<char>(out.size() - code_at);
-    return out;
-}
-
-std::optional<std::string> cobs_decode(std::string_view encoded) {
-    std::string out;
-    for (size_t i = 0; i < encoded.size();) {
-        const size_t code = static_cast<std::uint8_t>(encoded[i]);
-        if (code == 0 || i + code > encoded.size()) {
-            return std::nullopt;
-        }
-        const std::string_view block = encoded.substr(i + 1, code - 1);
-        if (block.find('\0') != std::string_view::npos) {
-            return std::nullopt;
-        }
-        out += block;
-        i += code;
-        if (code != 0xFF && i < encoded.size()) {
-            out += '\0';
-        }
-    }
-    return out;
-}
-
-std::string frame(std::uint8_t type, std::string_view payload) {
-    std::string body(1, static_cast<char>(type));
-    body += payload;
-    // The leading delimiter ends whatever came before: a frame cut off when the port closed.
-    return '\0' + cobs_encode(body) + '\0';
-}
-
-std::optional<State> parse_state(std::string_view record) {
-    const auto body = cobs_decode(record);
-    // The type, then at least the protocol.
-    if (!body || body->size() < 2 || static_cast<std::uint8_t>((*body)[0]) != STATE) {
-        return std::nullopt;
-    }
-    const std::string_view payload = std::string_view(*body).substr(1);
-    State state{};
-    state.protocol = static_cast<std::uint8_t>(payload[0]);
-    if (state.protocol != PROTOCOL) {
-        return state;
-    }
-    if (payload.size() != STATE_SIZE) {
-        return std::nullopt;
-    }
-    const auto flags = static_cast<std::uint8_t>(payload[1]);
-    const auto depth = std::bit_cast<float>(get_u32(payload.substr(2)));
-    state.killed = (flags & STATE_KILLED) != 0;
-    state.esc_init = (flags & STATE_ESC_INIT) != 0;
-    // A reading, and a number.
-    if ((flags & STATE_DEPTH_VALID) != 0 && std::isfinite(depth)) {
-        state.depth = depth;
-    }
-    state.uptime_ms = get_u32(payload.substr(6));
-    state.stops = get_u32(payload.substr(10));
-    state.rx_errors = get_u32(payload.substr(14));
-    return state;
-}
-
-double sanitize(double command) {
-    return std::isfinite(command) ? std::clamp(command, -MAX_COMMAND, MAX_COMMAND) : 0.0;
-}
-
-std::string thruster_frame(const std::array<double, NUM_THRUSTERS>& commands) {
-    std::string payload;
-    for (const double command : commands) {
-        put_u32(payload, std::bit_cast<std::uint32_t>(static_cast<float>(command)));
-    }
-    return frame(THRUSTERS, payload);
-}
-
-std::string grabber_frame(bool open) {
-    std::string payload;
-    // How closed it is.
-    put_u32(payload, std::bit_cast<std::uint32_t>(open ? 0.0f : 1.0f));
-    return frame(GRABBER, payload);
-}
-
-}  // namespace maritime
-
-namespace {
-
+using diagnostic_msgs::msg::DiagnosticStatus;
 using sub_driver_interfaces::srv::LaunchTorpedo;
 using sub_driver_interfaces::srv::SetDropper;
 using sub_driver_interfaces::srv::SetGrabber;
+using RequestHeader = std::shared_ptr<rmw_request_id_t>;
 
-constexpr int NUM_TORPEDOES = 2;
-constexpr int NUM_DROPPERS = 2;
-const std::string STOP = maritime::thruster_frame({});
-// For a servo to reach its new position, and what it holds to leave.
+constexpr int TORPEDOES = 2;
+constexpr int DROPPERS = 2;
 constexpr auto SERVO_TIME = 1s;
-// Nobody reloads a tube faster than this: a shorter kill leaves the tubes as they were [ms, by the board's clock].
-constexpr std::uint32_t RELOAD_MS = 10000;
-// Where the vehicle was longer ago than this says nothing about where it is: without the board it floats up.
 constexpr auto DEPTH_LIFETIME = 5s;
-// An attitude older than this is not the vehicle's any more [s].
-constexpr double ATTITUDE_LIFETIME = 0.5;
-// Of the board, that may hide a kill together with its release.
-constexpr std::chrono::milliseconds LONG_SILENCE(maritime::ESC_INIT_MS);
+constexpr double BOARD_TIMEOUT = 1.0;         // [s]
+constexpr double NOTABLE_ZERO_CHANGE = 0.05;  // [m]
+const std::string STOP = maritime::thruster_frame({});
 
-// What its file holds.
 struct Memory {
     SteadyTime heard;
     maritime::State state;
-    bool kill_answered;
-    std::optional<std::chrono::duration<double>> missed;
-    double zero_depth;
+    KillWatch kill;
+    double depth_zero;
 };
 static_assert(std::is_trivially_copyable_v<Memory>);
 
-// One per device and user, in RAM.
-std::filesystem::path memory(std::string device) {
+std::filesystem::path memory_path(std::string device) {
     std::ranges::replace(device, '/', '.');
     return std::format("/dev/shm/sub_low{}.{}", device, getuid());
 }
 
-// Answers the request `header` came with, whenever it is called.
 template <class Service>
-auto respond_to(const std::shared_ptr<rclcpp::Service<Service>>& service,
-                const std::shared_ptr<rmw_request_id_t>& header) {
+auto respond_to(const std::shared_ptr<rclcpp::Service<Service>>& service, const RequestHeader& header) {
     return [service, header](bool success, const std::string& message) {
         typename Service::Response response;
         response.success = success;
@@ -194,35 +59,35 @@ auto respond_to(const std::shared_ptr<rclcpp::Service<Service>>& service,
     };
 }
 
-}  // namespace
+bool all_zero(const std::array<double, maritime::NUM_THRUSTERS>& command) {
+    return std::ranges::all_of(command, [](double c) { return c == 0.0; });
+}
+
+}
 
 SubLow::SubLow(const rclcpp::NodeOptions& options)
     : SerialNode("sub_low", options, '\0'),
-      // Read-only, so the listener is not needed after this.
       params_(sub_low::ParamListener(get_node_parameters_interface(), get_logger()).get_params()),
-      memory_(memory(get_parameter("device").as_string())) {
+      memory_(memory_path(get_parameter("device").as_string())),
+      depth_publisher_(*this, {params_.depth_frame_id, params_.depth_child_frame_id, params_.depth_sensor_position,
+                               params_.depth_z_variance}) {
     recall();
     kill_pub_ = create_publisher<std_msgs::msg::Bool>("kill_switch", rclcpp::QoS(1).transient_local());
-    depth_pub_ = create_publisher<nav_msgs::msg::Odometry>("odometry/depth", rclcpp::SystemDefaultsQoS());
     thruster_sub_ = create_subscription<sub_control_interfaces::msg::ThrusterCommand>(
         "control/thrusters", rclcpp::QoS(1).best_effort(),
         [this](const sub_control_interfaces::msg::ThrusterCommand& msg) { thrusters_callback(msg); });
-    odometry_sub_ =
-        create_subscription<nav_msgs::msg::Odometry>("odometry/filtered", rclcpp::QoS(1).best_effort(),
-                                                     [this](const nav_msgs::msg::Odometry& msg) { odometry_ = msg; });
-    using Header = std::shared_ptr<rmw_request_id_t>;
     launch_torpedo_srv_ = create_service<LaunchTorpedo>(
-        "launch_torpedo", [this](const std::shared_ptr<rclcpp::Service<LaunchTorpedo>> service, const Header header,
+        "launch_torpedo", [this](const rclcpp::Service<LaunchTorpedo>::SharedPtr service, const RequestHeader header,
                                  const LaunchTorpedo::Request::SharedPtr request) {
             actuate(maritime::TORPEDO, "torpedo", request->torpedo_id, request->open, respond_to(service, header));
         });
     set_dropper_srv_ = create_service<SetDropper>(
-        "set_dropper", [this](const std::shared_ptr<rclcpp::Service<SetDropper>> service, const Header header,
+        "set_dropper", [this](const rclcpp::Service<SetDropper>::SharedPtr service, const RequestHeader header,
                               const SetDropper::Request::SharedPtr request) {
             actuate(maritime::DROPPER, "dropper", request->dropper_id, request->open, respond_to(service, header));
         });
     set_grabber_srv_ = create_service<SetGrabber>(
-        "set_grabber", [this](const std::shared_ptr<rclcpp::Service<SetGrabber>> service, const Header header,
+        "set_grabber", [this](const rclcpp::Service<SetGrabber>::SharedPtr service, const RequestHeader header,
                               const SetGrabber::Request::SharedPtr request) {
             move_servo(maritime::grabber_frame(request->open), request->open ? "grabber opened" : "grabber closed",
                        respond_to(service, header));
@@ -235,44 +100,25 @@ SubLow::SubLow(const rclcpp::NodeOptions& options)
                                                                                        min_rate(maritime::STATE_RATE));
     depth_diagnostic_ = std::make_unique<diagnostic_updater::HeaderlessTopicDiagnostic>("odometry/depth", *diagnostics_,
                                                                                         min_rate(maritime::STATE_RATE));
-    // Fewer than one per watchdog period, and the board has been stopping the thrusters between them. Stamps from up to
-    // 1 s ahead (the library's default) to command_timeout behind.
     command_diagnostic_ = std::make_unique<diagnostic_updater::TopicDiagnostic>(
         "control/thrusters", *diagnostics_, min_rate(1.0 / maritime::COMMAND_WATCHDOG),
         diagnostic_updater::TimeStampStatusParam(-1.0, params_.command_timeout), get_clock());
 }
 
 SubLow::~SubLow() {
-    // Rather than leave the thrusters on their last command until the board's watchdog notices.
     write(STOP);
     std::error_code error;
     std::filesystem::remove(memory_, error);
 }
 
 void SubLow::on_connect() {
-    // Stop the thrusters without waiting for the watchdog. The leading delimiter ends any frame the board was cut in.
     write(STOP);
     reconnected_ = true;
-    answer_failed("the link to the board dropped before the servo had moved");
-}
-
-bool SubLow::handle_record(std::string_view record) {
-    const auto state = maritime::parse_state(record);
-    if (!state) {
-        return false;
-    }
-    handle_state(*state);
-    last_state_ = std::chrono::steady_clock::now();
-    reconnected_ = false;
-    if (state_) {
-        remember();
-    }
-    return true;
+    fail_moves("the link to the board dropped before the servo had moved");
 }
 
 void SubLow::remember() const {
-    const Memory memory{*last_state_, *state_, kill_answered_, missed_, zero_depth_};
-    // Renamed into place once it is all there: a crash leaves the last one, and so does a full /dev/shm.
+    const Memory memory{*heard_, *state_, kill_, depth_.zero()};
     const std::filesystem::path next = memory_.string() + ".new";
     if (std::ofstream(next, std::ios::binary).write(reinterpret_cast<const char*>(&memory), sizeof memory).flush()) {
         std::error_code error;
@@ -285,15 +131,26 @@ void SubLow::recall() {
     if (!std::ifstream(memory_, std::ios::binary).read(reinterpret_cast<char*>(&last), sizeof last)) {
         return;
     }
-    last_state_ = last.heard;
+    heard_ = last.heard;
     state_ = last.state;
-    state_->depth.reset();
-    kill_answered_ = last.kill_answered;
-    missed_ = last.missed;
-    zero_depth_ = last.zero_depth;
-    killed_ = state_->killed || missed_;
+    kill_ = last.kill;
+    depth_ = DepthZero(last.depth_zero);
     RCLCPP_WARN(get_logger(), "started in place of one that crashed, which last heard the board %s",
-                since(last_state_).c_str());
+                since(heard_).c_str());
+}
+
+bool SubLow::handle_record(std::string_view record) {
+    const auto state = maritime::parse_state(record);
+    if (!state) {
+        return false;
+    }
+    handle_state(*state);
+    heard_ = std::chrono::steady_clock::now();
+    reconnected_ = false;
+    if (state_) {
+        remember();
+    }
+    return true;
 }
 
 void SubLow::handle_state(const maritime::State& state) {
@@ -307,109 +164,78 @@ void SubLow::handle_state(const maritime::State& state) {
         return;
     }
     board_protocol_ = state.protocol;
-    const SteadyTime now = std::chrono::steady_clock::now();
-    if (state_) {
-        // The uptime alone would miss a board out of touch for longer than it had been up.
-        const std::chrono::milliseconds uptime(state.uptime_ms);
-        const std::chrono::milliseconds uptime_before(state_->uptime_ms);
-        const auto expected = uptime_before + (now - *last_state_) - 1s;
-        const bool restarted = uptime < uptime_before || (reconnected_ && uptime < expected);
-        if (restarted) {
-            ++board_restarts_;
-            RCLCPP_ERROR(get_logger(), "the board restarted (uptime %u ms, was %u ms)", state.uptime_ms,
-                         state_->uptime_ms);
-            zero_unsure_ = true;
-            if (now - *last_state_ > DEPTH_LIFETIME) {
-                depth_.reset();
-            }
-        }
-        // By the board's clock, as its states may have waited here. A kill and its release are both before a restart or
-        // both after it, as that does not end a kill.
-        const std::chrono::nanoseconds silence =
-            restarted ? std::max<std::chrono::nanoseconds>(now - *last_state_ - uptime, uptime)
-                      : uptime - uptime_before;
-        if (silence >= LONG_SILENCE && !state.killed) {
-            missed_ = silence;
-            RCLCPP_ERROR(
-                get_logger(),
-                "nothing from the board for %.1f s, in which the kill switch may have been engaged and released: "
-                "killed until that is done again",
-                missed_->count());
-        }
-        if (state.stops > state_->stops) {
-            RCLCPP_ERROR(get_logger(), "no thruster commands reached the board for %g s: it stopped the thrusters",
-                         maritime::COMMAND_WATCHDOG);
-        }
-        if (state.rx_errors > state_->rx_errors) {
-            RCLCPP_ERROR(get_logger(), "the board dropped %u frames from sub_low", state.rx_errors - state_->rx_errors);
-        }
-    }
-    if (state.killed) {
-        missed_.reset();
-    }
-    // Before kill_switch, as what follows that should go by a depth with the zero put right.
+    follow_board(state);
     if (state.depth) {
-        publish_depth(corrected_depth(state));
-        depth_diagnostic_->tick();
+        publish_depth(state);  // first, as whoever hears of a release goes by this depth
     }
-    const bool was_killed = std::exchange(killed_, state.killed || missed_);
-    if (killed_ && !was_killed) {
-        kill_answered_ = false;
-    }
-    std_msgs::msg::Bool msg;
-    msg.data = killed_;
-    kill_pub_->publish(msg);
-    kill_diagnostic_->tick();
+    publish_kill_switch();
     tend_tubes(state);
     state_ = state;
 }
 
-double SubLow::corrected_depth(const maritime::State& state) {
-    const double raw = *state.depth;
-    const double before = zero_depth_;
-    if (std::exchange(zero_unsure_, false)) {
-        // A board that carries on has kept its zero. Any other took one where it came up, unless having kept it makes
-        // for the smaller move, as it may have been killed since.
-        const bool carries_on = state.esc_init && !state.killed;
-        if (!carries_on && (!depth_ || std::abs(raw) < std::abs(raw + zero_depth_ - *depth_))) {
-            zero_depth_ = depth_.value_or(0.0);
-        }
-    } else if (state_ && state_->killed && !state.killed && zero_depth_ > 0.0 && depth_) {
-        // It may have moved one that it took under water: that shows in the state that reports the release.
-        zero_depth_ = *depth_ - raw;
+void SubLow::follow_board(const maritime::State& state) {
+    if (!state_) {
+        kill_.update(state, 0ns);
+        return;
     }
-    if (zero_depth_ < maritime::SURFACE_BAND) {
-        zero_depth_ = 0.0;
-    } else if (std::abs(zero_depth_ - before) > 0.05) {
-        RCLCPP_WARN(get_logger(), "the board took its depth zero %.2f m under water: adding that", zero_depth_);
+    const auto elapsed = std::chrono::steady_clock::now() - *heard_;
+    const BoardStep step = board_step(*state_, state, elapsed, reconnected_);
+    if (step.restarted) {
+        ++board_restarts_;
+        RCLCPP_ERROR(get_logger(), "the board restarted (uptime %u ms, was %u ms)", state.uptime_ms, state_->uptime_ms);
+        depth_.board_restarted(elapsed > DEPTH_LIFETIME);
     }
-    depth_ = raw + zero_depth_;
-    return *depth_;
+    if (kill_.update(state, step.silence)) {
+        RCLCPP_ERROR(get_logger(),
+                     "nothing from the board for %.1f s, in which the kill switch may have been engaged and released: "
+                     "killed until that is done again",
+                     kill_.missed()->count());
+    }
+    log_errors(*state_, state);
 }
 
-void SubLow::publish_depth(double depth) {
-    nav_msgs::msg::Odometry odom;
-    odom.header.stamp = now();
-    odom.header.frame_id = params_.depth_frame_id;
-    odom.child_frame_id = params_.depth_child_frame_id;
-    // The board reports depth (positive down) from where the sensor is afloat; ENU z is positive up, from the surface.
-    odom.pose.pose.position.z = -(depth + params_.depth_afloat) - sensor_height();
-    odom.pose.pose.orientation.w = 1.0;
-    odom.pose.covariance[14] = params_.depth_z_variance;
-    depth_pub_->publish(odom);
+void SubLow::log_errors(const maritime::State& last, const maritime::State& next) const {
+    if (next.stops > last.stops) {
+        RCLCPP_ERROR(get_logger(), "no thruster commands reached the board for %g s: it stopped the thrusters",
+                     maritime::COMMAND_WATCHDOG);
+    }
+    if (next.rx_errors > last.rx_errors) {
+        RCLCPP_ERROR(get_logger(), "the board dropped %u frames from sub_low", next.rx_errors - last.rx_errors);
+    }
 }
 
-double SubLow::sensor_height() const {
-    const std::vector<double>& xyz = params_.depth_sensor_position;
-    const tf2::Vector3 position(xyz[0], xyz[1], xyz[2]);
-    if (odometry_ && std::abs((now() - rclcpp::Time(odometry_->header.stamp)).seconds()) < ATTITUDE_LIFETIME) {
-        const auto& q = odometry_->pose.pose.orientation;
-        const double height = tf2::quatRotate(tf2::Quaternion(q.x, q.y, q.z, q.w), position).z();
-        if (std::isfinite(height)) {
-            return height;
-        }
+void SubLow::publish_kill_switch() {
+    kill_pub_->publish(std_msgs::msg::Bool().set__data(kill_.killed()));
+    kill_diagnostic_->tick();
+}
+
+void SubLow::publish_depth(const maritime::State& state) {
+    const double zero_before = depth_.zero();
+    const double depth = depth_.correct(state, state_ && state_->killed && !state.killed);
+    if (depth_.zero() > 0.0 && std::abs(depth_.zero() - zero_before) > NOTABLE_ZERO_CHANGE) {
+        RCLCPP_WARN(get_logger(), "the board took its depth zero %.2f m under water: adding that", depth_.zero());
     }
-    return position.z();
+    depth_publisher_.publish(depth + params_.depth_afloat, now());
+    depth_diagnostic_->tick();
+}
+
+void SubLow::tend_tubes(const maritime::State& state) {
+    if (!state.killed) {
+        closed_for_kill_ = false;
+        return;
+    }
+    if (!closed_for_kill_) {
+        fail_moves("killed: the tubes and droppers are closed");
+        const std::string closed(2, '\0');
+        closed_for_kill_ =
+            write(maritime::frame(maritime::TORPEDO, closed)) && write(maritime::frame(maritime::DROPPER, closed));
+        tubes_.closed(state.uptime_ms);
+    }
+    tubes_.killed(state.uptime_ms);
+}
+
+bool SubLow::board_is_silent() const {
+    return reconnected_ || (heard_ && std::chrono::steady_clock::now() - *heard_ >= maritime::ESC_INIT);
 }
 
 void SubLow::thrusters_callback(const sub_control_interfaces::msg::ThrusterCommand& msg) {
@@ -417,18 +243,13 @@ void SubLow::thrusters_callback(const sub_control_interfaces::msg::ThrusterComma
     command_diagnostic_->tick(stamp);
     const double age = (now() - stamp).seconds();
     if (age > params_.command_timeout) {
-        // Delayed in the graph: acting on it would replay the past. The watchdog stops the thrusters if none follows.
         RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 1000, "ignoring a thruster command %.2f s old", age);
         return;
     }
-    // Not after it: one that has just woken up also stops, for want of a pose, before it goes on.
-    if (killed_ && std::ranges::all_of(msg.command, [](double c) { return c == 0.0; })) {
-        kill_answered_ = true;
+    if (all_zero(msg.command)) {
+        kill_.commander_stopped();
     }
-    // Once the port is open again, and after a silence, what the board says next decides whether there is thrust.
-    const bool silent =
-        reconnected_ || (last_state_ && std::chrono::steady_clock::now() - *last_state_ >= LONG_SILENCE);
-    if (killed_ || silent || !kill_answered_ || board_protocol_ != maritime::PROTOCOL) {
+    if (!kill_.allows_thrust() || board_is_silent() || board_protocol_ != maritime::PROTOCOL) {
         write(STOP);
         return;
     }
@@ -441,41 +262,20 @@ void SubLow::thrusters_callback(const sub_control_interfaces::msg::ThrusterComma
     write(maritime::thruster_frame(commands));
 }
 
-void SubLow::tend_tubes(const maritime::State& state) {
-    if (!state.killed) {
-        tubes_closed_ = false;
-        return;
-    }
-    if (!tubes_closed_) {
-        answer_failed("killed: the tubes and droppers are closed");
-        // Which one does not matter: each servo has one closed position.
-        const std::string close(2, '\0');
-        tubes_closed_ =
-            write(maritime::frame(maritime::TORPEDO, close)) && write(maritime::frame(maritime::DROPPER, close));
-        tubes_empty_ms_ = state.uptime_ms;
-    }
-    // A restart takes the board's clock back.
-    tubes_empty_ms_ = std::min(tubes_empty_ms_, state.uptime_ms);
-    if (state.uptime_ms - tubes_empty_ms_ >= RELOAD_MS) {
-        torpedo_0_loaded_ = true;
-    }
-}
-
 void SubLow::actuate(std::uint8_t type, const char* name, int id, bool open, const Answer& answer) {
-    if (id < 0 || id >= (type == maritime::TORPEDO ? NUM_TORPEDOES : NUM_DROPPERS)) {
+    if (id >= (type == maritime::TORPEDO ? TORPEDOES : DROPPERS)) {
         answer(false, std::format("no {} {}", name, id));
         return;
     }
     const bool fire = type == maritime::TORPEDO && open;
-    if (fire && id == 1 && torpedo_0_loaded_) {
+    if (fire && !tubes_.may_open(id)) {
         answer(false, "torpedo 0 is still loaded, and opening tube 1 would release both: fire 0 first");
         return;
     }
     const std::string payload = {static_cast<char>(id), static_cast<char>(open)};
     const std::string done = std::format("{} {} {}", name, id, open ? "opened" : "closed");
     if (move_servo(maritime::frame(type, payload), done, answer) && fire) {
-        torpedo_0_loaded_ = false;
-        tubes_empty_ms_ = state_ ? state_->uptime_ms : 0;
+        tubes_.opened(state_ ? state_->uptime_ms : 0);
     }
 }
 
@@ -490,14 +290,14 @@ bool SubLow::move_servo(const std::string& frame, const std::string& done, const
 
 void SubLow::answer_moved() {
     if (!connected()) {
-        answer_failed("the link to the board dropped before the servo had moved");
+        fail_moves("the link to the board dropped before the servo had moved");
     }
     for (; !moves_.empty() && moves_.front().done_at <= std::chrono::steady_clock::now(); moves_.pop_front()) {
         moves_.front().answer(true, moves_.front().done);
     }
 }
 
-void SubLow::answer_failed(const std::string& reason) {
+void SubLow::fail_moves(const std::string& reason) {
     for (const Move& move : std::exchange(moves_, {})) {
         move.answer(false, reason);
     }
@@ -508,33 +308,33 @@ void SubLow::diagnose_board(diagnostic_updater::DiagnosticStatusWrapper& status)
         return state_ ? std::to_string((*state_).*field) : "unknown";
     };
     status.add("protocol", board_protocol_ ? std::to_string(*board_protocol_) : "unknown");
-    status.add("last state", since(last_state_));
+    status.add("last state", since(heard_));
     status.add("uptime [ms]", known(&maritime::State::uptime_ms));
     status.add("restarts seen", board_restarts_);
     status.add("watchdog stops", known(&maritime::State::stops));
     status.add("frames dropped by the board", known(&maritime::State::rx_errors));
-    status.add("depth of the sensor [m]",
-               state_ && state_->depth ? std::format("{:.3f}", *depth_ + params_.depth_afloat) : "unknown");
-    status.add("depth of the board's zero [m]", std::format("{:.3f}", zero_depth_ + params_.depth_afloat));
-    status.add("torpedo 0", torpedo_0_loaded_ ? "loaded, as far as sub_low knows" : "fired, or not known");
-    // Whether the kill switch and depth keep coming is the topic statuses' to report.
-    using diagnostic_msgs::msg::DiagnosticStatus;
-    const bool state_recent = last_state_ && std::chrono::steady_clock::now() - *last_state_ <
-                                                 std::chrono::duration<double>(maritime::STATE_TIMEOUT);
+    status.add("depth of the sensor [m]", state_ && state_->depth && depth_.depth()
+                                              ? std::format("{:.3f}", *depth_.depth() + params_.depth_afloat)
+                                              : "unknown");
+    status.add("depth of the board's zero [m]", std::format("{:.3f}", depth_.zero() + params_.depth_afloat));
+    status.add("torpedo 0", tubes_.loaded_0() ? "loaded, as far as sub_low knows" : "fired, or not known");
+
+    const bool silent =
+        !heard_ || std::chrono::steady_clock::now() - *heard_ >= std::chrono::duration<double>(BOARD_TIMEOUT);
     if (!connected()) {
         status.summary(DiagnosticStatus::ERROR, "not connected");
-    } else if (!state_recent) {
-        status.summary(DiagnosticStatus::ERROR, std::format("no state for {:g} s", maritime::STATE_TIMEOUT));
+    } else if (silent) {
+        status.summary(DiagnosticStatus::ERROR, std::format("no state for {:g} s", BOARD_TIMEOUT));
     } else if (board_protocol_ != maritime::PROTOCOL) {
         status.summary(
             DiagnosticStatus::ERROR,
             std::format("the board speaks protocol {}, not {}: flash maritime, or the thrusters will not move",
                         *board_protocol_, maritime::PROTOCOL));
-    } else if (missed_) {
+    } else if (kill_.missed()) {
         status.summary(DiagnosticStatus::ERROR,
                        std::format("killed, as the link was out for {:.1f} s: engage the kill switch and release it",
-                                   missed_->count()));
-    } else if (!killed_ && !kill_answered_) {
+                                   kill_.missed()->count()));
+    } else if (!kill_.killed() && !kill_.allows_thrust()) {
         status.summary(DiagnosticStatus::ERROR,
                        "no thrust: sub_control did not answer the last kill, and may not know of it: engage the kill "
                        "switch and release it");
@@ -548,6 +348,6 @@ void SubLow::diagnose_board(diagnostic_updater::DiagnosticStatusWrapper& status)
     }
 }
 
-}  // namespace sub_serial_drivers
+}
 
 RCLCPP_COMPONENTS_REGISTER_NODE(sub_serial_drivers::SubLow)

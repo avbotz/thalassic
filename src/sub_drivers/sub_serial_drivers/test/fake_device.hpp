@@ -38,11 +38,9 @@ inline std::function<bool(const std::string&)> starts_with(const std::string& pr
     return [prefix](const std::string& text) { return text.starts_with(prefix); };
 }
 
-// The device end of a serial link: a pseudo-terminal behind a symlink, as /dev/maritime is. Unplugging closes it, so
-// the driver sees the device go away; plugging it back in puts a new one behind the same path.
+// A pseudo-terminal behind a symlink, as /dev/maritime is. Unplugging closes it.
 class FakeDevice {
    public:
-    // `terminator` ends each command the driver sends.
     explicit FakeDevice(char terminator = '\n') : terminator_(terminator) {
         std::string pattern = (std::filesystem::temp_directory_path() / "fake_device_XXXXXX").string();
         if (::mkdtemp(pattern.data()) == nullptr) {
@@ -90,11 +88,9 @@ class FakeDevice {
         }
     }
 
-    // The commands the driver has sent since the last clear().
     const std::vector<std::string>& log() const { return log_; }
     void clear() { log_.clear(); }
 
-    // Collects what the driver sends for `duration`.
     void read_for(std::chrono::milliseconds duration) {
         const auto deadline = std::chrono::steady_clock::now() + duration;
         while (std::chrono::steady_clock::now() < deadline) {
@@ -102,7 +98,6 @@ class FakeDevice {
         }
     }
 
-    // Collects what the driver sends until a command since the last clear() matches; whether one did within `timeout`.
     bool wait_for(const std::function<bool(const std::string&)>& match, std::chrono::milliseconds timeout = 3s) {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
         while (!std::ranges::any_of(log_, match)) {
@@ -121,7 +116,6 @@ class FakeDevice {
     void read_some(std::chrono::milliseconds timeout) {
         pollfd ready{master_, POLLIN, 0};
         if (::poll(&ready, 1, static_cast<int>(timeout.count())) <= 0 || !(ready.revents & POLLIN)) {
-            // Nothing, or the driver does not have the device open.
             std::this_thread::sleep_for(timeout);
             return;
         }
@@ -143,7 +137,6 @@ class FakeDevice {
     std::vector<std::string> log_;
 };
 
-// What a subscription has received, safe to read while the executor runs.
 template <class T>
 class Inbox {
    public:
@@ -165,7 +158,6 @@ class Inbox {
     std::vector<T> items_;
 };
 
-// `defaults`, with those `overrides` names replaced.
 inline std::vector<rclcpp::Parameter> merged(std::vector<rclcpp::Parameter> defaults,
                                              const std::vector<rclcpp::Parameter>& overrides) {
     for (const rclcpp::Parameter& parameter : overrides) {
@@ -179,13 +171,11 @@ inline std::vector<rclcpp::Parameter> merged(std::vector<rclcpp::Parameter> defa
     return defaults;
 }
 
-// rclcpp initialized for as long as it lives.
 struct RosContext {
     RosContext() { rclcpp::init(0, nullptr); }
     ~RosContext() { rclcpp::shutdown(); }
 };
 
-// The node under test spinning beside a peer node that talks to it, in a ROS context and namespace of their own.
 template <class NodeT>
 struct Rig {
     explicit Rig(const std::vector<rclcpp::Parameter>& parameters) {

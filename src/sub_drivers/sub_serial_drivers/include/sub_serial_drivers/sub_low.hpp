@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -10,11 +9,9 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
 
 #include <diagnostic_updater/diagnostic_updater.hpp>
 #include <diagnostic_updater/publisher.hpp>
-#include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <sub_control_interfaces/msg/thruster_command.hpp>
@@ -22,160 +19,61 @@
 #include <sub_driver_interfaces/srv/set_dropper.hpp>
 #include <sub_driver_interfaces/srv/set_grabber.hpp>
 
+#include "sub_serial_drivers/depth_publisher.hpp"
+#include "sub_serial_drivers/depth_zero.hpp"
+#include "sub_serial_drivers/kill_watch.hpp"
+#include "sub_serial_drivers/maritime_protocol.hpp"
 #include "sub_serial_drivers/serial_node.hpp"
 #include "sub_serial_drivers/sub_low_parameters.hpp"
+#include "sub_serial_drivers/torpedo_tubes.hpp"
 
 namespace sub_serial_drivers {
 
-// Maritime board protocol 4 (board side: https://sw.avbotz.com/maritime/protocol/). Every frame on the wire is
-//
-//   0x00, COBS(type, payload), 0x00
-//
-// with multi-byte fields little-endian and floats IEEE 754 single precision. The parts sub_low uses:
-//
-//   host -> board
-//     THRUSTERS   f32 command[8]
-//     TORPEDO     u8 id, u8 open (0, 1)
-//     DROPPER     u8 id, u8 open (0, 1)
-//     GRABBER     f32 closed (0 open, 1 closed)
-//   board -> host, at 10 Hz
-//     STATE       u8 protocol, u8 flags, f32 depth_m, u32 uptime_ms,
-//                 u32 command_timeouts, u32 rx_errors
-namespace maritime {
-
-// PROTOCOL_VERSION in the firmware. A board that speaks another gets no thrust.
-constexpr int PROTOCOL = 4;
-constexpr int NUM_THRUSTERS = 8;
-// All a Basic ESC has. What limits the thrusters is the current that all eight draw, which sub_control budgets.
-constexpr double MAX_COMMAND = 1.0;
-// The board stops every thruster after this long without a command [s] (COMMAND_TIMEOUT_MS in the firmware).
-constexpr double COMMAND_WATCHDOG = 0.5;
-// [Hz] (STATE_PERIOD_MS in the firmware).
-constexpr double STATE_RATE = 10.0;
-// Ten missed states [s].
-constexpr double STATE_TIMEOUT = 10.0 / STATE_RATE;
-// The board says killed, with ESC_INIT, for this long after a release [ms] (ESC_INIT_MS in the firmware): a shorter
-// silence hides no kill together with its release.
-constexpr std::uint32_t ESC_INIT_MS = 3000;
-// A depth zero the board took deeper than this is not the surface [m], as in the firmware. Afloat the sensor is 0.12 m
-// under.
-constexpr double SURFACE_BAND = 0.3;
-
-// Frame types (include/protocol.h in the firmware).
-constexpr std::uint8_t THRUSTERS = 0x01;
-constexpr std::uint8_t TORPEDO = 0x02;
-constexpr std::uint8_t DROPPER = 0x03;
-constexpr std::uint8_t GRABBER = 0x04;
-constexpr std::uint8_t STATE = 0x81;
-
-struct State {
-    int protocol;
-    bool killed;
-    // The thrusters are held at neutral while the ESCs start. Without `killed`, the switch opened (for a moment, or a
-    // kill begins) or the board reset itself.
-    bool esc_init;
-    // [m, positive down], from the board's zero; nothing while the board cannot read its pressure sensor.
-    std::optional<double> depth;
-    std::uint32_t uptime_ms;
-    // Times the board's watchdog stopped the thrusters because commands stopped.
-    std::uint32_t stops;
-    // Host frames the board dropped.
-    std::uint32_t rx_errors;
-    bool operator==(const State&) const = default;
-};
-
-// `data` with its zero bytes encoded away, so a zero can end it.
-std::string cobs_encode(std::string_view data);
-// What cobs_encode() made `encoded` from, or nothing if it cannot have.
-std::optional<std::string> cobs_decode(std::string_view encoded);
-// The frame of `type`, delimiters and all.
-std::string frame(std::uint8_t type, std::string_view payload);
-// The STATE in `record` (between two delimiters), or nothing if it is another frame or garbled. Only `protocol` is set
-// when it is not PROTOCOL: another protocol's layout is unknown.
-std::optional<State> parse_state(std::string_view record);
-// A thruster command the ESCs can take: NaN/inf stop, the rest within +/-MAX_COMMAND.
-double sanitize(double command);
-std::string thruster_frame(const std::array<double, NUM_THRUSTERS>& commands);
-// Opens or closes the grabber all the way.
-std::string grabber_frame(bool open);
-
-}  // namespace maritime
-
-// Bridge to the maritime board over USB serial: control/thrusters out; kill_switch and odometry/depth in; the
-// launch_torpedo, set_dropper and set_grabber services. See https://sw.avbotz.com/thalassic/architecture/.
-//
-// Thrusters are stopped whenever the port (re)opens and on exit, and a command older than `command_timeout` is not
-// acted on. While kill_switch is true, which it stays until the ESCs have armed, every command goes out
-// as a stop, and so does every one after it if none of those was a stop by itself: a sub_control that stood still all
-// through a kill goes on with the run from before.
-//
-// A lost link is no kill. But after a silence in which the switch can have been engaged and released, someone may be at
-// the propellers: kill_switch is true until that is done again. A driver that replaces one that crashed knows what that
-// one heard last.
 class SubLow : public SerialNode {
    public:
     explicit SubLow(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
     ~SubLow() override;
 
    private:
-    // Sends a service's response.
     using Answer = std::function<void(bool success, const std::string& message)>;
 
     bool handle_record(std::string_view record) override;
     void on_connect() override;
+
     void handle_state(const maritime::State& state);
-    // For the next process, should this one crash.
-    void remember() const;
-    void recall();
-    // How deep `state` puts the sensor below where it is afloat.
-    double corrected_depth(const maritime::State& state);
-    void publish_depth(double depth);
-    // How far the sensor is above base_link [m]: as if level while there is no recent attitude.
-    double sensor_height() const;
-    void thrusters_callback(const sub_control_interfaces::msg::ThrusterCommand& msg);
-    // Closes the tubes and droppers on a kill, and notes when a torpedo may have been loaded.
+    void follow_board(const maritime::State& state);
+    void log_errors(const maritime::State& last, const maritime::State& next) const;
+    void publish_kill_switch();
+    void publish_depth(const maritime::State& state);
     void tend_tubes(const maritime::State& state);
-    // Opens or closes torpedo or dropper `id` (`type` TORPEDO or DROPPER).
+
+    void thrusters_callback(const sub_control_interfaces::msg::ThrusterCommand& msg);
+    bool board_is_silent() const;
     void actuate(std::uint8_t type, const char* name, int id, bool open, const Answer& answer);
-    // Sends a servo's `frame`, and answers `done` once the servo has had time to move. False if it could not be sent.
+    // Answers `done` once the servo has had its time. False if the frame could not be sent.
     bool move_servo(const std::string& frame, const std::string& done, const Answer& answer);
     void answer_moved();
-    // Fails every move under way.
-    void answer_failed(const std::string& reason);
+    void fail_moves(const std::string& reason);
+
+    void remember() const;
+    void recall();
+
     void diagnose_board(diagnostic_updater::DiagnosticStatusWrapper& status);
 
     const sub_low::Params params_;
-    // For remember(). An orderly exit removes it, and so does a reboot, with which the clock starts anew.
-    const std::filesystem::path memory_;
+    const std::filesystem::path memory_;  // in RAM; an orderly exit removes it
 
-    // What the board last said.
     std::optional<int> board_protocol_;
     std::optional<maritime::State> state_;
-    std::optional<SteadyTime> last_state_;
-    bool reconnected_{false};  // since then
+    std::optional<SteadyTime> heard_;
+    bool reconnected_{false};
     int board_restarts_{0};
 
-    // As last published: the board says so, or was silent for too long.
-    bool killed_{false};
-    // sub_control knows of the last kill: it said stop while that lasted.
-    bool kill_answered_{true};
-    // The silence in which a kill and its release may have passed, until the next kill.
-    std::optional<std::chrono::duration<double>> missed_;
-
-    // How deep the board's zero is below where the sensor is afloat [m].
-    double zero_depth_{0.0};
-    // It may have moved: the board restarted, and there has been no depth since.
-    bool zero_unsure_{false};
-    // The last corrected one, unless that was too long ago.
-    std::optional<double> depth_;
-    std::optional<nav_msgs::msg::Odometry> odometry_;
-
-    // On this kill.
-    bool tubes_closed_{false};
-    // The one shooter servo passes tube 0 on its way to tube 1: opening 1 with torpedo 0 in its tube releases both.
-    bool torpedo_0_loaded_{false};
-    // Since when someone could have been loading it while killed [ms, by the board's uptime].
-    std::uint32_t tubes_empty_ms_{0};
+    KillWatch kill_;
+    DepthZero depth_;
+    DepthPublisher depth_publisher_;
+    TorpedoTubes tubes_;
+    bool closed_for_kill_{false};
 
     struct Move {
         SteadyTime done_at;
@@ -185,9 +83,7 @@ class SubLow : public SerialNode {
     std::deque<Move> moves_;
 
     rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr kill_pub_;
-    rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr depth_pub_;
     rclcpp::Subscription<sub_control_interfaces::msg::ThrusterCommand>::SharedPtr thruster_sub_;
-    rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometry_sub_;
     rclcpp::Service<sub_driver_interfaces::srv::LaunchTorpedo>::SharedPtr launch_torpedo_srv_;
     rclcpp::Service<sub_driver_interfaces::srv::SetDropper>::SharedPtr set_dropper_srv_;
     rclcpp::Service<sub_driver_interfaces::srv::SetGrabber>::SharedPtr set_grabber_srv_;
@@ -197,4 +93,4 @@ class SubLow : public SerialNode {
     std::unique_ptr<diagnostic_updater::TopicDiagnostic> command_diagnostic_;
 };
 
-}  // namespace sub_serial_drivers
+}

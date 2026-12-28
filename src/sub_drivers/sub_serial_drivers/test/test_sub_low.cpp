@@ -1,6 +1,3 @@
-// sub_low against a pretend board on a pseudo-terminal, whose clock the tests set as they like. What matters is what
-// reaches the board, and what the rest hears of it.
-
 #include <gtest/gtest.h>
 #include <unistd.h>
 
@@ -48,7 +45,6 @@ using sub_serial_drivers::SubLow;
 
 using Commands = std::array<double, maritime::NUM_THRUSTERS>;
 
-// The board's flags
 constexpr std::uint8_t RELEASED = 0;
 constexpr std::uint8_t KILLED = 1 << 0;
 constexpr std::uint8_t DEPTH_VALID = 1 << 1;
@@ -72,7 +68,6 @@ std::string u32(std::uint32_t value) {
 
 std::string f32(double value) { return u32(std::bit_cast<std::uint32_t>(static_cast<float>(value))); }
 
-// What the board sends, before its framing.
 std::string state_body(std::uint8_t flags, double depth, std::uint32_t uptime_ms,
                        std::uint8_t protocol = maritime::PROTOCOL) {
     return "\x81"s + static_cast<char>(protocol) + static_cast<char>(flags) + f32(depth) + u32(uptime_ms) + u32(0) +
@@ -81,7 +76,7 @@ std::string state_body(std::uint8_t flags, double depth, std::uint32_t uptime_ms
 
 std::string framed(const std::string& body) { return '\0' + maritime::cobs_encode(body) + '\0'; }
 
-}  // namespace
+}
 
 // The protocol, against Wikipedia's examples of COBS and the firmware's own description of its frames.
 TEST(Wire, FramesAreWhatTheBoardExpects) {
@@ -158,7 +153,6 @@ class SubLowTest : public ::testing::Test {
         rig.reset();
     }
 
-    // All that a crash leaves is what the driver keeps in RAM, which an orderly end removes. Another one starts.
     void crash() {
         std::string device = board.path();
         std::ranges::replace(device, '/', '.');
@@ -167,7 +161,7 @@ class SubLowTest : public ::testing::Test {
         TearDown();
         ASSERT_FALSE(std::filesystem::exists(memory));
         std::filesystem::rename(memory + ".kept", memory);
-        board.read_for(20ms);  // the orderly end's stop
+        board.read_for(20ms);
         board.clear();
         start();
     }
@@ -179,14 +173,12 @@ class SubLowTest : public ::testing::Test {
         ASSERT_TRUE(board.wait_for(STOP));
     }
 
-    // The board says how it is, `period` ms of its time after the last time; the kill_switch published for it.
     bool state(std::uint8_t flags, std::uint32_t period = 100) {
         const size_t before = kills.size();
         board.send(framed(state_body(flags, 0.0, uptime_ms += period)));
         EXPECT_TRUE(eventually([&]() { return kills.size() > before; }));
         return kills.items().back();
     }
-    // The height published for the last of these depths.
     double height(std::uint8_t flags, const std::vector<double>& depths) {
         for (const double depth : depths) {
             const size_t before = heights.size();
@@ -202,13 +194,11 @@ class SubLowTest : public ::testing::Test {
         msg.command = values;
         thrusters->publish(msg);
     }
-    // As sub_control does at every kill that it hears of.
     void stop() {
         board.clear();
         command(all(0.0));
         EXPECT_TRUE(board.wait_for(STOP));
     }
-    // Whether a command to thrust reaches the board as one, and not as a stop.
     bool thrusts() {
         board.clear();
         command(all(0.3));
@@ -248,15 +238,12 @@ class SubLowTest : public ::testing::Test {
     Inbox<double> heights;
 };
 
-// --- When a propeller may turn
-
-// Somebody may be at the propellers after a kill, and after a silence of 3 s that may have hidden one. The rule,
-// against the driver, through anything that can happen:
+// Somebody may be at the propellers after a kill, and after a silence of 3 s that may have hidden one.
 struct Rule {
     bool killed{false};
-    bool unsure{false};    // a kill may have gone by unheard; only the next one ends that
-    bool answered{true};   // sub_control has said stop since the kill began: it knows of it
-    bool in_touch{false};  // this driver has heard the board
+    bool unsure{false};   // a kill may have gone by unheard; only the next one ends that
+    bool answered{true};  // sub_control has said stop since the kill began: it knows of it
+    bool in_touch{false};
 
     void heard(bool board_killed, std::uint32_t silence_ms) {
         in_touch = true;
@@ -278,10 +265,9 @@ TEST_F(SubLowTest, ThrustReachesTheBoardOnlyWhenNobodyCanBeAtThePropellers) {
     EXPECT_EQ(thrusts(), rule.may_turn());
     state(RELEASED);
     rule.heard(false, 0);
-    bool on = false;  // the board's kill switch
+    bool on = false;
     for (int k = 0; k < 150 && !HasFailure(); ++k) {
         if (one_in(12)) {
-            // The driver keeps what it knows whenever the board speaks, ten times a second.
             rule.heard(on, 100);
             state(on ? KILLED : RELEASED);
             ASSERT_NO_FATAL_FAILURE(crash());
@@ -307,11 +293,9 @@ TEST_F(SubLowTest, ThrustReachesTheBoardOnlyWhenNobodyCanBeAtThePropellers) {
 TEST_F(SubLowTest, AfterTheLinkWasGoneOnlyTheBoardCanAllowThrustAgain) {
     ASSERT_NO_FATAL_FAILURE(start());
     EXPECT_FALSE(state(RELEASED));
-    // For a moment, then for longer than a kill and a release take
     for (const auto& [gone, uptime] : {std::pair{200ms, uptime_ms + 300}, {3000ms, 2000U}}) {
         ASSERT_NO_FATAL_FAILURE(unplug(gone));
         EXPECT_FALSE(thrusts());
-        // What it had sent before is old, and dropped.
         board.send(framed(state_body(KILLED, 0.0, uptime)));
         settle();
         EXPECT_FALSE(thrusts());
@@ -336,13 +320,11 @@ TEST_F(SubLowTest, ABoardOfAnotherProtocolGetsNoThrustAndSaysNothingToAnybody) {
 TEST_F(SubLowTest, CommandsArriveAsTheyAreIfTheyAreNumbersAndNew) {
     ASSERT_NO_FATAL_FAILURE(start());
     state(RELEASED);
-    command(all(0.9), 2.0);  // delayed on the way: the next has to be the first to get through
+    command(all(0.9), 2.0);
     command({0.2, -0.2, 0.0, 1.0, NAN, INFINITY, 9.0, -9.0});
     EXPECT_TRUE(board.wait_for(record(maritime::thruster_frame({0.2, -0.2, 0.0, 1.0, 0.0, 0.0, 1.0, -1.0}))));
     EXPECT_EQ(std::ranges::count(board.log(), record(maritime::thruster_frame(all(0.9)))), 0);
 }
-
-// --- What it hears
 
 TEST_F(SubLowTest, NothingElseOnTheWireIsTakenForAState) {
     ASSERT_NO_FATAL_FAILURE(start());
@@ -364,7 +346,7 @@ TEST_F(SubLowTest, NothingElseOnTheWireIsTakenForAState) {
         wire += noise[k % noise.size()];
         sent.push_back(-0.01 * (k + 1));
         wire += framed(state_body(DEPTH_VALID, 0.01 * (k + 1), uptime_ms += 100));
-        if (k % 4 == 3) {  // no more than the subscription holds
+        if (k % 4 == 3) {
             board.send(std::exchange(wire, ""));
             ASSERT_TRUE(eventually([&]() { return heights.size() >= sent.size(); })) << k;
         }
@@ -407,7 +389,6 @@ TEST_F(SubLowTest, DepthIsThatOfTheVehicleAtAnyAttitude) {
         odometry->publish(msg);
         EXPECT_TRUE(becomes(-1.12 - up)) << k;
     }
-    // The last attitude is soon too old to go by.
     EXPECT_TRUE(eventually([&]() { return std::abs(height(RELEASED, {1.0}) - level) < 1e-5; }, 2s));
 }
 
@@ -433,8 +414,6 @@ TEST_F(SubLowTest, DepthIsFromTheSurfaceWhereverTheBoardHasItsZero) {
     EXPECT_NEAR(height(RELEASED, {0.0}), 0.0, 1e-6);
 }
 
-// --- Its servos
-
 TEST_F(SubLowTest, EachServoIsMovedAsAskedAndSaysSoOnceItHas) {
     ASSERT_NO_FATAL_FAILURE(start());
     state(RELEASED);
@@ -459,7 +438,6 @@ TEST_F(SubLowTest, EachServoIsMovedAsAskedAndSaysSoOnceItHas) {
         return std::async(std::launch::deferred, [answer = call(grabber, request)]() { return answer.get()->success; })
             .share();
     };
-    // All at once, as each takes a second
     const std::vector<Move> moves = {
         {[&]() { return torpedo(0, true); }, servo(maritime::TORPEDO, 0, 1)},
         {[&]() { return dropper(0, true); }, servo(maritime::DROPPER, 0, 1)},
@@ -476,7 +454,6 @@ TEST_F(SubLowTest, EachServoIsMovedAsAskedAndSaysSoOnceItHas) {
         EXPECT_TRUE(answer.get());
     }
     EXPECT_GT(std::chrono::steady_clock::now() - began, 900ms) << "it cannot have moved yet";
-    // There are two of each.
     EXPECT_FALSE(torpedo(2, true).get());
     EXPECT_FALSE(dropper(2, true).get());
 }
@@ -488,7 +465,6 @@ TEST_F(SubLowTest, AServoThatAKillOrABrokenLinkStopsIsNoSuccess) {
     ASSERT_TRUE(board.wait_for(servo(maritime::TORPEDO, 0, 1)));
     EXPECT_TRUE(state(KILLED));
     EXPECT_FALSE(answer.get()->success);
-    // The kill closes everything, once: a tube that is opened by hand to load it stays open.
     EXPECT_TRUE(board.wait_for(servo(maritime::TORPEDO, 0, 0)));
     EXPECT_TRUE(board.wait_for(servo(maritime::DROPPER, 0, 0)));
     board.clear();
@@ -505,7 +481,7 @@ TEST_F(SubLowTest, AServoThatAKillOrABrokenLinkStopsIsNoSuccess) {
 TEST_F(SubLowTest, Torpedo1DoesNotTakeTorpedo0WithIt) {
     ASSERT_NO_FATAL_FAILURE(start());
     state(KILLED);
-    state(KILLED, 5000);  // too short to load one
+    state(KILLED, 5000);
     state(RELEASED);
     EXPECT_TRUE(launch(1).get()->success);
     state(KILLED);
@@ -520,8 +496,6 @@ TEST_F(SubLowTest, Torpedo1DoesNotTakeTorpedo0WithIt) {
     EXPECT_TRUE(launch(0, false).get()->success);
     EXPECT_TRUE(launch(1).get()->success);
 }
-
-// --- What it says
 
 TEST_F(SubLowTest, DiagnosticsSayWhatIsWrongWithTheBoard) {
     ASSERT_NO_FATAL_FAILURE(start());
@@ -560,7 +534,7 @@ TEST_F(SubLowTest, DiagnosticsSayWhatIsWrongWithTheBoard) {
 
 TEST_F(SubLowTest, OnlyABoardThatSaysNothingUsefulIsConnectedToAgain) {
     ASSERT_NO_FATAL_FAILURE(start({{"data_timeout", 0.4}}));
-    const auto stopped = [this](const std::string& says) {  // which is how it begins, each time
+    const auto stopped = [this](const std::string& says) {
         board.clear();
         for (int k = 0; k < 16 && std::ranges::find(board.log(), STOP) == board.log().end(); ++k) {
             board.send(says.empty() ? framed(state_body(RELEASED, 0.0, uptime_ms += 100)) : says);
