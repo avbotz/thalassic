@@ -1,7 +1,5 @@
 """The course map during a run: laid over odom by what is seen, or refuted by it."""
 
-from __future__ import annotations
-
 import math
 from collections.abc import Mapping
 from dataclasses import replace
@@ -42,7 +40,7 @@ class LaidMap:
         self.places, off = self.course_map.place(seen, release)
         against = sum(sigmas > REFUTED_SIGMAS for sigmas in off.values())
         if against >= 2 and 2 * against >= len(off):
-            self.course_map = self.course_map.without_props()
+            self.course_map = replace(self.course_map, props={}, sigmas={}, left_role=None)
             self.places, _ = self.course_map.place({}, release)
 
     def places_by_the_crew(self) -> dict[str, Pose]:
@@ -84,7 +82,6 @@ class Findings:
         seen: dict[str, Pose] = {}
         for name, fix in self._fixes.items():
             if kind_of(name) in MAPPED_KINDS:
-                # The way out and the way home are metres of drift apart
                 ways = [fix.seen_from(gate) for gate in gates]
                 seen[name] = min(ways, key=lambda way: spread(way[1]))
         corrected = course_map.corrected(seen, SAVED_SIGMA)

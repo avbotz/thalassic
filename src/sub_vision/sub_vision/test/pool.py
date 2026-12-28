@@ -1,7 +1,5 @@
 """A course, cameras and networks from scratch: sub_vision's geometry is not its own witness."""
 
-from __future__ import annotations
-
 import itertools
 import math
 from collections.abc import Iterable
@@ -13,13 +11,12 @@ import numpy as np
 from sub_description.game import art_on, hanging, load_game, lying
 from sub_description.vehicle import load_vehicle
 from sub_vision.course import CourseMap
-from sub_vision.detection import Detection, View
+from sub_vision.detection import CAMERAS, Detection, View
 
 GAME = load_game()
 MARLIN = load_vehicle("marlin_v3")
-CAMERAS = FRONT, DOWN = "front", "down"
+FRONT, DOWN = CAMERAS
 FLOOR = -2.1  # [m]
-# The others are on these
 MAPPED = {
     name
     for name in GAME.prop_names()
@@ -27,7 +24,7 @@ MAPPED = {
 }
 NEIGHBOUR = 13.0  # [m]
 
-# x, y [m] and yaw [rad] from the release, x towards the gate: a course of 2026
+# x, y [m] and yaw [rad] from the release, x towards the gate
 PLACES = {
     "gate": (5.0, -0.3, 0.08),
     "path_1": (6.8, -0.4, 0.15),
@@ -39,16 +36,15 @@ PLACES = {
     "torpedo_board": (17.0, 3.6, 0.35),
     "octagon": (19.2, 0.0, 0.4),
 }
-# How far away networks find a thing [m], ahead (others 5 m) and from above
+# [m], ahead and from above
 REACH = {"gate": 12.0, "torpedo_board": 7.0, "table": 7.0, "red_pole": 6.0, "white_pole": 6.0}
 REACH_FRONT, REACH_DOWN = 5.0, 2.6
 FLAT = math.cos(math.radians(70.0))
 INTO_A_CRATE = math.cos(math.radians(27.0))
-# What networks find where there is nothing
 FALSE_FINDS = "gate", "red_pole", "white_pole", "opening", "fire", "blood", "compass", "sos"
 
 
-def turned(points: np.ndarray, yaw: float) -> np.ndarray:
+def turned(points, yaw: float) -> np.ndarray:
     c, s = math.cos(yaw), math.sin(yaw)
     x, y, z = np.moveaxis(np.asarray(points, dtype=float), -1, 0)
     return np.stack([c * x - s * y, s * x + c * y, z], axis=-1)
@@ -292,7 +288,7 @@ class Decoy:
 
 class Camera:
     def __init__(self, name: str, distortion=(0.0,) * 5):
-        spec, pose = MARLIN.devices[f"{name}_camera"].camera, MARLIN.pose(f"{name}_camera_optical")
+        spec, pose = MARLIN.cameras[f"{name}_camera"], MARLIN.pose(f"{name}_camera_optical")
         self.name, self.size = name, (spec.width, spec.height)
         self.focal = spec.width / 2 / math.tan(math.radians(spec.horizontal_fov) / 2)
         self.matrix = np.diag([self.focal, self.focal, 1.0])
@@ -315,8 +311,8 @@ def pixels(points: np.ndarray, view: View) -> tuple[np.ndarray, np.ndarray]:
 
 def paint(image: np.ndarray, view: View, corners: np.ndarray, picture: np.ndarray) -> None:
     height, width = picture.shape[:2]
-    square = np.float32([[0, 0], [width, 0], [width, height], [0, height]])
-    transform = cv2.getPerspectiveTransform(square, np.float32(pixels(corners, view)[0]))
+    square = np.array([[0, 0], [width, 0], [width, height], [0, height]], np.float32)
+    transform = cv2.getPerspectiveTransform(square, pixels(corners, view)[0].astype(np.float32))
     water = cv2.GaussianBlur(picture, (0, 0), 1.5) * (0.6, 0.5, 0.15) + (90.0, 80.0, 10.0)
     into = {"dst": image, "borderMode": cv2.BORDER_TRANSPARENT}
     cv2.warpPerspective(water.astype(np.uint8), transform, view.size, **into)
@@ -351,7 +347,7 @@ class Networks:
         distance = np.linalg.norm(to, axis=1)
         shown = -(to * self.normals).sum(axis=1) >= self.limits * distance
         near = distance < self.reach[view.camera]
-        found = [self._find(i, view) for i in np.flatnonzero(shown & near)]
+        found = [self._find(i, view) for i in np.flatnonzero(shown & near).tolist()]
         found += [self._decoy(d, view) for d in self.decoys if d.since <= view.stamp < d.until]
         if self.random.uniform() < self.errors.false:
             corner = self.random.uniform((0, 0), np.array(view.size) - 200)
@@ -387,8 +383,10 @@ class Networks:
             return None
         keypoints = None
         if thing.keypoints is not None:
-            from_behind = thing.behind is not None and self._is_behind(thing, view)
-            points, ahead = pixels(thing.behind if from_behind else thing.keypoints, view)
+            corners = thing.keypoints
+            if thing.behind is not None and self._is_behind(thing, view):
+                corners = thing.behind
+            points, ahead = pixels(corners, view)
             if ahead.min() < 0.15:
                 return None
             points = seen(points, lasting[7:])

@@ -1,7 +1,5 @@
 """Where the props are expected, as measured or as an earlier run found them."""
 
-from __future__ import annotations
-
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -15,8 +13,7 @@ from sub_vision.pose import apart, mean_angle, rot_z, spread, wrap
 
 YAW_SIGMA = 0.15  # [rad]
 HEIGHT_SIGMA = 0.1  # [m]
-OUTLIER = 2.0  # sigmas, beyond which a prop counts for less
-# The crates to each other, which hang on one frame
+OUTLIER = 2.0  # sigmas
 CRATES_ASIDE = 0.1  # [m]
 CRATES_UP = 0.03  # [m]
 CRATES_TURNED = 0.05  # [rad]
@@ -70,12 +67,11 @@ class CourseMap:
             return {k: round(float(v), 3) for k, v in zip(keys, values, strict=True)}
 
         gate = {} if self.gate is None else {"gate": flow(("x", "y", "yaw"), self.gate)}
-        if self.left_role is not None:
-            gate["left_role"] = self.left_role
+        left = {} if self.left_role is None else {"left_role": self.left_role}
         props = {name: flow(("x", "y", "z", "yaw"), pose) for name, pose in self.props.items()}
         for name, sigma in self.sigmas.items():
             props[name] |= flow(("sigma",), (sigma,))
-        return {**gate, "sigma": round(float(self.sigma), 3), "props": props}
+        return {**gate, **left, "sigma": round(float(self.sigma), 3), "props": props}
 
     def sigma_of(self, name: str) -> float:
         return self.sigmas.get(name, self.sigma)
@@ -90,11 +86,11 @@ class CourseMap:
     def with_crates_turned(self, game: Game) -> CourseMap:
         ways = []
         for role in game.roles:
-            pair = [self.props.get(f"bin_{role}_{n}") for n in (1, 2)]
+            a, b = (self.props.get(f"bin_{role}_{n}") for n in (1, 2))
             one, two = (crate for crate in game.crates if game.role_of[crate.art] == role)
-            if any(crate is None for crate in pair):
+            if a is None or b is None:
                 continue
-            (a, b), drawn = pair, np.subtract(two.at, one.at)
+            drawn = np.subtract(two.at, one.at)
             if abs(apart(a, b) - math.hypot(*drawn)) < MAX_OFF_THE_DRAWING:
                 higher, meant = b[2] - a[2], two.rim - one.rim
                 x, y = (a - b if higher * meant < -(meant**2) / 2.0 else b - a)[:2]
@@ -109,20 +105,14 @@ class CourseMap:
         }
         return replace(self, props={**self.props, **turned})
 
-    def from_start(self) -> np.ndarray:
-        """The release in the gate's frame, its yaw straight to the gate."""
-        x, y = rot_z(-self.gate[2])[:2, :2] @ -self.gate[:2]
-        return np.array([x, y, 0.0, wrap(-self.gate[2])])
-
     def place(
         self, seen: Mapping[str, Pose], start: Pose | None = None
     ) -> tuple[dict[str, Pose], dict[str, float]]:
         """None if the turn stays open; and how many sigmas they are off."""
         props, fixed = {**self.props}, {"gate": np.zeros(4)}
-        if start is not None:
-            # The gate's error then turns around the start: one prop far away puts it right
+        if start is not None and self.gate is not None:
             props, seen = {**props, "gate": GATE_BAR}, {**seen, "start": start}
-            fixed["start"] = self.from_start()
+            fixed["start"] = _start_before(self.gate)
         names = [name for name in seen if name in fixed or name in self.props]
         if not names or not props:
             return {}, {}
@@ -179,8 +169,11 @@ class CourseMap:
             sigmas[name] = math.sqrt(max(self.sigma_of(name) ** 2, sigma**2 + more))
         return replace(course, sigmas=sigmas)
 
-    def without_props(self) -> CourseMap:
-        return replace(self, props={}, sigmas={}, left_role=None)
+
+def _start_before(gate: np.ndarray) -> np.ndarray:
+    """The release in the frame of ``gate``, its yaw straight to it."""
+    x, y = rot_z(-gate[2])[:2, :2] @ -gate[:2]
+    return np.array([x, y, 0.0, wrap(-gate[2])])
 
 
 @dataclass(frozen=True)
@@ -207,6 +200,7 @@ def _lay(there: np.ndarray, seen: list[Pose], sigmas: np.ndarray, kinds: list[st
     yaw_weights = yaw_known / (covariances[:, 3, 3] + YAW_SIGMA**2)
     jacobian = np.zeros((len(seen), 2, 3))
     jacobian[:, 0, 0] = jacobian[:, 1, 1] = 1.0
+    normal, misses = np.zeros((3, 3)), np.zeros(len(seen))
     for _ in range(MOST_ROUNDS):
         arm = there[:, :2] @ rot_z(turn)[:2, :2].T
         off = here[:, :2] - shift - arm
@@ -268,7 +262,6 @@ def _by_the_others(crates: Mapping[str, Pose], seen: Mapping[str, Pose]) -> dict
     level = np.trace(covariances[:, :2, :2], axis1=1, axis2=2) / 2.0
     weights = 1.0 / (level + CRATES_ASIDE**2)
     up = 1.0 / (covariances[:, 2, 2] + CRATES_UP**2)
-    # From the other side they look much the same
     right_way = (covariances[:, 3, 3] < MAX_YAW_SIGMA**2) & (np.abs(off[:, 3]) < MAX_YAW_SIGMA)
     by_yaw = right_way / (covariances[:, 3, 3] + CRATES_TURNED**2)
     middle = weights @ there[:, :2] / weights.sum()

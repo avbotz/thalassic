@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import cv2
 import networks
@@ -14,24 +15,25 @@ from networks import CUDA, Gpu
 from pool import GAME, Camera
 
 from sub_vision import detector, look, models
+from sub_vision.benchmark import Timed
 from sub_vision.crops import Region
 from sub_vision.detection import KEYPOINTS, Detection
-from sub_vision.detector import CPU_PROVIDER, Class, Detector, Picture
+from sub_vision.detector import CPU_PROVIDER, Class, Detector, Picture, Runner
 from sub_vision.models import Config, Network, Spec
 from sub_vision.schedule import Look, Schedule
 
 PACKAGE = Path(__file__).resolve().parents[1]
 SHIPPED = PACKAGE / "config" / "models.yaml"
 WEIGHTS = PACKAGE.parents[2] / "weights"
-# What things are painted in [RGB], by label
+# [RGB], by label
 PAINT = {"fire": (250, 0, 0), "blood": (0, 0, 250), "opening": (0, 250, 0), "sos": (250, 250, 0)}
 NAMES = tuple(PAINT)
 
 
-class Painted:
+class Painted(Runner):
     """Finds what is painted, as Ultralytics' models do: ``raw`` or end to end."""
 
-    def __init__(self, shape=(1, 3, 640, 640), dtype=np.float32, raw=False, task="detect"):
+    def __init__(self, shape=(1, 3, 640, 640), dtype: type = np.float32, raw=False, task="detect"):
         self.input_shape, self.dtype, self.raw, self.extra = shape, dtype, raw, 0
         self.metadata = {"names": str(dict(enumerate(NAMES))), "task": task}
         if task == "segment":
@@ -40,20 +42,21 @@ class Painted:
             self.extra = 12
             self.metadata["kpt_shape"] = "[4, 3]"
 
-    def run(self, blob: np.ndarray) -> list[np.ndarray]:
-        assert blob.shape == self.input_shape and blob.dtype == self.dtype
-        image = blob[0] if blob.shape[-1] == 3 else blob[0].transpose(1, 2, 0)
+    def run(self, x: np.ndarray) -> list[np.ndarray]:
+        assert x.shape == self.input_shape and x.dtype == self.dtype
+        image = x[0] if x.shape[-1] == 3 else x[0].transpose(1, 2, 0)
         image = image.astype(np.float32) * (1.0 if self.dtype == np.uint8 else 255.0)
         rows = []
         for number, colour in enumerate(PAINT.values()):
             mask = (np.abs(image - colour) < 60).all(axis=2).astype(np.uint8)
             _, _, boxes, _ = cv2.connectedComponentsWithStats(mask)
-            for x, y, w, h, area in boxes[1:]:
+            for left, top, w, h, area in boxes[1:]:
                 if area > 8:
-                    corners = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+                    right, bottom = left + w, top + h
+                    corners = [(left, top), (right, top), (right, bottom), (left, bottom)]
                     points = np.column_stack([corners, np.full(4, 0.7)]).ravel()
                     extra = points if self.extra == 12 else np.full(self.extra, 0.5)
-                    rows.append((x, y, x + w, y + h, 0.9, number, *extra))
+                    rows.append((left, top, right, bottom, 0.9, number, *extra))
         found = np.array(rows, dtype=np.float32).reshape(-1, 6 + self.extra)
         if not self.raw:
             return [np.pad(found, ((0, 9), (0, 0)))[None]]
@@ -66,11 +69,12 @@ class Painted:
         return [out]
 
 
-def network(runner=None, labels=NAMES, keypoints=False, grow=1.0):
+def network(runner=None, labels=NAMES, keypoints=False, grow=1.0) -> Timed:
     classes = [Class(name, name if name in labels else None, 0.5, grow) for name in NAMES]
     found = Detector(runner or Painted(), classes, keypoints)
-    spec = Spec("painted.onnx", ("front",), tuple(classes))
-    return SimpleNamespace(infer=found.infer, spec=spec, input_size=found.input_size)
+    eyes = Timed(Spec("painted.onnx", ("front",), tuple(classes)), 0.0)
+    eyes.infer, eyes.input_size = found.infer, found.input_size
+    return eyes
 
 
 def paint_on(image: np.ndarray, things: list[tuple[str, tuple]]) -> None:
@@ -132,6 +136,7 @@ def test_keypoints_come_back_in_the_pictures_pixels_and_boxes_as_large_as_the_la
     [found] = detect(image, [Look(network(Painted(task="pose"), keypoints=True, grow=1.5))])[0]
     np.testing.assert_allclose(found.box, (275, 185, 425, 275), atol=2.5)
     corners = [(300, 200, 0.7), (400, 200, 0.7), (400, 260, 0.7), (300, 260, 0.7)]
+    assert found.keypoints is not None
     np.testing.assert_allclose(found.keypoints, corners, atol=2.0)
 
 
@@ -139,9 +144,9 @@ def test_what_two_networks_say_of_one_thing_is_one_detection():
     image = np.full((1080, 1920, 3), 90, np.uint8)
     paint_on(image, [("fire", (900, 500, 961, 561)), ("sos", (300, 300, 400, 400))])
     eyes, broken, silent = network(), network(labels=("blood",)), Painted()
-    broken.infer = lambda _: 1 / 0
+    broken.infer = Mock(side_effect=ZeroDivisionError)
     no_numbers = network(silent)
-    silent.run = lambda _: [np.full((1, 9, 6), np.nan, np.float32)]
+    silent.run = Mock(return_value=[np.full((1, 9, 6), np.nan, np.float32)])
     unsure = network()
     unsure.infer = lambda picture: [
         replace(d, label="blood", score=0.6) for d in eyes.infer(picture) if d.label == "fire"
@@ -170,7 +175,7 @@ def test_the_shipped_networks_have_weights_and_name_props_of_the_game():
     config = Config.load(SHIPPED)
     manifest = tomllib.loads((WEIGHTS / "manifest.toml").read_text())
     assert {spec.file for spec in config.networks} <= set(manifest)
-    stand_ins = [SimpleNamespace(name=s.file, spec=s, cost=0.01) for s in config.networks]
+    stand_ins = [Timed(spec, 0.01) for spec in config.networks]
     schedule = Schedule(stand_ins, GAME)
     schedule.focus_on(["gate", "bin_*"])
     assert schedule.needed("front") and schedule.needed("down")
@@ -289,7 +294,7 @@ def test_fixed_buffers_give_what_a_plain_run_does(monkeypatch, tmp_path):
     networks.write(image, [Detection("fire", 0.9, np.array([10.0, 20.0, 60.0, 80.0]))])
     blob = image.transpose(2, 0, 1)[None].astype(np.float32) / 255
     plain = detector.Runner(path, CPU_PROVIDER, ()).run(blob)[0]
-    monkeypatch.setattr(detector, "BUFFERS", {CPU_PROVIDER: "cpu"})
+    monkeypatch.setattr(detector, "BUFFER_DEVICES", {CPU_PROVIDER: "cpu"})
     bound = detector.Runner(path, CPU_PROVIDER, ())
     bound.run(0.0 * blob)
     np.testing.assert_array_equal(bound.run(blob)[0], plain)

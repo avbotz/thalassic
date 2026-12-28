@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import itertools
 from collections.abc import Iterator, Mapping
 
@@ -36,17 +34,9 @@ class Trackers:
         self.crates = Crates(game, self.numbers)
         self.tables = Tables(game, self.numbers)
         self.objects = Objects(game, self.tables, self.numbers)
-        # They pick in this order: what is the gate's is neither a pole nor the octagon's
+        # They pick in this order
         self._by_camera: dict[str, tuple[PropTracker, ...]] = {
-            # From ahead a crate's walls hide its picture
-            "front": (
-                self.gates,
-                self.boards,
-                self.poles,
-                self.hangings,
-                self.paths,
-                self.tables,
-            ),
+            "front": (self.gates, self.boards, self.poles, self.hangings, self.paths, self.tables),
             "down": (self.crates, self.paths, self.tables, self.objects),
         }
         self._of_kind: dict[str, PropTracker] = {

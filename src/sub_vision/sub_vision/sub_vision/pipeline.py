@@ -1,7 +1,5 @@
 """Where all four crates are, by the pictures seen in some."""
 
-from __future__ import annotations
-
 import itertools
 import math
 from collections.abc import Iterator
@@ -12,23 +10,21 @@ import numpy as np
 from sub_description.game import Crate
 from sub_vision.drift import Moment
 from sub_vision.lying import FEET, FEET_SIGMA
-from sub_vision.pose import apart, at_arm, rot_z, wrap
+from sub_vision.pose import YawAndSigma, apart, at_arm, rot_z, wrap
 from sub_vision.track import Track
 
 CRATE_SIGMA = 0.03  # [m]
 MAX_PICTURE_OFFSET = 0.10  # [m]
 MAX_CRATE_OFFSET = 0.45  # [m]
-MOST_PICTURES = 6  # those seen most: there are four, and false ones
+MOST_PICTURES = 6
 DRIFT_BETWEEN_LOOKS = 0.25  # [m]
-# [chi²] against a way to place them
+# [chi²]
 MAX_MISREAD_COST = 8.0
 MAX_LEFT_OUT_COST = 10.0
 COINCIDENCE_COST = 6.0
 CLEAR_LEAD = 9.0
 CLEAR_PICTURE_LEAD = 6.0
 MAX_MAP_YAW_COST = 2.0 * CLEAR_LEAD
-
-YawAndSigma = tuple[float, float]
 
 
 @dataclass(frozen=True)

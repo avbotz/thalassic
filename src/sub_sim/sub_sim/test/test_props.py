@@ -111,10 +111,12 @@ def test_the_boards_openings_are_round_holes_where_the_game_file_has_them(layout
 def test_what_the_vehicle_passes_between_is_solid(prop):
     boxes = []
     for body in ET.parse(TASKS / f"{prop}.scn").getroot().iter("static"):
-        mesh, origin = body.find("physical/mesh"), body.find("physical/origin")
-        assert mesh.get("convex") == "true", body.get("name")
-        [points] = parts(mesh.get("filename").removeprefix("tasks/").removesuffix(".obj"))
-        x, y, z = map(float, origin.get("xyz").split())
+        mesh, origin = (
+            next(body.iterfind(f"physical/{part}")).attrib for part in ("mesh", "origin")
+        )
+        assert mesh["convex"] == "true", body.get("name")
+        [points] = parts(mesh["filename"].removeprefix("tasks/").removesuffix(".obj"))
+        x, y, z = map(float, origin["xyz"].split())
         points = np.add(points, (x, -y, -z))
         boxes.append((points.min(0), points.max(0)))
     drawn = [(part.min(0), part.max(0)) for part in parts(prop)]
@@ -155,5 +157,5 @@ def test_the_simulators_own_numbers_are_the_seasons():
     first, *others = (row.pose for row in nominal_truth("D1").of("slalom"))
     rows = [(0.0, 0.0), *((first.inverse() @ row).xyz[:2] for row in others)]
     assert np.array(rows) == pytest.approx(np.array(GAME.props["slalom"]["rows"]), abs=0.01)
-    post = ET.parse(TASKS / "pinger" / "pinger.scn").find("static/dimensions")
-    assert 0.0 <= float(post.get("height")) - GAME.pinger["height"] < 0.1
+    post = next(ET.parse(TASKS / "pinger" / "pinger.scn").iterfind("static/dimensions"))
+    assert 0.0 <= float(post.attrib["height"]) - GAME.pinger["height"] < 0.1

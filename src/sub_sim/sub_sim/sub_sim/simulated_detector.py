@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import math
 import zlib
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -25,7 +23,7 @@ RANGES = {
     "path": 5.0,
 }
 PICTURE_RANGE = 7.0  # [m]
-HALF_FOUND_SIDE = 20.0  # [px] side of a square that is found half the time
+HALF_FOUND_SIDE = 20.0  # [px] side of a square
 SMALL_SLOPE = 4.0  # [px]
 BLUR = 12.0  # [px] of motion that hides two of three
 EXPOSURE = {"front": 0.010, "down": 0.002}  # [s]
@@ -38,7 +36,7 @@ FINDS = {"front": frozenset(KEYPOINTS) - {"crate"}, "down": frozenset(LYING | OB
 WITH_KEYPOINTS = frozenset(("gate", "path"))
 
 
-# [m] and the chance up to there, nearest first: beyond the last nothing is found
+# [m] and the chance up to there, nearest first
 Recalls = Sequence[tuple[float, float]]
 
 
@@ -48,11 +46,11 @@ class Quality:
 
     recall: float  # in plain view, within RANGES
     lost: float  # for an EPISODE
-    pixels: float  # [px] sigma of a corner or an edge, half of its variance constant for the run
-    fraction: float  # the same by the thing's size, whichever is more
-    mistaken: float  # up close; five times that at the end of its range
-    ghosts: float  # [1/min] per camera, for one frame each
-    clarity: float  # of the water: share of RANGES
+    pixels: float  # [px] sigma of a corner or an edge
+    fraction: float  # the same by the thing's size
+    mistaken: float  # up close
+    ghosts: float  # [1/min] per camera
+    clarity: float  # share of RANGES
     latency: float  # [s]
     front: Mapping[str, Recalls] = field(default_factory=dict)
     down: Mapping[str, Recalls] = field(default_factory=dict)
@@ -94,8 +92,7 @@ QUALITIES = {
         GOOD, recall=1.0, lost=0.0, pixels=0.0, fraction=0.0, mistaken=0.0, ghosts=0.0, latency=0.0
     ),
     "good": GOOD,
-    # The released networks in photographs of the 2026 finals (remora's pose/README.md, `real`):
-    # these, and nothing else of 97.
+    # The released networks in photographs of the 2026 finals (remora's pose/README.md, `real`)
     "measured": replace(
         GOOD,
         recall=0.02,
@@ -117,7 +114,7 @@ class Camera:
 
     @classmethod
     def of(cls, vehicle: Vehicle, name: str) -> Camera:
-        spec = vehicle.devices[f"{name}_camera"].camera
+        spec = vehicle.cameras[f"{name}_camera"]
         focal = spec.width / 2 / math.tan(math.radians(spec.horizontal_fov) / 2)
         return cls(name, spec.width, spec.height, focal, vehicle.pose(f"{name}_camera_optical"))
 
@@ -197,7 +194,6 @@ class SimulatedDetector:
         self.quality = quality
         self.seed = seed
         self.finds = finds_everything() if finds is None else finds
-        # The other role's in its place
         ours, theirs = (_pictures(role) for role in game.roles.values())
         self._mistaken = dict(zip((*ours, *theirs), (*theirs, *ours), strict=True))
         self._mistaken |= {"red_pole": "white_pole", "white_pole": "red_pole"}
@@ -265,7 +261,7 @@ class SimulatedDetector:
         distance = np.linalg.norm(to, axis=1)
         facing = -(to * self._normals).sum(axis=1) > self._limits * distance
         ahead = to @ optical[:3, 2] > NEAREST
-        for i in np.flatnonzero(facing & ahead & (distance < ranges)):
+        for i in np.flatnonzero(facing & ahead & (distance < ranges)).tolist():
             if self._things[i].label in self.finds[camera]:
                 recalls = self._recalls[camera][i]
                 recall = next(chance for limit, chance in recalls if distance[i] < limit)
@@ -290,7 +286,7 @@ class SimulatedDetector:
         clear = recall * self._clearness(box, image.blur)
         if lost < quality.lost or rng.random() >= clear:
             return None
-        label, other = thing.label, self._mistaken.get(thing.label)
+        label, other = thing.label, self._mistaken.get(thing.label, thing.label)
         if mistaken < quality.mistaken * (1.0 + 4.0 * away) and other in self.finds[camera.name]:
             label = other
 
@@ -361,7 +357,6 @@ def _seen_keypoints(
     inside = ahead & (pixels > 0.0).all(axis=1) & (pixels < camera.size).all(axis=1)
     at_edge = np.clip(pixels, 0.0, camera.size)
     if label == "path" and ahead.all():
-        # Its long sides end at the image's edge, as in sub_vision's marker.corners
         for side in ((1, 2), (3, 0)):
             if (part := _part_within(pixels[list(side)], camera.size)) is not None:
                 at_edge[list(side)] = part
@@ -406,7 +401,6 @@ def _through(
     floor = outline[0, 2]
     if camera[2] < window.height + 0.05:
         return None
-    # Projected onto the floor from the camera, the window is larger by this
     reach = (camera[2] - floor) / (camera[2] - window.height)
     middle = camera[:2] + (np.array(window.middle) - camera[:2]) * reach
     half = np.array(window.half) * reach

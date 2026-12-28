@@ -1,11 +1,10 @@
 """Only sub_vision's networks are simulated: its own code measures, tracks and maps."""
 
-from __future__ import annotations
-
 import math
 from bisect import bisect_left
 from collections import deque
 from dataclasses import dataclass
+from functools import partial
 
 import numpy as np
 from builtin_interfaces.msg import Time as Stamp
@@ -34,7 +33,7 @@ from sub_vision_interfaces.msg import DetectionArray, PropArray
 
 MAX_WAIT = 0.5  # [s]
 PROPS_PERIOD = 0.3  # [s]
-# [s] between two frames: what sub_vision manages, or the camera
+# [s] between two frames
 PERIODS = {"front": 1 / 8, "down": 1 / 5}
 DETECTION_TOPICS = {"front": "vision/detections", "down": "vision/detections_down"}
 
@@ -49,12 +48,12 @@ class Eye:
     @classmethod
     def of(cls, vehicle: Vehicle, name: str, errors: Errors, rendered: bool) -> Eye:
         camera = Camera.of(vehicle, name)
-        turned = [getattr(errors, f"{name}_{axis}") for axis in "xyz"]
+        x, y, z = (getattr(errors, f"{name}_{axis}") for axis in "xyz")
         focal, late = getattr(errors, f"{name}_focal"), getattr(errors, f"{name}_late")
-        if rendered:  # the simulator only turns its cameras
+        if rendered:
             focal = late = 0.0
         frame_id = vehicle.devices[f"{name}_camera"].frame
-        return cls(camera, camera.off_by(*turned, focal), late, frame_id)
+        return cls(camera, camera.off_by(x, y, z, focal), late, frame_id)
 
 
 @dataclass(frozen=True)
@@ -71,7 +70,6 @@ class SimPerception(Node):
         truth = Truth.load(self._fixed("truth_file", ""))
         networks = Conditions.load(self._fixed("conditions", "ideal")).networks
         course_map = self._fixed("course_map", "")
-        # Detections are then of the simulator's images, with their stamps
         self._rendered = self._fixed("rendered", False)
 
         vehicle, game, finds = load_vehicle(), load_game(truth.game), networks.labels()
@@ -87,7 +85,7 @@ class SimPerception(Node):
         self._poses: deque[tuple[float, Transform]] = deque(maxlen=100)
         self._due = dict.fromkeys(PERIODS, 0.0)
         self._pictures: deque[tuple[Eye, Stamp]] = deque()
-        self._frames: deque[Frame] = deque()  # until the networks' latency is over
+        self._frames: deque[Frame] = deque()
         self._valid_from = -math.inf
         self._last_props = -math.inf
         self._told_wrong_map = False
@@ -103,7 +101,7 @@ class SimPerception(Node):
         self._props_pub = self.create_publisher(PropArray, "vision/props", 10)
         self._subscribe(truth)
 
-    def _fixed(self, name: str, default: str | bool) -> str | bool:
+    def _fixed[T: (str, bool)](self, name: str, default: T) -> T:
         return self.declare_parameter(name, default, ParameterDescriptor(read_only=True)).value
 
     def _subscribe(self, truth: Truth) -> None:
@@ -119,10 +117,9 @@ class SimPerception(Node):
             self.create_subscription(
                 CameraInfo,
                 f"{eye.described.name}_camera/camera_info",
-                lambda msg, eye=eye: self._take(eye, msg.header.stamp),
+                partial(self._on_picture, eye),
                 qos_profile_sensor_data,
             )
-        # What nobody sees becomes unsure while the DVL is silent
         self.create_subscription(
             Range,
             "altitude",
@@ -164,6 +161,9 @@ class SimPerception(Node):
             self._frames.popleft()
         if self._now - self._last_props >= PROPS_PERIOD:
             self._publish_props()
+
+    def _on_picture(self, eye: Eye, msg: CameraInfo) -> None:
+        self._take(eye, msg.header.stamp)
 
     def _take(self, eye: Eye, stamp: Stamp) -> None:
         name, t = eye.described.name, seconds(stamp)

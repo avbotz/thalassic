@@ -2,29 +2,28 @@
 
 import contextlib
 import json
-import math
 import os
 import time
 
-import cv2
 import numpy as np
 import rclpy
+import tf_transformations as tft
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 from pilot import VEHICLE
 from rclpy.executors import SingleThreadedExecutor, TimeoutException
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import QoSProfile
 from rclpy.time import Time
 from std_msgs.msg import Bool, String
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
+from sub_common.node import LATCHED
 from sub_control_interfaces.msg import PoseReset
 from sub_description.vehicle import Transform
 from sub_mission_interfaces.msg import MissionStatus
 from sub_sim.truth import Truth, at, from_ned
 
 os.environ["ROS_AUTOMATIC_DISCOVERY_RANGE"] = "OFF"
-LATCHED = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 FLIP = np.diag((1.0, -1.0, -1.0))  # to the simulator's world: y right, z down
 CAMERAS = ("front_camera", "down_camera")
 
@@ -72,13 +71,13 @@ class World:
         self.under_test.destroy_node()
         self.node.destroy_node()
 
-    def hear(self, kind, topic: str, qos=10) -> list:
+    def hear(self, kind, topic: str, qos: QoSProfile | int = 10) -> list:
         heard = []
         self.node.create_subscription(kind, topic, heard.append, qos)
         self._meet()
         return heard
 
-    def say(self, topic: str, msg, qos=LATCHED) -> None:
+    def say(self, topic: str, msg, qos: QoSProfile | int = LATCHED) -> None:
         if topic not in self._publishers:
             self._publishers[topic] = self.node.create_publisher(type(msg), topic, qos)
             self._meet()
@@ -168,7 +167,5 @@ class World:
 
 def _fill(position, orientation, matrix: np.ndarray) -> None:
     position.x, position.y, position.z = matrix[:3, 3].tolist()
-    axis = cv2.Rodrigues(matrix[:3, :3])[0][:, 0]
-    angle = math.hypot(*axis)
-    x, y, z = (axis * np.sinc(angle / math.tau) / 2).tolist()
-    orientation.x, orientation.y, orientation.z, orientation.w = x, y, z, math.cos(angle / 2)
+    quaternion = tft.quaternion_from_matrix(matrix)
+    orientation.x, orientation.y, orientation.z, orientation.w = quaternion

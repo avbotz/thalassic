@@ -30,8 +30,8 @@ def world(tmp_path):
 
     worlds = []
 
-    def make(*args, **parameters) -> World:
-        worlds.append(World(*args, tmp_path, **parameters))
+    def make(node, truth, **parameters) -> World:
+        worlds.append(World(node, truth, tmp_path, **parameters))
         return worlds[-1]
 
     yield make

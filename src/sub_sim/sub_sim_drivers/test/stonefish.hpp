@@ -1,7 +1,5 @@
 #pragma once
 
-// The world and sim_sub_low share simulated time and take turns in one thread, so a servo's second takes no time.
-
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -12,11 +10,8 @@
 #include <string>
 #include <vector>
 
-#include <geometry_msgs/msg/quaternion.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
-
-#include <Eigen/Geometry>
 
 #include "sub_sim_drivers/sim_sub_low.hpp"
 
@@ -58,7 +53,7 @@ class Stonefish : public ::testing::Test {
         EXPECT_THROW(sub_sim_drivers::SimSubLow{options}, std::exception);
     }
 
-    // DDS takes a moment to join a new topic to the others, which simulated time does not wait for.
+    // DDS takes a moment to join a new topic to the others.
     void await(const std::function<bool()>& met, const std::string& what) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (!met()) {
@@ -134,7 +129,3 @@ class Stonefish : public ::testing::Test {
     std::vector<rclcpp::SubscriptionBase::SharedPtr> kept;
     std::map<std::string, rclcpp::PublisherBase::SharedPtr> publishers;
 };
-
-inline geometry_msgs::msg::Quaternion message(const Eigen::Quaterniond& q) {
-    return geometry_msgs::msg::Quaternion().set__x(q.x()).set__y(q.y()).set__z(q.z()).set__w(q.w());
-}

@@ -1,12 +1,11 @@
 """Both cameras' frames through the networks and Perception to vision/props."""
 
-from __future__ import annotations
-
 import math
 import os
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from datetime import datetime
 from functools import partial, wraps
 from pathlib import Path
@@ -56,7 +55,7 @@ class VisionNode(Node):
 
     def __init__(self, **options):
         super().__init__("sub_vision", **options)
-        self._worker: threading.Thread | None = None
+        self._worker = threading.Thread(target=self._work, name="look", daemon=True)
         self._game = load_game(self._fixed("game", DEFAULT_GAME))
         self._maps_dir = workspace_path(self._fixed("maps_dir", "maps"))
         model_dir = workspace_path(self._fixed("model_dir", "weights"))
@@ -68,7 +67,6 @@ class VisionNode(Node):
             for name in CAMERAS
         ]
         self._gate_within = float(self._fixed("gate_within", 7.0))
-        # The crew's choices are for the next run
         self._course = self._load(self.declare_parameter("course_map", "").value)
         self._start_heading = math.nan  # [rad]
         self._perception = self._blank(self._course)
@@ -77,7 +75,7 @@ class VisionNode(Node):
         self._networks, self._missing = self._open_networks(model_dir, device)
         self._schedule = Schedule(self._networks, self._game)
 
-        self._lock = threading.Lock()  # of Perception, the schedule and _valid_from
+        self._perception_lock = threading.Lock()
         self._props = self._perception.props()
         self._valid_from = 0  # [ns]
         self._floor = Floor()
@@ -92,7 +90,6 @@ class VisionNode(Node):
         self._connect()
         self._diagnose(namespace)
 
-        self._worker = threading.Thread(target=self._work, name="look", daemon=True)
         self._worker.start()
         self.get_logger().info(
             "looking with " + ", ".join(f"{n.name} ({n.provider})" for n in self._networks)
@@ -145,7 +142,9 @@ class VisionNode(Node):
     def _diagnose(self, hardware_id: str) -> None:
         self._diagnostics = Updater(self, period=2.0)
         self._diagnostics.setHardwareID(hardware_id)
-        reports = {f"{c.name}_camera": partial(diagnostics.of_camera, c) for c in self._cameras}
+        reports: dict[str, Callable[[DiagnosticStatusWrapper], None]] = {
+            f"{c.name}_camera": partial(diagnostics.of_camera, c) for c in self._cameras
+        }
         reports |= {n.name: partial(diagnostics.of_network, n) for n in self._networks}
         reports["networks"] = partial(diagnostics.of_networks, self._networks, self._missing)
         reports["props"] = lambda stat: diagnostics.of_props(self._props, self._perception, stat)
@@ -173,8 +172,6 @@ class VisionNode(Node):
 
         return guarded
 
-    # Runs, in the executor's thread
-
     @staticmethod
     def _load(course_map: str) -> CourseMap | None:
         return CourseMap.load(workspace_path(course_map)) if course_map else None
@@ -196,7 +193,7 @@ class VisionNode(Node):
             if self._runs.end():
                 self._keep_map()
             blank = self._blank(self._course)
-        with self._lock:
+        with self._perception_lock:
             self._valid_from = Time.from_msg(msg.header.stamp).nanoseconds + int(RESET_MARGIN * 1e9)
             if blank is not None:
                 self._begin(blank)
@@ -210,7 +207,7 @@ class VisionNode(Node):
             self._start_heading = msg.start_heading
             if self._runs.is_mission_running:
                 return
-        with self._lock:
+        with self._perception_lock:
             self._perception.set_start_heading(msg.start_heading)
         if self._runs.hear_mission(is_running=msg.state == MissionStatus.RUNNING):
             self._keep_map()
@@ -232,7 +229,7 @@ class VisionNode(Node):
                 return SetParametersResult(successful=False, reason=str(error))
             self._course = course
             if not self._runs.is_mission_running:
-                with self._lock:
+                with self._perception_lock:
                     self._begin(blank)
         return SetParametersResult(successful=True)
 
@@ -253,20 +250,18 @@ class VisionNode(Node):
             log.warning(saved.message)
 
     def _write_map(self) -> Path:
-        with self._lock:
+        with self._perception_lock:
             course = self._perception.course_map()
         path = self._maps_dir / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.yaml"
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w") as file:
             file.write(yaml.safe_dump(course, sort_keys=False))
             file.flush()
-            os.fsync(file.fileno())  # the battery may be unplugged next
+            os.fsync(file.fileno())
         return path
 
-    # Other callbacks, in the executor's thread
-
     def _on_focus(self, msg: Focus) -> None:
-        with self._lock:
+        with self._perception_lock:
             unknown = self._schedule.focus_on(msg.props)
         if unknown:
             self.get_logger().warning(f"vision/focus names no prop of the game: {unknown}")
@@ -280,25 +275,23 @@ class VisionNode(Node):
         dvl = self._tf.lookup_transform(self._odom_frame, frame, Time()).transform
         at = dvl.translation
         self._floor.measure((at.x, at.y, at.z), rotation_matrix(dvl.rotation)[2, 2], msg.range)
-        with self._lock:
+        with self._perception_lock:
             if self._floor.z is not None:
                 self._perception.floor = self._floor.z
             self._perception.heard_dvl(Time.from_msg(msg.header.stamp).nanoseconds * 1e-9)
 
     def _on_timer(self) -> None:
         if not self._worker.is_alive():
-            self.context.try_shutdown()  # launch starts it again, with its networks
+            self.context.try_shutdown()
             return
         if self._perception.map_refuted and self._reported is not self._perception:
             self._reported = self._perception
             self.get_logger().error(f"{WRONG_MAP}: going on without it")
         if time.monotonic() - self._last_props < PROPS_PERIOD * 0.75:
             return
-        with self._lock:
+        with self._perception_lock:
             self._props = self._perception.props(self._now() * 1e-9)
         self._publish_props()
-
-    # Looking, in the worker's thread
 
     def _work(self) -> None:
         look_at_next = self._guarded(self._look_at_next)
@@ -341,12 +334,11 @@ class VisionNode(Node):
             return BEFORE_THE_RESET
         if (view := self._view_of(camera, frame)) is None:
             return "no calibration"
-        with self._lock:
+        with self._perception_lock:
             known = {p.name: (p.pose[:3], p.covariance[:3, :3]) for p in self._props}
             looks = self._schedule.plan(view, known)
             floor = self._perception.floor
         if not looks:
-            # Foxglove waits for the detections of every picture
             self._detections_pub[camera.name].publish(DetectionArray(header=frame.header))
             return NOT_NEEDED
         image = camera.read(frame)
@@ -390,7 +382,7 @@ class VisionNode(Node):
         detections: list[Detection],
         looked_for: frozenset[str],
     ) -> bool:
-        with self._lock:
+        with self._perception_lock:
             if self._is_before_the_reset(header):
                 return False
             measured = self._perception.process(view, detections, image, looked_for)
@@ -400,8 +392,6 @@ class VisionNode(Node):
         self._publish_props()
         return True
 
-    # Either thread
-
     def _now(self) -> int:
         return self.get_clock().now().nanoseconds
 
@@ -410,7 +400,7 @@ class VisionNode(Node):
         self._props_pub.publish(prop_array(self._odom_frame, self._props))
 
     def destroy_node(self) -> None:
-        if self._worker is not None:
+        if self._worker.ident is not None:  # it was started
             self._stop_looking()
         super().destroy_node()
 
@@ -420,6 +410,7 @@ class VisionNode(Node):
         if not self._worker.is_alive():
             for network in self._networks:
                 network.close()
+            self._networks.clear()
 
 
 def main():

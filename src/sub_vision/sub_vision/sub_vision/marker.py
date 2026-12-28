@@ -1,7 +1,5 @@
 """The path marker's corners, by its orange: no released network gives them."""
 
-from __future__ import annotations
-
 import cv2
 import numpy as np
 
@@ -10,9 +8,9 @@ from sub_vision.detection import View
 MARGIN = 0.1  # [of its size]
 MIN_PATCH = 8  # [px]
 MAX_PATCH = 320  # [px]
-LEAST_BACKGROUND_PERCENT = 10  # [%] of the patch that is not the marker, at least
-LEAST_MARKER_PERCENT = 1  # [%] of the patch that is, at least
-MIN_CONTRAST = 0.5  # between the two, in natural logarithms
+LEAST_BACKGROUND_PERCENT = 10  # [%] of the patch
+LEAST_MARKER_PERCENT = 1  # [%] of the patch
+MIN_CONTRAST = 0.5  # in natural logarithms
 SIZE_TOLERANCE = 1.8
 MIN_SIDE_SHARE = 0.2
 EDGE_PX = 3.0
@@ -24,7 +22,7 @@ def corners(
     box: np.ndarray,
     view: View,
     size: tuple[float, float],
-    top: float | None = None,
+    top: float | None,
 ) -> np.ndarray | None:
     """``CORNERS`` rows of x, y [px] and score (0: out of the image), the end higher in the image
     first. None without a marker of ``size`` (length, width) [m].
@@ -47,8 +45,7 @@ def corners(
     ends = np.linalg.norm(pixels[[0, 2]] - pixels[[1, 3]], axis=1)
     edge = EDGE_PX + shrink + EDGE_WIDTHS * ends.mean()
     in_view = ((pixels > edge) & (pixels < np.array(view.size) - edge)).all(axis=1)
-    # A side in view from corner to corner is all of it, or the end of a marker hardly in view
-    is_whole = (in_view & np.roll(in_view, -1))[1::2].any()
+    is_whole = bool((in_view & np.roll(in_view, -1))[1::2].any())
     above = None if top is None else view.position[2] - top
     if not _is_as_large(sides, size, is_whole, above):
         return None
@@ -79,7 +76,9 @@ def _orange_outline(image_bgr: np.ndarray, box: np.ndarray) -> tuple[np.ndarray,
     return outline + np.array([x1, y1]), shrink
 
 
-def _rectangle_below(outline: np.ndarray, view: View) -> tuple[np.ndarray, tuple] | None:
+def _rectangle_below(
+    outline: np.ndarray, view: View
+) -> tuple[np.ndarray, cv2.typing.Size2f] | None:
     """On a plane 1 m below: there a level one is a rectangle."""
     rays = view.rays(outline)
     below = np.column_stack([rays, np.ones(len(rays))]) @ view.rotation.T
@@ -96,7 +95,7 @@ def _rectangle_below(outline: np.ndarray, view: View) -> tuple[np.ndarray, tuple
 
 
 def _is_as_large(
-    sides: tuple[float, float], size: tuple[float, float], is_whole: bool, above: float | None
+    sides: cv2.typing.Size2f, size: tuple[float, float], is_whole: bool, above: float | None
 ) -> bool:
     proportion = max(sides) / min(sides) / (size[0] / size[1])
     if not (1 / SIZE_TOLERANCE if is_whole else MIN_SIDE_SHARE) < proportion < SIZE_TOLERANCE:

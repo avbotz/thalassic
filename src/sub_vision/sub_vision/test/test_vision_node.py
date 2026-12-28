@@ -10,6 +10,7 @@ import pytest
 import rclpy
 from diagnostic_msgs.msg import DiagnosticStatus
 from pool import DOWN, FRONT, PLACES, Course, Errors
+from rclpy.parameter import Parameter
 from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 from swim import Odometry
@@ -23,6 +24,8 @@ from sub_vision.vision_node import VisionNode
 from sub_vision_interfaces.msg import PropArray
 
 FEW = {name: PLACES[name] for name in ("gate", "path_1", "slalom_1")}
+COURSE = Course(FEW)
+AT_THE_GATE = np.array(COURSE.near("gate", -2.6, 0.2))
 QUIET = Errors(miss=0.0, false=0.0)
 
 
@@ -37,7 +40,7 @@ def domain():
 def aboard(tmp_path):
     vehicles = []
 
-    def start(course: Course, **options) -> Vehicle:
+    def start(course=COURSE, **options) -> Vehicle:
         vehicles.append(Vehicle(tmp_path, course, errors=QUIET, **options))
         return vehicles[-1]
 
@@ -46,8 +49,8 @@ def aboard(tmp_path):
         vehicle.close()
 
 
-def to_the_gate(course: Course, seconds=3.0) -> list:
-    return [course.near("gate", -3.4, 0.2), (*course.near("gate", -2.6, 0.2), seconds)]
+def to_the_gate(seconds=3.0) -> list:
+    return [COURSE.near("gate", -3.4, 0.2), (*AT_THE_GATE, seconds)]
 
 
 def test_what_the_cameras_see_becomes_props(aboard):
@@ -73,17 +76,15 @@ def test_what_the_cameras_see_becomes_props(aboard):
 
 
 def test_a_picture_counts_where_odometry_has_it_and_not_without(aboard):
-    course = Course(FEW)
-    vehicle = aboard(course)
-    base = np.array(course.near("gate", -2.6, 0.2))
-    vehicle.look(base)
+    vehicle = aboard()
+    vehicle.look(AT_THE_GATE)
     before = vehicle.detections[FRONT].header.stamp
     vehicle.has_odometry = False
     late = []
 
     def show() -> None:
         vehicle.time += 0.1
-        late.append(vehicle.show(FRONT, base))
+        late.append(vehicle.show(FRONT, AT_THE_GATE))
         vehicle.listen(0.1)
 
     for _ in range(4):
@@ -92,13 +93,12 @@ def test_a_picture_counts_where_odometry_has_it_and_not_without(aboard):
     for view in late:
         vehicle.sense(view)
     vehicle.until(lambda: any(map(vehicle.is_answered, late)))
-    # The newest was looked at; one that odometry never comes to is dropped
     vehicle.until(lambda: vehicle.dropped(FRONT, "no pose"), lambda: (show(), vehicle.wait(2.5)))
     assert vehicle.dropped(FRONT, "newer came")
 
 
 def test_the_cameras_take_turns_when_there_is_too_much_to_look_at(aboard, monkeypatch):
-    vehicle, order, done = aboard(Course(FEW)), [], threading.Semaphore(0)
+    vehicle, order, done = aboard(), [], threading.Semaphore(0)
     detect = vision_node.look.detect
 
     def slowly(view, *more):
@@ -126,13 +126,11 @@ def test_the_cameras_take_turns_when_there_is_too_much_to_look_at(aboard, monkey
 
 
 def test_what_fails_costs_a_picture_and_not_the_node(aboard, monkeypatch):
-    course = Course(FEW)
-    vehicle = aboard(course)
-    base = np.array(course.near("gate", -2.6, 0.2))
+    vehicle = aboard()
 
     def show() -> None:
         vehicle.time += 0.2
-        vehicle.show(FRONT, base)
+        vehicle.show(FRONT, AT_THE_GATE)
         vehicle.wait(2.5)
 
     picture, _ = vehicle.pictures[FRONT]
@@ -147,23 +145,21 @@ def test_what_fails_costs_a_picture_and_not_the_node(aboard, monkeypatch):
     with monkeypatch.context() as gpu:
         gpu.setattr(detector.Runner, "run", lambda *_: 1 / 0)
         vehicle.until(network_failed, show)
-    vehicle.look(base)
+    vehicle.look(AT_THE_GATE)
     assert vehicle.detections[FRONT].detections
     vehicle.wait(4.0)
     assert vehicle.diagnostics["gate_pose"].level == DiagnosticStatus.OK
 
 
 def test_a_new_frame_moves_the_props_and_a_new_run_forgets_them(aboard):
-    course = Course(FEW)
-    vehicle = aboard(course)
-    there = course.near("gate", -2.6, 0.2)
-    first = vehicle.swim(*to_the_gate(course), rate=4.0, cameras=[FRONT])["gate"]
+    vehicle = aboard()
+    first = vehicle.swim(*to_the_gate(), rate=4.0, cameras=[FRONT])["gate"]
     vehicle.has_odometry = False
-    late = vehicle.show(FRONT, np.array(there))
+    late = vehicle.show(FRONT, AT_THE_GATE)
     vehicle.has_odometry = True
     vehicle.begin_at(1.0, -2.0, 0.7)
     vehicle.sense(late)
-    moved = vehicle.swim(there, (*there, 1.0), rate=4.0, cameras=[FRONT])["gate"]
+    moved = vehicle.swim(AT_THE_GATE, (*AT_THE_GATE, 1.0), rate=4.0, cameras=[FRONT])["gate"]
     assert moved.id == first.id and moved.times_seen > first.times_seen
     assert vehicle.off("gate") < 0.12
     vehicle.begin_at(0.0, 0.0, 0.0, new_run=True)
@@ -172,19 +168,15 @@ def test_a_new_frame_moves_the_props_and_a_new_run_forgets_them(aboard):
 
 
 def test_what_the_mission_needs_is_looked_for_in_every_picture(aboard):
-    course = Course(FEW)
-    vehicle = aboard(course)
-    there = np.array(course.near("gate", -2.6, 0.2))
+    vehicle = aboard()
 
     def share_with_the_gate() -> float:
         found = 0
         for _ in range(8):
-            vehicle.look(there, cameras=[FRONT])
+            vehicle.look(AT_THE_GATE, cameras=[FRONT])
             vehicle.time += 0.2
-            labels = [
-                d.detection.results[0].hypothesis for d in vehicle.detections["front"].detections
-            ]
-            found += "gate" in [label.class_id for label in labels]
+            seen = vehicle.detections[FRONT].detections
+            found += "gate" in [d.detection.results[0].hypothesis.class_id for d in seen]
         return found / 8
 
     assert share_with_the_gate() == 1.0
@@ -196,9 +188,9 @@ def test_what_the_mission_needs_is_looked_for_in_every_picture(aboard):
 def test_a_camera_that_nobody_calibrated_goes_by_its_field_of_view_and_says_so(aboard, monkeypatch):
     monkeypatch.setattr("sub_vision.camera.MAX_INFO_WAIT", 0.0)  # [s]
     monkeypatch.setattr("sub_vision.diagnostics.BLIND_AFTER", 0.0)
-    course, unknown = Course(FEW), {"down_camera.horizontal_fov": 0.0}
-    vehicle = aboard(course, calibrated=False, answers=("front",), **unknown)
-    vehicle.swim(*to_the_gate(course, 4.0), rate=4.0, cameras=[FRONT])
+    unknown = {"down_camera.horizontal_fov": 0.0}
+    vehicle = aboard(calibrated=False, answers=("front",), **unknown)
+    vehicle.swim(*to_the_gate(4.0), rate=4.0, cameras=[FRONT])
     assert vehicle.off("gate") < 0.12
     vehicle.until(
         lambda: vehicle.dropped(DOWN, "no calibration"),
@@ -220,7 +212,7 @@ def test_a_camera_whose_stamps_are_off_is_an_error_that_says_to_restart_its_driv
     aboard, monkeypatch, off, says
 ):
     monkeypatch.setattr("sub_vision.diagnostics.BLIND_AFTER", 0.0)
-    vehicle = aboard(Course(FEW))
+    vehicle = aboard()
     picture, _ = vehicle.pictures[FRONT]
 
     def show() -> None:
@@ -275,8 +267,7 @@ def test_a_missions_run_leaves_one_map_and_the_next_run_goes_by_it(aboard, tmp_p
 
 
 def test_what_the_crew_chooses_during_a_run_is_for_the_next(aboard, tmp_path):
-    course = Course(FEW)
-    vehicle = aboard(course)
+    vehicle = aboard()
     path = tmp_path / "course.yaml"
     path.write_text("{sigma: 0.3, gate: {x: 4.0, y: 0.0, yaw: 0.0}, props: {}}")
     vehicle.mission.publish(MissionStatus(state=MissionStatus.RUNNING, start_heading=math.nan))
@@ -295,8 +286,7 @@ def test_what_the_crew_chooses_during_a_run_is_for_the_next(aboard, tmp_path):
 
 
 def test_a_drive_by_hand_is_saved_at_the_kill_and_whenever_somebody_asks(aboard):
-    course = Course(FEW)
-    vehicle = aboard(course)
+    vehicle = aboard()
 
     def kill(*switched):
         for killed in switched:
@@ -305,7 +295,7 @@ def test_a_drive_by_hand_is_saved_at_the_kill_and_whenever_somebody_asks(aboard)
 
     assert not vehicle.call(vehicle.save_map, Trigger.Request()).success
     kill(True, False)
-    vehicle.swim(*course.way("gate"), rate=3.0, speed=0.8, cameras=[FRONT])
+    vehicle.swim(*COURSE.way("gate"), rate=3.0, speed=0.8, cameras=[FRONT])
     kill(True, True)
     vehicle.until(vehicle.maps)
     [path] = vehicle.maps()
@@ -320,13 +310,13 @@ def test_a_wrong_parameter_stops_it_at_the_start(name, value):
     rclpy.init()
     try:
         with pytest.raises((ValueError, OSError), match=value.strip("/")):
-            VisionNode(parameter_overrides=[rclpy.Parameter(name, value=value)])
+            VisionNode(parameter_overrides=[Parameter(name, value=value)])
     finally:
         rclpy.shutdown()
 
 
 def test_a_network_that_keeps_failing_ends_the_node_which_says_why(aboard, monkeypatch, capfd):
-    vehicle, run = aboard(Course(FEW)), detector.Runner.run
+    vehicle, run = aboard(), detector.Runner.run
 
     def run_all_but_gate_pose(runner, blob):
         if "gate" in runner.metadata["names"]:

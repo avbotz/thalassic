@@ -8,7 +8,6 @@ package_name = "sub_description"
 
 setup(
     name=package_name,
-    version="0.0.0",
     packages=find_packages(exclude=["test"]),
     data_files=[
         ("share/ament_index/resource_index/packages", [f"resource/{package_name}"]),
@@ -20,11 +19,5 @@ setup(
             if os.path.isfile(file)
         ),
     ],
-    install_requires=["setuptools"],
     extras_require={"test": ["pytest"]},
-    zip_safe=True,
-    maintainer="AVBotz",
-    maintainer_email="software@avbotz.com",
-    description="Vehicle and game descriptions",
-    license="MIT",
 )

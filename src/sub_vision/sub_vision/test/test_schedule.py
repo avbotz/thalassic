@@ -1,9 +1,8 @@
-from types import SimpleNamespace
-
 import numpy as np
 import pytest
 from pool import GAME, Camera, pixels
 
+from sub_vision.benchmark import Timed
 from sub_vision.detector import Class
 from sub_vision.models import CAMERAS, Spec
 from sub_vision.schedule import EXTRA_SHARE, Schedule
@@ -14,7 +13,7 @@ VIEWS = {name: Camera(name).view(np.array([0.0, 0.0, -1.0, 0.0])) for name in CA
 FAR = np.array([10.0, 1.0, -0.5])
 
 
-def networks(cost: float) -> list[SimpleNamespace]:
+def networks(cost: float) -> list[Timed]:
     entries = (
         ("gate", ("front",), ["gate"], {"gate": 7.0}, 1.0),
         ("art", CAMERAS, ["compass", "fire", "opening"], {"gate": 2.2, "octagon": 2.2}, 2.0),
@@ -22,15 +21,12 @@ def networks(cost: float) -> list[SimpleNamespace]:
         ("bins", ("down",), ["fire"], {}, 1.0),
         ("path", CAMERAS, ["path"], {}, 1.0),
     )  # fmt: skip
-    return [
-        SimpleNamespace(
-            name=name,
-            cost=cost,
-            input_size=(640, 640),
-            spec=Spec(name, cameras, tuple(Class(x, x, 0.5) for x in labels), False, spans, zoom),
-        )
-        for name, cameras, labels, spans, zoom in entries
-    ]
+    found = []
+    for name, cameras, labels, spans, zoom in entries:
+        classes = tuple(Class(x, x, 0.5) for x in labels)
+        found.append(Timed(Spec(name, cameras, classes, False, spans, zoom), cost))
+        found[-1].input_size = 640, 640
+    return found
 
 
 class Worker:
@@ -143,13 +139,6 @@ def test_a_part_is_looked_for_on_its_whole_and_what_no_prop_is_called_is_said():
     assert worker.unknown == ["gaet"]
     worker.work(3.0)
     assert {look.target for look in worker.closer()} == {"octagon"}
+    spec = Spec("a", ("front",), (Class("x", "gate", 0.5),), False, {"gaet": 1.0})
     with pytest.raises(ValueError, match="no prop is called 'gaet'"):
-        Schedule(
-            [
-                SimpleNamespace(
-                    name="a",
-                    spec=Spec("a", ("front",), (Class("x", "gate", 0.5),), False, {"gaet": 1.0}),
-                )
-            ],
-            GAME,
-        )
+        Schedule([Timed(spec, FAST)], GAME)

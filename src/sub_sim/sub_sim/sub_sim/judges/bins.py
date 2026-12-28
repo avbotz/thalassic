@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -32,7 +30,7 @@ class Bins:
     def let_go(self, i: int, t: float, position: np.ndarray) -> None:
         self._dropped[i] = Marker()
         away = {name: np.hypot(*self._in_crate(name, position)[:2]) for name in self._crates}
-        name = min(away, key=away.get)
+        name = min(away, key=away.__getitem__)
         what = f"marker {i} let go {away[name] * 100:.0f} cm from the middle of {name}"
         self._sheet.note(t, what, name)
 
@@ -41,7 +39,7 @@ class Bins:
         if marker is None or not marker.still(t, position):
             return
         off = {name: self._off(name, position) for name in self._crates}
-        name = min(off, key=off.get)
+        name = min(off, key=off.__getitem__)
         if self._is_in(name, position):
             if marker.crate != name:
                 marker.crate = name

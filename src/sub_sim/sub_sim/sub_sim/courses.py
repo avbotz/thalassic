@@ -1,7 +1,5 @@
 """The courses before the random draws, in the simulator's world (NED)."""
 
-from __future__ import annotations
-
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -36,6 +34,10 @@ class Area:
     octagon: Spot | None = None
     table_yaw: float = 0.0
 
+    def __post_init__(self):
+        if (self.torpedo is None) != (self.octagon is None):
+            raise ValueError("an area has both a torpedo board and an octagon, or neither")
+
 
 @dataclass(frozen=True)
 class Course:
@@ -62,17 +64,15 @@ def load_course(name: str) -> Course:
     return Course(start, dock["area"], areas, before_finals, measured is not None)
 
 
-def config_folder() -> Path:
-    return Path(get_package_share_directory("sub_sim")) / "config"
-
-
 def _load() -> dict:
-    return yaml.safe_load((config_folder() / "courses.yaml").read_text())
+    path = Path(get_package_share_directory("sub_sim")) / "config" / "courses.yaml"
+    return yaml.safe_load(path.read_text())
 
 
 def _drawn(area: dict, slalom_sets: Sequence[tuple[float, float]]) -> Area:
     spots = {kind: Spot(**spot) for kind, spot in area.items() if kind != "paths"}
-    return Area(paths=[Spot(**path) for path in area["paths"]], slalom_sets=slalom_sets, **spots)
+    paths = [Spot(**path) for path in area["paths"]]
+    return Area(paths=paths, slalom_sets=slalom_sets, table_yaw=0.0, **spots)
 
 
 def _measured(layout: dict, start: Spot) -> Area:

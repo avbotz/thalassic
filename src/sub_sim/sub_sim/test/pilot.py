@@ -35,11 +35,16 @@ class Pilot:
         self.role = truth.gate[1]["left" if side > 0 else "right"]
         [self.other] = set(GAME.roles) - {self.role}
         self.props = truth.named(GAME)
+        self.openings = GAME.openings(truth.layout) if truth.layout else ()
         self.time = self.released = 0.0
         self.pose = truth.start_frame @ at(0.0, 0.0, AFLOAT)
         self.shots, self.drops = [], []
         self._chance = Random(1)
         self._delayed = deque()
+
+    @property
+    def tasks(self) -> dict[str, float]:
+        return self.judge.report()["tasks"]
 
     def tick(self, pose: Transform) -> None:
         self.time += self.dt
@@ -76,7 +81,8 @@ class Pilot:
             turn = math.remainder(target.rpy[2] - start.rpy[2], math.tau)
             seconds = max(np.linalg.norm(way) / speed, abs(turn) / TURN_RATE, self.dt)
             for share in np.linspace(0.0, 1.0, math.ceil(seconds / self.dt) + 1)[1:]:
-                self.tick(at(*(start.xyz + share * way), start.rpy[2] + share * turn))
+                x, y, z = start.xyz + share * way
+                self.tick(at(x, y, z, start.rpy[2] + share * turn))
 
     def jump(self, pose: Transform) -> None:
         self.wait(5 * self.dt)
@@ -147,15 +153,12 @@ class Pilot:
     def _is_solid(self, y: float, z: float) -> bool:
         half = GAME.props["torpedo_board"]["size"] / 2
         in_an_opening = any(
-            math.dist((y, z), o.at) < o.diameter / 2 - TORPEDO_RADIUS
-            for o in GAME.openings(self.truth.layout)
+            math.dist((y, z), o.at) < o.diameter / 2 - TORPEDO_RADIUS for o in self.openings
         )
         return not in_an_opening and max(abs(y), abs(z)) < half + TORPEDO_RADIUS
 
     def opening(self, role: str, size: str) -> tuple[float, float]:
-        return next(
-            o.at for o in GAME.openings(self.truth.layout) if (o.role, o.size) == (role, size)
-        )
+        return next(o.at for o in self.openings if (o.role, o.size) == (role, size))
 
     def surface(self, facing: float, x=0.0, y=0.0, seconds=2.7) -> None:
         """`facing` in [deg] from the octagon's x."""

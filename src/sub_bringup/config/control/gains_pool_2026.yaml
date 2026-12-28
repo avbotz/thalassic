@@ -1,6 +1,4 @@
-# The cascade that was tuned in the pool in 2026, in this controller's form: too stiff in x and y for a DVL velocity
-# that
-# is 0.1-0.2 s old. Units as in gains.yaml.
+# Too stiff in x and y for a DVL velocity that is 0.1-0.2 s old. Units as in gains.yaml.
 /**:
   ros__parameters:
     model:

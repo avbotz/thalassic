@@ -1,5 +1,4 @@
-# Places before the random draws, in the simulator's world [m, rad]: x along the pool, y to its right, yaw clockwise
-# seen from above.
+# In the simulator's world [m, rad]: x along the pool, y to its right, yaw clockwise seen from above.
 
 docks:
   A1: {x: -20.49, y: -10.25, area: A/B1}
@@ -18,7 +17,7 @@ docks:
   M3: {x: 5.09, y: -10.25, area: C1}
   M4: {x: 19.40, y: -10.25, area: D}
 
-# The areas that are in the pool at the same time, in the order of the random draws.
+# In the order of the random draws.
 finals: [A/B1, C1, D]
 before_finals: [C1, D, A, B1, B2]
 
@@ -68,8 +67,7 @@ areas:
 slalom_sets: [[-2.0, -1.0], [0.0, 0.0], [2.0, -0.6]]
 
 # Ohio State's courses of 17 (finals), 14, 13 and 12 July 2026 (github.com/osu-uwrt/riptide_perception), from the
-# start:
-# [m] ahead and to the left, [deg] counterclockwise.
+# start: [m] ahead and to the left, [deg] counterclockwise.
 measured:
   M1:
     gate: [4.81, 0.53, -9.4]

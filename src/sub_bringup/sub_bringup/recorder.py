@@ -50,7 +50,7 @@ class Recorder(Node):
     def _on_kill_switch(self, msg: Bool) -> None:
         if msg.data and not self.killed:
             self.stop()
-        self.killed = msg.data  # after stop(), which marks a bag that ends in a run
+        self.killed = msg.data
 
     def _update(self) -> None:
         should_record = self.get_parameter("record").value and not self.is_disk_full
@@ -71,15 +71,15 @@ class Recorder(Node):
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, start_new_session=True)
 
     def stop(self) -> None:
-        if not self.is_recording:
+        process = self.process
+        if process is None or process.poll() is not None:
             return
-        self.process.stdin.close()
         try:
-            self.process.wait(CLOSING_TIME)
+            process.communicate(timeout=CLOSING_TIME)
         except subprocess.TimeoutExpired:
             self.get_logger().error(f"{self.bag} may need `ros2 bag reindex`")
-            self.process.kill()
-            self.process.wait()
+            process.kill()
+            process.wait()
         if self.bag.exists():
             (self.bag / "changes.diff").write_text(self.uncommitted)
             if not self.killed:

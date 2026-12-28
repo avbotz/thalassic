@@ -1,7 +1,5 @@
 """A wrong heading turns the course around the vehicle, a wrong way shifts it."""
 
-from __future__ import annotations
-
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -9,7 +7,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from sub_vision.detection import View
-from sub_vision.pose import apart, at_arm, relative, turn_covariance
+from sub_vision.pose import apart, at_arm, in_frame, relative, turn_covariance
 
 # The largest errors of the NaviGuider and the DVL-A50, by their data sheets
 GYRO_SCALE = 0.003
@@ -18,7 +16,7 @@ WAY_SCALE = 0.01
 MOUNT_TURN = math.radians(1.0)
 # Random walk: variances of x and y, z [m²/s] and yaw [rad²/s]
 WANDER = 0.015**2, 0.005**2, math.radians(0.06) ** 2
-# [m²/s] of x and y while the DVL is silent: 0.25 m for 3 s of it
+# [m²/s] of x and y
 RECKONED = 0.2**2
 USUAL_SILENCE = 1.5  # [s]
 _UNIFORM = 1.0 / math.sqrt(3.0)  # sigma of a uniform error, by its limit
@@ -30,9 +28,9 @@ class Moment:
     x: float  # [m]
     y: float
     turned: float = 0.0  # [rad]
-    x_turns: float = 0.0  # [m rad], its place, summed over what it turned
+    x_turns: float = 0.0  # [m rad]
     y_turns: float = 0.0
-    x_times: float = 0.0  # [m s], and over time
+    x_times: float = 0.0  # [m s]
     y_times: float = 0.0
     reckoned: float = 0.0  # [s]
 
@@ -59,17 +57,12 @@ class Moment:
     def rebased(self, origin: tuple[float, float, float]) -> Moment:
         """``origin`` is the new odom's (x, y, yaw) in this one."""
         x, y, yaw = origin
-        c, s = math.cos(yaw), math.sin(yaw)
-
-        def turned(ahead: float, aside: float) -> tuple[float, float]:
-            return c * ahead + s * aside, c * aside - s * ahead
-
         return Moment(
             self.stamp,
-            *turned(self.x - x, self.y - y),
+            *in_frame(origin, (self.x, self.y)),
             self.turned,
-            *turned(self.x_turns - x * self.turned, self.y_turns - y * self.turned),
-            *turned(self.x_times - x * self.stamp, self.y_times - y * self.stamp),
+            *in_frame((x * self.turned, y * self.turned, yaw), (self.x_turns, self.y_turns)),
+            *in_frame((x * self.stamp, y * self.stamp, yaw), (self.x_times, self.y_times)),
             self.reckoned,
         )
 
@@ -166,7 +159,7 @@ class Way:
     def __init__(self):
         self.now = Moment(0.0, 0.0, 0.0)
         self.begun: Moment | None = None
-        self._ahead: dict[str, float] = {}  # by camera: what the vehicle turned, less its heading
+        self._ahead: dict[str, float] = {}  # by camera
 
     def go_on(self, view: View, silence: DvlSilence) -> Moment:
         x, y, _ = view.position.tolist()
@@ -178,6 +171,9 @@ class Way:
         if self.begun is None:
             self.begun = self.now
         return self.now
+
+    def age(self, stamp: float) -> float:
+        return 0.0 if self.begun is None else stamp - self.begun.stamp
 
     def rebase(self, origin: tuple[float, float, float]) -> None:
         self._ahead = {}

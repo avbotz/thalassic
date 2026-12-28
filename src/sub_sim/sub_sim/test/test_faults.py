@@ -1,3 +1,4 @@
+import contextlib
 import math
 import os
 import re
@@ -12,11 +13,13 @@ import rclpy
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.parameter import Parameter
-from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.qos import qos_profile_sensor_data
+from rclpy.wait_for_message import wait_for_message
 from std_msgs.msg import Bool
 from std_srvs.srv import SetBool
 
 from sub_common.domain import own_domain
+from sub_common.node import LATCHED
 from sub_control_interfaces.msg import Error, MotionSetpoint, PoseReset, ThrusterCommand
 from sub_sim.processes import launched
 
@@ -44,9 +47,7 @@ class Pilot(Node):
         super().__init__(
             "pilot", namespace=ROBOT, parameter_overrides=[Parameter("use_sim_time", value=True)]
         )
-        latched = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.error: Error | None = None
-        self.truth: Odometry | None = None
         self.resets: list[PoseReset] = []
         self.thrust: list[tuple[float, float]] = []  # [s]
         self.origin = (np.zeros(2), 0.0)
@@ -54,8 +55,14 @@ class Pilot(Node):
         self.setpoints = self.create_publisher(MotionSetpoint, "motion_setpoint", 10)
         self.kill_switch = self.create_publisher(Bool, "sim/kill_switch", 10)
         self.create_subscription(Error, "control/error", self._on_error, 10)
+        # Before the resets, which it places
+        _, truth = wait_for_message(
+            Odometry, self, "sim/odometry", qos_profile=qos_profile_sensor_data, time_to_wait=60.0
+        )
+        assert isinstance(truth, Odometry), "no odometry yet"
+        self.truth = truth
         self.create_subscription(Odometry, "sim/odometry", self._on_truth, qos_profile_sensor_data)
-        self.create_subscription(PoseReset, "control/pose_reset", self._on_reset, latched)
+        self.create_subscription(PoseReset, "control/pose_reset", self._on_reset, LATCHED)
         self.create_subscription(ThrusterCommand, "control/thrusters", self._on_thrusters, 10)
 
     def _on_error(self, msg: Error):
@@ -73,7 +80,6 @@ class Pilot(Node):
             xy, _, yaw = self._raw()
             self.origin = (xy, yaw)
             return
-        # As sub_control has it in the old frame: a wrong one shows in every place() after it
         xy, yaw = self.origin
         self.origin = (xy + rotation(yaw) @ np.array([msg.x, msg.y]), yaw + msg.yaw)
 
@@ -91,10 +97,10 @@ class Pilot(Node):
     def yaw(self) -> float:
         return math.remainder(self._raw()[2] - self.origin[1], math.tau)
 
-    def is_at(self, x: float, y: float, z: float, yaw: float, within: float, turned: float) -> bool:
-        return np.linalg.norm(self.place() - [x, y, z]) < within and abs(
-            math.remainder(self.yaw() - yaw, math.tau)
-        ) < math.radians(turned)
+    def is_back(self, within: float, turned: float) -> bool:
+        """Turned by less than `turned` [deg]."""
+        away = math.dist(self.place(), (0.0, 0.0, -DEPTH))
+        return away < within and abs(self.yaw()) < math.radians(turned)
 
     def now(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
@@ -112,6 +118,12 @@ class Pilot(Node):
     def go(self, x: float, y: float, z: float = -DEPTH, yaw: float = 0.0) -> None:
         self.send([MotionSetpoint.POSITION] * 6, [x, y, z, 0.0, 0.0, yaw])
 
+    def go_back(self, within: float, turned: float) -> None:
+        self.go(0.0, 0.0)
+        assert self.wait(30.0, lambda: self.is_back(within, turned)), (
+            f"really at {self.place()}, {math.degrees(self.yaw()):.0f} deg"
+        )
+
     def let_go(self) -> None:
         self.send([MotionSetpoint.EFFORT] * 6)
 
@@ -127,7 +139,8 @@ class Pilot(Node):
             assert client.wait_for_service(timeout_sec=30.0), sensor
             future = client.call_async(SetBool.Request(data=not silent))
             rclpy.spin_until_future_complete(self, future, timeout_sec=30.0)
-            assert future.done() and future.result().success, sensor
+            result = future.result()
+            assert result and result.success, sensor
 
     def mend_sensors(self) -> None:
         self.silence("imu", "dvl", "pressure", silent=False)
@@ -137,7 +150,8 @@ class Pilot(Node):
         return not any(command for t, command in self.thrust if t > self.now() - seconds)
 
     def begin(self) -> None:
-        assert self.wait(60.0, lambda: self.truth and self.resets), "it never armed"
+        assert self.wait(60.0, lambda: bool(self.resets)), "it never armed"
+        assert self.wait(10.0, lambda: self.kill_switch.get_subscription_count() > 0)
         self.mend_sensors()
         self.kill_switch.publish(Bool(data=True))
         self.wait(0.5)
@@ -145,8 +159,7 @@ class Pilot(Node):
         self.kill_switch.publish(Bool(data=False))
         assert self.wait(15.0, lambda: len(self.resets) > before), "it did not arm"
         assert self.resets[-1].new_run
-        self.go(0.0, 0.0)
-        assert self.wait(30.0, lambda: self.is_at(0.0, 0.0, -DEPTH, 0.0, within=0.15, turned=4.0))
+        self.go_back(within=0.15, turned=4.0)
         self.wait(1.5)
 
     def reset_after(self, strike) -> PoseReset:
@@ -165,20 +178,16 @@ def rotation(angle: float) -> np.ndarray:
 def crash(executable: str) -> None:
     domain = f"ROS_DOMAIN_ID={os.environ['ROS_DOMAIN_ID']}".encode()
     found = []
-    for pid in filter(str.isdigit, os.listdir("/proc")):
-        try:
-            with open(f"/proc/{pid}/cmdline", "rb") as f:
-                name = f.read().split(b"\0")[0].decode()
-            with open(f"/proc/{pid}/environ", "rb") as f:
-                ours = domain in f.read().split(b"\0")
-        except OSError:
-            continue
-        if ours and name.endswith(f"/{executable}"):
-            found.append(int(pid))
+    for process in Path("/proc").glob("[0-9]*"):
+        with contextlib.suppress(OSError):
+            name = (process / "cmdline").read_bytes().split(b"\0")[0].decode()
+            ours = domain in (process / "environ").read_bytes().split(b"\0")
+            if ours and name.endswith(f"/{executable}"):
+                found.append(process)
     assert len(found) == 1, f"{executable}: {found}"
-    # Its shared memory, whose lock it has open, stays behind; the others keep theirs mapped
-    files = [str(file.resolve()) for file in Path(f"/proc/{found[0]}/fd").iterdir()]
-    os.kill(found[0], signal.SIGKILL)
+    # Its shared memory, whose lock it has open, stays behind.
+    files = [str(file.resolve()) for file in (found[0] / "fd").iterdir()]
+    os.kill(int(found[0].name), signal.SIGKILL)
     for lock in files:
         if re.search(r"/fastrtps_[0-9a-f]{16}_el$", lock):
             for file in (lock, lock.removesuffix("_el")):
@@ -195,7 +204,7 @@ def ros(log):
 
 
 @pytest.fixture
-def pilot(ros, log) -> Pilot:
+def pilot(ros, log) -> Iterator[Pilot]:
     before = len(log.read_text())
     ros.begin()
     yield ros
@@ -210,11 +219,7 @@ def test_a_process_that_crashes_in_a_turn_does_not_end_the_run(pilot, process):
     if process == "sub_control":
         assert (reset.x, reset.y, reset.yaw) == (0.0, 0.0, 0.0)
     assert pilot.wait(3.0, lambda: pilot.error.command_id == 0), "a target survived"
-    # is_at() counts from the origin that it announced: `within` is how far it may be off
-    pilot.go(0.0, 0.0)
-    assert pilot.wait(30.0, lambda: pilot.is_at(0.0, 0.0, -DEPTH, 0.0, within=0.8, turned=20.0)), (
-        f"really at {pilot.place()}, {math.degrees(pilot.yaw()):.0f} deg"
-    )
+    pilot.go_back(within=0.8, turned=20.0)
 
 
 def test_nothing_starts_what_was_let_go(pilot):
@@ -234,10 +239,7 @@ def test_a_gap_in_the_imus_data_is_no_new_frame(pilot):
     pilot.silence("imu")
     pilot.wait(0.3)
     pilot.mend_sensors()
-    pilot.go(0.0, 0.0)
-    assert pilot.wait(30.0, lambda: pilot.is_at(0.0, 0.0, -DEPTH, 0.0, within=0.4, turned=12.0)), (
-        f"really at {pilot.place()}, {math.degrees(pilot.yaw()):.0f} deg"
-    )
+    pilot.go_back(within=0.4, turned=12.0)
     assert len(pilot.resets) == resets, "it took the gap for a new frame"
 
 

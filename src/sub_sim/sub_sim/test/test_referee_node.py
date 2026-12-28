@@ -32,10 +32,6 @@ def referee(world):
     return make
 
 
-def tasks(pilot: Pilot) -> dict[str, float]:
-    return pilot.judge.report()["tasks"]
-
-
 def skip(pilot: Pilot, seconds: float) -> None:
     pilot.time += seconds
     pilot.wait(0.1)
@@ -47,7 +43,7 @@ def test_a_run_is_scored_from_the_simulators_topics(referee, tmp_path, monkeypat
     deeds = [THE_GATE, OUR_ROW, OUR_CRATE, LARGE, SURFACING]
     for deed in deeds:
         deed.fly(pilot)
-    assert tasks(pilot) == worth(deeds)
+    assert pilot.tasks == worth(deeds)
     assert json.loads(file.read_text())["state"] == "running"
     pilot.judge.mission(MissionStatus.SUCCEEDED)
     monkeypatch.setattr(sub_sim.referee_node, "SAVE_PERIOD", 0.0)
@@ -55,7 +51,7 @@ def test_a_run_is_scored_from_the_simulators_topics(referee, tmp_path, monkeypat
     report = pilot.judge.report()
     assert (report["state"], report["ended"]) == ("over", "mission finished")
     minutes = (900.0 - report["time"]) / 60
-    assert tasks(pilot) == {**worth(deeds), "time": pytest.approx(100 * minutes, abs=0.2)}
+    assert pilot.tasks == {**worth(deeds), "time": pytest.approx(100 * minutes, abs=0.2)}
     saved = json.loads(file.read_text())
     assert saved.pop("clock") == pytest.approx(pilot.time, abs=0.03)
     assert saved == report

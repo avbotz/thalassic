@@ -1,7 +1,5 @@
 """Which detections are which things: by the expected boxes, or from scratch."""
 
-from __future__ import annotations
-
 import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -26,7 +24,7 @@ class Boxes:
     edges: np.ndarray  # (M, 4) x1, y1, x2, y2 as rays
     variance: np.ndarray  # (M, 4) of the edges [px²]
     points: np.ndarray  # (M, 4, 3) of the outlines, at the edges
-    are_ahead: np.ndarray  # (M,) of the camera
+    are_ahead: np.ndarray  # (M,)
 
     @classmethod
     def expected(cls, states, covariances, outlines, camera: Camera) -> Boxes:
@@ -65,7 +63,11 @@ class Boxes:
         return np.where(fits, np.minimum(worst, MAX_MISFIT), MAX_MISFIT)
 
     def pairs(
-        self, frame: Frame, among: np.ndarray, possible: np.ndarray, against=0.0
+        self,
+        frame: Frame,
+        among: np.ndarray,
+        possible: np.ndarray,
+        against: float | np.ndarray = 0.0,
     ) -> list[tuple[int, int]]:
         if len(among) == 0 or not possible.any():
             return []
@@ -135,15 +137,16 @@ class _Assembly:
         return [guesses[i] for i in chosen]
 
     def exactly(self, state: np.ndarray) -> _Assembled | None:
-        frame, covariance, pairs = self._frame, self._around, None
+        frame, covariance = self._frame, self._around
+        found: Found = []
         for _ in range(3):
             boxes = self._boxes([state], covariance)
-            before, possible = pairs, boxes.are_ahead & self._same_label
+            before, possible = found, boxes.are_ahead & self._same_label
             pairs = boxes.pairs(frame, self._among, possible)
             if not pairs:
                 return None
             found = [(d, self._features, k) for d, k in pairs]
-            if pairs == before:
+            if found == before:
                 break
             seen = self._kind.sighting(frame, state, found)
             fit = solve(seen.points, seen.axis, seen.rays, seen.sigma, frame.camera)

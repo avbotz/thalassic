@@ -70,18 +70,13 @@ def test_what_was_measured_is_beside_the_description(tmp_path):
     (tmp_path / "calibration").mkdir()
     (tmp_path / "calibration" / "front_camera.yaml").touch()
     vehicle = Vehicle.from_file(description)
-    assert vehicle.calibration("front_camera").name == "front_camera.yaml"
+    assert vehicle.calibration("front_camera") == tmp_path / "calibration" / "front_camera.yaml"
     assert vehicle.calibration("down_camera") is None
 
 
 def test_capabilities_are_what_is_fitted():
     assert load(MINIMAL).capabilities == ()
-    fitted = load(
-        MINIMAL
-        + """
-actuators: {torpedoes: 2, droppers: 0, grabber: true}
-"""
-    )
+    fitted = load(MINIMAL + "actuators: {torpedoes: 2, droppers: 0, grabber: true}")
     assert fitted.capabilities == ("torpedoes", "grabber")
 
 
@@ -123,9 +118,13 @@ def test_sub_controls_own_tests_fly_this_vehicle():
         hull.read_text().replace("-s", f"-{math.sqrt(0.5)}").replace("{s,", f"{{{math.sqrt(0.5)},")
     )
     text = text.replace(" s,", f" {math.sqrt(0.5)},")
-    rows = re.findall(r"t\[\d\] = \{\{(.*?)\}, \{(.*?)\}, (true|false)\};", text)
+    rows = re.findall(r"t\[\d\] = \{\{(.*?)\}, \{(.*?)\}\};", text)
+    [left_handed] = re.findall(r"LEFT_HANDED\{(.*?)\};", text)
+    assert left_handed.split(", ") == [
+        str(it).lower() for it in layout["allocation.thruster_reversed"]
+    ]
     assert len(rows) == len(layout["thruster_names"])
-    for i, (position, direction, left_hand) in enumerate(rows):
+    for i, (position, direction) in enumerate(rows):
         there = [float(value) for value in position.split(",")]
         assert there == pytest.approx(
             layout["allocation.thruster_positions"][3 * i : 3 * i + 3], abs=1e-3
@@ -134,4 +133,3 @@ def test_sub_controls_own_tests_fly_this_vehicle():
         assert ahead == pytest.approx(
             layout["allocation.thruster_directions"][3 * i : 3 * i + 3], abs=1e-3
         )
-        assert (left_hand == "true") == layout["allocation.thruster_reversed"][i]

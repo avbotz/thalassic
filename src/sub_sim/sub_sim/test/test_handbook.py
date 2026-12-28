@@ -50,10 +50,6 @@ def pilot(truth: Truth | None = None, side=1, gate_passed=False, **seen) -> Pilo
     return pilot
 
 
-def tasks(pilot: Pilot) -> dict[str, float]:
-    return pilot.judge.report()["tasks"]
-
-
 def log(pilot: Pilot) -> str:
     return "\n".join(event.text for event in pilot.judge.events)
 
@@ -66,7 +62,7 @@ def test_the_log_explains_what_a_deed_is_worth(deed):
     side = 1 if EXPLAINED.index(deed) % 2 else -1
     p = pilot(side=side, gate_passed=True)
     deed.fly(p)
-    assert tasks(p) == worth([deed]), log(p)
+    assert p.tasks == worth([deed]), log(p)
     outside = "left" if side > 0 else "right"
     assert re.search(deed.says.replace("OUTSIDE", outside), log(p)), log(p)
 
@@ -83,7 +79,7 @@ LIMITS = {
     "below a row's top": (lambda z: row(1, 0.7, z), (0.64, ROW + DEPTH), (0.68, ROW)),
     "above a row's lower end": (lambda z: row(1, 0.7, z), (-0.81, ROW + DEPTH), (-0.85, ROW)),
     "in a crate": (lambda x: marker(x=x), (0.158, P["bin_correct"]), (0.178, 0)),
-    # A torpedo is 8 mm thick to each side, and its fins may brush the rim
+    # A torpedo is 8 mm thick to each side
     "through the large opening": (
         lambda y: shot("large", y=y, nose=0.2),
         (0.0525, HIT),
@@ -126,7 +122,7 @@ def test_how_little_is_not_enough(what):
     for much, points in cases:
         p = pilot(side=-1, gate_passed="the gate's" not in what and "of the gate" not in what)
         fly(much)(p)
-        assert sum(tasks(p).values()) == points, f"{much}: {log(p)}"
+        assert sum(p.tasks.values()) == points, f"{much}: {log(p)}"
 
 
 def half_way_and_back(p: Pilot) -> None:
@@ -165,14 +161,14 @@ def test_nothing_scores_before_the_gate(before, extra, says):
     name, side = ("D1", 1) if says else ("D2", -1)
     p = pilot(replace(as_drawn(name), coin_flip="heads"), side)
     before(p)
-    assert tasks(p) == {}, log(p)
+    assert p.tasks == {}, log(p)
     p.pass_gate()
     p.wait(2.0)
-    assert tasks(p) == {"gate": CONTROLLED + P["coin_flip"] + extra}
+    assert p.tasks == {"gate": CONTROLLED + P["coin_flip"] + extra}
     assert p.judge.report()["role"] == p.role
     assert says in log(p)
     p.go(p.props["gate"] @ at(-1.0, 0.7 * side, -1.0))
-    assert "home" not in tasks(p)
+    assert "home" not in p.tasks
 
 
 def finish(p: Pilot) -> None:
@@ -223,7 +219,7 @@ def test_a_run_is_worth_the_best_of_its_deeds(seed):
             story.append(deed.what)
             deed.fly(p)
         earned = worth([THE_GATE, *deeds]) | pinger_points(deeds, truth)
-        assert tasks(p) == earned, "\n".join([*story, log(p)])
+        assert p.tasks == earned, "\n".join([*story, log(p)])
 
         ended = chance.choice([*ENDS])
         ENDS[ended](p)
@@ -260,7 +256,7 @@ def test_the_time_left_counts_once_the_three_tasks_have_scored():
         minutes = (GAME.limits["run_time"] - (p.time - p.released)) / 60
         finish(p)
         expected = 0.0 if missing else P["minute_left"] * minutes
-        assert tasks(p).get("time", 0.0) == pytest.approx(expected, abs=0.1), missing
+        assert p.tasks.get("time", 0.0) == pytest.approx(expected, abs=0.1), missing
 
 
 BLOWN_UP = "the simulation blew up"
@@ -313,7 +309,7 @@ def test_a_run_ends_when(what, happens, ended):
     happens(p)
     assert p.judge.report()["ended"] == ended
     THE_GATE.fly(p)
-    assert tasks(p) == ({} if ended else {"gate": CONTROLLED})
+    assert p.tasks == ({} if ended else {"gate": CONTROLLED})
 
 
 def test_a_marker_that_falls_while_the_mission_ends_counts():
@@ -322,4 +318,4 @@ def test_a_marker_that_falls_while_the_mission_ends_counts():
     OUR_CRATE.fly(p)
     p.wait(2.0)
     assert p.judge.report()["ended"] == "mission finished"
-    assert tasks(p) == {"bins": P["bin_correct"]}
+    assert p.tasks == {"bins": P["bin_correct"]}

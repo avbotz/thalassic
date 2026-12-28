@@ -1,7 +1,5 @@
 """The pool's frame is odom's at the release, unless odometry errs."""
 
-from __future__ import annotations
-
 import itertools
 import math
 from collections.abc import Callable, Iterable
@@ -14,7 +12,6 @@ from sub_vision.course import CourseMap
 from sub_vision.detection import Detection, View
 from sub_vision.perception import MAYBE_A_BIN, Perception, PropEstimate
 
-# Props that may share a track, and so its id
 KINDS = {"opening": "torpedo", "basket": "table", "image": "octagon", "maybe": "bin"}
 
 
@@ -92,6 +89,8 @@ class Swim:
         seed=0,
         order=0,
         distortion=(0.0,) * 5,
+        # The largest error squared, in sigmas and by degree of freedom; None: any
+        surest: float | None = 6.0,
     ):
         self.course, self.perception = courses[0], Perception(GAME, known, gate_within)
         self.perception.set_start_heading(heading)
@@ -104,12 +103,10 @@ class Swim:
         }
         self.time = 0.0
         self.props: dict[str, PropEstimate] = {}
-        # What Perception gets of the detections, and the labels looked for, None: all
         self.report: Callable[[View, list[Detection]], list[Detection]] = lambda _, found: found
         self.looks_for: frozenset[str] | None = None
         self.picture: Callable[[View], np.ndarray] | None = None
-        # The largest error squared, in sigmas and by degree of freedom; None: any
-        self.surest: float | None = 6.0
+        self.surest = surest
         self.surprises: list[float] = []
         self.map_is_right = True
         self._order = np.random.default_rng(order)

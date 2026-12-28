@@ -1,11 +1,3 @@
-# A pool day with the vehicle and networks of 2026: the score to believe. Few numbers were measured on Marlin. Write
-# what
-# you measure into a file of your own for `ros2 run sub_sim score --conditions my_pool.yaml`:
-#     like: pool
-#     gyro: {drift: 0.4}
-#     networks: {front: {gate: [[8.0, 0.6]]}}  # six in ten to 8 m
-# What the numbers mean is in sub_sim/conditions.py.
-
 # A guess
 start: {position: 0.3, turn: 10.0}
 
@@ -20,7 +12,7 @@ props: {DX: 0.5, DY: 0.5, DZ: 0.15, DYAW: 0.15, others: 1.0}
 # PNI's NaviGuider: all of its 0.3 % scale error, half of its 2 deg/min of drift.
 gyro: {scale: 0.003, drift: 1.0}
 
-# Water Linked's standard A50: long-term accuracy 1.01 %. The gaps are a guess: count those of a recorded run.
+# Water Linked's standard A50: long-term accuracy 1.01 %. The gaps are a guess.
 dvl: {scale: 0.01, turn: 1.0, gaps: 1.0, gap: 3.0}
 
 # A guess
@@ -29,7 +21,6 @@ cameras: {turn: 1.0, focal: 0.02, late: 0.05}
 # A guess: to measure, fire ten at a sheet 0.6 m away.
 torpedoes: {turn: 1.0, scatter: 2.0}
 
-# The released networks on pictures of the 2026 finals: QUALITIES in sub_sim/simulated_detector.py has the sources.
 networks: {quality: measured, finds: configured}
 
 course_map: auto

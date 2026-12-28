@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import math
 import random
 import tempfile
@@ -49,11 +47,10 @@ class Placer:
 
     def place_course(self, course: Course, errors: Errors) -> None:
         for name, area in course.areas.items():
-            if name == course.area:
+            ours = name == course.area
+            if ours:
                 area = _off_the_map(area, errors)
-                self._place_area(name, area, objects=True, posts=course.measured)
-            else:
-                self._place_area(name, area, objects=False, posts=False)
+            self._place_area(name, area, objects=ours, posts=ours and course.measured)
 
     def _place_area(self, name: str, area: Area, objects: bool, posts: bool) -> None:
         octagon = area.octagon and self._near(area.octagon, OCTAGON_JITTER)
@@ -63,7 +60,7 @@ class Placer:
         for ahead, left in area.slalom_sets:
             self._place(name, "slalom", area.slalom.moved(ahead, left))
         self._place(name, "bin", area.bin)
-        if octagon is None:
+        if octagon is None or area.torpedo is None:
             return
         board = self._place(name, "torpedo", area.torpedo)
         self._place(name, "octagon", octagon)
@@ -85,12 +82,14 @@ class Placer:
     def _place(self, area: str, kind: str, spot: Spot, file: str | None = None) -> Spot:
         like = self._kinds[kind]
         if file is None:
-            file = like.get("file") or self._rng.choice(like["files"])
+            file = str(like.get("file") or self._rng.choice(like["files"]))
         at = {"x": spot.x, "y": spot.y, "z": like["depth"], "yaw": spot.yaw}
         for axis, jitter in like["jitter"].items():
             at[axis] = self._off(at[axis], self._limit(jitter))
         at["z"] = max(at["z"], 0.0)
-        args = {"gray": self._vary(**self._print)} if like.get("faded") else {}
+        args: dict[str, str | float] = {}
+        if like.get("faded"):
+            args["gray"] = self._vary(**self._print)
         for name, options in like.get("args", {}).items():
             args[name] = self._rng.choice(options)
         self.placed.append(Placed(kind, area, file, **at, args=args))
@@ -98,7 +97,7 @@ class Placer:
 
     def _limit(self, jitter: float | str) -> float:
         """`DYAW / 2` is half of the conditions' DYAW."""
-        if isinstance(jitter, float):
+        if not isinstance(jitter, str):
             return jitter
         name, _, parts = jitter.partition(" / ")
         return self._limits[name] / int(parts or 1)
@@ -139,12 +138,12 @@ def _start_pose(course: Course, turn: float, errors: Errors) -> dict[str, float]
     }
 
 
-def nominal_truth(course: str, game: str = DEFAULT_GAME) -> Truth:
+def nominal_truth(course: str) -> Truth:
     layout = load_course(course)
     placer = Placer(NoChance(), dict.fromkeys(("DX", "DY", "DZ", "DYAW"), 0.0), appearance=0.0)
     placer.place_course(layout, EXACT)
     return Truth(
-        game=game,
+        game=DEFAULT_GAME,
         seed=None,
         course=course,
         area=layout.area,
@@ -170,7 +169,6 @@ def randomize_scenario_locations(
     start_turn: float = 0.0,
     coin_flip: str = "none",
     pinger: str = "off",
-    game: str = DEFAULT_GAME,
     conditions: str = "ideal",
     errors: Errors = EXACT,
 ) -> Path:
@@ -183,12 +181,11 @@ def randomize_scenario_locations(
     placer.place_course(layout, errors)
     pose = _start_pose(layout, start_turn, errors)
     truth = Truth(
-        game=game,
+        game=DEFAULT_GAME,
         seed=seed,
         course=course,
         area=layout.area,
         coin_flip=coin_flip,
-        # A draw of its own: asking for a random pinger moves no prop
         pinger=random.Random(f"pinger {seed}").choice(PINGER_TASKS)
         if pinger == "random"
         else "off",

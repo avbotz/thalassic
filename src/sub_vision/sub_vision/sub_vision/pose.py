@@ -1,16 +1,16 @@
 """Props' ``[x, y, z, yaw]`` in odom: they stand upright, and the IMU levels the camera."""
 
-from __future__ import annotations
-
 import math
 from dataclasses import dataclass
 
 import numpy as np
 
-HUBER = 1.5  # [sigma], beyond which a residual pulls no harder: 6 px on a keypoint
+HUBER = 1.5  # [sigma]
 MOST_STEPS = 20
 _YAWS = np.radians(np.arange(-180.0, 180.0, 5.0))
 _YAW_BASIS = np.column_stack([np.ones(len(_YAWS)), np.cos(_YAWS), np.sin(_YAWS)])
+
+YawAndSigma = tuple[float, float]
 
 
 def rot_z(yaw: float) -> np.ndarray:
@@ -48,8 +48,7 @@ def at_arm(covariance: np.ndarray, x: float, y: float) -> np.ndarray:
 
 
 def x_y_yaw(pose: np.ndarray) -> tuple[float, float, float]:
-    x, y, _, yaw = pose.tolist()
-    return x, y, yaw
+    return tuple(pose[[0, 1, 3]].tolist())
 
 
 def in_frame(origin, place) -> tuple[float, float]:
@@ -78,7 +77,7 @@ class Camera:
 class Fit:
     state: np.ndarray  # [x, y, z, yaw] of the prop in odom
     covariance: np.ndarray
-    rms_px: float
+    off: np.ndarray  # [px], of each ray
 
 
 def project(
@@ -87,8 +86,7 @@ def project(
     """``points`` ``(N, 3)`` as normalized rays on ``across`` ``(N, 3)``, their Jacobian by
     ``state`` ``(N, 4)``, and their depths.
     """
-    c, s = math.cos(state[3]), math.sin(state[3])
-    offset = points @ np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])
+    offset = points @ rot_z(state[3]).T
     from_camera = offset + (state[:3] - camera.position)
     ahead = camera.rotation[:, 2]
     depth = from_camera @ ahead
@@ -130,6 +128,7 @@ def _refine(state, points, rays, across, weights, camera: Camera):
     cost, residuals, jacobian = evaluate(state)
     if not np.isfinite(cost):
         return None
+    normal = np.zeros((4, 4))
     for _ in range(MOST_STEPS):
         weighted = jacobian * np.minimum(1.0, HUBER / np.maximum(np.abs(residuals), 1e-9))[:, None]
         normal = weighted.T @ jacobian
@@ -168,19 +167,15 @@ def solve(
     weights = camera.focal / sigma
     across = camera.rotation.T[axis]
     try:
-        fits = [
-            _refine(seed, points, rays, across, weights, camera)
-            for seed in _seeds(points, rays, across, weights, camera)
-        ]
-        fits = [f for f in fits if f is not None]
-        if not fits:
+        seeds = _seeds(points, rays, across, weights, camera)
+        fits = [_refine(seed, points, rays, across, weights, camera) for seed in seeds]
+        if not any(fits):
             return None
-        state, _, normal, residuals = min(fits, key=lambda f: f[1])
+        state, _, normal, residuals = min(filter(None, fits), key=lambda f: f[1])
         covariance = np.linalg.inv(normal)
     except np.linalg.LinAlgError:
         return None
     if not np.isfinite(state).all() or not (np.diag(covariance) > 0.0).all():
         return None
     state[3] = wrap(state[3])
-    pixels = residuals * camera.focal / weights
-    return Fit(state, covariance, float(np.sqrt(2.0 * np.mean(pixels**2))))
+    return Fit(state, covariance, residuals * sigma)

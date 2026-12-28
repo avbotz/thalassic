@@ -1,6 +1,5 @@
-from __future__ import annotations
-
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -38,14 +37,14 @@ class Step:
     def turned(self) -> tuple[float, float, float]:
         """[rad] roll, pitch, yaw, by where up and the nose are: body rates mix them when tilted."""
         (up, nose), (up_now, nose_now) = (
-            (pose[2, :3], pose[:2, 0]) for pose in (self.before, self.now)
+            (pose[2, :3].tolist(), pose[:2, 0].tolist()) for pose in (self.before, self.now)
         )
         roll = _angle_between((up[2], up[1]), (up_now[2], up_now[1]))
         pitch = _angle_between((up[2], -up[0]), (up_now[2], -up_now[0]))
         return roll, pitch, _angle_between(nose, nose_now)
 
 
-def _angle_between(a: tuple[float, float], b: tuple[float, float]) -> float:
+def _angle_between(a: Sequence[float], b: Sequence[float]) -> float:
     """0 if next to nothing of them is in this plane."""
     if min(math.hypot(*a), math.hypot(*b)) < 0.5:
         return 0.0

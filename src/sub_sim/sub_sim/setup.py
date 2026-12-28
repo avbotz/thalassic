@@ -8,7 +8,6 @@ package_name = "sub_sim"
 
 setup(
     name=package_name,
-    version="0.0.0",
     packages=find_packages(exclude=["test"]),
     data_files=[
         ("share/ament_index/resource_index/packages", [f"resource/{package_name}"]),
@@ -21,13 +20,7 @@ setup(
             if os.path.isfile(file)
         ),
     ],
-    install_requires=["setuptools"],
     extras_require={"test": ["pytest"]},
-    zip_safe=True,
-    maintainer="AVBotz",
-    maintainer_email="software@avbotz.com",
-    description="The pool, its props, their truth, the referee and a stand-in for the networks",
-    license="MIT",
     entry_points={
         "console_scripts": [
             "course_map = sub_sim.course_map:main",

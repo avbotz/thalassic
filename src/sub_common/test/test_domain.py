@@ -31,7 +31,7 @@ def test_a_domain_is_kept_from_other_processes_until_its_own_ends(monkeypatch):
     monkeypatch.setattr(domain, "DOMAINS", range(40, 41))
     with subprocess.Popen([sys.executable, "-c", KEEPER], stdout=subprocess.PIPE) as keeper:
         try:
-            assert keeper.stdout.readline() == b"40\n"
+            assert keeper.stdout and keeper.stdout.readline() == b"40\n"
             with pytest.raises(RuntimeError), own_domain():
                 pass
         finally:

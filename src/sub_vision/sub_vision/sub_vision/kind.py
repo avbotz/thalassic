@@ -1,9 +1,7 @@
 """What a kind of prop is like, and how an image shows it."""
 
-from __future__ import annotations
-
 import math
-from collections import Counter
+from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import replace
 from enum import Enum, auto
@@ -11,7 +9,7 @@ from enum import Enum, auto
 import numpy as np
 
 from sub_vision.estimate import LastingErrors
-from sub_vision.frame import BOX_AXES, BOX_PX, Features, Found, Frame, Sighting, Thing
+from sub_vision.frame import BOX_AXES, BOX_PX, Features, Found, Frame, Keypoints, Sighting, Thing
 from sub_vision.matching import Boxes
 from sub_vision.pose import rot_z
 from sub_vision.track import Track
@@ -32,9 +30,9 @@ class Faces(Enum):
 
 class Kind:
     labels: frozenset[str]
-    votes_by_label = False  # networks take its labels for each other
+    votes_by_label = False
     spacing: float  # [m]
-    stands_on_floor = False  # on the floor, which its heights are then from, not the surface
+    stands_on_floor = False  # its heights are then from the floor, not the surface
     height: tuple[float, float]  # [m]
     height_limits: tuple[float, float]  # [m]
     turns = True
@@ -94,7 +92,6 @@ class Kind:
         self, frame: Frame, d: int, outline: np.ndarray, yaw: float | None = None
     ) -> np.ndarray | None:
         camera, edges, is_whole = frame.camera, frame.edges[d], np.isfinite(frame.sigma[d])
-        # The height says more: a width shrinks as the thing turns
         axis = 1 if is_whole[1] and is_whole[3] else 0
         if not (is_whole[axis] and is_whole[2 + axis]):
             return None
@@ -112,14 +109,15 @@ class Kind:
         distance, facing = self.view(state, frame.camera.position)
         poor = 1.0 / max(abs(facing), MIN_FACING) if self.is_flat else 1.0
         legible = min(1.0, self.reach / distance)
-        rows, votes = [], Counter()
+        rows, votes = [], defaultdict[str, float](float)
         for (d, features, k), edges, points in zip(found, boxes.edges, boxes.points, strict=True):
             thing, first = features.things[k], features.offsets[k]
-            if frame.keypoints[d] is not None and thing.keypoints is not None:
+            keypoints = frame.keypoints[d]
+            if keypoints is not None and thing.keypoints is not None:
                 sigma = poor * self.keypoint_px(distance, frame.camera.focal)
-                rows.append(_by_keypoints(frame, d, thing, first, sigma))
+                rows.append(_by_keypoints(keypoints, thing, thing.keypoints, first, sigma))
             elif thing.middle is not None:
-                rows.append(_by_middle(frame, d, thing, first, edges))
+                rows.append(_by_middle(frame, d, thing.middle, thing.part, first, edges))
             else:
                 rows.append(_by_edges(frame, d, thing, first, points, poor, self.cut_box_factor))
             vote = frame.detections[d].label if self.votes_by_label else thing.votes
@@ -127,7 +125,7 @@ class Kind:
                 votes[vote] += legible * frame.detections[d].score
         columns = [np.concatenate(column) for column in zip(*rows, strict=True)]
         things = frozenset(int(features.offsets[k]) for _, features, k in found)
-        return Sighting(*columns, things, votes)
+        return Sighting(*columns, things=things, votes=votes)
 
     def sightings(
         self, track: Track, found: Found, frame: Frame, states: list[np.ndarray]
@@ -136,13 +134,15 @@ class Kind:
         return [first, *(replace(seen, sigma=first.sigma) for seen in others)]
 
 
-def _by_keypoints(frame: Frame, d: int, thing: Thing, first: int, sigma: float) -> Rows:
-    rays, are_visible = frame.keypoints[d]
-    i = np.flatnonzero(are_visible & np.isfinite(thing.keypoints[:, 0]))
+def _by_keypoints(
+    seen: Keypoints, thing: Thing, places: np.ndarray, first: int, sigma: float
+) -> Rows:
+    i = np.flatnonzero(seen.are_visible & np.isfinite(places[:, 0]))
     offsets = first + (2 * i[:, None] + (0, 1)).ravel()
-    parts = np.repeat(np.broadcast_to(thing.part, len(thing.keypoints))[i], 2)
-    points, axis = np.repeat(thing.keypoints[i], 2, axis=0), np.tile((0, 1), len(i))
-    return points, axis, rays[i].ravel(), np.full(2 * len(i), sigma), offsets, parts
+    part = thing.part if thing.part_of_keypoint is None else thing.part_of_keypoint
+    parts = np.repeat(np.broadcast_to(part, len(places))[i], 2)
+    points, axis = np.repeat(places[i], 2, axis=0), np.tile((0, 1), len(i))
+    return points, axis, seen.rays[i].ravel(), np.full(2 * len(i), sigma), offsets, parts
 
 
 def _by_edges(
@@ -151,11 +151,13 @@ def _by_edges(
     is_whole = np.isfinite(frame.sigma[d])
     e = np.flatnonzero(is_whole)
     sigma = frame.sigma[d][e] * poor * (1.0 if is_whole.all() else cut)
-    parts = np.full(len(e), thing.part if np.ndim(thing.part) == 0 else -1)
+    parts = np.full(len(e), thing.part)
     return points[e], BOX_AXES[e], frame.edges[d][e], sigma, first + e, parts
 
 
-def _by_middle(frame: Frame, d: int, thing: Thing, first: int, expected: np.ndarray) -> Rows:
+def _by_middle(
+    frame: Frame, d: int, place: np.ndarray, part: int, first: int, expected: np.ndarray
+) -> Rows:
     low, high = frame.edges[d][:2], frame.edges[d][2:]
     half = (expected[2:] - expected[:2]) / 2.0
     is_whole = np.isfinite(frame.sigma[d])
@@ -169,5 +171,5 @@ def _by_middle(frame: Frame, d: int, thing: Thing, first: int, expected: np.ndar
     is_uncut = is_whole[:2] & is_whole[2:]
     sigma = np.where(is_uncut, frame.sigma[d][:2], np.hypot(BOX_PX, rough))
     axis = np.arange(2)
-    points, parts = np.tile(thing.middle, (2, 1)), np.full(2, thing.part)
+    points, parts = np.tile(place, (2, 1)), np.full(2, part)
     return points, axis, middle, sigma, first + axis, parts

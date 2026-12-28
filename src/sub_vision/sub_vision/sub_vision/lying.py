@@ -1,7 +1,5 @@
 """What lies flat and is mostly seen from above."""
 
-from __future__ import annotations
-
 import math
 
 import numpy as np
@@ -11,7 +9,7 @@ from sub_vision.matching import Boxes
 from sub_vision.pose import rot_z
 from sub_vision.tracker import PropTracker
 
-# [m] of the props' feet above the floor, up to a pipe's thickness; and its sigma
+# [m] of the props' feet above the floor; and its sigma
 FEET = 0.03
 FEET_SIGMA = 0.04
 MAX_SIZE_RATIO = 3.0
@@ -34,7 +32,6 @@ class Lying(PropTracker):
         yaw = frame.heading if yaw is None else yaw
         middle = rot_z(yaw) @ ((outline.max(axis=0) + outline.min(axis=0)) / 2.0)
         is_whole, edges = np.isfinite(frame.sigma[d]), frame.edges[d]
-        # Of a box from the side only the upper edge may tell
         is_low_only = is_whole[:2] & ~is_whole[2:]
         ray = np.where(is_low_only, edges[:2], (edges[:2] + edges[2:]) / 2.0)
         at = self.meets(frame, ray, self.rests(frame)[0] + middle[2])
@@ -46,7 +43,6 @@ class Lying(PropTracker):
 
     def are_as_large(self, edges: np.ndarray, frame: Frame, among: np.ndarray) -> np.ndarray:
         found, is_whole = frame.edges[among], np.isfinite(frame.sigma[among]).all(axis=1)
-        # The diagonals, as its turn is unknown
         size, expected = (np.hypot(*(e[:, 2:] - e[:, :2]).T) for e in (found, edges))
         is_small = is_whole[:, None] & (size[:, None] * MAX_SIZE_RATIO < expected)
         return ~is_small & (size[:, None] < MAX_SIZE_RATIO * expected)

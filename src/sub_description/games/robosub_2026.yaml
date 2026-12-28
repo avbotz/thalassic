@@ -1,11 +1,9 @@
-# Metres. A prop's frame has x the way through (or along) it, y left and z up. The geometry is the handbook's: measure
-# the
-# real props at the venue and correct it here.
+# Metres. A prop's frame has x the way through (or along) it, y left and z up. The geometry is the handbook's.
 name: RoboSub 2026
 
 roles:
   SURVEY:
-    images: [compass, hammer_and_wrench]  # at the octagon, the one to face with one object, and with more
+    images: [compass, hammer_and_wrench]  # at the octagon with one object, and with more
     bin: fire
     openings: {large: fire, small: fire_truck}
     objects: [nut_bolt, plug]
@@ -41,7 +39,7 @@ props:
   # Origin: middle of the marker, `height` above the floor.
   path: {length: 1.217, width: 0.175, height: 0.433}
 
-  # A row. Origin: middle of the red pole.
+  # Origin: middle of the red pole.
   slalom:
     pole_height: 0.9
     pole_diameter: 0.0334
@@ -61,8 +59,7 @@ props:
       - {art: blood, at: [-0.454, 0.248], picture: 0.515, rim: 0.764, up: 3.1416}
 
   # Origin: middle of the sheet, seen from the printed side. A picture is its art's middle [y, z], width and height; an
-  # opening
-  # is its middle [y, z], next to the picture of the same name.
+  # opening is its middle [y, z], next to the picture of the same name.
   torpedo_board:
     size: 0.6
     diameters: {large: 0.125, small: 0.099}
@@ -99,7 +96,7 @@ props:
     objects: {jar: {diameter: 0.07, height: 0.05}, box: {side: 0.084, height: 0.03}}
     object_shapes: {nut_bolt: jar, plug: box, pill: jar, bandage: box}
 
-# For missions to go around: [left of the prop's origin, radius], and its top above the origin if there is a way over it
+# [left of the prop's origin, radius], and its top above the origin if there is a way over it
 obstacles:
   gate: [[1.475, 0.09], [0.0, 0.04], [-1.475, 0.09]]
   slalom_*: [[1.524, 0.02], [0.0, 0.02], [-1.524, 0.02]]

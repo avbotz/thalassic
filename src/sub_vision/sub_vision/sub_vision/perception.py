@@ -1,7 +1,5 @@
 """From detections to the props of our course. No ROS here: the simulator uses it too."""
 
-from __future__ import annotations
-
 import math
 from collections import Counter
 from collections.abc import Collection
@@ -27,7 +25,6 @@ from sub_vision.track import Track
 from sub_vision.tracker import Measurement
 from sub_vision.trackers import Trackers
 
-# What may be a crate, seen too seldom to be believed: the mission stays over it
 MAYBE_A_BIN = "maybe_bin"
 WRONG_MAP = "the course map is another course's: little of what is seen is where it has it"
 LONGEST_PERIOD = 0.5  # [s]
@@ -136,8 +133,7 @@ class Perception:
             detections,
             image=image,
             looked_for=looked_for,
-            turning=_turn_between(last, view) / elapsed if elapsed < 0.5 else 0.0,
-            # A silent camera tells nothing of that time
+            turning=0.0 if last is None or elapsed >= 0.5 else _turn_between(last, view) / elapsed,
             period=0.0 if last is None else min(elapsed, LONGEST_PERIOD),
             floor=self.floor,
             moment=self._way.go_on(view, self._dvl_silence),
@@ -199,9 +195,8 @@ class Perception:
     def _maybe_a_bin(
         self, course: OurCourse, seen: dict[str, PropEstimate], moment: Moment
     ) -> list[PropEstimate]:
-        if any(name.startswith("bin_") for name in seen):
-            return []
-        if (track := self._bins.maybe_one(course)) is None:
+        is_one_known = any(name.startswith("bin_") for name in seen)
+        if is_one_known or (track := self._bins.maybe_one(course)) is None:
             return []
         return [_estimate(MAYBE_A_BIN, NamedProp(track, track.fix()), moment)]
 

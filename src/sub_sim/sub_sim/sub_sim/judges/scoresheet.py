@@ -1,11 +1,8 @@
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
 
-# The prop that each task's pinger is beside
 PINGERS = {"torpedoes": "torpedo_board", "octagon": "octagon"}
 
 
@@ -22,7 +19,7 @@ class Event:
     time: float  # [s]
     text: str
     points: float = 0.0
-    prop: str | None = None  # by the name missions use
+    prop: str | None = None
     loud: bool = False
 
 

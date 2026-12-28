@@ -1,7 +1,7 @@
 /**:
   ros__parameters:
     # [x, y, z, roll, pitch, yaw], base_link FLU (REP-103).
-    # TODO: Run identify_model in the pool. These are guesses between the hull's dry mass and the simulator's.
+    # TODO: Run identify_model in the pool. These are guesses.
     model:
       mass: [70.0, 75.0, 110.0]  # [kg] with the water's added mass
       inertia: [6.0, 8.0, 7.0]  # [kg m^2] with the water's
@@ -23,9 +23,7 @@
       yaw: [1.0, 1.0, 3.0]
 
     gains:
-      # 3w^2, w^3, 3w with w = 0.6 rad/s in x and y, 0.7 in z, 1.5 in roll and pitch, 1.0 in yaw. In x and y 0.8 leaves
-      # no
-      # margin for a DVL that is 0.2 s late.
+      # 3w^2, w^3, 3w with w = 0.6 rad/s in x and y, 0.7 in z, 1.5 in roll and pitch, 1.0 in yaw
       x:     {kp: 1.08, ki: 0.216, kd: 1.8}
       y:     {kp: 1.08, ki: 0.216, kd: 1.8}
       z:     {kp: 1.47, ki: 0.343, kd: 2.1}
@@ -35,4 +33,4 @@
 
     allocation:
       power_limit: 1.0
-      axis_weights: [1.0, 1.0, 100.0, 450.0, 450.0, 10.0]  # per N and N m: the verticals' lever is 0.22 m
+      axis_weights: [1.0, 1.0, 100.0, 450.0, 450.0, 10.0]  # per N and N m

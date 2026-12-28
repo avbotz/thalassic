@@ -6,9 +6,7 @@ import pytest
 import yaml
 from launch import LaunchContext
 from launch.actions import RegisterEventHandler
-from launch.launch_description_sources import (
-    get_launch_description_from_python_launch_file,
-)
+from launch.launch_description_sources import get_launch_description_from_python_launch_file
 from launch_ros.actions import Node
 from launch_ros.utilities import evaluate_parameters
 from pilot import VEHICLE
@@ -38,7 +36,8 @@ class Started:
         for entity in entities:
             if isinstance(entity, Node):
                 if entity.condition is None or entity.condition.evaluate(self.context):
-                    self._note(entity._Node__node_name, entity._Node__parameters)
+                    private = vars(entity)
+                    self._note(private["_Node__node_name"], private["_Node__parameters"])
             elif not isinstance(entity, RegisterEventHandler):
                 self._do(entity.visit(self.context) or [])
 
@@ -63,9 +62,9 @@ def test_every_error_reaches_what_it_is_an_error_of():
     assert told == pytest.approx(errors.bearing, abs=0.01)
 
     scenario = ET.parse(started.truth_file.with_suffix(".scn")).getroot()
-    robot = next(i.get("file") for i in scenario.iter("include") if VEHICLE.name in i.get("file"))
-    pose = {name: truth.start[name] for name in ("x", "y", "z", "yaw")}
-    drawn = render_robot_scenario(VEHICLE, **pose, errors=errors)
+    robot = next(f for i in scenario.iter("include") if VEHICLE.name in (f := i.attrib["file"]))
+    place = truth.start["x"], truth.start["y"], truth.start["z"]
+    drawn = render_robot_scenario(VEHICLE, *place, yaw=truth.start["yaw"], errors=errors)
     assert Path(robot).read_text() == drawn.read_text()
 
     perception = nodes["sim_perception"]

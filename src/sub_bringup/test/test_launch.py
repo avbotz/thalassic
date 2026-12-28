@@ -13,7 +13,6 @@ from sub_description.vehicle import Vehicle, load_vehicle
 
 PACKAGE = Path(__file__).resolve().parents[1]
 CONFIG = PACKAGE / "config"
-PROFILES = sorted(path.name for path in (CONFIG / "control").glob("gains*.yaml"))
 
 
 def read_parameters(file: Path) -> dict:
@@ -21,11 +20,10 @@ def read_parameters(file: Path) -> dict:
     def flat(parameters: dict, prefix="") -> dict:
         found = {}
         for name, value in parameters.items():
-            found |= (
-                flat(value, f"{prefix}{name}.")
-                if isinstance(value, dict)
-                else {prefix + name: value}
-            )
+            if isinstance(value, dict):
+                found |= flat(value, f"{prefix}{name}.")
+            else:
+                found[prefix + name] = value
         return found
 
     [node] = yaml.unsafe_load(file.read_text()).values()
@@ -49,6 +47,7 @@ def launch(camera_driver, monkeypatch):
     def resolve(process: ExecuteLocal, context) -> None:
         process.prepare(context)
         command = process.process_description.final_cmd
+        assert command is not None
         name = next(word for word in command if word.startswith("__ns:=")).removeprefix("__ns:=")
         name += "/" + next(w for w in command if w.startswith("__node:=")).removeprefix("__node:=")
         nodes[name] = {}
@@ -59,7 +58,7 @@ def launch(camera_driver, monkeypatch):
     def launch(*arguments: str) -> tuple[int, dict[str, dict]]:
         include = IncludeLaunchDescription(
             str(PACKAGE / "launch" / "vehicle_launch.py"),
-            launch_arguments=[argument.split(":=") for argument in arguments],
+            launch_arguments=dict(argument.split(":=") for argument in arguments).items(),
         )
         service = LaunchService(argv=arguments)
         service.include_launch_description(LaunchDescription([include]))
@@ -124,7 +123,7 @@ def test_without_arguments_nothing_is_assumed(launch):
     [
         ("misson:=gate", "unknown launch arguments: misson"),
         ("role:=REPAIR", "'SEARCH', 'SURVEY'"),
-        # launch only warns of a missing parameter file, and sub_control would fly on its defaults.
+        # launch only warns of a missing parameter file.
         ("gains:=gains_nonsense.yaml", "gains_pool_2026.yaml"),
     ],
 )
@@ -156,11 +155,10 @@ def test_what_is_the_vehicles_is_in_no_profile():
     vehicle = set(read_parameters(CONFIG / "control/vehicle.yaml"))
     assert {"current_limit", "safety.min_depth", "thrusters.aft_stbd_vert.health"} < vehicle
     own = {"thruster_voltage", "safety.resume_after_crash", "safety.max_stamp_lead"}
-    for profile in PROFILES:
-        names = set(read_parameters(CONFIG / "control" / profile))
-        allowed = own if profile == "gains_sim.yaml" else set()
+    for profile in (CONFIG / "control").glob("gains*.yaml"):
+        names = set(read_parameters(profile))
+        allowed = own if profile.name == "gains_sim.yaml" else set()
         assert vehicle & names == allowed, profile
-        # One missing a parameter falls back to sub_control's default.
         assert names - allowed == set(read_parameters(CONFIG / "control/gains.yaml")), profile
 
 
@@ -171,18 +169,17 @@ def test_the_vehicles_file_names_its_thrusters():
 
 
 def test_the_ekf_expects_what_sub_control_means():
-    ekf = yaml.safe_load((CONFIG / "ekf.yaml").read_text())["/**"]["ros__parameters"]
+    ekf = read_parameters(CONFIG / "ekf.yaml")
     gain = read_parameters(CONFIG / "control/vehicle.yaml")["ekf_acceleration_gain"]
     assert ekf["control_config"] == [True] * 3 + [False] * 3
     assert ekf["acceleration_gains"][:3] == ekf["deceleration_gains"][:3] == [gain] * 3
 
 
 def test_the_ekf_comes_back_to_the_imus_heading():
-    ekf = yaml.safe_load((CONFIG / "ekf.yaml").read_text())["/**"]["ros__parameters"]
+    ekf = read_parameters(CONFIG / "ekf.yaml")
     noise = float(ekf["process_noise_covariance"][5])  # PyYAML has 2e-6 for text
     gate = ekf["imu0_pose_rejection_threshold"]
     assert (math.pi / gate) ** 2 / noise < 6.0  # [s]
-    # One garbled line from the IMU stays outside of it, 0.01 s after the last good one
     assert 5.0 < math.degrees(gate * math.sqrt(noise * 0.01)) < 20.0
 
 

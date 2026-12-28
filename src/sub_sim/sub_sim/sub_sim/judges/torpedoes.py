@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import math
 from dataclasses import dataclass, field
 
@@ -10,7 +8,7 @@ from sub_sim.judges.hull import CORNERS
 from sub_sim.judges.scoresheet import Scoresheet, beside
 
 LENGTH = 0.106  # [m]
-RADIUS = 0.008  # [m] at its middle: the fins, 5 mm wider, may brush an opening's rim
+RADIUS = 0.008  # [m] at its middle: the fins are 5 mm wider
 FLIGHT_TIME = 4.0  # [s]
 
 
@@ -31,7 +29,6 @@ class Torpedo:
         nose = tail + axis * LENGTH
         was, step = self.nose, nose - self.nose
         if self.touched is None and was[0] < 0:
-            # It may hit the sheet and bounce off between two samples
             due = was[0] + self.step[0] > 0
             at_sheet = was - self.step * was[0] / self.step[0] if due else nose
             if (due or nose[0] > -0.015) and np.abs(at_sheet[1:]).max() < edge:
@@ -126,7 +123,7 @@ class Torpedoes:
         off = f"{beside(miss)} the middle of {name}"
         if torpedo.touched is None:
             self._sheet.note(t, f"torpedo {i} missed the board, {off}", name)
-        else:  # partial points: the judges gave half in 2026
+        else:  # the judges gave half in 2026
             half = self._points["torpedo_any"] / 2
             what = f"torpedo {i} only touched the board, {off}"
             self._sheet.give(t, f"torpedo {i}", "torpedoes", half, what, name)

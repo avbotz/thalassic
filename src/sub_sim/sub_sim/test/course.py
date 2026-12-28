@@ -2,6 +2,7 @@ import math
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import product
 from pathlib import Path
 
 import cv2
@@ -38,7 +39,7 @@ def with_robot(**pose) -> str:
 
 def includes(scenario: Path) -> list[tuple[str, dict[str, str]]]:
     return [
-        (include.get("file"), {arg.get("name"): arg.get("value") for arg in include.iter("arg")})
+        (include.attrib["file"], {a.attrib["name"]: a.attrib["value"] for a in include.iter("arg")})
         for include in ET.parse(scenario).getroot().iter("include")
     ]
 
@@ -81,17 +82,12 @@ def solids(prop: Placed) -> list[Solid]:
         if (mesh := body.find("physical/mesh")) is not None:
             if mesh.get("filename") == "empty.obj":
                 continue
-            origin = [float(v) for v in body.find("physical/origin").get("xyz").split()]
-            points = vertices(mesh.get("filename")) + origin
+            origin = next(body.iterfind("physical/origin")).attrib["xyz"].split()
+            points = vertices(mesh.attrib["filename"]) + np.array(origin, dtype=float)
         else:
-            radius, height = (float(body.find("dimensions").get(k)) for k in ("radius", "height"))
-            points = np.array(
-                [
-                    (x, y, z)
-                    for x in (-radius, radius)
-                    for y in (-radius, radius)
-                    for z in (-height, 0)
-                ]
-            )
+            size = next(body.iterfind("dimensions")).attrib
+            radius, height = float(size["radius"]), float(size["height"])
+            across = (-radius, radius)
+            points = np.array([*product(across, across, (-height, 0))])
         found.append(Solid.of(prop, points))
     return found

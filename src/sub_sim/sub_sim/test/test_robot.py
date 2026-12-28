@@ -15,15 +15,20 @@ CAMERAS = ("front_camera", "down_camera")
 WHERE = Transform.from_xyz_rpy((3.0, 1.0, 0.5), (0.0, 0.0, 0.7))
 
 
-def model(errors=EXACT, **options) -> ET.Element:
+def model(errors=EXACT, /, **options) -> ET.Element:
     x, y, z = WHERE.xyz
     file = render_robot_scenario(VEHICLE, x=x, y=y, z=z, yaw=0.7, errors=errors, **options)
     return ET.parse(file).getroot()
 
 
-def pose(element: ET.Element) -> Transform:
-    xyz, rpy = (tuple(map(float, element.get(name).split())) for name in ("xyz", "rpy"))
-    return Transform.from_xyz_rpy(xyz, rpy)
+def child(element: ET.Element, path: str) -> ET.Element:
+    return next(element.iterfind(path))
+
+
+def pose(element: ET.Element, path: str) -> Transform:
+    given = child(element, path).attrib
+    x, y, z, roll, pitch, yaw = map(float, f"{given['xyz']} {given['rpy']}".split())
+    return Transform.from_xyz_rpy((x, y, z), (roll, pitch, yaw))
 
 
 def vehicle(root: ET.Element) -> ET.Element:
@@ -35,19 +40,19 @@ def test_the_model_is_the_vehicle_of_the_description():
     sensors = {sensor.get("name"): sensor for sensor in robot.iter("sensor")}
     optical = [f"{camera}_optical" for camera in CAMERAS]
     for name in ("dvl_link", "imu_link", "pressure_link", *optical):
-        assert pose(sensors[name].find("origin")).M == pytest.approx(FRAMES[name].M, abs=1e-6), name
+        assert pose(sensors[name], "origin").M == pytest.approx(FRAMES[name].M, abs=1e-6), name
 
     thrusters = [a for a in robot.iter("actuator") if a.get("type") == "thruster"]
     for actuator, thruster in zip(thrusters, VEHICLE.thrusters, strict=True):
-        place = pose(actuator.find("origin"))
+        place = pose(actuator, "origin")
         assert place.M == pytest.approx(FRAMES[thruster.frame].M, abs=1e-6), thruster.name
-        hand = actuator.find("propeller").get("right")
+        hand = child(actuator, "propeller").get("right")
         assert hand == ("false" if thruster.left_hand else "true"), thruster.name
 
     for name in CAMERAS:
-        camera, sensor = VEHICLE.devices[name].camera, sensors[f"{name}_optical"]
-        specs = {key: float(value) for key, value in sensor.find("specs").items()}
-        assert float(sensor.get("rate")) == camera.rate
+        camera, sensor = VEHICLE.cameras[name], sensors[f"{name}_optical"]
+        specs = {key: float(value) for key, value in child(sensor, "specs").items()}
+        assert float(sensor.attrib["rate"]) == camera.rate
         assert specs["horizontal_fov"] == camera.horizontal_fov
         assert (specs["resolution_x"], specs["resolution_y"]) == (camera.width, camera.height)
 
@@ -55,16 +60,16 @@ def test_the_model_is_the_vehicle_of_the_description():
 def test_a_part_is_drawn_where_it_is_modelled():
     root = model()
     thrusters = {f"thruster_{i}_visual": t.frame for i, t in enumerate(VEHICLE.thrusters)}
-    base = vehicle(root).find("base_link")
+    base = child(vehicle(root), "base_link")
     parts = [part for tag in ("external_part", "internal_part") for part in base.iter(tag)]
     drawn = [part for part in parts if part.find("visual") is not None]
     for part in drawn:
         name = part.get("name")
-        placed = pose(part.find("compound_transform")) @ pose(part.find("visual/origin"))
+        placed = pose(part, "compound_transform") @ pose(part, "visual/origin")
         expected = FRAMES[thrusters[name]] if name in thrusters else Transform.identity()
         assert placed.M == pytest.approx(expected.M, abs=1e-6), name
     meshes = set((VEHICLE.directory / "meshes" / "visual").glob("*.obj"))
-    assert meshes and meshes <= {Path(mesh.get("filename")) for mesh in root.iter("mesh")}
+    assert meshes and meshes <= {Path(mesh.attrib["filename"]) for mesh in root.iter("mesh")}
 
 
 def test_cameras_only_when_they_can_be_rendered():
@@ -91,7 +96,7 @@ def test_a_camera_is_turned_as_the_conditions_have_it():
     sensors = {s.get("name"): s for s in vehicle(model(Errors(**errors))).iter("sensor")}
     for name, degrees in angles.items():
         frame = f"{name}_optical"
-        off = FRAMES[frame].inverse() @ pose(sensors[frame].find("origin"))
+        off = FRAMES[frame].inverse() @ pose(sensors[frame], "origin")
         assert np.degrees(off.rpy) == pytest.approx(degrees, abs=1e-4)
         assert off.xyz == pytest.approx((0.0, 0.0, 0.0), abs=1e-6)
 
@@ -102,7 +107,7 @@ def test_torpedoes_go_where_the_conditions_have_them():
     robots = {robot.get("name"): robot for robot in model(errors, cameras=False).iter("robot")}
     ahead_is_x = WHERE @ VEHICLE.pose("base_link", "base_link_ned")
     for name, expected in (("torpedo_0", (3.0, -0.5)), ("torpedo_1", (1.0, 2.5))):
-        flight = pose(robots[name].find("world_transform")).rotate((1.0, 0.0, 0.0))
+        flight = pose(robots[name], "world_transform").rotate((1.0, 0.0, 0.0))
         x, y, z = ahead_is_x.inverse().rotate(flight)
         went = math.degrees(math.atan2(y, x)), math.degrees(math.asin(z))
         assert went == pytest.approx(expected, abs=0.01), name

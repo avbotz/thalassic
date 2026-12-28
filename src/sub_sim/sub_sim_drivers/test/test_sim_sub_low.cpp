@@ -8,6 +8,7 @@
 #include <tuple>
 #include <vector>
 
+#include <Eigen/Geometry>
 #include <nav_msgs/msg/odometry.hpp>
 #include <sensor_msgs/msg/fluid_pressure.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
@@ -36,7 +37,7 @@ namespace {
 
 constexpr double SERVO_TIME = 1.0;  // [s]
 
-LaunchTorpedo::Request torpedo(int id, bool open = true) {
+LaunchTorpedo::Request torpedo(int id, bool open) {
     return LaunchTorpedo::Request().set__torpedo_id(id).set__open(open);
 }
 
@@ -46,7 +47,6 @@ SetDropper::Request dropper(int id, bool open = true) {
 
 }
 
-// The servo must never pass tube 0 on its way to tube 1 while torpedo 0 is in there.
 TEST_F(Stonefish, TheShooterOpensTheTubesInTheirOrder) {
     std::mt19937 random(1);
     for (int round = 0; round < 6; ++round) {
@@ -119,7 +119,6 @@ TEST_F(Stonefish, TheKillSwitchReleasesOnlyAfterTheEscsHaveStarted) {
     await([&] { return !heard->empty(); }, "the latched state");
     for (int changes = 0; t < 60.0; t += 0.05) {
         killed = heard->back().data;
-        // What is said in the tick in which it changes may come before or after
         if (std::fabs(t - released_at) > 0.06) {
             ASSERT_EQ(killed, t < released_at) << "after " << t << " s and " << changes << " changes";
         }
@@ -203,10 +202,10 @@ TEST_F(Stonefish, TheDepthIsBaseLinksHoweverItLies) {
         EXPECT_EQ(heard->size(), 1U);
         return heard->empty() ? NAN : heard->front().pose.pose.position.z;
     };
-    const auto estimate = [&](const Quaterniond& attitude) {
+    const auto estimate = [&](const Quaterniond& q) {
         Odometry msg;
         msg.header.stamp = now();
-        msg.pose.pose.orientation = message(attitude);
+        msg.pose.pose.orientation.set__x(q.x()).set__y(q.y()).set__z(q.z()).set__w(q.w());
         say("odometry/filtered", msg);
     };
     EXPECT_NEAR(z_with_the_sensor_at(-1.0), -1.19, 1e-6) << "level until there is an estimate";

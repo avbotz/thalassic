@@ -136,7 +136,7 @@ def _on_the_table(role, places) -> list[Thing]:
 class Look:
     def __init__(self, camera: str, vehicle: Transform, thing: Thing):
         self.thing, self.label = thing, thing.label
-        self._spec = VEHICLE.devices[f"{camera}_camera"].camera
+        self._spec = VEHICLE.cameras[f"{camera}_camera"]
         self._lens = vehicle @ VEHICLE.pose(f"{camera}_camera_optical")
         self._to_lens = self._lens.inverse().M
         self._from_thing = (thing.pose.inverse() @ self._lens).xyz
@@ -176,7 +176,7 @@ class Look:
         far, oblique = self._limits(8.0, 4.5), self._oblique > 65
         if self._depths.min() < 0.25 or self._away > far or oblique or self.hidden > 0.3:
             return False
-        return self.box[:2].min() > 2 and (self.box[2:] < self._size - 2).all()
+        return bool(self.box[:2].min() > 2 and (self.box[2:] < self._size - 2).all())
 
     @property
     def is_nowhere(self) -> bool:
@@ -184,7 +184,7 @@ class Look:
         if self._depths.max() < 0.0 or self._away > far or oblique or self.hidden > 0.7:
             return True
         beside = (self.box[2:] < 0).any() or (self.box[:2] > self._size).any()
-        return beside and self._depths.min() > 0.25
+        return bool(beside and self._depths.min() > 0.25)
 
     def _limits(self, gate: float, others: float) -> float:
         return gate if self.label == "gate" else others

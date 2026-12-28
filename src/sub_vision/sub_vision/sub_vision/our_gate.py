@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import math
 
 import numpy as np
@@ -70,11 +68,10 @@ class OurGate:
             self._find_again(self.passed)
             return self.passed
         gates = self._gates.tracks
-        # No second gate stands there: the one seen most is it
         ours = self._choices.pick(
             "gate", gates, lambda t: self._off(t, expected) - GAIN_PER_DOUBLING * t.doublings, stamp
         )
-        if ours is None and gates and stamp - self._way.begun.stamp > TRUST_THE_CREW:
+        if ours is None and gates and self._way.age(stamp) > TRUST_THE_CREW:
             ours = self._choices.pick(
                 "gate", self._as_far_as(expected), lambda t: -GAIN_PER_DOUBLING * t.doublings, stamp
             )
@@ -84,7 +81,6 @@ class OurGate:
         if expected is not None:
             place, covariance = expected
             miss = apart(track.mean, place)
-            # From a dock across the pool the vehicle's heading counts
             most = max(NEAR_THE_MAP, NEAR_THE_MAP_SIGMAS * spread(covariance))
             return miss if miss < most else math.inf
         release, aside = self._release, 0.0
@@ -116,7 +112,8 @@ class OurGate:
             sigma = spread(lost.covariance_by(track.begun))
             return off[track] < min(MAX_DRIFT, MOST_DRIFT_SIGMAS * sigma)
 
-        if (seen := min(filter(may_have_drifted, off), key=off.get, default=None)) is not None:
+        seen = min(filter(may_have_drifted, off), key=off.__getitem__, default=None)
+        if seen is not None:
             gate.become(seen)
             self._gates.tracks.remove(seen)
 

@@ -1,7 +1,5 @@
 """The path markers, whose ends look the same."""
 
-from __future__ import annotations
-
 import math
 from collections.abc import Iterator, Mapping
 
@@ -9,7 +7,7 @@ import numpy as np
 
 from sub_description.game import Game, lying
 from sub_vision.estimate import LastingErrors
-from sub_vision.frame import Features, Found, Frame, Sighting, Thing
+from sub_vision.frame import Features, Found, Frame, Keypoints, Sighting, Thing
 from sub_vision.lying import Lying
 from sub_vision.our_course import NamedProp, OurCourse
 from sub_vision.pose import apart, rot_z, wrap
@@ -32,7 +30,6 @@ class Paths(Lying):
         path = game.props["path"]
         self.size, self.above_feet = path["length"], path["height"]
         corners = lying((0.0, 0.0, 0.0), path["width"], path["length"])
-        # Its corners either way round
         self._ways = [
             Features([Thing("path", corners, np.roll(corners, i, axis=0), middle=np.zeros(3))], [0])
             for i in (0, 2)
@@ -41,10 +38,10 @@ class Paths(Lying):
 
     def find(self, frame: Frame) -> Iterator[tuple[np.ndarray, Found]]:
         for d in frame.untaken(self.labels):
-            if frame.keypoints[d] is None:
+            if (keypoints := frame.keypoints[d]) is None:
                 state = self.guess(frame, d, self._features.outline[0])
             else:
-                state = self._by_corners(frame, d)
+                state = self._by_corners(frame, keypoints)
             if state is not None:
                 if any(self._is_the_other_way_round(track, state) for track in self.tracks):
                     state[3] = wrap(state[3] + math.pi)
@@ -53,25 +50,25 @@ class Paths(Lying):
     def _is_the_other_way_round(self, track: Track, state: np.ndarray) -> bool:
         return apart(track.mean, state) < self.spacing and math.cos(track.mean[3] - state[3]) < 0.0
 
-    def _by_corners(self, frame: Frame, d: int) -> np.ndarray | None:
-        rays, is_visible = frame.keypoints[d]
+    def _by_corners(self, frame: Frame, keypoints: Keypoints) -> np.ndarray | None:
+        is_visible = keypoints.are_visible
         z, _ = self.rests(frame)
-        found = [self.meets(frame, ray, z) for ray in rays[is_visible]]
+        found = [self.meets(frame, ray, z) for ray in keypoints.rays[is_visible]]
         if len(found) < 2 or any(at is None for at in found):
             return None
-        found, corners = np.array(found), self._features.things[0].keypoints[is_visible]
+        found, corners = np.array(found), self._features.things[0].outline[is_visible]
         a, b = corners - corners.mean(axis=0), found - found.mean(axis=0)
         yaw = math.atan2((a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum(), (a[:, :2] * b[:, :2]).sum())
         return np.array([*(found - corners @ rot_z(yaw).T).mean(axis=0)[:2], z, yaw])
 
     def sighting(self, frame: Frame, state: np.ndarray, found: Found) -> Sighting:
         [(d, *_)] = found
-        if frame.keypoints[d] is None:
+        if (keypoints := frame.keypoints[d]) is None:
             return super().sighting(frame, state, found)
         corners = self._features.things[0].outline @ rot_z(state[3]).T + state[:3]
         seen = (corners - frame.camera.position) @ frame.camera.rotation
-        expected, rays = seen[:, :2] / seen[:, 2:], frame.keypoints[d][0]
-        off = [np.abs(expected - np.roll(rays, i, axis=0)).sum() for i in (0, 2)]
+        expected = seen[:, :2] / seen[:, 2:]
+        off = [np.abs(expected - np.roll(keypoints.rays, i, axis=0)).sum() for i in (0, 2)]
         way = self._ways[int(np.argmin(off))]
         return super().sighting(frame, state, [(d, way, 0)])
 

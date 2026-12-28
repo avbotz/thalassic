@@ -1,7 +1,5 @@
 """When a run's map is kept: once, as what comes after may be the way to the dock."""
 
-from __future__ import annotations
-
 import math
 import time
 

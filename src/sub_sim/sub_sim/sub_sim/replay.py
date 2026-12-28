@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 import numpy as np
@@ -39,10 +40,10 @@ from sub_sim.ros import seconds
 from sub_sim.scenario import SIMULATION_RATE
 
 AXES = ["surge", "sway", "heave", "roll rate", "pitch rate", "yaw rate"]
-MAX_COMMAND = 1.0  # the ESCs' clamp
+MAX_COMMAND = 1.0
 WINDOW = 10.0  # [s]
-WARMUP = 3.0  # [s] of a window, which do not count
-MIN_DEPTH = 0.4  # [m] of base_link; nearer to the surface does not count
+WARMUP = 3.0  # [s] of a window
+MIN_DEPTH = 0.4  # [m] of base_link
 # odom is ENU, the simulator's world NED
 ENU_TO_NED = Transform.from_xyz_rpy((0.0, 0.0, 0.0), (math.pi, 0.0, math.pi / 2))
 
@@ -64,6 +65,7 @@ SCENARIO = """<?xml version="1.0"?>
     <material name="pvc" density="1450" restitution="0.2" />
   </materials>
   <include file="{robot}" />
+  {things}
 </scenario>
 """
 
@@ -92,25 +94,35 @@ def read_bag(bag: Path, robot: str) -> tuple[np.ndarray, np.ndarray]:
     return commands[np.argsort(commands[:, 0])], odometry[np.argsort(odometry[:, 0])]
 
 
+def still_water(
+    folder: Path, robot: Path, domain: int, things: str = "", seed: int = 0
+) -> AbstractContextManager:
+    """Runs a simulator of the robot and the things, which moves on only when told to on /step."""
+    scenario = folder / "water.scn"
+    scenario.write_text(SCENARIO.format(robot=robot.as_posix(), things=things))
+    program = f"{get_package_prefix('stonefish_ros2')}/lib/stonefish_ros2/stonefish_simulator_nogpu"
+    data = f"{get_package_share_directory('sub_sim')}/data"
+    command = [program, data, str(scenario), str(SIMULATION_RATE), "--ros-args"]
+    command += ["-p", "start_paused:=true", "-p", "publish_clock:=true", "-p", f"seed:={seed}"]
+    return launched(command, folder, domain)
+
+
 class Simulator:
-    def __init__(self, node: Node, robot: str):
-        self.node = node
+    def __init__(self, robot: str):
+        self.node = Node("replay")
         self.clock = 0.0
         self.velocities: list[list[float]] = []
         best_effort = QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT)
         odometry, setpoints = f"/{robot}/sim/odometry", f"/{robot}/sim/thruster_setpoints"
-        self.subscriptions = [
-            node.create_subscription(Clock, "/clock", self._on_clock, best_effort),
-            node.create_subscription(Odometry, odometry, self._on_odometry, 100),
-        ]
-        self.setpoints = node.create_publisher(Float64MultiArray, setpoints, 10)
-        self.step_client = node.create_client(Step, "/step")
+        self.node.create_subscription(Clock, "/clock", self._on_clock, best_effort)
+        self.node.create_subscription(Odometry, odometry, self._on_odometry, 100)
+        self.setpoints = self.node.create_publisher(Float64MultiArray, setpoints, 10)
+        self.step_client = self.node.create_client(Step, "/step")
         if not self.step_client.wait_for_service(timeout_sec=30.0):
             raise SystemExit("The simulator did not start")
-        # Until the simulator subscribes, commands are lost
         deadline = time.monotonic() + 10.0
         while self.setpoints.get_subscription_count() == 0 and time.monotonic() < deadline:
-            rclpy.spin_once(node, timeout_sec=0.05)
+            rclpy.spin_once(self.node, timeout_sec=0.05)
 
     def _on_clock(self, msg: Clock):
         self.clock = seconds(msg.clock)
@@ -128,21 +140,14 @@ class Simulator:
         rclpy.spin_once(self.node, timeout_sec=0.0)
         future = self.step_client.call_async(Step.Request(steps=steps))
         rclpy.spin_until_future_complete(self.node, future, timeout_sec=10.0)
-        if future.result() is None or not future.result().success:
+        if (response := future.result()) is None or not response.success:
             raise SystemExit("The simulator did not step")
         deadline = time.monotonic() + 30.0
-        while self.clock < future.result().time - 1e-9 and time.monotonic() < deadline:
+        while self.clock < response.time - 1e-9 and time.monotonic() < deadline:
             rclpy.spin_once(self.node, timeout_sec=0.01)
-
-    def close(self):
-        for subscription in self.subscriptions:
-            self.node.destroy_subscription(subscription)
-        self.node.destroy_publisher(self.setpoints)
-        self.node.destroy_client(self.step_client)
 
 
 def simulate(
-    node: Node,
     vehicle: Vehicle,
     battery_voltage: float,
     state: np.ndarray,
@@ -154,26 +159,20 @@ def simulate(
     attitude = Transform(tft.quaternion_matrix(state[4:8]))
     roll, pitch, yaw = (ENU_TO_NED @ attitude @ vehicle.pose("base_link_ned")).rpy
     pose = {"z": max(-state[3], 0.3), "roll": roll, "pitch": pitch, "yaw": yaw}
-    program = f"{get_package_prefix('stonefish_ros2')}/lib/stonefish_ros2/stonefish_simulator_nogpu"
-    data = f"{get_package_share_directory('sub_sim')}/data"
     with tempfile.TemporaryDirectory() as folder:
         model = render_robot_scenario(
             vehicle, **pose, cameras=False, battery_voltage=battery_voltage
         )
         model = Path(shutil.move(model, folder))
-        scenario = Path(folder, "water.scn")
-        scenario.write_text(SCENARIO.format(robot=model.as_posix()))
-        command = [program, data, str(scenario), str(SIMULATION_RATE), "--ros-args"]
-        command += ["-p", "start_paused:=true", "-p", "publish_clock:=true", "-p", "seed:=0"]
-        with launched(command, Path(folder), int(os.environ["ROS_DOMAIN_ID"])):
-            simulator, simulated = Simulator(node, vehicle.name), 0.0
+        with still_water(Path(folder), model, int(os.environ["ROS_DOMAIN_ID"])):
+            simulator, simulated = Simulator(vehicle.name), 0.0
             for row, until in zip(commands, [*commands[1:, 0], end], strict=True):
                 steps = round((until - begin - simulated) * SIMULATION_RATE)
                 simulator.advance(steps, row[1:])
                 simulated += steps / SIMULATION_RATE
             for _ in range(20):
-                rclpy.spin_once(node, timeout_sec=0.01)
-            simulator.close()
+                rclpy.spin_once(simulator.node, timeout_sec=0.01)
+            simulator.node.destroy_node()
     velocities = np.array(simulator.velocities)
     return velocities - [velocities[0, 0], *np.zeros(6)]
 
@@ -205,17 +204,15 @@ def replay(
 ) -> np.ndarray:
     begin, end = driven(commands, odometry)
     rows = []
-    node = Node("replay")
     for start, until in windows(odometry, begin, end):
         state = odometry[np.searchsorted(odometry[:, 0], start)]
         during = commands[(commands[:, 0] >= start) & (commands[:, 0] < until)]
-        sim = simulate(node, vehicle, battery_voltage, state, during, start, until)
+        sim = simulate(vehicle, battery_voltage, state, during, start, until)
         t = sim[:, 0]
         recorded = np.array([np.interp(start + t, odometry[:, 0], v) for v in odometry.T])
         counts = (t >= WARMUP) & (-recorded[3] >= MIN_DEPTH)
         rows.append(np.column_stack([start - begin + t, counts, recorded[8:].T, sim[:, 1:]]))
         print(f"replayed {until - begin:6.1f} of {end - begin:.1f} s", file=sys.stderr)
-    node.destroy_node()
     return np.concatenate(rows)
 
 
@@ -233,7 +230,7 @@ def print_errors(name: str, data: np.ndarray) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("bag", type=Path, help="the recorded run (a rosbag2 directory)")
     parser.add_argument("--robot", default="marlin_v3")
     parser.add_argument("--battery-voltage", type=float, default=16.0)

@@ -1,3 +1,5 @@
+from typing import cast
+
 import cv2
 import numpy as np
 import pytest
@@ -26,7 +28,7 @@ def flat() -> np.ndarray:
     rows, columns = np.indices((BOARD[1] + 1, BOARD[0] + 1))
     squares = np.where((rows + columns) % 2, 255, 0).astype(np.uint8)
     board = cv2.resize(squares, None, fx=SQUARE, fy=SQUARE, interpolation=cv2.INTER_NEAREST)
-    return cv2.copyMakeBorder(board, *[SQUARE] * 4, cv2.BORDER_CONSTANT, value=255)
+    return cv2.copyMakeBorder(board, SQUARE, SQUARE, SQUARE, SQUARE, cv2.BORDER_CONSTANT, value=255)
 
 
 def picture(size, about_x: float, about_y: float, right: float, down: float) -> np.ndarray:
@@ -76,7 +78,8 @@ def run(tmp_path, monkeypatch):
         writer.create_topic(rosbag2_py.TopicMetadata(0, topic, type_name, "cdr"))
         for i, pose in enumerate(poses):
             message = convert(picture(size, *pose))
-            writer.write(topic, serialize_message(message), int((i + 1) * 1e9))
+            data = cast(str, serialize_message(message))  # bytes, whatever rosbag2_py's stub says
+            writer.write(topic, data, int((i + 1) * 1e9))
         writer.close()
 
         monkeypatch.setattr(calibrate, "CALIBRATIONS", tmp_path / "calibration")

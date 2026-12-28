@@ -13,6 +13,7 @@ from sub_mission_interfaces.msg import MissionStatus
 from sub_sim.course_map import course_map
 from sub_sim.perception_node import SimPerception
 from sub_sim.randomize_locs import nominal_truth
+from sub_sim.ros import seconds
 from sub_sim.truth import Errors, at
 from sub_vision_interfaces.msg import DetectionArray, PropArray
 
@@ -118,7 +119,7 @@ def test_detections_come_as_from_the_vehicles_networks(world):
     vision = Vision(world, conditions="ideal")
     vision.look_at_the_board(speed=0.1)
     for heard, rate, frame in ((vision.front, 8, "front"), (vision.down, 5, "down")):
-        stamps = [m.header.stamp.sec + m.header.stamp.nanosec * 1e-9 for m in heard]
+        stamps = [seconds(m.header.stamp) for m in heard]
         periods = np.diff([t for t in stamps if t > vision.pilot.time - 3.0])
         assert np.mean(periods) == pytest.approx(1 / rate, rel=0.05)
         assert heard[-1].header.frame_id == f"marlin_v3/{frame}_camera_optical"
@@ -140,7 +141,7 @@ def test_with_rendered_cameras_detections_are_of_their_images(world, perfect):
     vision.world.vehicle = image_and_pose
     vision.look_at_the_board(speed=1.0)
     vision.look_at_the_board(speed=1.0)
-    stamps = [m.header.stamp.sec + m.header.stamp.nanosec * 1e-9 for m in vision.front]
+    stamps = [seconds(m.header.stamp) for m in vision.front]
     assert len(stamps) >= 4 and not vision.down
     assert all(min(abs(t - image) for image in images) < 1e-6 for t in stamps)
     assert vision.off("opening_SURVEY_large") == pytest.approx((0.0, 0.0, 0.0), abs=0.004)
@@ -158,14 +159,13 @@ def test_a_pose_reset_carries_the_props_over_and_a_new_run_forgets_them(world, p
 
 
 @pytest.fixture
-def mapped(world, tmp_path):
+def vision(world, tmp_path):
     (tmp_path / "map.yaml").write_text(yaml.safe_dump(course_map("D1")))
     told = {"conditions": "dark", "course_map": tmp_path / "map.yaml"}
     return Vision(world, **told)
 
 
-def test_the_start_heading_says_where_the_gate_is(mapped):
-    vision = mapped
+def test_the_start_heading_says_where_the_gate_is(vision):
 
     def bearing(at_the_release=False) -> float:
         if at_the_release:
@@ -187,8 +187,7 @@ def test_the_start_heading_says_where_the_gate_is(mapped):
     assert bearing(at_the_release=True) == pytest.approx(3.0)
 
 
-def test_props_become_unsure_while_the_dvl_is_silent(mapped):
-    vision = mapped
+def test_props_become_unsure_while_the_dvl_is_silent(vision):
     vision.world.mission(WAITING, start_heading=0.0)
     vision.pilot.wait(0.4)
 

@@ -1,7 +1,5 @@
 """The slalom's poles, each tracked as a point, and the rows they stand in."""
 
-from __future__ import annotations
-
 import itertools
 import math
 from collections.abc import Collection, Iterator, Mapping
@@ -16,7 +14,7 @@ from sub_vision.estimate import LastingErrors
 from sub_vision.frame import Features, Frame, Thing
 from sub_vision.gate import Gates
 from sub_vision.our_course import NamedProp, OurCourse, UntilMoved
-from sub_vision.pose import apart, mean_angle, rot_z, spread, wrap
+from sub_vision.pose import YawAndSigma, apart, mean_angle, rot_z, spread, wrap
 from sub_vision.track import Track
 from sub_vision.tracker import Measurement, PropTracker
 
@@ -25,7 +23,7 @@ MAX_WHITE_POLE_OFFSET = 0.35  # [m]
 MAX_ROW_TURN = math.radians(50.0)
 MAX_BEND = 0.35  # [rad]
 LEG_VIEWS_SHARE = 0.6
-RED_VOTES = 6.0  # to be red: the vehicle would run into a row placed by a white pole
+RED_VOTES = 6.0
 STILL_RED_VOTES = 2.0
 VOTES_PER_LOG_ODDS = 2.6
 BEYOND_THE_GATE = 1.0  # [m]
@@ -41,11 +39,11 @@ MAX_LEG_SIGMAS = 3.0
 class Poles(PropTracker):
     labels = frozenset(("red_pole", "white_pole"))
     spacing = 0.5
-    height_limits = (-np.inf, -0.6)  # all under water, unlike a gate's divider
+    height_limits = (-np.inf, -0.6)
     reach = 4.0
     turns = False
     votes_by_label = True
-    errors = LastingErrors(stretch=(0.25, 0.015))  # models draw thin things wider
+    errors = LastingErrors(stretch=(0.25, 0.015))
     cut_box_factor = 1.0
     most = 32
     remembers_views = True
@@ -141,9 +139,6 @@ class _White:
     yaw: float
 
 
-YawAndSigma = tuple[float, float]
-
-
 def row_of(red: Track, whites: list[Track], way: YawAndSigma, spacing: float) -> Row:
     """``whites`` are all that are not red, ``way`` is the row's expected yaw."""
     whites = [w for w in whites if abs(apart(w.mean, red.mean) - spacing) <= MAX_WHITE_POLE_OFFSET]
@@ -155,7 +150,6 @@ def row_of(red: Track, whites: list[Track], way: YawAndSigma, spacing: float) ->
         if side not in beside or white.misfit < beside[side].misfit:
             beside[side] = white
     if len(beside) == 2 and abs(wrap(beside[1].yaw - beside[-1].yaw)) > MAX_BEND:
-        # Not in line: one is another row's
         beside.pop(max(beside, key=lambda side: beside[side].misfit))
 
     # Where each is, how far left of the red one, and its inverse covariance
@@ -169,7 +163,6 @@ def row_of(red: Track, whites: list[Track], way: YawAndSigma, spacing: float) ->
     full[np.ix_((0, 1, 3), (0, 1, 3))] = level_covariance
     full[2, 2] = covariance[2, 2]
     if len(beside) < 2:
-        # It may be a white one, and the row a spacing to the side
         lead = red.votes.lead("red_pole", "white_pole")
         left = np.array([-math.sin(level[2]), math.cos(level[2])])
         full[:2, :2] += (
@@ -207,23 +200,26 @@ def _fitting(
             yield side, _White(misfit, white.mean, own, yaw)
 
 
+def _step(state: np.ndarray, poles: list[tuple], way: YawAndSigma) -> tuple[np.ndarray, np.ndarray]:
+    """The next state, and the inverse covariance."""
+    x, y, yaw = state.tolist()
+    c, s = math.cos(yaw), math.sin(yaw)
+    normal, gradient = np.zeros((3, 3)), np.zeros(3)
+    normal[2, 2] = 1.0 / way[1] ** 2
+    gradient[2] = math.remainder(way[0] - yaw, math.tau) / way[1] ** 2
+    for at, left, weight in poles:
+        jacobian = np.array([(1.0, 0.0, -left * c), (0.0, 1.0, -left * s)])
+        weighted = jacobian.T @ weight
+        normal += weighted @ jacobian
+        gradient += weighted @ (at[0] - x + left * s, at[1] - y - left * c)
+    return state + np.linalg.solve(normal, gradient), normal
+
+
 def _least_squares(
     poles: list[tuple], yaw: float, way: YawAndSigma
 ) -> tuple[np.ndarray, np.ndarray]:
-    state = np.array([*poles[0][0][:2], yaw])
-    for _ in range(2):
-        x, y, yaw = state.tolist()
-        c, s = math.cos(yaw), math.sin(yaw)
-        normal, gradient = np.zeros((3, 3)), np.zeros(3)
-        normal[2, 2] = 1.0 / way[1] ** 2
-        gradient[2] = math.remainder(way[0] - yaw, math.tau) / way[1] ** 2
-        for at, left, weight in poles:
-            jacobian = np.array([(1.0, 0.0, -left * c), (0.0, 1.0, -left * s)])
-            weighted = jacobian.T @ weight
-            normal += weighted @ jacobian
-            gradient += weighted @ (at[0] - x + left * s, at[1] - y - left * c)
-        state = state + np.linalg.solve(normal, gradient)
-    # All are off alike: together they are surer of the yaw, but not of the place
+    first, _ = _step(np.array([*poles[0][0][:2], yaw]), poles, way)
+    state, normal = _step(first, poles, way)
     said = [float(np.trace(weight)) for *_, weight in poles]
     alike = math.sqrt(sum(said) ** 2 / sum(s * s for s in said))
     wider = np.diag([alike, alike, 1.0])
@@ -250,10 +246,9 @@ class Rows:
             for pole in self._poles.tracks
             if pole.confirmed
             and not pole.lost
-            # A start across the pool has the course on this side of the gate, but is mapped
             and (places or course.ahead(pole.mean) > BEYOND_THE_GATE)
         ]
-        if unknown_gate and poles:
+        if unknown_gate:
             poles = [pole for pole in poles if not self._is_a_leg(pole, unknown_gate)]
         given = (
             tuple(tuple(np.round(place, 1)) for place in places),

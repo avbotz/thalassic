@@ -1,9 +1,6 @@
 """The gate, by its keypoints or its pictures. From behind it is blank."""
 
-from __future__ import annotations
-
 import math
-from collections import Counter
 from collections.abc import Iterator
 
 import numpy as np
@@ -13,17 +10,17 @@ from sub_vision import prints
 from sub_vision.detection import CORNERS, KEYPOINTS
 from sub_vision.drift import Release
 from sub_vision.estimate import LastingErrors
-from sub_vision.frame import Features, Found, Frame, Sighting, Thing, diamond
+from sub_vision.frame import Features, Found, Frame, Keypoints, Sighting, Thing, diamond
 from sub_vision.kind import Faces
 from sub_vision.matching import assemble
-from sub_vision.pose import apart, fit, project, rot_z, wrap
+from sub_vision.pose import apart, fit, rot_z, wrap
 from sub_vision.track import Track
 from sub_vision.tracker import CONFIRMED_FIT_FACTOR, PropTracker
 
 SIDES = ("left", "right")
 GOOD_FIT_SHARE = 0.017
 MIN_GOOD_FIT_PX = 6.0
-WORST_YAW = 0.6  # [rad], sigma: a leg alone does not say how the gate is turned
+WORST_YAW = 0.6  # [rad], sigma
 KEYPOINT_SIGMA = 0.025  # [m]
 MIN_KEYPOINT_SIGMA_PX = 4.0
 KEYPOINT_SIGMA_GROWS_FROM = 8.0  # [m]
@@ -31,7 +28,6 @@ KEYPOINT_SIGMA_POWER = 6
 BOX_TURNS = (-0.9, -0.45, 0.0, 0.45, 0.9)  # [rad]
 PANEL_SIGMA = 0.07  # [m]
 ROLE_VOTES = 3.0
-# A pole so nearly in line with a leg or the divider is a part of it
 BESIDE = 0.15  # [m]
 BESIDE_TURNED = 0.01  # [rad]
 MIN_OVERLAP = 0.7
@@ -66,7 +62,6 @@ class Gates(PropTracker):
             side: np.array([points[f"{side}_panel_{corner}"] for corner in CORNERS])
             for side in SIDES
         }
-        # Nearer, a lone picture may be on either panel
         self.same_label_spacing = math.dist(*(panel.mean(axis=0) for panel in self.panels.values()))
         top = points["upper_left"][2]
         divider = (0.0, 0.0, top), (0.0, 0.0, -game.props["gate"]["divider"])
@@ -84,7 +79,8 @@ class Gates(PropTracker):
 
     def _front_with(self, left: str | None) -> Features:
         outline = self.keypoints[: len(CORNERS)]
-        things, offsets = [Thing("gate", outline, self.keypoints, part=self._part_of_keypoint)], [0]
+        whole = Thing("gate", outline, self.keypoints, part_of_keypoint=self._part_of_keypoint)
+        things, offsets = [whole], [0]
         for taken_for in self.roles:
             there = self._sides(left or taken_for)
             for part, (side, role) in enumerate(self._sides(taken_for).items()):
@@ -147,11 +143,11 @@ class Gates(PropTracker):
     def find(self, frame: Frame) -> Iterator[tuple[np.ndarray, Found]]:
         features = self._front[None]
         for d in frame.untaken(("gate",)):
-            if frame.keypoints[d] is None:
+            if (keypoints := frame.keypoints[d]) is None:
                 made = assemble(self, frame, np.array([d]), features, 0.3, BOX_TURNS)
                 state = None if made is None else made[0]
             else:
-                state = self._fitted(frame, d)
+                state = self._fitted(frame, d, keypoints)
             if state is not None:
                 yield from self._as_turned(state, [(d, features, 0)], frame)
         yield from self._find_by_pictures(frame, features)
@@ -160,7 +156,6 @@ class Gates(PropTracker):
         among = frame.untaken(self._pictures)
         while len(among) >= 2 and (made := assemble(self, frame, among, features, 0.2)):
             state, found = made
-            # Near the release there is no octagon
             enough = 2 if self.release.is_near(state) else 3
             panels = {features.things[k].part for *_, k in found}
             if len(found) < enough or len(panels) < 2:
@@ -168,9 +163,9 @@ class Gates(PropTracker):
             yield from self._as_turned(state, found, frame)
             among = among[~np.isin(among, [d for d, *_ in found])]
 
-    def _fitted(self, frame: Frame, d: int) -> np.ndarray | None:
-        rays, is_visible = frame.keypoints[d]
-        points, rays = self.keypoints[is_visible], rays[is_visible]
+    def _fitted(self, frame: Frame, d: int, keypoints: Keypoints) -> np.ndarray | None:
+        is_visible = keypoints.are_visible
+        points, rays = self.keypoints[is_visible], keypoints.rays[is_visible]
         part = self._part_of_keypoint[is_visible]
         if len(points) < 2:
             return None
@@ -184,13 +179,10 @@ class Gates(PropTracker):
         if fitted is None or fitted.covariance[3, 3] > WORST_YAW**2:
             return None
         state = fitted.state
-        axes = np.repeat(frame.camera.rotation.T[None, :2], len(points), axis=0)
-        off = rays - np.column_stack(
-            [project(state, points, axes[:, i], frame.camera)[0] for i in (0, 1)]
-        )
+        off = fitted.off.reshape(-1, 2)
         for i in set(part[part >= 0].tolist()):
             off[part == i, 0] -= off[part == i, 0].mean()
-        rms = focal * math.sqrt(float((off**2).sum()) / len(points))
+        rms = math.sqrt(float((off**2).sum()) / len(points))
         distance = self.view(state, frame.camera.position)[0]
         known = any(t.confirmed and apart(t.mean, state) < self.spacing for t in self.tracks)
         worst = self.worst_rms_px(distance, focal) * (CONFIRMED_FIT_FACTOR if known else 1.0)
@@ -201,7 +193,7 @@ class Gates(PropTracker):
             if apart(track.mean, state) < self.spacing:
                 return math.cos(track.mean[3] - state[3]) < 0.0
         way = state[:2] - self.release.pose[:2]
-        return np.hypot(*way) > 1.0 and way @ (state[:2] - frame.camera.position[:2]) < 0.0
+        return bool(np.hypot(*way) > 1.0 and way @ (state[:2] - frame.camera.position[:2]) < 0.0)
 
     def _as_turned(self, state, found: Found, frame) -> Iterator[tuple[np.ndarray, Found]]:
         if self._is_from_behind(state, frame):
@@ -215,31 +207,32 @@ class Gates(PropTracker):
     @staticmethod
     def _has_frame(frame: Frame, d: int) -> bool:
         keypoints = frame.keypoints[d]
-        return keypoints is None or keypoints[1][: len(CORNERS)].any()
+        return keypoints is None or bool(keypoints.are_visible[: len(CORNERS)].any())
 
     def sighting(self, frame: Frame, state: np.ndarray, found: Found) -> Sighting:
         seen = super().sighting(frame, state, found)
         if frame.image is not None:
             for d, features, k in found:
-                if k == 0 and features is not self._back and frame.keypoints[d] is not None:
-                    seen.votes.update(self._read(d, frame))
+                keypoints = frame.keypoints[d]
+                if k == 0 and features is not self._back and keypoints is not None:
+                    for role, lead in self._read(frame.image, keypoints).items():
+                        seen.votes[role] += lead
         return seen
 
-    def _read(self, d: int, frame: Frame) -> Counter:
-        is_visible, keypoints = frame.keypoints[d][1], frame.detections[d].keypoints
+    def _read(self, image: np.ndarray, keypoints: Keypoints) -> dict[str, float]:
         left, right = self.roles
         lead = 0.0
         for i, sign in ((1, 1.0), (2, -1.0)):
             panel = slice(i * len(CORNERS), (i + 1) * len(CORNERS))
-            corners = keypoints[panel, :2]
-            if not is_visible[panel].all() or np.ptp(corners[:, 0]) < MIN_PANEL_PX:
+            corners = keypoints.pixels[panel]
+            if not keypoints.are_visible[panel].all() or np.ptp(corners[:, 0]) < MIN_PANEL_PX:
                 continue
-            image = prints.flatten(frame.image, corners, PANEL_PX)
+            flat = prints.flatten(image, corners, PANEL_PX)
             like = {
-                role: float(prints.likeness(image, printed)[0, 0])
+                role: float(prints.likeness(flat, printed)[0, 0])
                 for role, printed in self._prints.items()
             }
             lead += sign * (like[left] - like[right])
         if abs(lead) <= MIN_LIKENESS:
-            return Counter()
-        return Counter({left if lead > 0.0 else right: abs(lead)})
+            return {}
+        return {left if lead > 0.0 else right: abs(lead)}

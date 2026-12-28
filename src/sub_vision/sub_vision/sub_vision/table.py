@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import math
 from collections.abc import Iterator
 
@@ -43,7 +41,6 @@ class Tables(Lying):
             art: np.array([sign * baskets["x"], 0.0, bottom])
             for sign, art in zip((1, -1), spec["basket_order"], strict=True)
         }
-        # Turned, a square's box is up to 1.41 times as wide
         things = [Thing("table", disc((0.0, 0.0, 0.0), 1.2 * spec["size"]), middle=np.zeros(3))]
         size = 0.65 * min(baskets["size"])
         things += [Thing(art, disc(at, size), middle=at) for art, at in self.baskets.items()]
@@ -51,7 +48,6 @@ class Tables(Lying):
 
     def process(self, frame: Frame) -> list[Measurement]:
         if frame.view.camera == "front":
-            # From the side the box is around the legs too
             frame.sigma[frame.codes == codes(("table",)), 3] = np.inf
         for track in self.tracks:
             if yaws := self._yaws(frame, track.mean):
@@ -124,7 +120,6 @@ class Objects(Lying):
 
     def _is_on(self, table: Track, state: np.ndarray) -> bool:
         x, y = np.abs(rot_z(-table.mean[3])[:2, :2] @ (state - table.mean)[:2])
-        # While its yaw is unknown only its middle is sure to be table
         is_turned = table.estimates[0].covariance[3, 3] < MAX_USABLE_YAW_SIGMA**2
         return max(x, y) < self._half if is_turned else math.hypot(x, y) < self._half
 

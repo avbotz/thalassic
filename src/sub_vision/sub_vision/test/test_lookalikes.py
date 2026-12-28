@@ -88,8 +88,7 @@ def test_only_our_gate_is_the_gate(gate):
 
 
 def test_a_false_gate_that_was_there_first_gives_way_to_ours():
-    swim = Swim(Course({"gate": (6.5, -0.5, 0.0)}), errors=Errors(false=0.0))
-    swim.surest = None
+    swim = Swim(Course({"gate": (6.5, -0.5, 0.0)}), errors=Errors(false=0.0), surest=None)
     swim.networks.decoys.append(Decoy("gate", (4.5, 1.8, -0.9), (2.9, 1.5), until=6.0))
     there = (0.0, 0.0, -1.1, 0.5)
     assert swim.swim(there, (*there, 4.0), rate=8.0, cameras=[FRONT])["gate"].pose[1] > 1.0
@@ -188,11 +187,10 @@ INSIDE = before("octagon", *((0, 0, yaw) for yaw in (-0.8, 2.3, 5.4, 7.0)), z=-0
 
 
 @pytest.mark.parametrize("unseen", ["compass", "buoy"])
-def test_the_last_picture_of_the_octagon_hangs_where_the_others_do_not(unseen):
+def test_the_last_picture_of_the_octagon_hangs_where_the_others_do_not(unseen: str):
     course = Course(at("gate", "octagon"), seed=8)
     swapped = {"compass": "sos", "sos": "compass"}
-    swim = Swim(course, seed=8)
-    swim.surest = None
+    swim = Swim(course, seed=8, surest=None)
 
     def report(_, found):
         named = [replace(d, label=swapped.get(d.label, d.label)) for d in found]
@@ -238,14 +236,13 @@ def test_the_next_courses_octagon_is_not_ours_for_having_been_seen_first():
 
 def test_a_row_that_is_found_late_takes_its_place_in_the_order():
     course = Course(at("gate", "slalom_1", "slalom_2"), seed=9)
-    swim, first = Swim(course, errors=Errors(false=0.0), seed=9), course.poses["slalom_1"][0]
-    swim.surest = None
+    swim = Swim(course, errors=Errors(false=0.0), seed=9, surest=None)
     swim.report = lambda view, found: [d for d in found if not d.label.endswith("pole")]
     swim.swim(*course.way("gate"), cameras=[FRONT])
     swim.report = lambda _, found: found
     beyond = [course.near("slalom_2", -1.6, 0.6), course.near("slalom_2", -0.9, 0.6)]
     second = swim.swim(*beyond, rate=8.0, speed=0.2, cameras=[FRONT])["slalom_1"]
-    assert second.pose[0] > first + 1.0
+    assert second.pose[0] > course.poses["slalom_1"][0] + 1.0
     swim.swim(*before("slalom_1", (-3.0, 0.5), (-1.6, 0.5))(course), cameras=[FRONT])
     assert swim.props["slalom_2"].id == second.id != swim.props["slalom_1"].id
     assert swim.off("slalom_1") < 0.1 and swim.off("slalom_2") < 0.1
@@ -255,8 +252,8 @@ def test_what_was_seen_once_may_be_a_crate():
     course = Course(at("gate", "bins"), seed=12)
     crate = course.poses["bin_SURVEY_1"]
     above = (*crate[:2], -0.65, 0.0)
-    swim = Swim(course, known=course.measured(), errors=Errors(miss=0.0, false=0.0), seed=12)
-    swim.perception.set_start_heading(0.0)
+    perfect = Errors(miss=0.0, false=0.0)
+    swim = Swim(course, known=course.measured(), heading=0.0, errors=perfect, seed=12)
     allowed = 1
 
     def report(_, found):
@@ -285,8 +282,7 @@ def test_crates_that_do_not_stand_as_drawn_are_where_their_pictures_are(moved):
             by = np.array([-0.2, 0.15, 0.0]) * (thing.prop == "bin_SEARCH_1")
         thing.outline = thing.outline + by * (1, 1, 0)
         course.poses[thing.prop][:2] += by[:2]
-    swim = Swim(course, seed=12)
-    swim.surest = None
+    swim = Swim(course, seed=12, surest=None)
     swim.swim(*course.way("gate", "bins"), rate=8.0, cameras=[DOWN])
     for name in (thing.prop for thing in crates):
         assert swim.props[name].labels == {"which": "known"} and swim.off(name) < 0.06, name
@@ -295,8 +291,7 @@ def test_crates_that_do_not_stand_as_drawn_are_where_their_pictures_are(moved):
 def test_baskets_and_objects_are_not_mixed_up_for_being_misread():
     course, gone = Course(at("octagon"), seed=13), []
     other = {"warning": "helmet", "helmet": "warning", "plug": "bandage"}
-    swim = Swim(course, errors=Errors(false=0.0), seed=13)
-    swim.surest = None
+    swim = Swim(course, errors=Errors(false=0.0), seed=13, surest=None)
     swim.report = lambda view, found: [
         replace(d, label=other.get(d.label, d.label)) if view.stamp < 2.0 else d
         for d in found

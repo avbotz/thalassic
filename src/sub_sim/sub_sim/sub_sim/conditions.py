@@ -1,7 +1,5 @@
 """Each error has a random stream of its own, by the run's course and seed: none moves another."""
 
-from __future__ import annotations
-
 import math
 import random
 from collections.abc import Mapping
@@ -52,7 +50,7 @@ class Props(Limits):
     DY: float
     DZ: float
     DYAW: float  # [rad]
-    # Share of these for the paths, the slalom and the octagon, each as a whole
+    # share of these for the paths, the slalom and the octagon
     others: float
 
     @property
@@ -70,8 +68,8 @@ class Gyro(Limits):
 class Dvl(Limits):
     scale: float  # share of the velocity
     turn: float  # [deg]
-    gaps: float  # [1/min] times without bottom lock, exactly so many
-    gap: float  # [s] each; Stonefish draws when they come
+    gaps: float  # [1/min]
+    gap: float  # [s] each
 
     def __post_init__(self):
         super().__post_init__()

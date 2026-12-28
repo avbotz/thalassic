@@ -5,6 +5,7 @@ import signal
 import subprocess
 import time
 import tomllib
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -13,10 +14,11 @@ from sub_bringup import version
 
 REPO = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location("bags", REPO / "scripts" / "bags.py")
+assert spec and spec.loader
 bags = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bags)
-
-needs_rsync = pytest.mark.skipif(not shutil.which("rsync"), reason="no rsync")
+FEATURES = tomllib.loads((REPO / "pixi.toml").read_text())["feature"]
+JETSON_TASKS = FEATURES["jetson"]["tasks"]
 
 
 def program(path: Path, text: str) -> Path:
@@ -48,7 +50,6 @@ def run(*command, env=None, cwd=None, stdin=None) -> subprocess.CompletedProcess
 
 
 def test_every_script_has_help_and_refuses_nonsense(tmp_path):
-    # Copies, without pixi and colcon: none may build this workspace.
     root = tmp_path / "thalassic"
     for folder in ("scripts", "deploy"):
         shutil.copytree(REPO / folder, root / folder)
@@ -67,25 +68,22 @@ def test_every_script_has_help_and_refuses_nonsense(tmp_path):
 @pytest.mark.parametrize(
     "environment, given, found",
     [
-        ("dev", {}, ("LOCALHOST", "0")),  # not empty: the ros2 command takes only a number
+        ("dev", {}, ("LOCALHOST", "0")),
         ("dev", {"THALASSIC_DISCOVERY": "SUBNET"}, ("SUBNET", "1")),
-        # Typed in a pixi shell, which has set the one above
         ("dev", {"THALASSIC_DISCOVERY": "SUBNET", "ROS_DOMAIN_ID": "0"}, ("SUBNET", "1")),
-        ("dev", {"ROS_DOMAIN_ID": "215"}, ("LOCALHOST", "215")),  # a test's, or a batch's
+        ("dev", {"ROS_DOMAIN_ID": "215"}, ("LOCALHOST", "215")),
         ("jetson", {}, ("SUBNET", "1")),
     ],
 )
 def test_a_laptop_is_not_heard_by_the_vehicle_unasked(environment, given, found):
-    feature = tomllib.loads((REPO / "pixi.toml").read_text())["feature"][environment]
     names = ("ROS_AUTOMATIC_DISCOVERY_RANGE", "ROS_DOMAIN_ID")
-    values = [feature["activation"]["env"][name] for name in names]
-    # What ROS's own activation leaves, which comes before ours
+    values = [FEATURES[environment]["activation"]["env"][name] for name in names]
+    # What ROS's own activation leaves
     env = {"PATH": "/usr/bin:/bin", names[0]: "SUBNET"} | given
     printed = run("bash", "-c", "\n".join(f'echo "{value}"' for value in values), env=env).stdout
     assert tuple(printed.split("\n")[:-1]) == found
 
 
-# Notes its arguments, and ends its nodes at SIGINT, like the real one.
 ROS2 = """#!/usr/bin/env python3
 import os, signal, subprocess, sys, time
 root = os.environ["CHECKOUT"]
@@ -172,9 +170,8 @@ class Checkout:
 
 @pytest.fixture
 def checkout(tmp_path):
-    made = Checkout(tmp_path / "thalassic")
-    yield made
-    made.close()
+    with closing(Checkout(tmp_path / "thalassic")) as made:
+        yield made
 
 
 def wait_until(condition, timeout=15.0):
@@ -197,8 +194,7 @@ def test_the_stack_is_launched_with_what_was_saved(checkout):
 
 
 def test_the_bench_takes_no_saved_mission():
-    tasks = tomllib.loads((REPO / "pixi.toml").read_text())["feature"]["jetson"]["tasks"]
-    guard, launch = tasks["up"]["cmd"].split(" && ")
+    guard, launch = JETSON_TASKS["up"]["cmd"].split(" && ")
     assert guard == "scripts/stack.sh idle"
     assert launch == "ros2 launch sub_bringup vehicle_launch.py"
 
@@ -208,7 +204,6 @@ def test_half_a_deploy_does_not_start(checkout):
     refused = checkout.stack("run")
     assert refused.returncode == 2 and "Deploy again" in refused.stdout
     assert not (checkout.root / "launched").exists()
-    # systemd would try again and again, and succeed in the middle of something else.
     unit = (REPO / "deploy/jetson/files/thalassic.service").read_text()
     assert "RestartPreventExitStatus=2\n" in unit
 
@@ -221,11 +216,10 @@ def test_the_vehicles_stack_runs_in_its_own_environment(checkout):
 
 
 def test_what_a_crashed_launch_left_is_named(checkout, tmp_path):
-    tasks = tomllib.loads((REPO / "pixi.toml").read_text())["feature"]["jetson"]["tasks"]
-    assert tasks["restart"]["depends-on"] == ["stop", "start"]
+    assert JETSON_TASKS["restart"]["depends-on"] == ["stop", "start"]
 
     def task(name: str) -> subprocess.CompletedProcess:
-        return run("bash", "-c", tasks[name]["cmd"], env=checkout.env, cwd=checkout.root)
+        return run("bash", "-c", JETSON_TASKS[name]["cmd"], env=checkout.env, cwd=checkout.root)
 
     program(checkout.ros2, NODE)
     checkout.start(checkout.ros2, "topic", "echo", "/x")
@@ -245,8 +239,7 @@ def test_what_a_crashed_launch_left_is_named(checkout, tmp_path):
 
 
 def test_reset_ends_this_checkouts_stack_and_nothing_else(checkout, tmp_path):
-    other = Checkout(tmp_path / "thalassic2")
-    try:
+    with closing(Checkout(tmp_path / "thalassic2")) as other:
         stubborn = program(checkout.root / "install/lib/sub_vision/sub_vision", STUBBORN)
         launch = checkout.start(checkout.ros2, "launch", "sub_sim", "sim_launch.py")
         wait_until(lambda: len(checkout.processes()) == 3)
@@ -275,8 +268,6 @@ def test_reset_ends_this_checkouts_stack_and_nothing_else(checkout, tmp_path):
         checkout.env["TEGRA_RELEASE"] = str(checkout.root / "deploy")
         assert checkout.stack("reset").returncode == 0
         assert (checkout.root / "systemctl").read_text() == "stop thalassic\n"
-    finally:
-        other.close()
 
 
 SSH = """#!/bin/bash
@@ -293,14 +284,12 @@ fi
 unset PIXI_PROJECT_ROOT CONDA_PREFIX
 HOME=$VEHICLE_HOME CHECKOUT=$VEHICLE_HOME/thalassic PATH=$VEHICLE_HOME/bin:$PATH exec bash -c "$*"
 """
-# "Builds" by copying a source; a broken one fails.
 PIXI = """#!/bin/bash
 echo "$* cache=${PIXI_CACHE_DIR:-}" >>"$HOME/pixi"
 case "$*" in
   *build) mkdir -p build install && ! grep broken src/a.cpp && cp src/a.cpp build/program ;;
 esac
 """
-# On the vehicle: with $HOME/cut there, the connection breaks as the copying starts.
 RSYNC = """#!/bin/bash
 if [ -e "$HOME/cut" ]; then
   mv "$HOME/cut" "$HOME/unplugged"
@@ -312,7 +301,6 @@ exec /usr/bin/rsync "$@"
 
 def git(folder: Path, *words) -> str:
     identity = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always")
-    # Whoever runs this may sign their commits, or have hooks
     env = os.environ | {"GIT_CONFIG_GLOBAL": os.devnull}
     done = run("git", *identity, *words, cwd=folder, env=env)
     assert done.returncode == 0, done.stdout
@@ -391,11 +379,16 @@ class Laptop:
 
 
 @pytest.fixture
-def laptop(tmp_path):
+def rsync():
+    if not shutil.which("rsync"):
+        pytest.skip("no rsync")
+
+
+@pytest.fixture
+def laptop(rsync, tmp_path):
     return Laptop(tmp_path)
 
 
-@needs_rsync
 def test_deploy_copies_and_builds(laptop):
     assert laptop.deploy("avbotz@vehicle", "--rollback").returncode == 2
     assert laptop.there("src/a.cpp") == "one\n"
@@ -408,13 +401,11 @@ def test_deploy_copies_and_builds(laptop):
         assert laptop.there(absent) is None, absent
     assert laptop.there("install/deployed/unfinished") is None
     assert "run --frozen -e jetson build" in (laptop.home / "pixi").read_text()
-    # What has not changed keeps its time there, so make leaves it alone.
     arrived = (laptop.vehicle / "src/a.cpp").stat().st_mtime_ns
     assert laptop.deploy().returncode == 0
     assert (laptop.vehicle / "src/a.cpp").stat().st_mtime_ns == arrived
 
 
-@needs_rsync
 def test_the_bags_know_what_was_deployed(laptop):
     assert laptop.deploy().returncode == 0
     deployed = version.describe(laptop.vehicle)
@@ -431,7 +422,6 @@ def test_the_bags_know_what_was_deployed(laptop):
     assert version.describe(laptop.vehicle) == head
 
 
-@needs_rsync
 def test_a_build_that_fails_does_not_start(laptop):
     fill(laptop.root, {"src/a.cpp": "broken\n"})
     failed = laptop.deploy()
@@ -444,7 +434,6 @@ def test_a_build_that_fails_does_not_start(laptop):
     assert laptop.there("install/deployed/unfinished") is None
 
 
-@needs_rsync
 def test_the_tether_is_pulled_while_deploying(laptop):
     fill(laptop.home, {"cut": ""})
     cut = laptop.deploy()
@@ -456,7 +445,6 @@ def test_the_tether_is_pulled_while_deploying(laptop):
     assert laptop.there("src/a.cpp") == "two\n"
 
 
-@needs_rsync
 @pytest.mark.parametrize("name", ["install/lib/sub_low/sub_low", ".pixi/envs/jetson/bin/ros2"])
 def test_deploy_refuses_under_a_running_stack(laptop, name):
     running = subprocess.Popen([program(laptop.vehicle / name, NODE), "launch", "sub_bringup"])
@@ -469,7 +457,6 @@ def test_deploy_refuses_under_a_running_stack(laptop, name):
         running.wait()
 
 
-@needs_rsync
 def test_deploy_keeps_what_was_tuned_on_the_vehicle(laptop):
     fill(laptop.vehicle, {"src/a.cpp": "tuned\n", "src/dvl/driver.cpp": "dvl tuned\n"})
     fill(laptop.vehicle, {"src/mission.xml": "<root/>"})
@@ -481,7 +468,6 @@ def test_deploy_keeps_what_was_tuned_on_the_vehicle(laptop):
     assert laptop.saved_there("src/mission.xml") == ["<root/>"]
 
 
-@needs_rsync
 def test_deploy_leaves_what_only_the_vehicle_has(laptop):
     only_there = {
         "bags/run/x_0.mcap": "bag",
@@ -496,7 +482,6 @@ def test_deploy_leaves_what_only_the_vehicle_has(laptop):
         assert laptop.there(name) == text
 
 
-@needs_rsync
 def test_a_missing_submodule_is_not_deployed(laptop):
     git(laptop.root, "submodule", "--quiet", "deinit", "--force", "src/dvl")
     refused = laptop.deploy()
@@ -504,7 +489,6 @@ def test_a_missing_submodule_is_not_deployed(laptop):
     assert laptop.there("src/dvl/driver.cpp") == "dvl\n" and laptop.there("src/a.cpp") == "one\n"
 
 
-@needs_rsync
 def test_another_lock_file_needs_its_packages(laptop):
     fill(laptop.root, {"pixi.lock": "onnxruntime-2"})
     refused = laptop.deploy()
@@ -523,18 +507,12 @@ def test_another_lock_file_needs_its_packages(laptop):
     assert f"cache={laptop.vehicle}/.cache/jetson" in (laptop.home / "pixi").read_text()
 
 
-@needs_rsync
 def test_sync_mission_loses_nothing(laptop):
-    program(Path(laptop.env["VEHICLE_HOME"]).parent / "bin/colcon", "#!/bin/bash\n")
-    trees = "src/sub_mission/sub_mission/resources/trees"
+    program(laptop.pixi.with_name("colcon"), "#!/bin/bash\n")
+    package = "src/sub_mission/sub_mission"
+    trees = f"{package}/resources/trees"
     fill(laptop.root, {f"{trees}/gate.xml": "one", f"{trees}/old.xml": "old"})
-    fill(
-        laptop.root,
-        {
-            "src/sub_mission/sub_mission/src/main.cpp": "",
-            "src/sub_mission/sub_mission/include/a.hpp": "",
-        },
-    )
+    fill(laptop.root, {f"{package}/src/main.cpp": "", f"{package}/include/a.hpp": ""})
     assert laptop.deploy().returncode == 0
     fill(laptop.vehicle, {f"{trees}/gate.xml": "tuned at the pool"})
 
@@ -552,16 +530,14 @@ def test_sync_mission_loses_nothing(laptop):
 def test_a_clean_build_at_the_pool(tmp_path):
     made = ("build/spinnaker_camera_driver/sdk", "build/sub_low/a.o", "install/lib/x", "log/y")
     fill(tmp_path, dict.fromkeys((*made, "install/deployed/version"), ""))
-    tasks = tomllib.loads((REPO / "pixi.toml").read_text())["feature"]["jetson"]["tasks"]
-    assert run("bash", "-c", tasks["clean"]["cmd"], cwd=tmp_path).returncode == 0
+    assert run("bash", "-c", JETSON_TASKS["clean"]["cmd"], cwd=tmp_path).returncode == 0
     assert [name for name in made if (tmp_path / name).exists()] == [made[0]]
     assert (tmp_path / "install/deployed/version").exists()
 
 
 def test_the_list_says_which_bags_are_not_finished(tmp_path, capsys):
-    fill(tmp_path, {"done/x_0.mcap": "", "done/metadata.yaml": "", "now/x_0.mcap": ""})
-    fill(tmp_path, {"done/released": ""})
-    fill(tmp_path, {"cut/x_0.mcap": "", "photos/dive.png": "png"})
+    fill(tmp_path / "done", {"x_0.mcap": "", "metadata.yaml": "", "released": ""})
+    fill(tmp_path, {"now/x_0.mcap": "", "cut/x_0.mcap": "", "photos/dive.png": "png"})
     os.utime(tmp_path / "cut/x_0.mcap", (1e9, 1e9))
     assert bags.main(["--dir", str(tmp_path), "list"]) == 0
     cut, *others, total = capsys.readouterr().out.splitlines()
@@ -569,8 +545,7 @@ def test_the_list_says_which_bags_are_not_finished(tmp_path, capsys):
     assert sorted(line.split(" GB  ")[1] for line in others) == ["done  a run", "now  recording"]
 
 
-@needs_rsync
-def test_fetch_copies_the_last_finished_run(tmp_path, monkeypatch, capfd):
+def test_fetch_copies_the_last_finished_run(rsync, tmp_path, monkeypatch, capfd):
     vehicle, here = tmp_path / "vehicle", tmp_path / "bags"
     program(tmp_path / "bin/ssh", SSH)
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
@@ -736,9 +711,7 @@ def test_setup_wants_to_know_whose_vehicle_it_is(jetson, user):
 
 def test_setup_leaves_a_running_stack_alone(jetson):
     root, home, env = jetson
-    ros2 = program(
-        home / ".pixi/envs/jetson/bin/ros2", "#!/bin/bash\nwhile :; do sleep 0.1; done\n"
-    )
+    ros2 = program(home / ".pixi/envs/jetson/bin/ros2", NODE)
     launch = subprocess.Popen([ros2, "launch", "sub_bringup", "vehicle_launch.py"])
     try:
         done = run(home / "deploy/jetson/setup.sh", env=env)
@@ -749,7 +722,6 @@ def test_setup_leaves_a_running_stack_alone(jetson):
         launch.wait()
 
 
-# What it sets and asks goes to $HOME/said; a server answers after $HOME/server says so.
 CLOCK_TOOLS = {
     "date": '[ "$1" != -s ] || { echo "date $*" >>"$HOME/said"; exit; }\nexec /usr/bin/date "$@"\n',
     "ip": 'cat "$HOME/route"\n',

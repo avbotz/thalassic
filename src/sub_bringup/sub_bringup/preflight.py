@@ -50,7 +50,7 @@ LOGS = "pixi run -e jetson logs"
 
 def reported_items(node: Node) -> list[DiagnosticStatus]:
     _, report = wait_for_message(DiagnosticArray, node, "/diagnostics_agg", time_to_wait=TIMEOUT)
-    if report is None:
+    if not isinstance(report, DiagnosticArray):
         return [DiagnosticStatus(level=ERROR, name="stack", message="nothing on /diagnostics_agg")]
     items = [status for status in report.status if ": " in status.name]
     for item in items:
@@ -64,7 +64,7 @@ def next_run(node: Node) -> DiagnosticStatus:
     _, run = wait_for_message(
         MissionStatus, node, "mission/status", qos_profile=latched, time_to_wait=TIMEOUT
     )
-    if run is None:
+    if not isinstance(run, MissionStatus):
         level, message = STALE, "sub_mission is silent"
     elif not run.mission:
         level, message = ERROR, "none: a release does nothing"
@@ -116,9 +116,13 @@ def hint(status: DiagnosticStatus) -> str:
     return LOGS if status.level == STALE else ""
 
 
+def label(status: DiagnosticStatus) -> str:
+    return LABELS[bytes(status.level)]
+
+
 def print_report(report: list[DiagnosticStatus]) -> None:
-    for status in sorted(report, key=lambda status: status.level):
-        print(f"{LABELS[status.level]:<5}{status.name.removeprefix('/Vehicle/')}: {status.message}")
+    for status in sorted(report, key=lambda status: bytes(status.level)):
+        print(f"{label(status):<5}{status.name.removeprefix('/Vehicle/')}: {status.message}")
         if to_do := hint(status):
             print(f"{'':<5}-> {to_do}")
 
@@ -137,7 +141,7 @@ def main() -> int:
     rclpy.shutdown()
 
     print_report(report)
-    failed = sum(LABELS[status.level] == "FAIL" for status in report)
+    failed = sum(label(status) == "FAIL" for status in report)
     print(f"PREFLIGHT {'FAILED' if failed else 'PASSED'}: {failed} of {len(report)} failed")
     return 1 if failed else 0
 

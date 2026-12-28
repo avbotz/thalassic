@@ -34,8 +34,8 @@ CALIBRATIONS = Path(
 IMAGE_INTERVAL = 500_000_000  # [ns]
 MIN_MOVEMENT = 0.04
 MIN_VIEWS = 3
-MAX_FOCAL_DEVIATION = 0.01  # of the focal length: more if the board was hardly tilted
-# Focal length by the lens's in air, 1.33 under water: far more if the board was never tilted
+MAX_FOCAL_DEVIATION = 0.01  # of the focal length
+# Focal length by the lens's in air, 1.33 under water
 MIN_FOCAL_RATIO = 0.75
 MAX_FOCAL_RATIO = 1.6
 
@@ -54,9 +54,9 @@ def read_images(bag: Path, camera: str) -> Iterator[np.ndarray]:
         due = stamp + IMAGE_INTERVAL
         message = deserialize_message(data, types[name])
         if isinstance(message, CompressedImage):
-            yield bridge.compressed_imgmsg_to_cv2(message, "mono8")
+            yield np.asarray(bridge.compressed_imgmsg_to_cv2(message, "mono8"))
         else:
-            yield bridge.imgmsg_to_cv2(message, "mono8")
+            yield np.asarray(bridge.imgmsg_to_cv2(message, "mono8"))
 
 
 def find_views(images: Iterable[np.ndarray], board: tuple[int, int]) -> list[np.ndarray]:
@@ -97,7 +97,7 @@ def calibrate(
     corners[:, :2] = np.mgrid[:columns, :rows].T.reshape(-1, 2)
     # Without k3, which runs wild where the board was not
     error, matrix, distortion, _, _, deviations, *_ = cv2.calibrateCameraExtended(
-        [corners] * len(views), views, size, None, None, flags=cv2.CALIB_FIX_K3
+        [corners] * len(views), views, size, np.eye(3), np.zeros((1, 5)), flags=cv2.CALIB_FIX_K3
     )
     focal_deviation = deviations[0, 0]
     print(
@@ -117,7 +117,7 @@ def main() -> None:
     args = parser.parse_args()
     columns, rows = map(int, args.board.split("x"))
 
-    described = load_vehicle().devices[args.camera].camera
+    described = load_vehicle().cameras[args.camera]
     size = (described.width, described.height)
     views = find_views(read_images(args.bag, args.camera), (columns, rows))
     if len(views) < MIN_VIEWS:

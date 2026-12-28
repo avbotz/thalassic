@@ -6,8 +6,6 @@
 Writes a copy of each picture with what was found drawn on it, and all of it to detections.json.
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import math
@@ -56,7 +54,7 @@ def draw(image: np.ndarray, detections: list[Detection]) -> np.ndarray:
     out = image.copy()
     thick = max(1, round(max(image.shape) / 800))
     for d in detections:
-        hue = np.uint8([[[sum(map(ord, d.label)) * 37 % 180, 255, 255]]])
+        hue = np.array([[[sum(map(ord, d.label)) * 37 % 180, 255, 255]]], np.uint8)
         colour = tuple(int(c) for c in cv2.cvtColor(hue, cv2.COLOR_HSV2BGR)[0, 0])
         x1, y1, x2, y2 = (int(round(v)) for v in d.box)
         cv2.rectangle(out, (x1, y1), (x2, y2), colour, thick)

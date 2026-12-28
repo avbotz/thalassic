@@ -69,6 +69,7 @@ def test_a_path_that_the_image_cuts_keeps_its_direction(truth):
         vehicle = path.pose @ at(0.03, 0.02, 0.77, yaw) @ at(-x, -y)
         look = Look("down", vehicle, path)
         [found] = [d for d in detector.detect(camera, vehicle, 1.0) if d.label == "path"]
+        assert found.keypoints is not None
         ends, scores = found.keypoints[:, :2], found.keypoints[:, 2]
         assert (scores < 0.5).all()
         assert (ends > -0.01).all() and (ends < (camera.width + 0.01, camera.height + 0.01)).all()

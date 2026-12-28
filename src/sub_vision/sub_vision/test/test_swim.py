@@ -21,8 +21,8 @@ LOOKING_AHEAD = np.array([[0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]])
 def swim_everywhere(turned_by=0.0, frames_move=(), **options) -> Swim:
     course = Course(layout="v2", seed=1, turned_by=turned_by)
     others = [Course(aside=side, seed=50, turned_by=turned_by) for side in (NEIGHBOUR, -NEIGHBOUR)]
-    swim, frames_move = Swim(course, *others, seed=1, **options), list(frames_move)
-    swim.perception.set_start_heading(turned_by)
+    swim = Swim(course, *others, heading=turned_by, seed=1, **options)
+    frames_move = list(frames_move)
     for _ in swim.to(*course.way(), turn=0.7):
         if frames_move and swim.time > frames_move[0]:
             swim.begin_at(3.0, -1.0, 0.1 * frames_move.pop(0))
@@ -106,8 +106,7 @@ def test_an_approach_ends_as_near_as_missions_need_and_as_sure_as_it_may(approac
         places = {name: PLACES[name] for name in ("gate", approach.prop)}
         course = Course(places, left, layout, seed=seed, **approach.course)
         errors = Errors(fade=(math.inf, 5.0)[seed % 2], mounted=0.4, false=0.0)
-        swim = Swim(course, errors=errors, seed=seed, gate_within=30.0)
-        swim.surest = 9.0
+        swim = Swim(course, errors=errors, seed=seed, gate_within=30.0, surest=9.0)
         if approach.only:
             swim.report = lambda _, found: [d for d in found if d.label in approach.only]
         way = [(*course.near(approach.prop, *at[:3], z=approach.z), *at[3:]) for at in approach.way]

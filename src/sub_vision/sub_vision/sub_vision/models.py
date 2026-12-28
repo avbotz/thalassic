@@ -1,11 +1,10 @@
-from __future__ import annotations
-
 import os
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import yaml
@@ -33,7 +32,7 @@ class Spec:
     cameras: tuple[str, ...]
     classes: tuple[Class, ...]
     keypoints: bool = False
-    # [m] around a prop (a name, or a prefix ending in *) for a closer look
+    # [m] around a prop (a name, or a prefix ending in *)
     spans: Mapping[str, float] = field(default_factory=dict)
     zoom: float = 1.0
 
@@ -54,6 +53,11 @@ class Spec:
         if not all(span > 0.0 for span in self.spans.values()) or not self.zoom >= 1.0:
             raise ValueError(f"{self.file}: spans must be positive and zoom at least 1")
 
+    @classmethod
+    def read(cls, entry: Mapping[str, Any]) -> Spec:
+        cameras, classes = tuple(entry["cameras"]), tuple(Class(*c) for c in entry["classes"])
+        return cls(**{**entry, "cameras": cameras, "classes": classes})
+
     @property
     def labels(self) -> frozenset[str]:
         return frozenset(c.label for c in self.classes if c.label is not None)
@@ -69,16 +73,7 @@ class Config:
         try:
             data = yaml.safe_load(Path(path).read_text())
             config = cls(
-                tuple(
-                    Spec(
-                        **{
-                            **entry,
-                            "cameras": tuple(entry["cameras"]),
-                            "classes": tuple(Class(*c) for c in entry["classes"]),
-                        }
-                    )
-                    for entry in data["networks"]
-                ),
+                tuple(map(Spec.read, data["networks"])),
                 {p: {k: str(v) for k, v in o.items()} for p, o in data["providers"].items()},
             )
             files = [spec.file for spec in config.networks]
@@ -103,7 +98,7 @@ class Network:
         model_dir: Path,
         device: str,
         options: Mapping[str, Mapping[str, str]],
-        log: Callable[[str], None],
+        log: Callable[[str], object],
     ):
         self.spec = spec
         self.name = Path(spec.file).stem
@@ -136,10 +131,6 @@ class Network:
     def provider(self) -> str:
         return self._runner.name
 
-    @property
-    def input_size(self) -> tuple[int, int]:
-        return self._detector.input_size
-
     def infer(self, picture: Picture) -> list[Detection]:
         start = time.perf_counter()
         try:
@@ -167,6 +158,7 @@ class Network:
             self._detector = detector.Detector(self._runner, self.spec.classes, self.spec.keypoints)
         except (AttributeError, KeyError, SyntaxError, TypeError, ValueError) as error:
             raise ValueError(f"{self.spec.file} is not what models.yaml says: {error}") from error
+        self.input_size = self._detector.input_size
         self._warm_up()
 
     def _warm_up(self) -> None:

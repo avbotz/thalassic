@@ -1,7 +1,5 @@
-from __future__ import annotations
-
 import math
-from collections import Counter, deque
+from collections import defaultdict, deque
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -31,19 +29,18 @@ MIN_ODDS = 0.003
 SAME_WAY = 0.02  # [rad]
 SCATTER_GAIN = 0.1
 VOTE_EVERY = 0.25  # [s]
-MOST_AT_ONCE = 2.9  # votes after a silence: a network that seldom finds it is a witness too
+MOST_AT_ONCE = 2.9  # votes
 
 
 class Votes:
     def __init__(self, stamp: float):
-        self.counts: Counter = Counter()
+        self.counts = defaultdict[str, float](float)
         self.settled: str | None = None
         self._last = stamp  # [s]
 
     def add(self, votes: Mapping[str, float], stamp: float, period: float) -> None:
         if not votes:
             return
-        # Since the last votes, not the last sighting: a board's pictures are not in every frame
         silent = max(stamp - self._last, period)
         share = min(MOST_AT_ONCE, silent / VOTE_EVERY) / max(1.0, sum(votes.values()))
         for what, weight in votes.items():
@@ -53,8 +50,9 @@ class Votes:
     def reading(self, margin: float) -> str | None:
         if self.settled is not None:
             return self.settled
-        ranked = [*self.counts.most_common(2), (None, 0.0), (None, 0.0)]
-        return ranked[0][0] if ranked[0][1] - max(0.0, ranked[1][1]) >= margin else None
+        votes = [*self.counts.items(), (None, 0.0), (None, 0.0)]
+        (first, most), (_, next_most), *_ = sorted(votes, key=lambda vote: vote[1], reverse=True)
+        return first if most - next_most >= margin else None
 
     def lead(self, what: str, other: str) -> float:
         return self.counts[what] - self.counts[other]
@@ -70,7 +68,8 @@ class Votes:
         return max(self.counts.values(), default=0.0)
 
     def merge(self, other: Votes) -> None:
-        self.counts.update(other.counts)
+        for what, votes in other.counts.items():
+            self.counts[what] += votes
         self.settled = self.settled or other.settled
         self._last = max(self._last, other._last)
 
@@ -87,13 +86,13 @@ class Viewpoint:
 
     def is_apart(self, position: np.ndarray, axis: np.ndarray) -> bool:
         moved = math.dist(position, self.position) >= CONFIRM_APART
-        return moved or axis @ self.axis < math.cos(CONFIRM_TURNED)
+        return moved or float(axis @ self.axis) < math.cos(CONFIRM_TURNED)
 
 
 class Track:
     def __init__(self, number: int, estimates: list[Estimate], frame: Frame):
         self.id = number
-        self.estimates = estimates  # likeliest first: two if a flat prop may be turned either way
+        self.estimates = estimates  # likeliest first
         self.stamp = frame.stamp  # [s]
         self.moment = frame.moment
         self.begun = frame.moment
@@ -122,10 +121,6 @@ class Track:
     def mean(self) -> np.ndarray:
         """``[x, y, z, yaw]`` in odom."""
         return self.estimates[0].mean
-
-    @property
-    def states(self) -> list[np.ndarray]:
-        return [estimate.mean for estimate in self.estimates]
 
     @property
     def age(self) -> float:
@@ -168,7 +163,6 @@ class Track:
         begins = afresh is not None or self.times_seen == 0
         ways = zip(afresh or self.estimates, states, sightings, strict=True)
         made = self._fitted(ways, frame, kind, begins)
-        # One way round may look better by chance: the odds tell of the other
         if not made or min(fit.rms for _, fit, _ in made) > worst:
             return None
         if afresh:

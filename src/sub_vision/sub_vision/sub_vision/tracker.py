@@ -1,7 +1,5 @@
 """Tracks of all that looks like a prop: ours, the next course's, and false ones."""
 
-from __future__ import annotations
-
 import math
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -24,7 +22,7 @@ VIEWS_APART = 0.25  # [m]
 FORGET_AFTER = 15.0  # [s]
 MAX_DISPUTES = 4
 MAX_PASSED_OVER = 5
-SQUARE = 0.25  # [rad], that a flat prop may be turned though it seems to face the camera
+SQUARE = 0.25  # [rad]
 
 
 @dataclass(frozen=True)
@@ -83,7 +81,8 @@ class PropTracker(Kind):
         measurements, unseen = [], []
         found = self._found(expected, frame, among)
         for i, track in enumerate(tracks):
-            made = self._measure(track, found[i], frame, track.states) if found[i] else None
+            states = [estimate.mean for estimate in track.estimates]
+            made = self._measure(track, found[i], frame, states) if found[i] else None
             if made is None:
                 unseen.append(i)
             else:
@@ -126,11 +125,9 @@ class PropTracker(Kind):
 
     def _found(self, expected: _Expected, frame: Frame, among: np.ndarray) -> list[Found]:
         boxes, focal, track_of = expected.boxes, frame.camera.focal, expected.track_of
-        # A picture taken for the one beside it is farther aside than its panel hangs
         hung = np.concatenate([f.loose for f in expected.features])
         aside = 1.3 / MAX_SIGMAS * self.errors.loose * focal / expected.distances[hung]
         boxes.variance[hung, ::2] += aside[:, None] ** 2
-        # One too unsure to tell its things apart is put together by find()
         possible = boxes.are_ahead & (3.0 * expected.blur < self.same_label_spacing * focal)
         against = 0.0
         if self.votes_by_label:
@@ -147,7 +144,6 @@ class PropTracker(Kind):
             found[i].append((d, expected.features[i], row - expected.first[i]))
         if self.same_label_spacing < math.inf:
             for i, its in enumerate(found):
-                # One that explains few of the detections there is a step to the side
                 if _count_inside(boxes.edges[expected.first[i]], frame, among) > 2 * len(its):
                     found[i] = []
         return found
@@ -162,7 +158,6 @@ class PropTracker(Kind):
         only = self.last_stays and sum(t.confirmed and not t.lost for t in self.tracks) == 1
         for i in unseen:
             track = expected.tracks[i]
-            # A network that never found it cannot miss it
             is_looked_for = not track.labels.isdisjoint(frame.looked_for)
             if not is_clear[i] or (only and track.confirmed) or not is_looked_for:
                 continue
@@ -219,12 +214,7 @@ class PropTracker(Kind):
         return made
 
     def _correct(
-        self,
-        track: Track,
-        states: list[np.ndarray],
-        found: Found,
-        frame: Frame,
-        distance: float,
+        self, track: Track, states: list[np.ndarray], found: Found, frame: Frame, distance: float
     ) -> Measurement | None:
         is_taken = track.moment is frame.moment
         if not is_taken:
@@ -235,7 +225,6 @@ class PropTracker(Kind):
             ]
             if (made := self._measure(track, found, frame, as_turned)) is not None:
                 return made
-        # From afar it says nothing against a nearer look
         if distance >= self.reach:
             return None
         seen = len(self.sighting(frame, states[0], found).rays)

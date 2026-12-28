@@ -21,7 +21,6 @@ class Scenario:
     seed: int
     file: Path
     truth_file: Path
-    truth: Truth
     files: tuple[Path, ...]
     start_heading: str
     left_role: str
@@ -40,11 +39,12 @@ def prepare(arguments: Mapping[str, str]) -> Scenario:
     errors = conditions.draw(f"{arguments['course']} {seed}")
     robot_files = []
 
-    def render_robot(**pose: float) -> str:
+    def render_robot(x: float, y: float, z: float, yaw: float) -> str:
         robot_files.append(
             render_robot_scenario(
                 vehicle,
-                **pose,
+                *(x, y, z),
+                yaw=yaw,
                 cameras=arguments["headless"] == "false",
                 depth_camera=arguments["depth_camera"] == "true",
                 segmentation_camera=arguments["segmentation_camera"] == "true",
@@ -79,7 +79,6 @@ def prepare(arguments: Mapping[str, str]) -> Scenario:
         seed=seed,
         file=file,
         truth_file=truth_file(file),
-        truth=truth,
         files=(*robot_files, file, truth_file(file), map_file),
         start_heading=start_heading,
         left_role=left_role,
@@ -93,6 +92,6 @@ def prepare(arguments: Mapping[str, str]) -> Scenario:
 def _start_turn(coin_flip: str, seed: int) -> float:
     """[rad] The handbook's coin flip: heads is parallel to the gate, either way, tails away."""
     rng = random.Random(seed)
-    rng.random()  # unused, but every seed's turn depends on this draw
+    rng.random()
     side = rng.choice([-0.5, 0.5])
     return {"none": 0.0, "heads": side * math.pi, "tails": math.pi}[coin_flip]

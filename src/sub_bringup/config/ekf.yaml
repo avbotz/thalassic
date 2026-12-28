@@ -5,18 +5,16 @@
     sensor_timeout: 0.50  # [s]: the DVL can be as slow as 4 Hz
 
     # x, y, z, roll, pitch, yaw, vx, vy, vz, vroll, vpitch, vyaw, ax, ay, az
-    # z and velocity start unknown: sub_control takes a small variance for measured.
     initial_estimate_covariance: [1e-9, 1e-9, 1.0, 1e-9, 1e-9, 1e-9, 1.0, 1.0, 1.0, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9]
-    # Added per second. z's and the x/y velocity's set how soon sub_control notices that a sensor is gone.
-    # The accelerations are control's, below: estimated ones ran on through a DVL dropout.
+    # Added per second
     process_noise_covariance: [1e-3, 1e-3, 1e-4, 0.03, 0.03, 2e-6, 0.025, 0.025, 0.04, 0.01, 0.01, 0.3, 1e-6, 1e-6, 1e-6]
 
-    # Between DVL velocities x, y and z follow control/expected_velocity: v' = gain (control - v)
+    # v' = gain (control - v)
     use_control: true
     stamped_control: true
     control_timeout: 0.2  # [s]
     control_config: [true, true, true, false, false, false]  # vx, vy, vz, vroll, vpitch, vyaw
-    acceleration_gains: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]  # [1/s], sub_control's ekf_acceleration_gain
+    acceleration_gains: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]  # [1/s]
     acceleration_limits: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]  # [m/s^2]
     deceleration_gains: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
     deceleration_limits: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
@@ -33,9 +31,7 @@
                   false, false, false]
     imu0_relative: true
     imu0_queue_size: 10
-    # Mahalanobis distance: some 10 degrees at once. At 5 a hard knock left the heading to the gyro for minutes, up to
-    # 50
-    # degrees off.
+    # Mahalanobis distance: some 10 degrees at once
     imu0_pose_rejection_threshold: 1000.0
 
     imu1: imu/data
@@ -52,10 +48,9 @@
                     true, true, true,
                     false, false, false,
                     false, false, false]
-    # Mahalanobis distance, some 0.9 m/s: a vehicle that a pole stops is within it.
+    # Mahalanobis distance, some 0.9 m/s
     twist0_rejection_threshold: 10.0
 
-    # In place of a DVL that is silent
     twist1: control/reckoned_velocity
     twist1_config: [false, false, false,
                     false, false, false,
@@ -70,5 +65,5 @@
                    false, false, false,
                    false, false, false]
     odom0_queue_size: 10
-    # Mahalanobis distance, about 1 m: a tighter gate would lock depth out after one false vertical velocity.
+    # Mahalanobis distance, about 1 m
     odom0_pose_rejection_threshold: 50.0

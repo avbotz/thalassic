@@ -1,6 +1,7 @@
 """``Swim`` checks that what only a right map tells is no farther off than it says."""
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -39,33 +40,22 @@ def test_a_map_from_the_courses_other_end():
     for name in places.keys() - {"octagon"}:
         course.poses[name][3] = 0.0
     swim = Swim(course, known=course.measured(), heading=course.bearing, seed=17)
-    way = [
-        (0, 0, -1, 1.2),
-        (1.5, 2.5, -1, 0.5),
-        (4, 1, -1.1, 0),
-        (6, 1, -1.1, 0),
-        (12.5, 0.8, -1.1, 0),
-    ]
-    swim.swim(*way, (16.0, 0.7, -1.1, 0.0), cameras=[FRONT])
+    way = [(0, 0, -1, 1.2), (1.5, 2.5, -1, 0.5), (4, 1, -1.1, 0), (6, 1, -1.1, 0)]
+    swim.swim(*way, (12.5, 0.8, -1.1, 0), (16.0, 0.7, -1.1, 0), cameras=[FRONT])
     assert {"gate", "octagon", "slalom_1", "slalom_2", "slalom_3"} <= swim.seen()
     assert "left_panel" not in swim.props["gate"].labels
 
 
 def test_the_board_alone_puts_the_map_right():
     course = Course()
-    swim = Swim(course, known=course.measured(), heading=course.bearing + math.radians(9.0))
-    swim.surest = 15.0
+    heading = course.bearing + math.radians(9.0)
+    swim = Swim(course, known=course.measured(), heading=heading, surest=15.0)
     swim.report = lambda _, found: [d for d in found if d.label == "opening" or d.label == "fire"]
     others = ("gate", "slalom_1", "bin_SURVEY_1", "octagon")
     swim.swim(course.near("gate", -4.0, 0.0), course.near("gate", -3.8, 0.0), cameras=[FRONT])
     before = sum(swim.off(name) for name in others)
-    near = course.near
-    swim.swim(
-        near("torpedo_board", -3.6, 0.3),
-        near("torpedo_board", -2.0, 0.0),
-        speed=0.3,
-        cameras=[FRONT],
-    )
+    way = [course.near("torpedo_board", x, y) for x, y in ((-3.6, 0.3), (-2.0, 0.0))]
+    swim.swim(*way, speed=0.3, cameras=[FRONT])
     assert swim.seen() >= {"torpedo_board"} and swim.off("gate") < 0.5
     assert sum(swim.off(name) for name in others) < 0.5 * before
 
@@ -77,8 +67,7 @@ def test_of_two_boards_the_maps_is_ours_though_the_other_is_nearer():
     swim = Swim(course, other, known=course.measured(), heading=course.bearing)
     swim.swim(*way, cameras=[FRONT])
     assert "torpedo_board" in swim.seen()
-    swim = Swim(course, other, heading=course.bearing)
-    swim.surest = None
+    swim = Swim(course, other, heading=course.bearing, surest=None)
     swim.swim(*way, cameras=[FRONT])
     assert swim.off("torpedo_board") > 5.0
 
@@ -116,13 +105,8 @@ def test_a_lone_crate_has_the_name_that_the_map_means_and_places_the_others(name
 
     swim.report = right_below
     x, y = crate[:2]
-    swim.swim(
-        (x - 0.1, y, -0.65, 0),
-        (x + 0.35, y, -0.65, 0),
-        (x, y + 0.3, -0.65, 0),
-        speed=0.3,
-        cameras=[DOWN],
-    )
+    way = [(x + ahead, y + aside, -0.65, 0) for ahead, aside in ((-0.1, 0), (0.35, 0), (0, 0.3))]
+    swim.swim(*way, speed=0.3, cameras=[DOWN])
     assert swim.seen() == {name} and swim.off(name) < 0.1
     others = [n for n in course.poses if n.startswith("bin_") and n != name]
     assert all(swim.off(n) < 0.25 for n in others)
@@ -141,8 +125,7 @@ def test_two_crates_tell_where_all_four_are_if_a_map_says_how_they_are_turned():
     x, y = (course.poses["bin_SURVEY_1"] + course.poses["bin_SEARCH_1"])[:2] / 2
     above = (x + 0.23, y - 0.08, -0.65, 0.0)
     for mapped in (None, course.measured()):
-        swim = Swim(course, known=mapped, errors=Errors(false=0.0), seed=12)
-        swim.perception.set_start_heading(course.bearing)
+        swim = Swim(course, known=mapped, heading=course.bearing, errors=Errors(false=0.0), seed=12)
         swim.swim(above, (*above, 6.0), cameras=[DOWN])
         crates = [name for name in swim.props if swim.props[name].labels.get("which") == "known"]
         known[mapped is not None] = len(crates)
@@ -175,12 +158,12 @@ def test_a_mistake_in_a_map_is_named(tmp_path, says):
 
 
 def test_a_map_is_read_as_it_was_written(tmp_path):
-    known = Course().measured()
-    known.sigmas["path_1"] = 0.3
+    known = replace(Course().measured(), sigmas={"path_1": 0.3})
     path = tmp_path / "course.yaml"
     path.write_text(yaml.safe_dump(known.to_dict()))
     again = CourseMap.load(path)
     assert (again.sigma, again.sigmas, again.left_role) == (known.sigma, {"path_1": 0.3}, None)
+    assert again.gate is not None and known.gate is not None
     np.testing.assert_allclose(again.gate, known.gate, atol=1e-3)
     assert again.props.keys() == known.props.keys()
     for name, pose in known.props.items():

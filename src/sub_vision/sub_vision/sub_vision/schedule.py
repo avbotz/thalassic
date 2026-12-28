@@ -1,7 +1,6 @@
 """Which networks look at a frame: those needed (vision/focus) at each, the rest in turn."""
 
-from __future__ import annotations
-
+import fnmatch
 import itertools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -17,7 +16,6 @@ from sub_vision.models import Network
 Known = Mapping[str, tuple[np.ndarray, np.ndarray]]
 EXTRA_SHARE = 0.25
 MAX_SPARE_LOOKS = 2.0
-# By kind, what to search for instead
 PART_OF = {"opening": "torpedo_board", "image": "octagon", "basket": "table", "object": "table"}
 
 
@@ -57,13 +55,6 @@ def shown_by(game: Game) -> dict[str, dict[str, frozenset[str]]]:
     }
 
 
-def matching(pattern: str, names: Sequence[str]) -> list[str]:
-    """``pattern`` is a name, or a prefix ending in ``*``."""
-    if pattern.endswith("*"):
-        return [name for name in names if name.startswith(pattern[:-1])]
-    return [name for name in names if name == pattern]
-
-
 def whole_of(name: str) -> str | None:
     return PART_OF.get(kind_of(name))
 
@@ -85,7 +76,7 @@ class Schedule:
         for network in networks:
             self._spans[network.name] = spans = {}
             for pattern, span in network.spec.spans.items():
-                if not (props := matching(pattern, self._names)):
+                if not (props := fnmatch.filter(self._names, pattern)):
                     raise ValueError(f"{network.spec.file}: no prop is called '{pattern}'")
                 spans.update(dict.fromkeys(props, span))
         self._spare = dict.fromkeys(CAMERAS, 0.0)  # [s]
@@ -93,7 +84,7 @@ class Schedule:
         self._last_turn: dict[tuple[str, ...], int] = {}
 
     def focus_on(self, patterns: Sequence[str]) -> list[str]:
-        by_pattern = {pattern: matching(pattern, self._names) for pattern in patterns}
+        by_pattern = {pattern: fnmatch.filter(self._names, pattern) for pattern in patterns}
         props = {name for names in by_pattern.values() for name in names}
         self._focus = frozenset(props | {whole for p in props if (whole := whole_of(p))})
         return [pattern for pattern, names in by_pattern.items() if not names]

@@ -44,7 +44,7 @@ class Gripper(Pilot):
         self.wait(1.7)
 
     def earned(self) -> float:
-        return self.judge.report()["tasks"].get("octagon", 0.0)
+        return self.tasks.get("octagon", 0.0)
 
 
 CARRIED = P["octagon_with_object"] + P["octagon_drop_object"]

@@ -29,16 +29,12 @@ class Instruments(Tank):
         self.imu = self.hear(Imu, "imu/data")
         self.velocities = self.hear(TwistWithCovarianceStamped, "dvl/velocity")
         self.altitudes = self.hear(Range, "altitude")
-        self._thrusters = self.node.create_publisher(
-            Float64MultiArray, "sim/thruster_setpoints", 10
-        )
-        self.until(lambda: self._thrusters.get_subscription_count() > 0)
 
     def push(self, thrust) -> None:
-        self.tell(self._thrusters, Float64MultiArray(data=list(thrust)))
+        self.tell("sim/thruster_setpoints", Float64MultiArray(data=list(thrust)))
 
-    def put(self, z: float, *rpy: float) -> None:
-        x, y, zq, w = map(float, tft.quaternion_from_euler(*rpy))
+    def put(self, z: float, roll: float, pitch: float, yaw: float) -> None:
+        x, y, zq, w = map(float, tft.quaternion_from_euler(roll, pitch, yaw))
         origin = Pose(position=Point(z=z), orientation=Quaternion(x=x, y=y, z=zq, w=w))
         self.call(Respawn, "/respawn_robot", Respawn.Request(name=VEHICLE.name, origin=origin))
 
@@ -85,7 +81,7 @@ def leave_out_the_noise(robot: Path) -> None:
                 sensor.remove(element)
         for noise in sensor.findall("noise"):
             for name in set(noise.keys()) - {"yaw_drift", "yaw_scale"}:
-                noise.set(name, " ".join("0.0" for _ in noise.get(name).split()))
+                noise.set(name, " ".join("0.0" for _ in noise.attrib[name].split()))
     tree.write(robot)
 
 
@@ -127,7 +123,7 @@ def test_the_imu_says_how_the_vehicle_lies_and_turns(tmp_path):
 
 def test_what_the_gyro_gets_wrong_adds_up_in_the_heading(tmp_path):
     scale, drift = 0.02, 30.0  # [deg/min]
-    by_itself = math.radians(drift) / 60.0 - 0.00005  # [rad/s], less the scenario's own
+    by_itself = math.radians(drift) / 60.0 - 0.00005  # [rad/s]
     left = thrust_to_turn_left()
     with simulated(tmp_path, Errors(gyro_scale=scale, gyro_drift=drift)) as sim:
         for thrust in (left, left, -left):
@@ -202,7 +198,6 @@ def test_the_dvl_loses_the_bottom_now_and_then(tmp_path):
     silent = np.diff(heard(1, 100.0))
     gaps = silent[silent > 0.15]
     assert len(gaps) == pytest.approx(20, abs=8)
-    # 31 readings each; now and then one follows the last at once
     at_once = (gaps - 0.1) / 3.1
     assert at_once == pytest.approx(at_once.round(), abs=0.02)
     assert np.median(at_once) == pytest.approx(1.0, abs=0.02)

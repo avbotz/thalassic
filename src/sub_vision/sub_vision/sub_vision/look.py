@@ -1,7 +1,5 @@
 """From the looks at a frame to its detections. No ROS here."""
 
-from __future__ import annotations
-
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import replace
@@ -14,7 +12,7 @@ from sub_vision.detection import Detection, View
 from sub_vision.detector import Picture
 from sub_vision.schedule import Look
 
-MOST = 20  # of one label in a frame: a hundred would keep Perception busy for seconds
+MOST = 20  # of one label in a frame
 
 
 def detect(
@@ -43,7 +41,7 @@ def detect(
     for d in _best(merged):
         if d.label == "path" and d.keypoints is None:
             corners = _corners_of_path(view, image_bgr, d, game, floor)
-            if corners is None:  # path_marker also finds other orange things
+            if corners is None:
                 continue
             d = replace(d, keypoints=corners)
         detections.append(d)

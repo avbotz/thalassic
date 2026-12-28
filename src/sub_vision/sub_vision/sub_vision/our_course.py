@@ -1,7 +1,5 @@
 """Which tracks are our course's: the next course has the same props."""
 
-from __future__ import annotations
-
 import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -20,7 +18,6 @@ MOVED = 0.01  # [m]
 TAKE_OVER_AFTER = 3.0  # [s]
 TAKE_OVER_MARGIN = 1.0  # [m]
 GIVE_UP_AFTER = 5.0  # [s]
-# The next course is a lane to the side: a metre aside counts for more than one ahead
 AHEAD = 0.33
 BEHIND = 2.0
 MAX_EVIDENCE = 4.0  # [m]
@@ -146,9 +143,8 @@ def by_picture(tracks: Iterable[Track]) -> dict[str, Track]:
     found: dict[str, Track] = {}
     unclear: set[str] = set()
     for track in sorted(tracks, key=lambda t: -t.votes.most):
-        if not track.confirmed or track.lost:
-            continue
-        if (art := track.votes.reading(CLEAR_VOTE_LEAD)) is None:
+        art = track.votes.reading(CLEAR_VOTE_LEAD)
+        if art is None or track.lost or not track.confirmed:
             continue
         first = found.setdefault(art, track)
         if (

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <chrono>
-#include <functional>
 #include <list>
 #include <map>
 #include <optional>
@@ -18,12 +17,12 @@
 #include <sub_driver_interfaces/srv/set_dropper.hpp>
 #include <sub_driver_interfaces/srv/set_grabber.hpp>
 #include <sub_serial_drivers/depth_publisher.hpp>
+#include <sub_serial_drivers/service.hpp>
 
 #include "sub_sim_drivers/sim_sub_low_parameters.hpp"
 
 namespace sub_sim_drivers {
 
-// Stands in for sub_low, the board and what that drives, in front of Stonefish.
 class SimSubLow : public rclcpp::Node {
    public:
     explicit SimSubLow(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
@@ -33,7 +32,7 @@ class SimSubLow : public rclcpp::Node {
     using LaunchTorpedo = sub_driver_interfaces::srv::LaunchTorpedo;
     using SetDropper = sub_driver_interfaces::srv::SetDropper;
     using SetGrabber = sub_driver_interfaces::srv::SetGrabber;
-    using Answer = std::function<void(bool success, const std::string& message)>;
+    using Answer = sub_serial_drivers::Answer;
 
     void handle_kill_request(bool kill);
     void release_after(std::chrono::seconds delay);
@@ -42,8 +41,6 @@ class SimSubLow : public rclcpp::Node {
     void drive_thrusters(const ThrusterCommand& msg);
     void stop_forgotten_thrusters();
 
-    template <class Service>
-    void serve(const std::string& name, std::function<void(const typename Service::Request&, const Answer&)> handle);
     void launch_torpedo(const LaunchTorpedo::Request& request, const Answer& answer);
     void set_dropper(const SetDropper::Request& request, const Answer& answer);
     void set_grabber(const SetGrabber::Request& request, const Answer& answer);

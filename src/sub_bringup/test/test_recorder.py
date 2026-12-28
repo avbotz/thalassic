@@ -12,12 +12,12 @@ import rosbag2_py
 from diagnostic_msgs.msg import DiagnosticStatus
 from diagnostic_updater import DiagnosticStatusWrapper
 from rclpy.parameter import Parameter
-from rclpy.qos import QoSDurabilityPolicy, QoSProfile
 from rclpy.serialization import deserialize_message
 from std_msgs.msg import Bool, Int64
 
 from sub_bringup import recorder as module
 from sub_bringup.recorder import Recorder
+from sub_common.node import LATCHED
 
 PATIENCE = 15.0  # [s]
 
@@ -39,8 +39,7 @@ def recorder(own_domain, folder):
 
 @pytest.fixture
 def switch(recorder):
-    latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
-    publisher = recorder.create_publisher(Bool, "kill_switch", latched)
+    publisher = recorder.create_publisher(Bool, "kill_switch", LATCHED)
     return lambda killed: publisher.publish(Bool(data=killed))
 
 
@@ -67,7 +66,7 @@ def read(bag: Path) -> dict[str, list[bytes]]:
 
 def report(recorder: Recorder) -> tuple[bytes, str]:
     status = recorder._diagnose(DiagnosticStatusWrapper())
-    return status.level, status.message
+    return bytes(status.level), status.message
 
 
 def test_each_run_is_whole_in_a_bag_of_its_own(recorder, switch, folder):

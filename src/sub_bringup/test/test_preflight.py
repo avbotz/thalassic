@@ -7,9 +7,9 @@ import pytest
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 from rclpy.executors import SingleThreadedExecutor
-from rclpy.qos import QoSDurabilityPolicy, QoSProfile
 
 from sub_bringup import preflight
+from sub_common.node import LATCHED
 from sub_mission_interfaces.msg import MissionStatus
 
 OK, WARN, ERROR = DiagnosticStatus.OK, DiagnosticStatus.WARN, DiagnosticStatus.ERROR
@@ -32,13 +32,12 @@ class Stack:
         self.context = rclpy.Context()
         rclpy.init(context=self.context)
         self.executor = SingleThreadedExecutor(context=self.context)
-        latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
         for _ in range(self.count):
             self.executor.add_node(rclpy.create_node("sub_control", context=self.context))
         node = rclpy.create_node("aggregator", namespace="marlin_v3", context=self.context)
         self.executor.add_node(node)
         if self.run:
-            node.create_publisher(MissionStatus, "mission/status", latched).publish(self.run)
+            node.create_publisher(MissionStatus, "mission/status", LATCHED).publish(self.run)
         if self.diagnostics:
             publisher = node.create_publisher(DiagnosticArray, "/diagnostics_agg", 1)
             items = [

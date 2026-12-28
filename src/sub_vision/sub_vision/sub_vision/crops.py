@@ -1,7 +1,5 @@
 """Closer looks: shrunk to a network's input, a frame loses poles beyond 5 m, pictures beyond 3."""
 
-from __future__ import annotations
-
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
@@ -12,7 +10,7 @@ from sub_vision.detection import Detection, View
 WORTHWHILE_SHRINK = 0.8
 MIN_RANGE = 0.5  # [m]
 MAX_RANGE = 20.0  # [m]
-AIM = {"gate": -0.4}  # [m] above a prop's origin: the gate's is its top bar
+AIM = {"gate": -0.4}  # [m] above a prop's origin
 SAME_THING_OVERLAP = 0.45
 
 

@@ -12,9 +12,8 @@ from sub_description.game import load_game
 from sub_sim.randomize_locs import nominal_truth
 from sub_sim.truth import at
 
-# [m] The launch moves props by up to 0.5 m, and turns the gate that they are placed from
+# [m]
 SIGMA = 0.5
-# Measured on the day; the rest follows once vision has read what these show
 PROPS = ("path_", "slalom_", "bin_", "torpedo_board", "octagon", "table")
 
 
@@ -39,7 +38,7 @@ def course_map(course: str) -> dict:
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("course", help="as sim_launch.py's course argument: D1, M2, ...")
     course = parser.parse_args().course
     data = course_map(course)

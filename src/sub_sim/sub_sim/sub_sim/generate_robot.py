@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
-from jinja2 import Environment, StrictUndefined
+from jinja2 import StrictUndefined, Template
 
 from sub_description.vehicle import Transform, Vehicle
 from sub_sim.truth import EXACT, Errors, at, turned
@@ -13,19 +13,19 @@ from sub_sim.truth import EXACT, Errors, at, turned
 # Tuned to real Woollett footage: [EV], and gains (red, green, blue) or None for as rendered
 DEFAULT_CAMERA_LOOK = {"exposure_compensation": -0.7, "white_balance": None}
 
-# [m] from its tail, where a torpedo is the thickest
+# [m] from its tail
 TORPEDO_MIDDLE = 0.065
 
 
 def thrust_curve() -> dict[str, str]:
     path = Path(get_package_share_directory("sub_control")) / "data" / "t200_thrust.csv"
-    with open(path, newline="") as f:
-        rows = list(csv.reader(line for line in f if not line.startswith("#")))
-    header, data = rows[0], rows[1:]
+    lines = path.read_text().splitlines()
+    rows = csv.reader(line for line in lines if not line.startswith("#"))
+    commands, *curves = zip(*rows, strict=True)
     return {
-        "commands": " ".join(row[0] for row in data),
-        "voltages": " ".join(name.removesuffix("V") for name in header[1:]),
-        "forces": "  ".join(" ".join(row[k] for row in data) for k in range(1, len(header))),
+        "commands": " ".join(commands[1:]),
+        "voltages": " ".join(curve[0].removesuffix("V") for curve in curves),
+        "forces": "  ".join(" ".join(curve[1:]) for curve in curves),
     }
 
 
@@ -67,22 +67,13 @@ def render_robot_scenario(
     errors: Errors = EXACT,
 ) -> Path:
     """At a pose in the world (NED). Without a GPU Stonefish takes no `cameras`."""
-    robot_template_file = vehicle.directory / "stonefish" / "layout.scn.j2"
     robot = Transform.from_xyz_rpy((x, y, z), (roll, pitch, yaw))
-
-    def world_pose(pose: Transform) -> Transform:
-        return robot @ pose
-
-    template = Environment(undefined=StrictUndefined).from_string(robot_template_file.read_text())
-
+    template = Template(
+        (vehicle.directory / "stonefish" / "layout.scn.j2").read_text(), undefined=StrictUndefined
+    )
     rendered = template.render(
         PI=math.pi,
-        x=x,
-        y=y,
-        z=z,
-        roll=roll,
-        pitch=pitch,
-        yaw=yaw,
+        pose={"xyz": (x, y, z), "rpy": (roll, pitch, yaw)},
         vehicle=vehicle,
         frames=true_frames(vehicle, errors),
         errors=errors,

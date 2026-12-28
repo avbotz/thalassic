@@ -1,7 +1,5 @@
 """The bins: the pictures in the crates' bottoms, and which crate is which."""
 
-from __future__ import annotations
-
 import itertools
 import math
 from collections.abc import Callable, Iterator
@@ -15,8 +13,8 @@ from sub_vision.drift import Fix, latest
 from sub_vision.frame import Features, Found, Frame, Sighting, Thing, disc
 from sub_vision.lying import Lying
 from sub_vision.our_course import NamedProp, OurCourse, UntilMoved, off_the_map
-from sub_vision.pipeline import Pipeline, YawAndSigma
-from sub_vision.pose import apart, rot_z
+from sub_vision.pipeline import Pipeline
+from sub_vision.pose import YawAndSigma, apart, rot_z
 from sub_vision.track import CONFIRM_SIGHTINGS, Track
 
 MAX_PICTURES_APART = 1.3  # [m]
@@ -149,10 +147,9 @@ class Bins:
         return (round(float(pose[3]), 1), sigma) if sigma < UNKNOWN_YAW_SIGMA else None
 
     def _rim_of(self, track: Track, yaw: float) -> Fix:
-        pose = track.mean + np.array([0.0, 0.0, self._crates.wall, 0.0])
-        covariance = track.covariance()
-        pose[3], covariance[3, 3] = yaw, UNKNOWN_YAW_SIGMA**2
-        return Fix(pose, covariance, track.moment)
+        fix = track.fix_of((0.0, 0.0, self._crates.wall))
+        fix.pose[3], fix.covariance[3, 3] = yaw, UNKNOWN_YAW_SIGMA**2
+        return fix
 
     def _names(
         self, role: str, crates: list[NamedProp], are_placed: bool, course: OurCourse
@@ -175,7 +172,6 @@ class Bins:
         if name not in course.places:
             return UNMAPPED_NAME_COST
         (place, _), fix = course.places[name], crate.fix
-        # Not by how sure the map's place is: their heights would say too much
         aside = apart(fix.pose, place) / course.sigma_of(name)
         higher = fix.pose[2] - place[2]
         return aside**2 + higher**2 / (fix.covariance[2, 2] + MAPPED_HEIGHT_SIGMA**2)

@@ -4,39 +4,26 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-from pool import (
-    FLOOR,
-    FRONT,
-    GAME,
-    PLACES,
-    Camera,
-    Course,
-    Errors,
-    box_of,
-    hanging,
-    on,
-    paint,
-    pixels,
-)
+from pool import FLOOR, FRONT, GAME, PLACES, Camera, Course, Errors, box_of, on, paint, pixels
 from swim import Swim
 
-from sub_description.game import lying
+from sub_description.game import hanging, lying
 from sub_vision import marker
 
 STRAIGHT, CURVED = (0.0,) * 5, (-0.2, 0.05, 0.001, -0.001, 0.0)
-
-
 TEMPLATES = Path(__file__).parents[1] / "templates"
 
 
 def prints(name: str) -> np.ndarray:
-    return cv2.imread(str(TEMPLATES / f"{name}.png"))
+    picture = cv2.imread(str(TEMPLATES / f"{name}.png"))
+    assert picture is not None
+    return picture
 
 
 @cache
 def grain(size: tuple[int, int]) -> np.ndarray:
     cv2.setRNGSeed(1)
-    return cv2.randn(np.empty((*size[::-1], 3), np.int16), (0, 0, 0), (6, 6, 6))
+    return cv2.randn(np.empty((*size[::-1], 3), np.int16), np.zeros(3), np.full(3, 6.0))
 
 
 @cache
@@ -110,7 +97,7 @@ def draw(view, outline: np.ndarray, tint=TINTS[0]) -> np.ndarray:
     image = sand(view.size).copy()
     corners = (pixels(outline, view)[0] * 16).round().astype(np.int32)
     cv2.fillConvexPoly(image, corners, ORANGE, cv2.LINE_AA, 4)
-    image = cv2.multiply(cv2.GaussianBlur(image, (3, 3), 0), (*tint, 0.0))
+    image = cv2.multiply(cv2.GaussianBlur(image, (3, 3), 0), np.array([*tint, 0.0]))
     return cv2.add(image, grain(view.size), dtype=cv2.CV_8U)
 
 

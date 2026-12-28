@@ -1,14 +1,12 @@
 """An iterated Kalman filter over ``[x, y, z, yaw]`` in odom."""
 
-from __future__ import annotations
-
 import math
 from dataclasses import dataclass
 
 import numpy as np
 
 from sub_vision.frame import MAX_SIGMAS, SHIFT_SIGMA_PX, Frame, Sighting
-from sub_vision.pose import HUBER, project, relative, rot_z, wrap
+from sub_vision.pose import HUBER, project, relative, rot_z, turn_covariance, wrap
 
 LASTING_SHARE = 0.8
 JITTER_PX = 2.0
@@ -27,7 +25,7 @@ SHARED_OFFSETS = 4
 class LastingErrors:
     """The filter allows for these without estimating them (Schmidt-Kalman)."""
 
-    # Sigma along each image axis: large across, as a width does not say how a prop is turned
+    # Sigma along each image axis
     stretch: tuple[float, float] = (0.06, 0.015)
     own: int = 4
     parts: int = 0
@@ -62,11 +60,9 @@ class Estimate:
         return 1.0 / (1.0 + math.exp(min(50.0, (self.cost - best.cost) / 2.0)))
 
     def rebase(self, origin: tuple[float, float, float]) -> None:
-        turn = rot_z(-origin[2])
         self.mean = relative(self.mean, origin)
-        self.covariance[:3] = turn @ self.covariance[:3]
-        self.covariance[:, :3] = self.covariance[:, :3] @ turn.T
-        self.along[:3] = turn @ self.along[:3]
+        self.covariance = turn_covariance(self.covariance, -origin[2])
+        self.along[:3] = rot_z(-origin[2]) @ self.along[:3]
 
 
 @dataclass(frozen=True)
@@ -134,7 +130,6 @@ class Update:
         if first.misfit > most and not self._mostly_fits(first, scatter):
             return None
         best, mean = self._settled(first)
-        # From close by the first misfit is a poor guess: a pole a metre away went to one at three
         if (n <= FEW_COORDINATES and best.strain > most) or not np.isfinite(mean).all():
             return None
         mean[3] = math.remainder(mean[3], math.tau)
@@ -176,7 +171,6 @@ class Update:
         gradient = weighted.T @ terms[:, 0] - pulled
         step = covariance @ gradient
         misfit = float(away @ pulled + terms[:, 0] @ solved[:, 0])
-        # Huber: a point still far off afterwards gets the variance that explains it
         left = np.abs(solved[:, 0] - weighted @ step) * np.sqrt(self._variance) * loose
         covariance = (covariance + covariance.T) / 2.0
         return _Step(
@@ -198,7 +192,6 @@ class Update:
 
     def _offsets_at(self, at: np.ndarray, rays: np.ndarray, jacobian: np.ndarray) -> np.ndarray:
         axis, offsets = self._seen.axis, self._offsets.copy()
-        # By the expected rays: the measured ones' noise would pull the distance
         middle = np.bincount(axis, rays, 2) / self._per_axis
         offsets[self._rows, 2 + axis] = self._stretch * (rays - middle[axis])
         if len(hung := self._on_parts):

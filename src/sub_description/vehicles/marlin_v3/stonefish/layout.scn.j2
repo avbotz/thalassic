@@ -2,6 +2,42 @@
 <scenario>
   {% set identity = {"xyz": [0.0, 0.0, 0.0], "rpy": [0.0, 0.0, 0.0]} %}
   {% macro at(pose) %}xyz="{{ pose.xyz | join(' ') }}" rpy="{{ pose.rpy | join(' ') }}"{% endmacro %}
+
+  {% macro shape(physical, visual) %}
+  <physical>
+    <mesh filename="{{ physical }}" scale="1.0" convex="true" />
+    <origin {{ at(identity) }} />
+  </physical>
+
+  <visual>
+    <mesh filename="{{ visual }}" scale="1.0" />
+    <origin {{ at(identity) }} />
+  </visual>
+  {% endmacro %}
+
+  {% macro servo(name, pose, axis, speed) %}
+  <joint name="{{ name }}_joint" type="revolute">
+    <parent name="base_link_ned" />
+    <child name="{{ name }}_link" />
+    <origin {{ at(pose) }} />
+    <axis xyz="{{ axis }}" />
+  </joint>
+
+  <actuator name="{{ name }}_servo" type="servo">
+    <controller position_gain="1.0" velocity_gain="1.0" max_torque="2.5" max_velocity="{{ speed }}" />
+    <joint name="{{ name }}_joint" />
+    <initial position="0.0" />
+  </actuator>
+  {% endmacro %}
+
+  {% macro odometry(sensor, rate, body, topic) %}
+  <sensor name="{{ sensor }}" rate="{{ rate }}" type="odometry">
+    <link name="{{ body }}" />
+    <origin {{ at(identity) }} />
+    <ros_publisher topic="/{{ vehicle.name }}/sim/{{ topic }}" />
+  </sensor>
+  {% endmacro %}
+
   <looks>
     <look name="white" gray="0.9" roughness="0.5" />
     <look name="gray" gray="0.5" roughness="0.5" />
@@ -35,7 +71,6 @@
 
   <solver>
     <global_damping value="0.0"/>
-    <!-- One thread is faster for this few bodies -->
     <multithreading max_physics_threads="1" />
     <sleeping_thresholds linear="0.05" angular="0.1" />
   </solver>
@@ -45,15 +80,7 @@
 
       {% macro model(name, mesh, mass, material, look, physics="submerged", pose=identity) %}
       <external_part name="{{ name }}" type="model" physics="{{ physics }}" buoyant="true">
-        <physical>
-          <mesh filename="{{ meshes }}/{{ mesh }}_collision.obj" scale="1.0" convex="true" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </physical>
-
-        <visual>
-          <mesh filename="{{ meshes }}/{{ mesh }}.obj" scale="1.0" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </visual>
+        {{ shape("%s/%s_collision.obj" % (meshes, mesh), "%s/%s.obj" % (meshes, mesh)) }}
 
         <mass value="{{ mass }}" />
 
@@ -64,8 +91,7 @@
       </external_part>
       {% endmacro %}
 
-      <!-- Frame mass at 2.70 g/cm3, cradles from mechanical, ESC boxes estimated. frame_left is at +X, esc_box_left
-           at -X. -->
+      <!-- Frame mass at 2.70 g/cm3, ESC boxes estimated. frame_left is at +X, esc_box_left at -X. -->
       {% for part in [
         ("frame_top",          "frame/frame_top/frame_top",             5.065, "aluminum", "aluminum_anodized_black"),
         ("frame_front",        "frame/frame_front/frame_front",         0.450, "aluminum", "aluminum_anodized_black"),
@@ -101,19 +127,10 @@
       {{ model("thruster_%d_visual" % loop.index0, "thruster/thruster", 0.427, "plastic", "plastic_black", pose=frames[thruster.frame]) }}
       {% endfor %}
 
-      <!-- Stonefish sorts transparency by body, so each clear part is one. The front camera sees past the dome's
-           rim. -->
+      <!-- Stonefish sorts transparency by body, so each clear part is one. -->
       {% macro drawn(mesh, look) %}
       <internal_part name="visual_{{ mesh }}" type="model" physics="surface" buoyant="false" always_visible="true">
-        <physical>
-          <mesh filename="empty.obj" scale="1.0" convex="true" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </physical>
-
-        <visual>
-          <mesh filename="{{ meshes }}/visual/{{ mesh }}.obj" scale="1.0" />
-          <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-        </visual>
+        {{ shape("empty.obj", "%s/visual/%s.obj" % (meshes, mesh)) }}
 
         <mass value="0.0001" />
 
@@ -135,8 +152,6 @@
       {% for part in ["down_camera_window", "hull_camera_dome", "hull_tube"] %}
       {{ drawn(part, "acrylic_clear") }}
       {% endfor %}
-
-      <!-- Hull air and contents; contents tuned to float level with 2.3 kg to spare -->
 
       <internal_part name="rack" type="cylinder" physics="submerged" buoyant="true">
         <dimensions radius="0.117" height="0.66" />
@@ -189,29 +204,19 @@
         <compound_transform xyz="0.0 0.0 -0.0125" rpy="0.0 0.0 0.0" />
       </internal_part>
 
-      <!-- For CFD, in base_link_ned (X sway, Y surge, Z heave). Stonefish computes from the parts what is left out:
-           added_mass, added_inertia, linear_damping, quadratic_damping, center_of_buoyancy. -->
-      <!-- The convex hulls displace far more than the parts: from the model's solid volumes and
-           datasheet weights in water -->
+      <!-- In base_link_ned (X sway, Y surge, Z heave). Stonefish computes from the parts what is left out. -->
+      <!-- From the model's solid volumes and datasheet weights in water -->
       <hydrodynamics displaced_volume="0.039723" center_of_buoyancy="-0.0003 -0.0051 -0.1692" />
     </base_link>
 
-    <!-- Speed and torque of hobby servos: stronger ones would lift the vehicle off what the jaws close on. -->
+    <!-- Speed and torque of hobby servos -->
     {% for name, mesh, mass, axis, speed in [
       ("left_grabber",  "grabber/left/left",   0.069, "0.0 1.0 0.0", 4.0),
       ("right_grabber", "grabber/right/right", 0.043, "0.0 1.0 0.0", 4.0),
       ("dropper",       "dropper/dropper",     0.018, "0.0 0.0 1.0", 6.0),
     ] %}
     <link name="{{ name }}_link" type="model" physics="surface">
-      <physical>
-        <mesh filename="{{ meshes }}/{{ mesh }}_collision.obj" scale="1.0" convex="true" />
-        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-      </physical>
-
-      <visual>
-        <mesh filename="{{ meshes }}/{{ mesh }}.obj" scale="1.0" />
-        <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-      </visual>
+      {{ shape("%s/%s_collision.obj" % (meshes, mesh), "%s/%s.obj" % (meshes, mesh)) }}
 
       <mass value="{{ mass }}" />
 
@@ -219,18 +224,7 @@
       <look name="plastic_printed_dark" />
     </link>
 
-    <joint name="{{ name }}_joint" type="revolute">
-      <parent name="base_link_ned" />
-      <child name="{{ name }}_link" />
-      <origin {{ at(frames[name ~ "_link"]) }} />
-      <axis xyz="{{ axis }}" />
-    </joint>
-
-    <actuator name="{{ name }}_servo" type="servo">
-      <controller position_gain="1.0" velocity_gain="1.0" max_torque="2.5" max_velocity="{{ speed }}" />
-      <joint name="{{ name }}_joint" />
-      <initial position="0.0" />
-    </actuator>
+    {{ servo(name, frames[name ~ "_link"], axis, speed) }}
     {% endfor %}
 
     <link name="shooter_link" type="sphere" physics="surface">
@@ -241,18 +235,7 @@
       <look name="invisible" />
     </link>
 
-    <joint name="shooter_joint" type="revolute">
-      <parent name="base_link_ned" />
-      <child name="shooter_link" />
-      <origin xyz="0.0 -0.3 0.04" rpy="0.0 0.0 0.0" />
-      <axis xyz="0.0 1.0 0.0" />
-    </joint>
-
-    <actuator name="shooter_servo" type="servo">
-      <controller position_gain="1.0" velocity_gain="1.0" max_torque="2.5" max_velocity="6.0" />
-      <joint name="shooter_joint" />
-      <initial position="0.0" />
-    </actuator>
+    {{ servo("shooter", {"xyz": [0.0, -0.3, 0.04], "rpy": [0.0, 0.0, 0.0]}, "0.0 1.0 0.0", 6.0) }}
 
     <sensor name="dvl_link" rate="10.0" type="dvl">
       <link name="base_link_ned" />
@@ -272,7 +255,6 @@
 
       <origin {{ at(frames.dvl_link) }} />
 
-      <!-- The EKF would take a variance near zero for a perfect DVL -->
       <ros_publisher velocity_topic="/{{ vehicle.name }}/dvl/velocity" altitude_topic="/{{ vehicle.name }}/altitude"
                      frame_id="{{ vehicle.devices.dvl.frame }}" min_velocity_variance="0.0001" only_bottom_lock="true" />
       <ros_service set_enabled="/{{ vehicle.name }}/sim/dvl/set_enabled" enabled="true" />
@@ -310,11 +292,7 @@
       <ros_service set_enabled="/{{ vehicle.name }}/sim/pressure/set_enabled" enabled="true" />
     </sensor>
 
-    <sensor name="ground_truth" rate="50.0" type="odometry">
-      <link name="base_link_ned" />
-      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-      <ros_publisher topic="/{{ vehicle.name }}/sim/odometry" />
-    </sensor>
+    {{ odometry("ground_truth", 50.0, "base_link_ned", "odometry") }}
 
     {% if cameras %}
     {% set front = frames.front_camera_optical %}
@@ -335,14 +313,13 @@
       <ros_publisher topic="/{{ vehicle.name }}/front_camera" jpeg_quality="80" />
     </sensor>
 
-    {% set down = frames.down_camera_optical %}
     <sensor name="down_camera_optical" rate="{{ down_camera.rate }}" type="camera">
       <link name="base_link_ned" />
 
       <specs resolution_x="{{ down_camera.width }}" resolution_y="{{ down_camera.height }}" horizontal_fov="{{ down_camera.horizontal_fov }}" />
       <rendering exposure_time="0.002" />
       <noise read="0.006" shot="0.03" />
-      <origin {{ at(down) }} />
+      <origin {{ at(frames.down_camera_optical) }} />
       <ros_publisher topic="/{{ vehicle.name }}/down_camera" />
     </sensor>
     {% endif %}
@@ -360,7 +337,6 @@
     {% endif %}
 
     {% if segmentation_camera %}
-    <!-- Paired with the front camera: needs its resolution -->
     <sensor name="seg_cam" rate="10.0" type="segmentation">
       <link name="base_link_ned" />
 
@@ -374,7 +350,6 @@
 
     <!-- In thruster index order, as sim/thruster_setpoints -->
     {% for thruster in vehicle.thrusters %}
-    {% set pose = frames[thruster.frame] %}
     <actuator name="thruster_{{ loop.index0 }}" type="thruster">
       <link name="base_link_ned" />
 
@@ -394,7 +369,7 @@
         <output voltage="{{ thrust.voltages }}" value="{{ thrust.forces }}" />
       </thrust_model>
 
-      <origin {{ at(pose) }} />
+      <origin {{ at(frames[thruster.frame]) }} />
     </actuator>
     {% endfor %}
 
@@ -403,7 +378,7 @@
     <ros_publisher contacts="/{{ vehicle.name }}/sim/contacts" />
     <ros_subscriber servos="/{{ vehicle.name }}/sim/joint_setpoints" thrusters="/{{ vehicle.name }}/sim/thruster_setpoints" supply_voltage="/{{ vehicle.name }}/sim/battery_voltage" />
 
-    <world_transform xyz="{{ x }} {{ y }} {{ z }}" rpy="{{ roll }} {{ pitch }} {{ yaw }}" />
+    <world_transform {{ at(pose) }} />
   </robot>
 
   {% for facing in ["right", "left"] %}
@@ -423,11 +398,7 @@
       <look name="white" />
     </base_link>
 
-    <sensor name="{{ name }}_odometry" rate="100.0" type="odometry">
-      <link name="base_link" />
-      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-      <ros_publisher topic="/{{ vehicle.name }}/sim/{{ name }}/odometry" />
-    </sensor>
+    {{ odometry(name ~ "_odometry", 100.0, "base_link", name ~ "/odometry") }}
 
     <world_transform {{ at(world_pose(frames[name ~ "_link"])) }} />
   </robot>
@@ -435,10 +406,8 @@
   <glue name="{{ name }}_glue" activated="true">
     <first_body name="{{ vehicle.name }}/base_link_ned" />
     <second_body name="{{ name }}/base_link" />
-    <!-- Just before the servo's 0.61 rad for tube 0 and its 1.57 for tube 1 -->
     <release joint="{{ vehicle.name }}/shooter_joint" angle="{{ [0.5, 1.4][loop.index0] }}" />
-    <!-- TODO: Measure the spring [N/m] and how far a loaded torpedo compresses it [m]. This guess lets go of one at
-         3.5 m/s -->
+    <!-- TODO: Measure the spring [N/m] and how far a loaded torpedo compresses it [m]. -->
     <spring axis="1.0 0.0 0.0" stiffness="100.0" compression="0.05" />
   </glue>
   {% endfor %}
@@ -456,11 +425,7 @@
       <look name="ball_red" />
     </base_link>
 
-    <sensor name="{{ name }}_odometry" rate="50.0" type="odometry">
-      <link name="base_link" />
-      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-      <ros_publisher topic="/{{ vehicle.name }}/sim/{{ name }}/odometry" />
-    </sensor>
+    {{ odometry(name ~ "_odometry", 50.0, "base_link", name ~ "/odometry") }}
 
     <world_transform {{ at(world_pose(frame)) }} />
   </robot>
@@ -468,7 +433,6 @@
   <glue name="{{ name }}_glue" activated="true">
     <first_body name="{{ vehicle.name }}/base_link_ned" />
     <second_body name="{{ name }}/base_link" />
-    <!-- Where the gate's edge has passed the marker's middle -->
     <release joint="{{ vehicle.name }}/dropper_joint" angle="{{ [-0.41, 0.41][loop.index0] }}" />
   </glue>
   {% endfor %}

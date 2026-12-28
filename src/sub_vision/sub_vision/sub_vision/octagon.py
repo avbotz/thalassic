@@ -1,7 +1,5 @@
 """The octagon, and its hanging pictures, tracked as points."""
 
-from __future__ import annotations
-
 import math
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
@@ -35,7 +33,7 @@ GATE_PICTURES_WITHIN = 3.0  # [m]
 SIDE_SIGMA = 0.06  # [m]
 TABLE_SIGMA = 0.25  # [m]
 WIDTH_SIGMA = 0.05
-MIN_FACING = 0.2  # cosine of the most oblique view
+MIN_FACING = 0.2  # cosine
 OBLIQUE_COST = 50.0  # [chi²]
 MAX_WIDTH_COST = 9.0  # [chi²]
 MAX_FREE_SIDE_ERROR = 0.35
@@ -55,7 +53,6 @@ class Hangings(PropTracker):
     reach = 3.0
     turns = False
     votes_by_label = True
-    # Which way they face is not in the state, only how much narrower it makes them
     errors = LastingErrors(stretch=(0.25, 0.04))
     remembers_views = True
 
@@ -72,7 +69,6 @@ class Hangings(PropTracker):
         self.height, self._half = (picture["z"], HEIGHT_SIGMA), width / 2.0
         outline = diamond((0.0, 0.0, up), width, height)
         self._features = Features([Thing(next(iter(arts)), outline)], [0])
-        # As large in the image, one of the gate's is this much nearer
         share = np.mean([h for *_, h in game.art["gate"].values()])
         self._gate_scale = share * np.ptp(gates.panels["left"][:, 2]) / height
 
@@ -132,26 +128,28 @@ def fit_octagon(
     pictures: list[Track], shapes: list[float], table: Pose | None, radius: float, now: Moment
 ) -> Pose:
     """By weighing places: pictures are ``radius`` from it and face it, the table is under it."""
-    if not pictures:
+    if table is not None and not pictures:
         return table[0][:2], _around(table)
-    middle, reach = np.mean([p.mean[:2] for p in pictures], axis=0), 1.3 * radius
-    for _ in range(2):
-        places = middle + reach * GRID
-        misfit = sum(
-            _misfit(p, p.covariance(now), shape, places, radius)
-            for p, shape in zip(pictures, shapes, strict=True)
-        )
+
+    def weigh(around: np.ndarray, reach: float) -> tuple[np.ndarray, np.ndarray]:
+        places = around + reach * GRID
+        misfit = np.zeros(len(places))
+        for p, shape in zip(pictures, shapes, strict=True):
+            misfit += _misfit(p, p.covariance(now), shape, places, radius)
         if table is not None:
             off = places - table[0][:2]
             misfit += np.einsum("ni,ij,nj->n", off, np.linalg.inv(_around(table)), off)
         odds = np.exp((misfit.min() - misfit) / 2.0)
         odds /= odds.sum()
         middle = odds @ places
-        covariance = (places - middle).T @ (odds[:, None] * (places - middle))
-        reach = min(reach, 3.0 * math.sqrt(np.trace(covariance)) + 0.1)
+        return middle, (places - middle).T @ (odds[:, None] * (places - middle))
+
+    reach = 1.3 * radius
+    middle, covariance = weigh(np.mean([p.mean[:2] for p in pictures], axis=0), reach)
+    closer = min(reach, 3.0 * math.sqrt(np.trace(covariance)) + 0.1)
+    middle, covariance = weigh(middle, closer)
     covariance += SIDE_SIGMA**2 / len(pictures) * np.eye(2)
     if len(pictures) > 1:
-        # All have drifted alike since: only a table seen later tells of that
         share = np.eye(2)
         if table is not None:
             share -= covariance @ np.linalg.inv(_around(table))
@@ -183,7 +181,6 @@ def _misfit(
         wide, high = np.linalg.norm(right - left, axis=1), np.linalg.norm(bottom - top, axis=1)
         sigma = math.sqrt(2.0) * (BOX_PX / high + BOX_FRACTION) + WIDTH_SIGMA
         off = np.minimum(((wide / (shape * high) - narrower) / sigma) ** 2, MAX_WIDTH_COST)
-        # A detector's errors are much the same in every view
         misfit += off.mean(axis=1) * min(2, len(picture.views))
     return misfit
 
@@ -242,15 +239,13 @@ class Octagon:
         self._middle = tuple(middle.tolist())
 
         places = {art: track.mean[:2] for art, track in pictures.items()}
-        is_turn_known = len(pictures) >= 2
-        yaw = course.entrance[2]
-        if is_turn_known:
+        yaw, yaw_sigma, labels = course.entrance[2], UNKNOWN_YAW_SIGMA, {}
+        if len(pictures) >= 2:
             yaw = octagon_yaw(middle, places, self._spec["pictures"])
-        yaw_sigma = KNOWN_YAW_SIGMA if is_turn_known else UNKNOWN_YAW_SIGMA
+            yaw_sigma, labels = KNOWN_YAW_SIGMA, {"yaw": "known"}
         full = np.diag([0.0, 0.0, MIDDLE_HEIGHT_SIGMA**2, yaw_sigma**2])
         full[:2, :2] = covariance
         newest = max(tracks, key=lambda t: t.stamp)
-        labels = {"yaw": "known"} if is_turn_known else {}
         fix = Fix(np.array([*middle, 0.0, yaw]), full, now)
         named = {"octagon": NamedProp(newest, fix, labels, self._id)}
         for art, track in pictures.items():

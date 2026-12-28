@@ -61,7 +61,7 @@ class Game:
     roles: dict[str, Role]
     props: dict[str, Any]
     obstacles: dict[str, tuple[tuple[float, ...], ...]]  # by prop: left, radius[, top] [m]
-    # On the square it is printed on, by where that hangs: right, up, width, height, in sides
+    # On the square it is printed on: right, up, width, height, in sides
     art: dict[str, dict[str, tuple[float, float, float, float]]]
     points: dict[str, float]
     limits: dict[str, float]
@@ -74,7 +74,8 @@ class Game:
 
     @cached_property
     def gate_keypoints(self) -> dict[str, Point]:
-        return {k: tuple(map(float, v)) for k, v in self.props["gate"]["keypoints"].items()}
+        keypoints = self.props["gate"]["keypoints"]
+        return {k: (float(x), float(y), float(z)) for k, (x, y, z) in keypoints.items()}
 
     @cached_property
     def crates(self) -> tuple[Crate, ...]:
@@ -109,7 +110,6 @@ class Game:
         }
         for i, (x, y) in enumerate(slalom["rows"][1:], start=2):
             sizes |= {f"slalom_{i}_x": x, f"slalom_{i}_y": y}
-        # The upper opening of each size, whose place hardly depends on the layout
         for size in ("large", "small"):
             upper = [
                 max((o.at for o in self.openings(layout) if o.size == size), key=lambda at: at[1])
@@ -162,7 +162,10 @@ class Game:
                     for prop, places in data["obstacles"].items()
                 },
                 art={
-                    where: {k: tuple(map(float, v)) for k, v in pictures.items()}
+                    where: {
+                        k: (float(x), float(y), float(width), float(height))
+                        for k, (x, y, width, height) in pictures.items()
+                    }
                     for where, pictures in data["art"].items()
                 },
                 points={k: float(v) for k, v in data["points"].items()},

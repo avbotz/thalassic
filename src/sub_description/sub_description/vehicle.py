@@ -110,6 +110,10 @@ class Vehicle:
     thrusters: tuple[Thruster, ...] = ()
     actuators: Actuators = Actuators()
 
+    @property
+    def cameras(self) -> dict[str, Camera]:
+        return {name: device.camera for name, device in self.devices.items() if device.camera}
+
     def frame(self, name: str) -> str:
         return f"{self.name}/{name}"
 
@@ -174,10 +178,8 @@ class Vehicle:
 
         def device(mount: dict, camera: dict | None = None) -> tuple[Mount, Device]:
             device_mount = mount_from(**mount)
-            return device_mount, Device(
-                frame(device_mount.child),
-                Camera(**camera) if camera else None,
-            )
+            described = Camera(**camera) if camera else None
+            return device_mount, Device(frame(device_mount.child), described)
 
         devices, device_mounts = {}, []
         for role, entry in description.get("devices", {}).items():

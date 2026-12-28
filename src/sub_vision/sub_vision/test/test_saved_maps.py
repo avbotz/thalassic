@@ -1,4 +1,5 @@
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -26,11 +27,8 @@ def test_the_next_run_finds_everything_where_the_last_one_saw_it(tmp_path):
     swim.perception.set_start_heading(math.pi)
     swim.away(400.0, 4.0)
     swim.report = lambda _, found: [d for d in found if d.label == "gate"]
-    swim.swim(
-        course.near("gate", 6.0, 0.5, math.pi),
-        course.near("gate", 1.6, 0.5, math.pi),
-        cameras=[FRONT],
-    )
+    home = [course.near("gate", x, 0.5, math.pi) for x in (6.0, 1.6)]
+    swim.swim(*home, cameras=[FRONT])
     assert swim.off("slalom_1") > 0.8
     saved = save(swim, tmp_path)
     assert saved.left_role == "SEARCH"
@@ -70,8 +68,7 @@ def test_another_courses_map_is_found_out_and_a_right_one_is_not(moved):
     for start, by in moved.items():
         for name in (name for name in known.props if name.startswith(start)):
             known.props[name][:2] += by
-    swim = Swim(course, known=known, heading=course.bearing)
-    swim.surest = None
+    swim = Swim(course, known=known, heading=course.bearing, surest=None)
     swim.swim(*course.way("gate", "slalom", "path_2", "torpedo_board"), cameras=[FRONT])
     assert swim.perception.map_refuted == is_wrong
     assert {"slalom_1", "torpedo_board"} <= swim.seen() and swim.off("torpedo_board") < 0.2
@@ -103,10 +100,9 @@ def test_crates_are_turned_as_they_stand_whatever_yaw_the_map_says(tmp_path, sai
 def test_a_crate_whose_twin_is_not_on_the_map_keeps_its_name():
     course = Course({name: PLACES[name] for name in ("gate", "bins")}, seed=12)
     known = course.measured(off=0.0)
-    for name in ("bin_SURVEY_2", "bin_SEARCH_1", "bin_SEARCH_2"):
-        del known.props[name]
-    swim = Swim(course, known=known, heading=course.bearing, seed=12)
-    swim.surest = None
+    absent = {"bin_SURVEY_2", "bin_SEARCH_1", "bin_SEARCH_2"}
+    known = replace(known, props={k: v for k, v in known.props.items() if k not in absent})
+    swim = Swim(course, known=known, heading=course.bearing, seed=12, surest=None)
     crate = course.poses["bin_SURVEY_1"]
     swim.report = lambda view, found: [d for d in found if d.label == "fire"][:1]
     swim.swim((*crate[:2], -0.65, 0.0), (crate[0], crate[1] + 0.1, -0.65, 0.0, 6.0), cameras=[DOWN])

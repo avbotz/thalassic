@@ -1,15 +1,16 @@
 """ONNX networks that read their detections from a corner of the picture."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import numpy as np
+import onnx
+from onnx import helper, numpy_helper
 
 from sub_vision import detector
 from sub_vision.detection import KEYPOINTS, LABELS, Detection
 from sub_vision.models import Spec
 
+FLOAT, INT64 = onnx.TensorProto.FLOAT, onnx.TensorProto.INT64
 CUDA = "CUDAExecutionProvider"
 INPUT = 320  # [px]
 ROWS = 16
@@ -39,55 +40,24 @@ def write(image_rgb: np.ndarray, detections: list[Detection]) -> None:
     image_rgb[y : y + ROWS * size, x : x + COLUMNS * size] = strip
 
 
-# https://github.com/onnx/onnx/blob/main/onnx/onnx.proto
+def _node(operator: str, inputs: str, outputs: str, **attributes) -> onnx.NodeProto:
+    return helper.make_node(operator, inputs.split(), outputs.split(), **attributes)
 
 
-def _field(number: int, value) -> bytes:
-    """In protobuf: an int, or something with a length."""
-    if isinstance(value, int):
-        return _varint(number << 3) + _varint(value & (2**64 - 1))
-    value = value.encode() if isinstance(value, str) else value
-    return _varint(number << 3 | 2) + _varint(len(value)) + value
-
-
-def _varint(value: int) -> bytes:
-    out = bytearray()
-    while value > 127:
-        out.append(value & 127 | 128)
-        value >>= 7
-    return bytes([*out, value])
-
-
-FLOAT, INT64 = 1, 7
-
-
-def _tensor(name: str, values) -> bytes:
+def _constant(name: str, values) -> onnx.TensorProto:
     values = np.asarray(values)
-    floats = values.dtype.kind == "f"
-    values = values.astype(np.float32 if floats else np.int64)
-    dims = b"".join(_field(1, n) for n in values.shape)
-    return (
-        dims + _field(2, FLOAT if floats else INT64) + _field(8, name) + _field(9, values.tobytes())
-    )
+    is_real = values.dtype.kind == "f"
+    return numpy_helper.from_array(values.astype(np.float32 if is_real else np.int64), name)
 
 
-def _node(operator: str, inputs: str, outputs: str, **attributes: int) -> bytes:
-    out = b"".join(_field(1, name) for name in inputs.split())
-    out += b"".join(_field(2, name) for name in outputs.split()) + _field(4, operator)
-    for name, value in attributes.items():
-        out += _field(5, _field(1, name) + _field(3, value) + _field(20, 2))
-    return out
-
-
-def _value(name: str, shape: tuple[int, ...]) -> bytes:
-    dims = b"".join(_field(1, _field(1, n)) for n in shape)
-    return _field(1, name) + _field(2, _field(1, _field(1, FLOAT) + _field(2, dims)))
+def _floats(name: str, shape: tuple[int, ...]) -> onnx.ValueInfoProto:
+    return helper.make_tensor_value_info(name, FLOAT, shape)
 
 
 def save(path: Path, spec: Spec) -> None:
     classes = [c.label for c in spec.classes]
     points = POINTS if spec.keypoints else 0
-    of_label = [classes.index(label) if label in classes else -1 for label in LABELS]
+    of_label = [classes.index(label) if label in classes else 0 for label in LABELS]
     x, y = CORNER
     first = [y + CELL // 2, x + CELL // 2]
     constants = {
@@ -97,13 +67,13 @@ def save(path: Path, spec: Spec) -> None:
         "steps": [CELL, CELL],
         "bytes": np.array([255 * 256 / 65535, 255 / 65535, 0.0]).reshape(1, 3, 1, 1),
         "scale": SCALE,
-        "blue": [2],
+        "blue": np.array(2),
         "one": [1],
         "two": [2],
         "mark": MARK / 255,
         "near": np.array(0.01),
-        "of_label": of_label,
-        "zero": np.array(0),
+        "of_label": np.array(of_label, dtype=float),
+        "is_known": np.array([label in classes for label in LABELS], dtype=float),
         "columns": [4, 1, 1, 3 * POINTS],
     }
     nodes = [
@@ -113,8 +83,7 @@ def save(path: Path, spec: Spec) -> None:
         _node("Mul", "shares scale", "numbers"),
         _node("Split", "numbers columns", "box score label points", axis=2),
         _node("Gather", "cells blue", "blues", axis=1),
-        _node("Squeeze", "blues one", "blue_row"),
-        _node("Sub", "blue_row mark", "off"),
+        _node("Sub", "blues mark", "off"),
         _node("Abs", "off", "off_by"),
         _node("ReduceMax", "off_by two", "worst", keepdims=1),
         _node("Less", "worst near", "is_marked"),
@@ -122,26 +91,25 @@ def save(path: Path, spec: Spec) -> None:
         _node("Mul", "label marked", "label_there"),
         _node("Round", "label_there", "label_number"),
         _node("Cast", "label_number", "label_index", to=INT64),
-        _node("Gather", "of_label label_index", "class_index"),
-        _node("Less", "class_index zero", "is_unknown"),
-        _node("Not", "is_unknown", "is_known"),
-        _node("And", "is_marked is_known", "counts"),
-        _node("Cast", "counts", "share", to=FLOAT),
-        _node("Mul", "score share", "score_here"),
-        _node("Max", "class_index zero", "class_known"),
-        _node("Cast", "class_known", "class_here", to=FLOAT),
+        _node("Gather", "of_label label_index", "class_here"),
+        _node("Gather", "is_known label_index", "known"),
+        _node("Mul", "marked known", "counts"),
+        _node("Mul", "score counts", "score_here"),
         _node("Concat", "box score_here class_here" + " points" * bool(points), "output0", axis=2),
     ]
-    graph = b"".join(_field(1, node) for node in nodes) + _field(2, "reader")
-    graph += b"".join(_field(5, _tensor(name, values)) for name, values in constants.items())
-    graph += _field(11, _value("images", (1, 3, INPUT, INPUT)))
-    graph += _field(12, _value("output0", (1, ROWS, 6 + 3 * points)))
+    graph = helper.make_graph(
+        nodes,
+        "reader",
+        inputs=[_floats("images", (1, 3, INPUT, INPUT))],
+        outputs=[_floats("output0", (1, ROWS, 6 + 3 * points))],
+        initializer=[_constant(name, values) for name, values in constants.items()],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 18)], ir_version=9)
     metadata = {"names": str({i: c.name for i, c in enumerate(spec.classes)}), "task": "detect"}
     if points:
         metadata |= {"task": "pose", "kpt_shape": str([POINTS, 3])}
-    model = _field(1, 9) + _field(8, _field(2, 18)) + _field(7, graph)
-    model += b"".join(_field(14, _field(1, k) + _field(2, v)) for k, v in metadata.items())
-    path.write_bytes(model)
+    helper.set_model_props(model, metadata)
+    onnx.save(model, path)
 
 
 class Gpu:
@@ -160,7 +128,7 @@ class Gpu:
             if not self.opens:
                 raise RuntimeError("no kernel image")
             run, runner.provider = runner.run, provider
-            runner.run = lambda blob: run(blob) if self.works else self._fail()
+            runner.run = lambda x: run(x) if self.works else self._fail()
         return runner
 
     def _fail(self):

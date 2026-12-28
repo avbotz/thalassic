@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import math
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
@@ -10,7 +8,7 @@ from diagnostic_msgs.msg import KeyValue
 from geometry_msgs.msg import PoseWithCovariance, Quaternion
 from rclpy.time import Time
 from std_msgs.msg import Header
-from vision_msgs.msg import ObjectHypothesisWithPose, Point2D
+from vision_msgs.msg import ObjectHypothesis, ObjectHypothesisWithPose, Point2D
 
 from sub_vision.detection import Detection, View
 from sub_vision.pose import rot_z
@@ -58,10 +56,8 @@ def detection_array(
         box = msg.detection.bbox
         box.center.position.x, box.center.position.y = (x1 + x2) / 2.0, (y1 + y2) / 2.0
         box.size_x, box.size_y = x2 - x1, y2 - y1
-        hypothesis = ObjectHypothesisWithPose()
-        hypothesis.hypothesis.class_id = found.label
-        hypothesis.hypothesis.score = found.score
-        msg.detection.results.append(hypothesis)
+        hypothesis = ObjectHypothesis(class_id=found.label, score=found.score)
+        msg.detection.results.append(ObjectHypothesisWithPose(hypothesis=hypothesis))
         if found.keypoints is not None:
             msg.keypoints = [Point2D(x=float(x), y=float(y)) for x, y, _ in found.keypoints]
             msg.keypoint_scores = [float(score) for *_, score in found.keypoints]

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import array
 import contextlib
 import math
@@ -21,11 +19,7 @@ from rcl_interfaces.msg import SetParametersResult
 from rcl_interfaces.srv import SetParametersAtomically
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.experimental import EventsExecutor
-from rclpy.parameter import (
-    Parameter,
-    parameter_dict_from_yaml_file,
-    parameter_value_to_python,
-)
+from rclpy.parameter import Parameter, parameter_dict_from_yaml_file, parameter_value_to_python
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from rosgraph_msgs.msg import Clock as ClockMsg
@@ -52,7 +46,7 @@ NAMESPACE = MARLIN.name
 YAWED = [0, 1, 2, 5]
 WATER, ORANGE = (110, 170, 190), (230, 110, 30)
 LEAN = 0.2  # [rad]
-detector.CPU_THREADS = 1  # four for each of seven tiny networks only take memory
+detector.CPU_THREADS = 1
 
 
 def stamp_of(seconds: float) -> TimeMsg:
@@ -120,7 +114,6 @@ class Vehicle(Swim):
         self.focus = make(Focus, "vision/focus", LATCHED)
         self.resets = make(PoseReset, "control/pose_reset", LATCHED)
         self.kill_switch = make(Bool, "kill_switch", LATCHED)
-        # Taken in this order if ready together: detections before their props
         hear = self.ros.create_subscription
         for name, topic in (("front", "vision/detections"), ("down", "vision/detections_down")):
             hear(DetectionArray, topic, partial(self._on_detections, name), qos_profile_sensor_data)
@@ -146,7 +139,7 @@ class Vehicle(Swim):
         shipped = parameter_dict_from_yaml_file(str(SHIPPED), use_wildcard=True)
         values = {name: parameter_value_to_python(p.value) for name, p in shipped.items()}
         for name in self.cameras:
-            fov = MARLIN.devices[f"{name}_camera"].camera.horizontal_fov
+            fov = MARLIN.cameras[f"{name}_camera"].horizontal_fov
             values[f"{name}_camera.horizontal_fov"] = fov
         folders = {"model_dir": str(self.folder), "maps_dir": str(self.folder / "maps")}
         values |= {"use_sim_time": True, "device": "cpu"} | folders | parameters
@@ -186,16 +179,17 @@ class Vehicle(Swim):
     def call(self, client, request):
         future = client.call_async(request)
         self.until(future.done)
-        return future.result()
+        result = future.result()
+        assert result is not None
+        return result
 
     def set(self, **parameters) -> SetParametersResult:
         messages = [Parameter(k, value=v).to_parameter_msg() for k, v in parameters.items()]
         return self.call(self.setter, SetParametersAtomically.Request(parameters=messages)).result
 
     def expect_run(self, start_heading: float) -> None:
-        self.mission.publish(
-            MissionStatus(state=MissionStatus.WAITING, start_heading=start_heading)
-        )
+        waiting = MissionStatus(state=MissionStatus.WAITING, start_heading=start_heading)
+        self.mission.publish(waiting)
 
     def maps(self) -> list[Path]:
         return sorted((self.folder / "maps").glob("*.yaml"))
@@ -203,11 +197,8 @@ class Vehicle(Swim):
     def begin_at(self, x: float, y: float, yaw: float, new_run=False) -> None:
         self.odometry.begin_at(x, y, yaw)
         self.time += 0.2
-        self.resets.publish(
-            PoseReset(
-                header=Header(stamp=stamp_of(self.time - 0.15)), new_run=new_run, x=x, y=y, yaw=yaw
-            )
-        )
+        header = Header(stamp=stamp_of(self.time - 0.15))
+        self.resets.publish(PoseReset(header=header, new_run=new_run, x=x, y=y, yaw=yaw))
 
     def until(self, done, do=lambda: None, every=1.0) -> None:
         began, times = time.monotonic(), 0

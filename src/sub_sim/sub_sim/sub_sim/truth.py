@@ -2,8 +2,6 @@
 pool frame, y left and z up from the surface.
 """
 
-from __future__ import annotations
-
 import json
 import math
 import xml.etree.ElementTree as ET
@@ -18,15 +16,14 @@ from ament_index_python.packages import get_package_share_directory
 from sub_description.game import Crate, Game
 from sub_description.vehicle import Transform
 
-# [m] inside of pools/woollett: half the length, half the width, the depth
+# [m] half the length, half the width, the depth
 POOL = (24.95, 11.37, 2.146)
-# By a part of the body's name
 POOL_PARTS = {"side": "wall", "bottom": "floor", "trim": "floor", "separator": "lane line"}
 
-# [m] The board's middle, its origin in the game file, above its mesh's
+# [m] The board's middle above its mesh's
 BOARD_HEIGHT = 0.777
 
-# Left and right, by the gate's mesh
+# Left and right
 GATE_ROLES = {"gate.obj": ("SURVEY", "SEARCH"), "gate_swapped.obj": ("SEARCH", "SURVEY")}
 
 PINGER_TASKS = ("torpedo_board", "octagon")
@@ -44,7 +41,9 @@ def at(x: float, y: float, z: float = 0.0, yaw: float = 0.0) -> Transform:
 
 def turned(x: float, y: float, z: float) -> Transform:
     """[deg] about the frame's own axes."""
-    return Transform.from_xyz_rpy((0.0, 0.0, 0.0), tuple(map(math.radians, (x, y, z))))
+    return Transform.from_xyz_rpy(
+        (0.0, 0.0, 0.0), (math.radians(x), math.radians(y), math.radians(z))
+    )
 
 
 @dataclass(frozen=True)
@@ -66,19 +65,22 @@ class Placed:
 
     @property
     def pose(self) -> Transform:
-        ned = Transform.from_xyz_rpy((self.x, self.y, self.z), (0.0, 0.0, self.yaw))
-        return from_ned(ned)
+        return from_ned(at(self.x, self.y, self.z, self.yaw))
+
+    @property
+    def gate_roles(self) -> tuple[str, str]:
+        return GATE_ROLES[str(self.args["visual"])]
 
 
 @dataclass(frozen=True)
 class Errors:
     """Angles in [deg]."""
 
-    # The vehicle at the release, in the simulator's world [m], clockwise: Truth.start includes it
+    # In the simulator's world [m], clockwise
     start_x: float = 0.0
     start_y: float = 0.0
     start_turn: float = 0.0
-    bearing: float = 0.0  # counter-clockwise, of what the crew types in
+    bearing: float = 0.0  # counter-clockwise
     # Against the course map, in the same frame and units
     path_1_x: float = 0.0
     path_1_y: float = 0.0
@@ -95,8 +97,8 @@ class Errors:
     gyro_scale: float = 0.0  # share of every turn
     gyro_drift: float = 0.0  # counter-clockwise, in a minute
     dvl_scale: float = 0.0  # share of the velocity
-    dvl_turn: float = 0.0  # its mount, clockwise
-    dvl_gaps: float = 0.0  # [1/min] without bottom lock
+    dvl_turn: float = 0.0  # clockwise
+    dvl_gaps: float = 0.0  # [1/min]
     dvl_gap: float = 0.0  # [s]
     # Against the description: about the optical axes, a share of the focal length, [s] to the stamp
     front_x: float = 0.0
@@ -159,7 +161,7 @@ class Truth:
     def gate(self) -> tuple[Transform, dict[str, str]]:
         """x is the way through from the start, and the roles' sides are as seen from there."""
         [gate] = self.of("gate")
-        pose, (left, right) = gate.pose, GATE_ROLES[gate.args["visual"]]
+        pose, (left, right) = gate.pose, gate.gate_roles
         if (self.start_frame.inverse() @ pose).M[0, 0] < 0:
             pose, left, right = pose @ at(0.0, 0.0, yaw=math.pi), right, left
         return pose, {"left": left, "right": right}
@@ -224,13 +226,13 @@ def bodies(truth: Truth) -> dict[str, str]:
             name = f"course {prop.area}'s {name}"
         for body in ET.parse(data / prop.file).getroot().iter("static"):
             # The simulator numbers bodies of the same name, in the scenario's order
-            before = named[body.get("name")]
-            named[body.get("name")] += 1
-            found[body.get("name") + (str(before) if before else "")] = name
+            own = body.attrib["name"]
+            found[own + (str(named[own]) if named[own] else "")] = name
+            named[own] += 1
     for file in sorted((data / "pools" / "woollett").glob("*.scn")):
         for body in ET.parse(file).getroot().iter("static"):
-            [part] = [part for key, part in POOL_PARTS.items() if key in body.get("name")]
-            found[body.get("name")] = part
+            own = body.attrib["name"]
+            [found[own]] = [part for key, part in POOL_PARTS.items() if key in own]
     return found
 
 

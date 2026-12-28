@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from pilot import VEHICLE
+from pilot import TORPEDO_LENGTH, VEHICLE
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64MultiArray
 from tank import Tank, filled, slab
@@ -12,7 +12,6 @@ DEPTH = 1.5  # [m]
 SHOOTER, GATE = ("shooter_joint",), ("dropper_joint",)
 JAWS = ("left_grabber_joint", "right_grabber_joint")
 TALL = {"pill": 0.05, "nut_bolt": 0.05, "plug": 0.03, "bandage": 0.03}  # [m]
-TORPEDO_LENGTH = 0.106  # [m]
 BODIES = ("torpedo_0", "torpedo_1", "dropper_ball_0", "dropper_ball_1")
 
 
@@ -42,8 +41,6 @@ class Workshop(Tank):
         for body, topic in topics.items():
             self.tracks[body] = []
             listen(self.node, topic, self.tracks[body].append, 1000)
-        self.servos = self.node.create_publisher(JointState, "sim/joint_setpoints", 10)
-        self.until(lambda: self.servos.get_subscription_count() > 0)
         self.until(lambda: all(self.node.count_publishers(topic) for topic in topics.values()))
         self.run(0.2)
 
@@ -52,7 +49,7 @@ class Workshop(Tank):
 
     def turn(self, joints: tuple[str, ...], *angles: float) -> None:
         names = [f"{VEHICLE.name}/{joint}" for joint in joints]
-        self.tell(self.servos, JointState(name=names, position=list(angles)))
+        self.tell("sim/joint_setpoints", JointState(name=names, position=list(angles)))
 
     def place(self, name: str) -> np.ndarray:
         return np.array(self.tracks[name][-1].pose.xyz) - [0.0, 0.0, DEPTH]
@@ -114,9 +111,7 @@ def test_a_loaded_torpedo_that_meets_a_wall_stops_the_vehicle(tmp_path):
     wall = slab("wall", (0.4, 0.03, 2.0), (x, tail - 0.3, 0.5))
     robot = render_robot_scenario(VEHICLE, z=DEPTH, cameras=False)
     with filled(lambda domain: Workshop(domain), tmp_path, robot, wall) as tank:
-        thrusters = tank.node.create_publisher(Float64MultiArray, "sim/thruster_setpoints", 10)
-        tank.until(lambda: thrusters.get_subscription_count() > 0)
-        tank.tell(thrusters, Float64MultiArray(data=FULL_AHEAD))
+        tank.tell("sim/thruster_setpoints", Float64MultiArray(data=FULL_AHEAD))
         tank.run(3.0)
         way = tank.place("vehicle")[1] - tank.start("vehicle")[1]
         assert -way == pytest.approx(0.3 - 0.015 - TORPEDO_LENGTH, abs=0.03)

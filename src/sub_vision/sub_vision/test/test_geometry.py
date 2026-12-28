@@ -13,6 +13,7 @@ from sub_vision.drift import Fix, Moment
 from sub_vision.pose import Camera, fit
 
 GATE = np.array(list(GAME.gate_keypoints.values()))
+LOOKING_AHEAD = Camera(np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0.0]]), np.zeros(3), 1000.0)
 
 
 def random_camera(random) -> tuple[Camera, np.ndarray]:
@@ -40,22 +41,25 @@ def test_a_pose_is_found_from_what_opencv_projects():
             cv2.projectPoints(on(pose, points), rotation, shift, lens, None)[0][:, 0] / camera.focal
         )
         found = fit(points, there, camera, 4.0)
+        assert found is not None
         np.testing.assert_allclose(away(found.state, pose), 0.0, atol=1e-5, err_msg=str(i))
-        assert found.rms_px < 1e-3
+        assert math.sqrt(2.0 * np.mean(found.off**2)) < 1e-3  # [px]
         if len(some) > 9:
             there[0] += 0.15
-            thrown.append(np.abs(away(fit(points, there, camera, 4.0).state, pose)).max())
+            found = fit(points, there, camera, 4.0)
+            assert found is not None
+            thrown.append(np.abs(away(found.state, pose)).max())
     assert np.median(thrown) < 0.1
 
 
 def test_a_pose_is_off_by_as_much_as_its_covariance_says():
-    random, off = np.random.default_rng(1), []
-    camera = Camera(np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0.0]]), np.zeros(3), 1000.0)
+    random, off, camera = np.random.default_rng(1), [], LOOKING_AHEAD
     pose = np.array([4.0, 0.3, 0.6, 0.4])
     seen = (on(pose, GATE) - camera.position) @ camera.rotation
     for _ in range(200):
         noisy = seen[:, :2] / seen[:, 2:] + random.normal(size=(12, 2)) * 3.0 / camera.focal
         found = fit(GATE, noisy, camera, 3.0)
+        assert found is not None
         error = away(found.state, pose)
         off.append(error @ np.linalg.solve(found.covariance, error) / 4)
     assert 0.8 < np.mean(off) < 1.4
@@ -69,8 +73,7 @@ def test_what_does_not_fix_a_pose_gives_none(seen):
         "one ray": (GATE, np.zeros((12, 2))),
         "no numbers": (GATE, np.full((12, 2), np.nan)),
     }[seen]
-    camera = Camera(np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0.0]]), np.zeros(3), 1000.0)
-    assert fit(points, rays, camera, 5.0) is None
+    assert fit(points, rays, LOOKING_AHEAD, 5.0) is None
 
 
 def test_a_calibration_counts_if_it_is_of_this_picture_or_of_a_smaller_one():
@@ -82,6 +85,7 @@ def test_a_calibration_counts_if_it_is_of_this_picture_or_of_a_smaller_one():
 
     size, wide = (1920, 1080), math.radians(90.0)
     matrix, distortion, problem = intrinsics(calibration(), size, wide)
+    assert matrix is not None
     np.testing.assert_allclose(matrix, [[1350, 0, 960], [0, 1350, 540], [0, 0, 1]])
     assert distortion[0] == 0.1 and not problem
     for info, says in (
@@ -91,6 +95,7 @@ def test_a_calibration_counts_if_it_is_of_this_picture_or_of_a_smaller_one():
         (calibration(lens="equidistant"), "equidistant"),
     ):
         matrix, distortion, problem = intrinsics(info, size, wide)
+        assert matrix is not None
         np.testing.assert_allclose(matrix, [[960, 0, 960], [0, 960, 540], [0, 0, 1]])
         assert says in problem and not distortion.any()
 
@@ -119,7 +124,7 @@ def test_what_odometry_gets_wrong_moves_a_prop_by_what_is_said_of_it(monkeypatch
     for since in (0, 250, 450):
         off = away(places[-1], places[since])[[0, 1, 3]]
         said = 3.0 * moments[-1].drift(moments[since], places[since])[np.ix_((0, 1, 3), (0, 1, 3))]
-        np.testing.assert_allclose(said, np.outer(off, off), atol=0.15 * off @ off)
+        np.testing.assert_allclose(said, np.outer(off, off), atol=float(0.15 * off @ off))
     first, second = (Fix(places[i], 1e-9 * np.eye(4), moments[i]) for i in (250, 450))
     _, covariance = second.seen_from(first)
     assert np.trace(covariance) == pytest.approx(

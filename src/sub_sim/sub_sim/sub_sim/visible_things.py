@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import math
 from dataclasses import dataclass
 
@@ -8,7 +6,6 @@ import numpy as np
 from sub_description.game import Game, art_on, hanging, lying
 from sub_sim.truth import (
     BOARD_HEIGHT,
-    GATE_ROLES,
     Placed,
     basket_poses,
     board_layout,
@@ -18,7 +15,7 @@ from sub_sim.truth import (
 )
 from sub_vision.detection import CORNERS, KEYPOINTS
 
-MIN_FACING_COSINE = math.cos(math.radians(70.0))  # the most oblique view a flat thing is found in
+MIN_FACING_COSINE = math.cos(math.radians(70.0))
 PATH_LIMIT = math.cos(math.radians(80.0))
 
 # Normals, in the prop's frame
@@ -26,7 +23,7 @@ FRONT = (-1.0, 0.0, 0.0)
 BEHIND = (1.0, 0.0, 0.0)
 ABOVE = (0.0, 0.0, 1.0)
 
-# Share of a side beyond a picture's ends: gives training's boxes (remora's pose/props.py) to 15 %
+# Share of a side beyond a picture's ends
 CUT = 0.35
 
 # Width and height of the art, as a share of the object's side
@@ -51,14 +48,14 @@ class Window:
 class Thing:
     """In the frame of the prop it is on: x ahead, y left, z up [m]."""
 
-    name: str  # unique on the prop: seeds its random numbers
+    name: str
     label: str
-    outline: np.ndarray  # (N, 3) its box goes around
+    outline: np.ndarray  # (N, 3)
     keypoints: np.ndarray | None = None  # (K, 3) in KEYPOINTS[label]'s order
     normal: tuple[float, float, float] | None = None
     min_facing_cosine: float = MIN_FACING_COSINE
     window: Window | None = None
-    is_lookalike: bool = False  # only a perfect network knows that it is none
+    is_lookalike: bool = False
 
 
 def picture_outline(corners: np.ndarray) -> np.ndarray:
@@ -70,7 +67,6 @@ def picture_outline(corners: np.ndarray) -> np.ndarray:
 def _on_gate(prop: Placed, game: Game) -> list[Thing]:
     points, names = game.gate_keypoints, KEYPOINTS["gate"]
     corners = np.array([points[name] for name in names])
-    # A network names what it sees: from behind left is right, and the panels are blank
     mirror = {"left": "right", "right": "left"}
     seen = ["_".join(mirror.get(word, word) for word in name.split("_")) for name in names]
     behind = np.array([points[name] for name in seen])
@@ -78,7 +74,7 @@ def _on_gate(prop: Placed, game: Game) -> list[Thing]:
         Thing("gate", "gate", corners[:4], corners, FRONT),
         Thing("gate behind", "gate", corners[:4], behind, BEHIND),
     ]
-    for side, role in zip(("left", "right"), GATE_ROLES[prop.args["visual"]], strict=True):
+    for side, role in zip(("left", "right"), prop.gate_roles, strict=True):
         panel = np.array([points[f"{side}_panel_{corner}"] for corner in CORNERS])
         for art in game.roles[role].images:
             things.append(

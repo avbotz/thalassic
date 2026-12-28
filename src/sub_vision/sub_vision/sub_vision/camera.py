@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import math
 import threading
 import time
@@ -14,7 +12,7 @@ from sensor_msgs.msg import CameraInfo, Image
 
 MAX_WAIT = 0.5  # [s]
 MAX_INFO_WAIT = 2.0  # [s]
-WAITING = 16  # frames of 6 MB, as far back as odometry lags
+WAITING = 16  # frames of 6 MB
 RESTART_GAP = 2.0  # [s]
 MAX_CLOCK_ERROR = 1.0  # [s]
 DISTORTIONS = ("", "plumb_bob", "rational_polynomial")

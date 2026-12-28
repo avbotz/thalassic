@@ -88,8 +88,9 @@ class Progress:
             self._first = self._first or (now, simulated)
 
     def real_time_factor(self, now: float) -> float | None:
-        wall = now - self._first[0]
-        return round((self._simulated - self._first[1]) / wall, 2) if wall > 0.0 else None
+        began, simulated = self._first or (now, self._simulated)
+        wall = now - began
+        return round((self._simulated - simulated) / wall, 2) if wall > 0.0 else None
 
     def fail_if_stuck(self, now: float) -> None:
         if self._first is None and now - self._began > START_TIMEOUT:
@@ -155,14 +156,8 @@ class Batch:
             "groot_port": 0,
         }
         arguments = [f"{name}:={value}" for name, value in values.items()]
-        return [
-            "ros2",
-            "launch",
-            "sub_sim",
-            "sim_launch.py",
-            *arguments,
-            *args.launch_arguments,
-        ]
+        launch = ["ros2", "launch", "sub_sim", "sim_launch.py"]
+        return [*launch, *arguments, *args.launch_arguments]
 
     def attempt(self, run: Run, folder: Path) -> dict:
         shutil.rmtree(folder, ignore_errors=True)
@@ -181,10 +176,9 @@ class Batch:
             except Broken as why:
                 broken.append(str(why))
                 self.say(f"{run.name}: {why}" + (", trying again" if len(broken) == 1 else ""))
-        found = {**{k: report[k] for k in KEPT}, "took": report["role"]} if report else {}
+        found = {k: report[k] for k in KEPT} | {"took": report["role"]} if report else {}
         result = {"name": run.name, **found, **asdict(run), "broken": broken}
         result["wall"] = round(time.monotonic() - began, 1)
-        # At once: whatever ends this process leaves whole lines
         with self._lock, open(self.results, "ab", buffering=0) as lines:
             lines.write(json.dumps(result).encode() + b"\n")
         self.say(row(result) if report else f"{run.name}: gave up")
@@ -308,7 +302,7 @@ def _seeds(text: str) -> list[int]:
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
-    paragraphs = __doc__.split("\n\n")
+    paragraphs = (__doc__ or "").split("\n\n")
     parser = argparse.ArgumentParser(
         description=paragraphs[0], epilog=" ".join(paragraphs[2:4]).replace("\n", " ")
     )
@@ -324,7 +318,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
         "--conditions",
         default="pool",
         help="what is off, and what the networks find: pool, ideal, dark (config/conditions), or a "
-        "file of your own",
+        "file of your own, such as one with `like: pool` and `gyro: {drift: 0.4}`",
     )
     parser.add_argument(
         "--jobs", type=int, default=1, help="runs at a time: each takes some 3 cores"
@@ -392,10 +386,6 @@ def claim(out: Path, assumed: dict) -> None:
     about.write_text(json.dumps(assumed))
 
 
-def interrupt(*_) -> None:
-    raise KeyboardInterrupt
-
-
 def main() -> None:
     args = parse(sys.argv[1:])
     try:
@@ -404,7 +394,7 @@ def main() -> None:
         sys.exit(str(wrong))
     claim(args.out, assumed)
     for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, interrupt)
+        signal.signal(sig, signal.default_int_handler)
 
     batch, runs = Batch(args), runs_of(args)
     done = batch.done()

@@ -1,21 +1,21 @@
 """What a detector, network or simulator, reports. No ROS here."""
 
-from __future__ import annotations
-
 import math
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
-CAMERAS = ("front", "down")
+CAMERAS: tuple[str, str] = ("front", "down")
 # Of a picture or a sheet as it is meant to be looked at
 CORNERS = ("upper_left", "upper_right", "lower_right", "lower_left")
 
-_PICTURES_ON_GATE_AND_OCTAGON = ("compass", "hammer_and_wrench", "buoy", "sos")
-_PICTURES_IN_BINS_AND_ON_TORPEDO_BOARD = ("fire", "blood", "fire_truck", "ambulance")
-_PICTURES_ON_OBJECTS = ("nut_bolt", "plug", "pill", "bandage")
-_PICTURES_IN_BASKETS = ("warning", "helmet")
+_PICTURES = (
+    *("compass", "hammer_and_wrench", "buoy", "sos"),
+    *("fire", "blood", "fire_truck", "ambulance"),
+    *("nut_bolt", "plug", "pill", "bandage"),
+    *("warning", "helmet"),
+)
 
 # By label, in a model's order. Boxes are around a picture's print, and an opening's ring
 KEYPOINTS: dict[str, tuple[str, ...]] = {
@@ -32,15 +32,7 @@ KEYPOINTS: dict[str, tuple[str, ...]] = {
     "table": CORNERS,
     "crate": CORNERS,
     # Of the square that each picture is printed on
-    **dict.fromkeys(
-        (
-            *_PICTURES_ON_GATE_AND_OCTAGON,
-            *_PICTURES_IN_BINS_AND_ON_TORPEDO_BOARD,
-            *_PICTURES_ON_OBJECTS,
-            *_PICTURES_IN_BASKETS,
-        ),
-        CORNERS,
-    ),
+    **dict.fromkeys(_PICTURES, CORNERS),
 }
 LABELS = tuple(KEYPOINTS)
 

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import math
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -12,7 +10,7 @@ from sub_sim.judges.motion import FullTurns, Lasting, Step, in_frame
 from sub_sim.judges.scoresheet import Scoresheet
 from sub_sim.truth import object_height, octagon_pictures
 
-MAX_FACING_TURN_RATE = 0.1  # [rad/s] by eye: slower is facing something
+MAX_FACING_TURN_RATE = 0.1  # [rad/s] by eye
 BETWEEN_THE_JAWS = 0.1  # [m]
 OUT_OF_THE_JAWS = 0.2  # [m]
 SIDES = np.array([[math.cos(a), math.sin(a)] for a in np.arange(8) * math.tau / 8])

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from sub_description.urdf import urdf
-from sub_description.vehicle import Transform, Vehicle
+from sub_description.vehicle import Transform, Vec3, Vehicle
 
 VEHICLES = sorted((Path(__file__).parents[1] / "vehicles").glob("*/vehicle.yaml"))
 
@@ -14,17 +14,21 @@ def vehicle(request) -> Vehicle:
     return Vehicle.from_file(request.param)
 
 
+def numbers(text: str) -> Vec3:
+    x, y, z = map(float, text.split())
+    return x, y, z
+
+
 def joints(vehicle: Vehicle) -> dict[str, tuple[str, Transform]]:
     root = ET.fromstring(urdf(vehicle))
     result = {}
     for joint in root.iter("joint"):
         assert joint.get("type") == "fixed"
-        origin = joint.find("origin")
-        transform = Transform.from_xyz_rpy(
-            tuple(float(v) for v in origin.get("xyz").split()),
-            tuple(float(v) for v in origin.get("rpy").split()),
+        parent, child, origin = (
+            joint.findall(tag)[0].attrib for tag in ("parent", "child", "origin")
         )
-        result[joint.find("child").get("link")] = (joint.find("parent").get("link"), transform)
+        transform = Transform.from_xyz_rpy(numbers(origin["xyz"]), numbers(origin["rpy"]))
+        result[child["link"]] = parent["link"], transform
     return result
 
 
@@ -67,7 +71,7 @@ def test_every_frame_is_where_the_description_puts_it(vehicle):
 
 def test_its_meshes_exist(vehicle):
     prefix = f"package://sub_description/vehicles/{vehicle.name}/"
-    meshes = [m.get("filename") for m in ET.fromstring(urdf(vehicle)).iter("mesh")]
+    meshes = [m.attrib["filename"] for m in ET.fromstring(urdf(vehicle)).iter("mesh")]
     assert meshes, "nothing to show"
     for mesh in meshes:
         assert mesh.startswith(prefix)

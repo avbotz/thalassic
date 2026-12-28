@@ -17,8 +17,7 @@ transforms:
   - {parent: base_link_ned, child: down_camera_link, x: -0.078914, y: 0.22841, z: 0.12,
      roll: 180, pitch: -90, yaw: -90}
 
-# In the order of control/thrusters and the ESC channels. x is the push of a right-hand propeller on a positive
-# command.
+# In the order of control/thrusters and the ESC channels. x is the push of a right-hand propeller on a positive command.
 thrusters:
   - {name: fwd_port_vert,  x: -0.2283, y: -0.2200, z:  0.0120, roll:  90, pitch: -90, propeller: right}
   - {name: fwd_stbd_vert,  x:  0.2283, y: -0.2200, z:  0.0120, roll:  90, pitch: -90, propeller: left}

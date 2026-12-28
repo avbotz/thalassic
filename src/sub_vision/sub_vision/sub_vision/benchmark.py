@@ -7,15 +7,12 @@ Frames come at the cameras' rates, as they do in the water: back to back, a GPU 
 higher clock. Files beside a network's own called <network>.<variant>.onnx are timed as well. What
 is faster is worth an entry in models.yaml, as are ONNX Runtime's options there."""
 
-from __future__ import annotations
-
 import argparse
 import sys
 import time
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -40,6 +37,13 @@ TASKS = {
 }
 
 
+class Timed(Network):
+    """Not opened: only for Schedule, which goes by its cost."""
+
+    def __init__(self, spec: Spec, cost: float):
+        self.spec, self.name, self.cost = spec, Path(spec.file).stem, cost
+
+
 def paced(
     network: Network, images: Sequence[np.ndarray], rate: float, seconds: float
 ) -> list[float]:
@@ -55,11 +59,7 @@ def paced(
 
 
 def loads(costs: dict[str, float], config: Config, rates: dict[str, float]) -> None:
-    networks = [
-        SimpleNamespace(spec=spec, name=Path(spec.file).stem, cost=costs[spec.file])
-        for spec in config.networks
-        if spec.file in costs
-    ]
+    networks = [Timed(spec, costs[spec.file]) for spec in config.networks if spec.file in costs]
     schedule = Schedule(networks, load_game())
     print("The networks each task needs, on every frame:")
     for task, focus in TASKS.items():
@@ -117,7 +117,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser, args = parse_arguments(argv)
     config = Config.load(args.networks)
     vehicle = load_vehicle(args.robot)
-    cameras = {name: vehicle.devices[f"{name}_camera"].camera for name in CAMERAS}
+    cameras = {name: vehicle.cameras[f"{name}_camera"] for name in CAMERAS}
     photographs = read_photographs(args.images) if args.images else []
     if args.images and not photographs:
         parser.error(f"no images in {args.images}")

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import math
 import time
 from collections.abc import Sequence
@@ -35,7 +33,7 @@ def of_camera(camera: Camera, stat: DiagnosticStatusWrapper) -> None:
         stat.summary(OK, camera.why or "looking")
     stat.add("received", str(camera.received))
     stat.add("processed", str(camera.processed))
-    for reason, count in dict(camera.dropped).items():  # a copy, as the worker adds to it
+    for reason, count in dict(camera.dropped).items():
         stat.add(f"dropped: {reason}", str(count))
     if ages := list(camera.ages):
         stat.add("frame_age_p95_ms", f"{np.percentile(ages, 95) * 1e3:.0f}")

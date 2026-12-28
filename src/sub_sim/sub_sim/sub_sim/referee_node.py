@@ -1,7 +1,5 @@
 """Estimates never score, but their errors at each event say why a torpedo missed."""
 
-from __future__ import annotations
-
 import json
 import math
 import time
@@ -23,10 +21,10 @@ from sub_sim.ros import RESET_MARGIN, Sample, listen, seconds, transform
 from sub_sim.truth import FLIP, Truth, at, bodies, from_ned
 from sub_vision_interfaces.msg import Prop, PropArray
 
-# [s] without mission/status: a mission that hangs is replaced after 10 s
+# [s] without mission/status
 MISSION_TIMEOUT = 30.0
 ENDS = {MissionStatus.SUCCEEDED: "mission finished", MissionStatus.FAILED: "mission failed"}
-# [s] on the wall, for whoever watches in score.json that the simulator still runs
+# [s] on the wall
 SAVE_PERIOD = 2.0
 
 
@@ -50,16 +48,15 @@ class Estimates:
         if t < self._reset_at + RESET_MARGIN:
             return
         self._estimate = t, pose
-        # Right after a run's zero the estimate is as good as it gets
-        if self._odom is None and (true := self._true_pose_at_estimate()) is not None:
+        if self._odom is None and (true := self._true_pose_at(t)) is not None:
             x, y, _ = true.xyz
             here = at(x, y, 0.0, true.rpy[2])
             x, y, _ = pose.xyz
             self._odom = here @ at(x, y, 0.0, pose.rpy[2]).inverse()
 
-    def _true_pose_at_estimate(self) -> Transform | None:
-        when = self._estimate[0]
-        t, pose = min(self._truth, key=lambda s: abs(s[0] - when), default=(math.inf, None))
+    def _true_pose_at(self, when: float) -> Transform | None:
+        nowhere = math.inf, Transform.identity()
+        t, pose = min(self._truth, key=lambda s: abs(s[0] - when), default=nowhere)
         return level(pose) if abs(t - when) < 0.05 else None
 
     def errors(self, prop: str | None, place: Transform | None) -> dict:
@@ -67,7 +64,7 @@ class Estimates:
         if (
             self._odom is None
             or self._estimate is None
-            or (true := self._true_pose_at_estimate()) is None
+            or (true := self._true_pose_at(self._estimate[0])) is None
         ):
             return {}
         own = level(self._estimate[1])
@@ -78,7 +75,6 @@ class Estimates:
         }
         if prop is None or place is None:
             return errors
-        # Which of a role's crates is 1 only a map can tell
         names = (f"{prop[:-1]}1", f"{prop[:-1]}2") if prop.startswith("bin_") else (prop,)
         where = (true.inverse() @ place).xyz
         misses = [
@@ -114,8 +110,8 @@ class SimReferee(Node):
         self._estimates = Estimates()
         self._now = 0.0
         self._killed: bool | None = None
-        self._kills: list[bool] = []  # since the vehicle's last sample
-        self._role = role  # of the next release
+        self._unreported_kills: list[bool] = []
+        self._next_role = role
         self._mission_heard_at: float | None = None
         self._task = ""
         self._events: list[dict] = []
@@ -156,12 +152,12 @@ class SimReferee(Node):
 
     def _on_vehicle(self, vehicle: Sample) -> None:
         self._now = vehicle.t
-        for killed in self._kills:
+        for killed in self._unreported_kills:
             if not killed:
-                self._referee.role = self._role
+                self._referee.role = self._next_role
             self._referee.kill_switch(self._now, killed)
             self._report()
-        self._kills.clear()
+        self._unreported_kills.clear()
         pose = Transform(FLIP @ vehicle.pose.M @ self._base_link)
         self._estimates.truth(self._now, pose)
         self._referee.vehicle(self._now, pose)
@@ -185,14 +181,14 @@ class SimReferee(Node):
         if msg.data == self._killed:
             return
         self._killed = msg.data
-        self._kills.append(msg.data)
+        self._unreported_kills.append(msg.data)
         self._mission_heard_at = None
 
     def _on_status(self, msg: MissionStatus) -> None:
         """One that was stopped may be started again: until then it is silent."""
         if msg.state == MissionStatus.WAITING:
             if msg.role in self._referee.game.roles:
-                self._role = msg.role
+                self._next_role = msg.role
             return
         if self._referee.state == "running":
             self._task = msg.task
@@ -224,17 +220,17 @@ class SimReferee(Node):
             if self._last["state"] == "over":
                 self.get_logger().info(table(self._last))
         if self._file:
-            self._save()
+            self._save(self._file)
 
-    def _save(self) -> None:
+    def _save(self, file: Path) -> None:
         self._saved_at = time.monotonic()
-        self._file.parent.mkdir(parents=True, exist_ok=True)
-        new = self._file.with_suffix(".new")
+        file.parent.mkdir(parents=True, exist_ok=True)
+        new = file.with_suffix(".new")
         new.write_text(json.dumps({**self._last, "clock": self._now}))
-        new.replace(self._file)
+        new.replace(file)
 
     def _explain(self, event: Event) -> dict:
-        errors = self._estimates.errors(event.prop, self._places.get(event.prop))
+        errors = self._estimates.errors(event.prop, self._places.get(event.prop or ""))
         points = f"+{event.points:g} " if event.points else ""
         said = f"{clock(event.time)} {points}{event.text}"
         if errors:

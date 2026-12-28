@@ -1,4 +1,6 @@
 import json
+from dataclasses import dataclass
+from pathlib import Path
 
 import cv2
 import networks
@@ -19,6 +21,16 @@ providers: {CUDAExecutionProvider: {prefer_nhwc: 0}}
 BOX = [600.0, 300.0, 700.0, 420.0]
 
 
+@dataclass
+class Tools:
+    options: list
+    pictures: Path
+    out: Path
+
+    def __call__(self, tool, *arguments) -> int:
+        return tool.main([str(argument) for argument in (*arguments, *self.options)])
+
+
 @pytest.fixture
 def run(tmp_path):
     config, weights, pictures = (tmp_path / name for name in ("models.yaml", "weights", "pictures"))
@@ -35,12 +47,8 @@ def run(tmp_path):
         cv2.imwrite(str(pictures / name), image[..., ::-1])
     (pictures / "notes.txt").write_text("no picture")
 
-    def run(tool, *arguments) -> int:
-        options = ["--networks", config, "--model-dir", weights, "--device", "cpu"]
-        return tool.main([str(argument) for argument in (*arguments, *options)])
-
-    run.pictures, run.out = pictures, tmp_path / "out"
-    return run
+    options = ["--networks", config, "--model-dir", weights, "--device", "cpu"]
+    return Tools(options, pictures, tmp_path / "out")
 
 
 def test_detect_draws_and_lists_what_it_finds(run, capsys):
@@ -82,11 +90,8 @@ def test_benchmark_times_every_file_of_a_network(run, capsys):
     options = ("--seconds", 0.1, "--images", run.pictures, "--only", "fire", "lost")
     assert run(benchmark, *options) == 0
     said = capsys.readouterr()
-    assert [line.split()[0] for line in said.out.splitlines()] == [
-        "fire",
-        "fire.onnx",
-        "fire.half.onnx",
-    ]
+    timed = [line.split()[0] for line in said.out.splitlines()]
+    assert timed == ["fire", "fire.onnx", "fire.half.onnx"]
     assert "lost: missing" in said.err
 
 

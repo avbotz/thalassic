@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import math
 from dataclasses import dataclass
 
@@ -11,7 +9,7 @@ from sub_sim.judges.motion import QuarterTurns, Step
 from sub_sim.judges.scoresheet import Scoresheet, side
 from sub_sim.truth import Truth
 
-NEAR = 3.0  # [m] a task's buffer: leaving it ends the attempt (4.2.1)
+NEAR = 3.0  # [m] a task's buffer (4.2.1)
 
 
 @dataclass(frozen=True)
@@ -31,7 +29,6 @@ class Style:
         self._axes: tuple[QuarterTurns, ...] | None = None
 
     def turn(self, step: Step, in_gate: np.ndarray, near: bool) -> None:
-        # By eye: turning to the gate after the coin flip is no style
         self._faced_the_gate |= step.submerged and in_gate[0, 0] > math.cos(math.pi / 4)
         if not (self._faced_the_gate and near):
             self._axes = None
@@ -117,7 +114,7 @@ class Gate:
         self._sheet.give(t, "gate", "gate", "gate", what, "gate")
         if touched:
             self._sheet.note(t, "touched a leg or the bar on the way through the gate", "gate")
-        else:  # by eye: a clean pass is a controlled one
+        else:
             what = "in control through the gate"
             self._sheet.give(t, "control", "gate", "maintain_control", what)
         if self._truth.coin_flip != "none":

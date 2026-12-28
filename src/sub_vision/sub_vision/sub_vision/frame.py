@@ -1,10 +1,8 @@
 """One image's detections as rays, and what props show."""
 
-from __future__ import annotations
-
-from collections import Counter
+from collections import defaultdict
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -35,7 +33,16 @@ class Sighting:
     offsets: np.ndarray  # which of the track's lasting errors
     parts: np.ndarray  # loose ones, -1: none
     things: frozenset[int]
-    votes: Counter = field(default_factory=Counter)
+    votes: defaultdict[str, float]
+
+
+@dataclass(frozen=True)
+class Keypoints:
+    """A row for each of a detection's."""
+
+    pixels: np.ndarray
+    rays: np.ndarray
+    are_visible: np.ndarray
 
 
 class Frame:
@@ -74,16 +81,15 @@ class Frame:
         """``sigma`` [px] is inf where the image cuts a box."""
         size = np.array(self.view.size)
         low, high = np.full(2, EDGE_PX), size - EDGE_PX
-        # Corners and middles of the sides: a curved lens has either farther in
+        # A curved lens has either farther in.
         thirds = np.array([(x, y) for x in (0.0, 0.5, 1.0) for y in (0.0, 0.5, 1.0)])
         border = low + thirds * (high - low)
         boxes = np.array([d.box for d in self.detections], dtype=float).reshape(-1, 4)
         sides = np.repeat(((boxes[:, :2] + boxes[:, 2:]) / 2.0)[:, None], 4, axis=1)
         sides[:, range(4), BOX_AXES] = boxes
         given = [d.keypoints for d in self.detections if d.keypoints is not None]
-        border, sides, *rays = self._rays(
-            border, sides.reshape(-1, 2), *(keypoints[:, :2] for keypoints in given)
-        )
+        pixels = [keypoints[:, :2] for keypoints in given]
+        border, sides, *rays = self._rays(border, sides.reshape(-1, 2), *pixels)
 
         x, y = border.reshape(3, 3, 2).transpose(2, 0, 1)
         self.bounds = np.array([x[0].max(), y[:, 0].max(), x[2].min(), y[:, 2].min()])
@@ -95,10 +101,8 @@ class Frame:
             ((k[:, :2] > low) & (k[:, :2] < high)).all(axis=1) & (k[:, 2] >= MIN_KEYPOINT_SCORE)
             for k in given
         ]
-        measured = zip(rays, in_view, strict=True)
-        self.keypoints: list[tuple[np.ndarray, np.ndarray] | None] = [
-            None if d.keypoints is None else next(measured) for d in self.detections
-        ]
+        measured = map(Keypoints, pixels, rays, in_view, strict=True)
+        self.keypoints = [None if d.keypoints is None else next(measured) for d in self.detections]
 
     def _rays(self, *pixels: np.ndarray) -> list[np.ndarray]:
         rays = self.view.rays(np.concatenate(pixels))
@@ -125,7 +129,8 @@ class Thing:
     keypoints: np.ndarray | None = None
     votes: str | None = None
     middle: np.ndarray | None = None
-    part: int | np.ndarray = -1
+    part: int = -1
+    part_of_keypoint: np.ndarray | None = None  # None: all of them on ``part``
 
 
 class Features:
@@ -138,7 +143,7 @@ class Features:
         self.codes = codes(t.label for t in things)
         self.outline = np.array([np.resize(t.outline, (8, 3)) for t in things])
         self.offsets = np.array(offsets)
-        self.loose = np.array([np.ndim(t.part) == 0 and t.part >= 0 for t in things])
+        self.loose = np.array([t.part >= 0 for t in things])
         self.radius = float(np.linalg.norm(self.outline, axis=2).max())  # [m]
 
 

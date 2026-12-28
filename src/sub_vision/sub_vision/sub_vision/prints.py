@@ -1,7 +1,5 @@
 """The game's printed pictures, in ``templates/``: upright, and cut where the print ends."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import cv2
@@ -19,9 +17,8 @@ def load(name: str, side: int) -> np.ndarray:
 
 def flatten(image: np.ndarray, corners: np.ndarray, side: int) -> np.ndarray:
     """``corners`` ``(4, 2)`` [px] are upper left first and clockwise."""
-    square = np.float32([[0, 0], [1, 0], [1, 1], [0, 1]]) * 2 * side
-    transform = cv2.getPerspectiveTransform(np.float32(corners), square)
-    # Twice as large and then reduced, for less noise
+    square = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], np.float32) * 2 * side
+    transform = cv2.getPerspectiveTransform(corners.astype(np.float32), square)
     large = cv2.warpPerspective(image, transform, (2 * side, 2 * side))
     return cv2.resize(large, (side, side), interpolation=cv2.INTER_AREA)
 

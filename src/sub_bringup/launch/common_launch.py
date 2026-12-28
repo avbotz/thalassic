@@ -1,6 +1,7 @@
 """An argument that the including file declares first keeps that file's default."""
 
 import signal
+from functools import partial
 
 from ament_index_python.packages import get_package_share_path
 from launch import LaunchDescription
@@ -23,6 +24,8 @@ from sub_description.vehicle import load_vehicle
 RESPAWN_DELAY = 0.5  # [s]
 FLOOR_CLEARANCE = 0.4  # [m]
 LOW_PRIORITY = "nice -n 5"
+
+respawned = partial(Node, output="both", respawn=True)
 
 
 def disable_keyboard_interrupt(context: LaunchContext) -> None:
@@ -92,7 +95,7 @@ def generate_launch_description():
                 description="Of the Foxglove bridge, 0 for none",
             ),
             OpaqueFunction(function=disable_keyboard_interrupt),
-            # Stops OpenCV's OpenMP threads busy-waiting between frames, on cores the controller needs.
+            # Stops OpenCV's OpenMP threads busy-waiting between frames.
             SetEnvironmentVariable("OMP_WAIT_POLICY", "PASSIVE"),
             Node(
                 package="robot_state_publisher",
@@ -103,21 +106,18 @@ def generate_launch_description():
                     {"robot_description": urdf(vehicle), "frame_prefix": f"{vehicle.name}/"}
                 ],
             ),
-            Node(
+            respawned(
                 package="sub_control",
                 executable="ekf_node",
                 name="ekf_filter_node",
-                output="both",
-                respawn=True,
                 respawn_delay=RESPAWN_DELAY,
                 parameters=[
                     config / "ekf.yaml",
                     {
                         "odom_frame": vehicle.frame("odom"),
-                        # Nothing gives an absolute position, so the world is odom, not map
                         "world_frame": vehicle.frame("odom"),
                         "base_link_frame": vehicle.frame("base_link"),
-                        # The odometry's child frame: sub_control sends its commands in it, and the EKF ignores others.
+                        # The EKF ignores commands in other frames.
                         "base_link_frame_output": vehicle.frame("base_link"),
                     },
                 ],
@@ -125,29 +125,24 @@ def generate_launch_description():
                 # INFO logs every set_pose request in full
                 ros_arguments=["--log-level", "warn"],
             ),
-            Node(
+            respawned(
                 package="sub_control",
                 executable="sub_control",
                 name="sub_control",
-                output="both",
-                respawn=True,
                 respawn_delay=RESPAWN_DELAY,
                 parameters=[
-                    # Before the gains: the simulator's profile has other values for some of it.
                     config / "control" / "vehicle.yaml",
                     config / "control" / LaunchConfiguration("gains"),
                     vehicle.thruster_layout(),
                 ],
             ),
-            Node(
+            respawned(
                 condition=IfCondition(
                     EqualsSubstitution(LaunchConfiguration("vision", default="models"), "models")
                 ),
                 package="sub_vision",
                 executable="sub_vision",
                 name="sub_vision",
-                output="both",
-                respawn=True,
                 respawn_delay=1.0,
                 prefix=LOW_PRIORITY,
                 parameters=[
@@ -156,18 +151,16 @@ def generate_launch_description():
                         "device": LaunchConfiguration("vision_device", default="gpu"),
                         "course_map": LaunchConfiguration("course_map"),
                         **{
-                            f"{name}.horizontal_fov": vehicle.devices[name].camera.horizontal_fov
+                            f"{name}.horizontal_fov": vehicle.cameras[name].horizontal_fov
                             for name in ("front_camera", "down_camera")
                         },
                     },
                 ],
             ),
-            Node(
+            respawned(
                 package="sub_mission",
                 executable="mission",
                 name="sub_mission",
-                output="both",
-                respawn=True,
                 respawn_delay=RESPAWN_DELAY,
                 parameters=[
                     {
@@ -197,19 +190,16 @@ def generate_launch_description():
                     }
                 ],
             ),
-            Node(
+            respawned(
                 package="sub_bringup",
                 executable="recorder",
                 name="recorder",
-                output="both",
-                respawn=True,
                 respawn_delay=5.0,
                 prefix=LOW_PRIORITY,
                 parameters=[
                     {
                         "record": LaunchConfiguration("record"),
-                        # Not the down camera's JPEG, which would lose the colour of its Bayer
-                        # images.
+                        # The down camera's JPEG would lose the colour of its Bayer images.
                         "exclude_regex": LaunchConfiguration(
                             "bag_exclude",
                             default="/(compressedDepth|theora|zstd|front_camera/image_raw|down_camera/image_raw/compressed)$",
@@ -217,16 +207,15 @@ def generate_launch_description():
                     }
                 ],
             ),
-            Node(
+            respawned(
                 package="diagnostic_aggregator",
                 executable="aggregator_node",
                 name="diagnostic_aggregator",
                 output="log",
-                respawn=True,
                 respawn_delay=1.0,
                 parameters=[config / "diagnostics.yaml"],
             ),
-            Node(
+            respawned(
                 condition=IfCondition(
                     NotEqualsSubstitution(LaunchConfiguration("foxglove_port"), "0")
                 ),
@@ -234,7 +223,6 @@ def generate_launch_description():
                 executable="foxglove_bridge",
                 name="foxglove_bridge",
                 output="log",
-                respawn=True,
                 respawn_delay=1.0,
                 prefix=LOW_PRIORITY,
                 parameters=[{"port": LaunchConfiguration("foxglove_port"), "num_threads": 2}],

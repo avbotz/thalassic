@@ -1,7 +1,5 @@
 """Ultralytics' ONNX models (detect, pose, segment) on ONNX Runtime."""
 
-from __future__ import annotations
-
 import ast
 import os
 from collections import Counter
@@ -14,19 +12,17 @@ import onnxruntime as ort
 
 from sub_vision.detection import KEYPOINTS, Detection
 
-# auto: the first of GPU_PROVIDERS that runs the model, or the CPU without a GPU
 DEVICES = ("auto", "cpu", "gpu")
 
 GPU_PROVIDERS = ("CUDAExecutionProvider", "MIGraphXExecutionProvider", "WebGpuExecutionProvider")
 CPU_PROVIDER = "CPUExecutionProvider"
-# The memory of a provider's fixed buffers, by ONNX Runtime's name
-BUFFERS = {"CUDAExecutionProvider": "cuda"}
+BUFFER_DEVICES = {"CUDAExecutionProvider": "cuda"}
 
 NMS_IOU_THRESHOLD = 0.45
 _PAD_COLOR = (114, 114, 114)
 _DTYPES = {"tensor(float)": np.float32, "tensor(float16)": np.float16, "tensor(uint8)": np.uint8}
 
-CPU_THREADS = 4  # the default, a spinning one per core, starves the simulator: 4 keep 24 Hz
+CPU_THREADS = 4  # the default is a spinning one per core
 MASK_WEIGHTS = 32
 
 
@@ -77,7 +73,7 @@ class Picture:
         key = size, dtype, channels_last
         if key not in self._inputs:
             padded, gain, padding = letterbox(self._image, size)
-            if dtype == np.uint8:  # the graph scales and transposes RGB itself
+            if dtype == np.uint8:
                 blob = cv2.cvtColor(padded, cv2.COLOR_BGR2RGB)[None]
                 blob = blob if channels_last else blob.transpose(0, 3, 1, 2)
             else:
@@ -136,7 +132,7 @@ class Detector:
     def _check_keypoints(self, count: int, names: Mapping[int, Sequence[str]]) -> None:
         """A model of several classes pads them all to the longest."""
         for i, c in enumerate(self._classes):
-            ours = KEYPOINTS.get(c.label, ())
+            ours = () if c.label is None else KEYPOINTS[c.label]
             theirs = tuple(names.get(i, ours))[: len(ours)]
             if count < len(ours) or theirs != ours:
                 differs = [f"{a} (not {b})" for a, b in zip(theirs, ours, strict=False) if a != b]
@@ -149,12 +145,12 @@ class Detector:
         blob, to_image = picture.input(self.input_size, self._runner.dtype, self._channels_last)
         out = self._runner.run(blob)[0][0]
         if not np.isfinite(out).all():
-            # A failing GPU, or half precision: it would pass for nothing found
             raise RuntimeError("its output is not finite")
         boxes, scores, classes, extra = self._decode(out)
         found = []
         for i in np.argsort(-scores, kind="stable"):
-            what = self._classes[classes[i]]
+            what = self._classes[int(classes[i])]
+            assert what.label is not None
             keypoints = None
             if self._keypoint_shape and KEYPOINTS[what.label]:
                 keypoints = np.ones((len(KEYPOINTS[what.label]), 3))
@@ -178,7 +174,11 @@ class Detector:
         corners = rows[:, :2] - rows[:, 2:4] / 2
         if len(rows):
             kept = cv2.dnn.NMSBoxesBatched(
-                np.hstack([corners, rows[:, 2:4]]), scores, classes, 0.0, NMS_IOU_THRESHOLD
+                np.hstack([corners, rows[:, 2:4]]).tolist(),
+                scores.tolist(),
+                classes.tolist(),
+                0.0,
+                NMS_IOU_THRESHOLD,
             )
             rows, corners, scores, classes = rows[kept], corners[kept], scores[kept], classes[kept]
         return np.hstack([corners, corners + rows[:, 2:4]]), scores, classes, rows[:, end:]
@@ -231,47 +231,45 @@ class Runner:
         self.input_shape = tuple(shape)
         self._input_name = model_input.name
         self._output_name = self._session.get_outputs()[0].name
-        self._binding = None
-        if memory := BUFFERS.get(provider):
-            self._bind(memory)
+        memory = BUFFER_DEVICES.get(provider)
+        self._bound = self._bind(memory) if memory else None
 
-    def _bind(self, memory: str) -> None:
+    def _bind(self, memory: str) -> tuple[ort.OrtValue, ort.IOBinding]:
         """No allocation per frame, and enable_cuda_graph needs fixed addresses."""
 
         def buffer(shape: Sequence[int], dtype: type) -> ort.OrtValue:
             return ort.OrtValue.ortvalue_from_shape_and_type(shape, dtype, memory)
 
-        self._input = buffer(self.input_shape, self.dtype)
-        self._binding = self._session.io_binding()
-        self._binding.bind_ortvalue_input(self._input_name, self._input)
+        given, binding = buffer(self.input_shape, self.dtype), self._session.io_binding()
+        binding.bind_ortvalue_input(self._input_name, given)
         output = self._session.get_outputs()[0]
         if all(isinstance(dim, int) for dim in output.shape):
-            self._binding.bind_ortvalue_output(
-                output.name, buffer(output.shape, _DTYPES[output.type])
-            )
+            binding.bind_ortvalue_output(output.name, buffer(output.shape, _DTYPES[output.type]))
         else:
-            self._binding.bind_output(output.name)
+            binding.bind_output(output.name)
+        return given, binding
 
     def run(self, x: np.ndarray) -> list[np.ndarray]:
         """Valid until the next run."""
-        if self._binding is None:
-            return self._session.run([self._output_name], {self._input_name: x})
-        self._input.update_inplace(x)
-        self._session.run_with_iobinding(self._binding)
-        return [self._binding.get_outputs()[0].numpy()]
+        if self._bound is None:
+            [out] = self._session.run([self._output_name], {self._input_name: x})
+            return [np.asarray(out)]
+        given, binding = self._bound
+        given.update_inplace(x)
+        self._session.run_with_iobinding(binding)
+        return [binding.get_outputs()[0].numpy()]
 
     def close(self) -> None:
-        self._binding = self._input = self._session = None
+        del self._bound, self._session
 
 
 def open_runner(
     onnx_path: str,
     device: str,
     fallback_input_shape: tuple[int, ...],
-    options: Mapping[str, Mapping[str, str]] | None = None,
+    options: Mapping[str, Mapping[str, str]],
 ) -> Runner:
     """Raises RuntimeError if there is a GPU that cannot run it."""
-    options = options or {}
     if not os.path.exists(onnx_path):
         raise FileNotFoundError(f"Missing ONNX model: {onnx_path}")
     available = [p for p in GPU_PROVIDERS if p in ort.get_available_providers()]
