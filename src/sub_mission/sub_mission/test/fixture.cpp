@@ -14,7 +14,6 @@
 
 #include <std_msgs/msg/bool.hpp>
 #include <sub_control_interfaces/msg/controller_status.hpp>
-#include <sub_control_interfaces/msg/pose_reset.hpp>
 #include <sub_vision_interfaces/msg/focus.hpp>
 #include <sub_vision_interfaces/msg/prop_array.hpp>
 #include <tf2_msgs/msg/tf_message.hpp>
@@ -39,17 +38,6 @@ namespace {
 constexpr std::int64_t TICK_NS = 50'000'000;
 constexpr double SERVO_TIME = 1.0;  // [s]
 
-struct Tool {
-    const char* name;
-    double x, y, z;
-};
-constexpr Tool TOOLS[] = {
-    {"dropper_0_link", -0.3575, 0.193, -0.115},      {"dropper_1_link", -0.3575, 0.225, -0.115},
-    {"torpedo_0_link", 0.35, -0.009676, -0.05146},   {"torpedo_1_link", 0.35, 0.010095, -0.05146},
-    {"grasp_link", -0.350735, -0.073819, -0.241335}, {"front_camera_link", 0.33, 0.0, 0.16631},
-    {"down_camera_link", -0.22841, 0.078914, -0.12},
-};
-
 template <typename Message>
 std::vector<Message> take_all(rclcpp::Subscription<Message>& subscription) {
     std::vector<Message> messages;
@@ -72,7 +60,6 @@ Place place_of(const Prop& prop) {
 }
 
 std::filesystem::path scratch(const std::string& name) {
-    // Per process: two runs of the tests at a time would take up each other's missions.
     const std::filesystem::path directory =
         std::filesystem::path(::testing::TempDir()) / ("sub_mission_test_" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
@@ -131,7 +118,7 @@ class Resources : public ::testing::Environment {
 const auto* const resources = ::testing::AddGlobalTestEnvironment(new Resources);
 
 void Resources::SetUp() {
-    // Or a running simulator would set the clock; here, as `pixi run` undoes what is exported before it.
+    // `pixi run` undoes what is exported before it.
     setenv("ROS_AUTOMATIC_DISCOVERY_RANGE", "OFF", 1);
     TearDown();
     const std::filesystem::path prefix = scratch("prefix"),
@@ -173,22 +160,17 @@ void MissionTest::TearDown() {
         std::cout << "The last run:\n" << story << course->referee.report();
     }
     ros_.reset();
-    if (rclcpp::ok()) {
-        rclcpp::shutdown();
-    }
+    rclcpp::shutdown();
     alarm(0);
 }
 
 const Referee& MissionTest::fly(const Scenario& scenario) {
-    start(scenario);
-    release();
+    set_off(scenario);
     std::vector<double> crashes = scenario.crashes;
     while (course->time < scenario.run_time && tick() && !ended()) {
         if (!crashes.empty() && course->time > crashes.front()) {
             crashes.erase(crashes.begin());
-            crash();
-            pass(3.0);
-            replace();
+            die(3.0);
         }
     }
     course->referee.end();
@@ -225,10 +207,9 @@ void MissionTest::start(const Scenario& scenario) {
     story.clear();
     origin_ = {};
     killed_ = true;
-    armed_ = false;
     let_go_ = true;
     silent_until_ = 0.0;
-    run_is_over_ = ended_ = false;
+    ended_ = false;
     surfacing_ = false;
     std::filesystem::remove_all(checkpoints());
     launch();
@@ -236,11 +217,15 @@ void MissionTest::start(const Scenario& scenario) {
 
 void MissionTest::release() {
     commands.clear();
-    run_is_over_ = ended_ = false;
+    ended_ = false;
     killed_ = false;
-    armed_ = true;
     say_killed();
     reset_pose(true);
+}
+
+void MissionTest::set_off(const Scenario& scenario) {
+    start(scenario);
+    release();
 }
 
 bool MissionTest::tick() {
@@ -274,7 +259,6 @@ void MissionTest::note(const std::string& event) {
     story += std::format("{:.1f} s  {}, in {}\n", course->time, event, status.task.empty() ? "no task" : status.task);
 }
 
-// What was said between two ticks is known before the next.
 void MissionTest::hear() {
     if (ros_->mission) {
         ros_->executor.spin_some();
@@ -284,27 +268,30 @@ void MissionTest::hear() {
 void MissionTest::kill() {
     note("killed");
     killed_ = true;
-    armed_ = false;
     say_killed();
     course->hull.let_go();
     let_go_ = true;
-    run_is_over_ = true;
     listen();
+}
+
+void MissionTest::say(const auto& publisher, const auto& msg) {
+    const std::string topic = publisher->get_topic_name();
+    if (!silent.contains(topic.substr(1))) {
+        publisher->publish(msg);
+    }
 }
 
 void MissionTest::say_killed() {
     std_msgs::msg::Bool killed;
     killed.data = killed_;
-    if (!silent.contains("kill_switch")) {
-        ros_->kill_switch->publish(killed);
-    }
+    say(ros_->kill_switch, killed);
     hear();
 }
 
 void MissionTest::say_again() {
     say_killed();
-    if (last_reset_ && !silent.contains("control/pose_reset")) {
-        ros_->pose_reset->publish(*last_reset_);
+    if (last_reset_) {
+        say(ros_->pose_reset, *last_reset_);
     }
     hear();
 }
@@ -322,9 +309,7 @@ void MissionTest::reset_pose(const bool new_run) {
     origin_ = {at.x, at.y, at.yaw};
     course->hull.hold();
     last_reset_ = msg;
-    if (!silent.contains("control/pose_reset")) {
-        ros_->pose_reset->publish(msg);
-    }
+    say(ros_->pose_reset, msg);
     hear();
     if (new_run && ros_->mission) {
         listen();
@@ -340,7 +325,6 @@ void MissionTest::lose_sub_control(const double seconds) {
 
 void MissionTest::crash() {
     note("the mission's process dies");
-    // A crash would not halt the tree, nor write that into the checkpoint, as end_process() does.
     const std::filesystem::path kept = scratch("kept");
     std::filesystem::copy(checkpoints(), kept);
     end_process();
@@ -360,6 +344,12 @@ void MissionTest::end_process() {
 void MissionTest::replace() {
     note("another one takes over");
     launch();
+}
+
+void MissionTest::die(const double seconds) {
+    crash();
+    pass(seconds);
+    replace();
 }
 
 void MissionTest::restart_vision() {
@@ -412,7 +402,7 @@ bool MissionTest::holds() const {
 bool MissionTest::lets_go() const { return !commands.empty() && lets_go_of_all(commands.back()); }
 
 void MissionTest::launch() {
-    alarm(60);  // s: a tick that never ends ends the tests
+    alarm(60);  // [s]
     const Scenario& scenario = course->scenario;
     sub_mission::MissionParameters parameters;
     parameters.mission = scenario.mission;
@@ -439,9 +429,7 @@ void MissionTest::launch() {
     parameters.groot_port = 0;
 
     ros_.reset();
-    if (rclcpp::ok()) {
-        rclcpp::shutdown();
-    }
+    rclcpp::shutdown();
     std::vector<const char*> arguments = {"mission", "--ros-args", "-p", "use_sim_time:=true"};
     if (std::getenv("MISSION_LOG") == nullptr) {
         arguments.insert(arguments.end(), {"--log-level", "sub_mission:=fatal"});
@@ -486,7 +474,6 @@ void MissionTest::connect() {
     ros_->mission->for_each_callback_group([this](const rclcpp::CallbackGroup::SharedPtr& group) {
         group->find_timer_ptrs_if([this](const rclcpp::TimerBase::SharedPtr& timer) {
             timer->cancel();
-            // The mission ticks by simulated time, and reports by a steady clock.
             (timer->is_steady() ? ros_->status_timer : ros_->tick) = timer;
             return false;
         });
@@ -512,13 +499,13 @@ void MissionTest::connect() {
     }
 
     tf2_msgs::msg::TFMessage tools;
-    for (const auto& [name, x, y, z] : TOOLS) {
+    for (const auto& [name, at] : TOOLS) {
         geometry_msgs::msg::TransformStamped tool;
         tool.header.frame_id = "marlin_v3/base_link";
-        tool.child_frame_id = std::string("marlin_v3/") + name;
-        tool.transform.translation.x = x;
-        tool.transform.translation.y = course->scenario.mirrored ? -y : y;
-        tool.transform.translation.z = z;
+        tool.child_frame_id = "marlin_v3/" + name;
+        tool.transform.translation.x = at.x;
+        tool.transform.translation.y = course->scenario.mirrored ? -at.y : at.y;
+        tool.transform.translation.z = at.z;
         tools.transforms.push_back(tool);
     }
     ros_->tools->publish(tools);
@@ -584,7 +571,7 @@ void MissionTest::obey(const MotionSetpoint& msg) {
         --lost_commands;
         return;
     }
-    if (killed_ || !armed_ || rejects || course->time < silent_until_) {
+    if (killed_ || rejects || course->time < silent_until_) {
         rejected_id_ = msg.id;
         return;
     }
@@ -620,6 +607,7 @@ void MissionTest::speak() {
         (void)!rcl_set_ros_time_override(clock.get_clock_handle(), silent.contains("/clock") ? 0 : time_ns_);
     }
     const Hull& hull = course->hull;
+    const double side = course->scenario.mirrored ? -1.0 : 1.0;
     if (course->time >= silent_until_) {
         if (silent_until_ > 0.0) {
             silent_until_ = 0.0;
@@ -627,17 +615,14 @@ void MissionTest::speak() {
         }
         Error error = hull.control_error();
         const Place off = to_frame({0.0, 0.0, origin_.yaw}, {error.pos_error[0], error.pos_error[1]});
-        const double side = course->scenario.mirrored ? -1.0 : 1.0;
         error.header.stamp = now;
         error.pos_error = {off.x, side * off.y, error.pos_error[2]};
         error.att_error[2] *= side;
         error.rejected_id = rejected_id_;
-        if (!silent.contains("control/error")) {
-            ros_->control_error->publish(error);
-        }
+        say(ros_->control_error, error);
         ControllerStatus control;
         control.killed = killed_;
-        control.armed = armed_;
+        control.armed = !killed_;
         control.failsafe = failsafe;
         control.let_go = let_go_;
         control.command_id = error.command_id;
@@ -646,15 +631,15 @@ void MissionTest::speak() {
             ros_->control_status->publish(control);
         }
     }
-    nav_msgs::msg::Odometry odometry = hull.odometry();
-    const Place at = course_to_mission(hull.estimate);
+    nav_msgs::msg::Odometry odometry;
     odometry.header.stamp = now;
-    odometry.pose.pose = make_prop("", at).pose.pose;
-    odometry.twist.twist.linear.y *= course->scenario.mirrored ? -1.0 : 1.0;
-    odometry.twist.twist.angular.z *= course->scenario.mirrored ? -1.0 : 1.0;
-    if (!silent.contains("odometry/filtered")) {
-        ros_->odometry->publish(odometry);
-    }
+    odometry.header.frame_id = "marlin_v3/odom";
+    odometry.child_frame_id = "marlin_v3/base_link";
+    odometry.pose.pose = make_prop("", course_to_mission(hull.estimate)).pose.pose;
+    odometry.twist.twist = hull.twist();
+    odometry.twist.twist.linear.y *= side;
+    odometry.twist.twist.angular.z *= side;
+    say(ros_->odometry, odometry);
 
     if (course->seen) {
         last_seen_ = props_said.value_or(*course->seen);
@@ -671,7 +656,7 @@ void MissionTest::speak() {
     }
 }
 
-// From the odom of the release to that of now, mirrored if the course is; mission_to_course() is the inverse.
+// From the odom of the release to that of now.
 Place MissionTest::course_to_mission(const Place& place) const {
     const Place now = to_frame(origin_, place);
     return course->scenario.mirrored ? Place{now.x, -now.y, -now.yaw, now.z} : now;
@@ -711,7 +696,7 @@ bool MissionTest::is_broken() const {
 }
 
 void MissionTest::check_command(const MotionSetpoint& msg) {
-    ASSERT_FALSE(run_is_over_) << "it commands the vehicle of the next run";
+    ASSERT_FALSE(killed_) << "it commands the vehicle of the next run";
     ASSERT_GT(msg.id, commands.empty() ? 0 : commands.back().id);
     ASSERT_EQ(msg.mode[0], msg.mode[1]) << "x and y go together";
     for (std::size_t axis = 0; axis < 6; ++axis) {
@@ -736,7 +721,7 @@ void MissionTest::check_command(const MotionSetpoint& msg) {
 }
 
 void MissionTest::check_shot(const std::string& payload) {
-    ASSERT_FALSE(run_is_over_) << payload << " is let go in the next run";
+    ASSERT_FALSE(killed_) << payload << " is let go in the next run";
     ASSERT_FALSE(spent_.contains(payload)) << payload << " is let go twice";
     ASSERT_TRUE(payload.ends_with('0') || spent_.contains(payload.substr(0, payload.size() - 1) + "0"))
         << "one servo serves both, and passes the first on its way to the second";
@@ -744,10 +729,8 @@ void MissionTest::check_shot(const std::string& payload) {
         return;
     }
     const Hull& hull = course->hull;
-    const auto tool = std::ranges::find(
-        TOOLS, payload.starts_with("torpedo") ? payload + "_link" : "dropper_" + payload.substr(7) + "_link",
-        [](const Tool& each) { return std::string(each.name); });
-    const Place from = from_frame(hull.estimate, {tool->x, tool->y, 0.0, tool->z});
+    const std::string tool = payload.starts_with("torpedo") ? payload : "dropper_" + payload.substr(7);
+    const Place from = from_frame(hull.estimate, TOOLS.at(tool + "_link"));
     const double half_board = game_number("props.torpedo_board.size") / 2.0;
     double off = NEVER;  // [m]
     for (const Prop& prop : last_seen_) {

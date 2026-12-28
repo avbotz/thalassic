@@ -4,7 +4,6 @@
 #include <cmath>
 #include <sstream>
 #include <stdexcept>
-#include <utility>
 
 namespace {
 
@@ -92,16 +91,12 @@ const std::vector<Layout> LAYOUTS = {
 };
 
 Layout layout_of(const Scenario& scenario) {
-    if (scenario.layout == ACROSS.name) {
-        Layout across = ACROSS;
-        across.gate = scenario.gate.value_or(across.gate);
-        return across;
-    }
+    const bool is_across = scenario.layout == ACROSS.name;
     const auto found = std::ranges::find(LAYOUTS, scenario.layout, &Layout::name);
-    if (found == LAYOUTS.end()) {
+    if (!is_across && found == LAYOUTS.end()) {
         throw std::invalid_argument("there is no layout " + scenario.layout);
     }
-    Layout layout = *found;
+    Layout layout = is_across ? ACROSS : *found;
     layout.gate = scenario.gate.value_or(layout.gate);
     return layout;
 }
@@ -118,7 +113,7 @@ Scenario pool(const unsigned seed) {
     scenario.map_error = 0.0;
     scenario.moved = 0.5;
     scenario.moved_up = scenario.moved_yaw = 0.15;
-    // Per look, which is 1.6 frames of the front camera; each of the four pictures on the gate or the board counts.
+    // Per look
     scenario.recall = {{"", 0.03},        {"gate", 0.15},  {"panel", 0.12}, {"torpedo_board", 0.24},
                        {"opening_", 0.5}, {"print", 0.12}, {"bin_", 0.06}};
     scenario.drift = 0.0;
@@ -162,7 +157,6 @@ Scenario scenario_of(const std::string& words) {
     static const std::map<std::string, double Place::*> gate = {
         {"gate_x", &Place::x}, {"gate_y", &Place::y}, {"gate_yaw", &Place::yaw}};
 
-    // pool= goes first wherever it stands, as other words change what it sets.
     const std::size_t errors = words.find("pool=");
     Scenario s = errors == std::string::npos ? Scenario{} : pool(std::stoul(words.substr(errors + 5)));
     std::map<std::string, double> gate_words;

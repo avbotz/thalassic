@@ -4,7 +4,6 @@
 #include <cmath>
 #include <iterator>
 #include <string>
-#include <utility>
 
 namespace sub_mission {
 
@@ -34,8 +33,8 @@ struct Place {
 
 struct Spread {
     double xx, yy, xy;  // [m²]
-    // m, one sigma to the left, given how far on the gate is.
-    double besides() const { return std::sqrt(std::max(yy - xy * xy / xx, LEAST_VARIANCE)); }
+    // [m]
+    double sideways_sigma() const { return std::sqrt(std::max(yy - xy * xy / xx, LEAST_VARIANCE)); }
 };
 
 Spread spread_of(const Prop& gate, const double yaw) {
@@ -58,12 +57,12 @@ std::vector<Point> from_gate(const Pose& gate, const std::vector<Point>& points)
 }
 
 std::vector<Pole> poles_around(const Pose& gate, const Surroundings& surroundings) {
-    constexpr double MAPPED = 0.4;  // m, one sigma between two props of the course map
+    constexpr double MAPPED = 0.4;  // [m]
     std::vector<Pole> poles;
     for (const Solid& solid : surroundings.solids()) {
         for (const std::string& name : surroundings.prop_names()) {
             const Prop* known = matches(solid.prop, name) ? surroundings.prop(name) : nullptr;
-            const bool divider = name == "gate" && solid.left == 0.0;  // the vehicle goes under it
+            const bool divider = name == "gate" && solid.left == 0.0;
             if (known == nullptr || divider) {
                 continue;
             }
@@ -101,7 +100,7 @@ std::vector<Bump> bumps_on(const std::vector<Point>& way, const std::vector<Poin
     return bumps;
 }
 
-// If the gate stands `off` [m] from its estimate, with legs `leg` [m] to either side.
+// `off`, `leg` [m]
 double likelihood(const Bump& bump, const std::vector<Pole>& poles, const Point& off, const double leg) {
     constexpr double UNEXPLAINED = 0.1;
     const double length = std::max(distance(bump.from, bump.at), 0.01);
@@ -182,7 +181,7 @@ LaneGuess guess_lane(const Prop& gate, const Surroundings& surroundings, const d
         const double further = i * std::sqrt(spread.xx);
         const std::vector<double> passes = passes_at(way, further);
         for (double j = -2.95; j < 3.0; j += 0.1) {
-            const double aside = spread.xy / spread.xx * further + j * spread.besides();
+            const double aside = spread.xy / spread.xx * further + j * spread.sideways_sigma();
             double weight = std::exp(-(i * i + j * j) / 2.0);
             for (const Bump& bump : bumps) {
                 weight *= likelihood(bump, poles, {further, aside}, leg);

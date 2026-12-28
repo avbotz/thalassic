@@ -1,20 +1,20 @@
 #pragma once
 
-// The vehicle as sub_control moves it among the props, and as the EKF estimates it.
-
 #include <array>
 #include <cstdint>
 #include <map>
-#include <optional>
 #include <string>
 
-#include <nav_msgs/msg/odometry.hpp>
+#include <geometry_msgs/msg/twist.hpp>
 #include <sub_control_interfaces/msg/error.hpp>
 #include <sub_control_interfaces/msg/motion_setpoint.hpp>
 
 #include "scenario.hpp"
 
 using sub_control_interfaces::msg::MotionSetpoint;
+
+// on base_link
+extern const std::map<std::string, Place> TOOLS;
 
 class Hull {
    public:
@@ -32,7 +32,7 @@ class Hull {
     void obey(const MotionSetpoint& msg);
     void hold();
     void let_go();
-    nav_msgs::msg::Odometry odometry() const;
+    geometry_msgs::msg::Twist twist() const;  // in the body
     sub_control_interfaces::msg::Error control_error() const;
 
     void step(double time);
@@ -60,14 +60,13 @@ class Hull {
     void give_way(const Place& before);
     bool touches(double x, double y, double radius) const;
     bool touches_wall() const;
-    bool touches_table(const Place& table) const;
     bool among_crates() const;
 
     const Scenario& scenario_;
     const Props& props_;
     const Place gate_;
 
-    // By the last command: x, y, z, roll, pitch, yaw.
+    // x, y, z, roll, pitch, yaw
     std::uint64_t command_id_ = 0;
     std::array<std::uint8_t, 6> mode_{};
     std::array<double, 6> speed_{};

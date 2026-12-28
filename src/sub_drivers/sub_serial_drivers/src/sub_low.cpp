@@ -15,6 +15,9 @@
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <diagnostic_updater/update_functions.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
+#include <sub_driver_interfaces/srv/launch_torpedo.hpp>
+#include <sub_driver_interfaces/srv/set_dropper.hpp>
+#include <sub_driver_interfaces/srv/set_grabber.hpp>
 
 using namespace std::chrono_literals;
 
@@ -26,7 +29,6 @@ using diagnostic_msgs::msg::DiagnosticStatus;
 using sub_driver_interfaces::srv::LaunchTorpedo;
 using sub_driver_interfaces::srv::SetDropper;
 using sub_driver_interfaces::srv::SetGrabber;
-using RequestHeader = std::shared_ptr<rmw_request_id_t>;
 
 constexpr int TORPEDOES = 2;
 constexpr int DROPPERS = 2;
@@ -49,16 +51,6 @@ std::filesystem::path memory_path(std::string device) {
     return std::format("/dev/shm/sub_low{}.{}", device, getuid());
 }
 
-template <class Service>
-auto respond_to(const std::shared_ptr<rclcpp::Service<Service>>& service, const RequestHeader& header) {
-    return [service, header](bool success, const std::string& message) {
-        typename Service::Response response;
-        response.success = success;
-        response.message = message;
-        service->send_response(*header, response);
-    };
-}
-
 bool all_zero(const std::array<double, maritime::NUM_THRUSTERS>& command) {
     return std::ranges::all_of(command, [](double c) { return c == 0.0; });
 }
@@ -69,29 +61,27 @@ SubLow::SubLow(const rclcpp::NodeOptions& options)
     : SerialNode("sub_low", options, '\0'),
       params_(sub_low::ParamListener(get_node_parameters_interface(), get_logger()).get_params()),
       memory_(memory_path(get_parameter("device").as_string())),
-      depth_publisher_(*this, {params_.depth_frame_id, params_.depth_child_frame_id, params_.depth_sensor_position,
-                               params_.depth_z_variance}) {
+      depth_publisher_(*this) {
     recall();
     kill_pub_ = create_publisher<std_msgs::msg::Bool>("kill_switch", rclcpp::QoS(1).transient_local());
     thruster_sub_ = create_subscription<sub_control_interfaces::msg::ThrusterCommand>(
         "control/thrusters", rclcpp::QoS(1).best_effort(),
         [this](const sub_control_interfaces::msg::ThrusterCommand& msg) { thrusters_callback(msg); });
-    launch_torpedo_srv_ = create_service<LaunchTorpedo>(
-        "launch_torpedo", [this](const rclcpp::Service<LaunchTorpedo>::SharedPtr service, const RequestHeader header,
-                                 const LaunchTorpedo::Request::SharedPtr request) {
-            actuate(maritime::TORPEDO, "torpedo", request->torpedo_id, request->open, respond_to(service, header));
-        });
-    set_dropper_srv_ = create_service<SetDropper>(
-        "set_dropper", [this](const rclcpp::Service<SetDropper>::SharedPtr service, const RequestHeader header,
-                              const SetDropper::Request::SharedPtr request) {
-            actuate(maritime::DROPPER, "dropper", request->dropper_id, request->open, respond_to(service, header));
-        });
-    set_grabber_srv_ = create_service<SetGrabber>(
-        "set_grabber", [this](const rclcpp::Service<SetGrabber>::SharedPtr service, const RequestHeader header,
-                              const SetGrabber::Request::SharedPtr request) {
-            move_servo(maritime::grabber_frame(request->open), request->open ? "grabber opened" : "grabber closed",
-                       respond_to(service, header));
-        });
+    services_ = {
+        serve<LaunchTorpedo>(*this, "launch_torpedo",
+                             [this](const LaunchTorpedo::Request& request, const Answer& answer) {
+                                 actuate(maritime::TORPEDO, "torpedo", request.torpedo_id, request.open, answer);
+                             }),
+        serve<SetDropper>(*this, "set_dropper",
+                          [this](const SetDropper::Request& request, const Answer& answer) {
+                              actuate(maritime::DROPPER, "dropper", request.dropper_id, request.open, answer);
+                          }),
+        serve<SetGrabber>(*this, "set_grabber",
+                          [this](const SetGrabber::Request& request, const Answer& answer) {
+                              move_servo(maritime::grabber_frame(request.open),
+                                         request.open ? "grabber opened" : "grabber closed", answer);
+                          }),
+    };
     answer_timer_ = create_wall_timer(50ms, [this]() { answer_moved(); });
 
     diagnostics_->setHardwareID("maritime");
@@ -154,19 +144,18 @@ bool SubLow::handle_record(std::string_view record) {
 }
 
 void SubLow::handle_state(const maritime::State& state) {
+    const bool new_protocol = std::exchange(board_protocol_, state.protocol) != state.protocol;
     if (state.protocol != maritime::PROTOCOL) {
-        if (state.protocol != board_protocol_) {
+        if (new_protocol) {
             RCLCPP_ERROR(get_logger(),
                          "the board speaks protocol %d, not %d: flash maritime, or the thrusters will not move",
                          state.protocol, maritime::PROTOCOL);
         }
-        board_protocol_ = state.protocol;
         return;
     }
-    board_protocol_ = state.protocol;
     follow_board(state);
     if (state.depth) {
-        publish_depth(state);  // first, as whoever hears of a release goes by this depth
+        publish_depth(state);
     }
     publish_kill_switch();
     tend_tubes(state);

@@ -1,8 +1,5 @@
 #pragma once
 
-// The real MissionNode over a simulated course; the test plays sub_control, the EKF, sub_vision and the crew.
-// All take turns, a tick at a time in simulated time, so that every run is the same.
-
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -41,7 +38,7 @@ constexpr auto NAME = [](const auto& info) { return std::string(info.param.name)
 
 class MissionTest : public ::testing::Test {
    public:
-    static constexpr double DT = Hull::DT;  // s, a tick
+    static constexpr double DT = Hull::DT;  // [s]
     static std::map<std::string, double> sizes();
 
     MissionTest();
@@ -50,24 +47,23 @@ class MissionTest : public ::testing::Test {
     static std::string node_models();
 
     const Referee& fly(const Scenario& scenario);
-    // `tree` is its nodes; true if it succeeds. The vehicle starts 1 m deep.
     bool run(const std::string& tree, Scenario scenario = {});
 
     void start(const Scenario& scenario);
     void release();
+    void set_off(const Scenario& scenario);
     bool tick();
     void pass(double seconds);
     bool until(const std::function<bool()>& done, double limit = 60.0);
 
     void kill();
     void reset_pose(bool new_run = false);
-    // The vehicle floats up, and sub_control comes back holding where it is.
     void lose_sub_control(double seconds);
     void crash();
     void replace();
+    void die(double seconds = 0.0);
     void restart_vision();
     void interrupt();
-    // If not `heard`, only sub_control gets it.
     void command(MotionSetpoint msg, bool heard = true);
     rcl_interfaces::msg::SetParametersResult set(const std::vector<rclcpp::Parameter>& parameters);
     rclcpp::Parameter parameter(const std::string& name) const;
@@ -100,6 +96,7 @@ class MissionTest : public ::testing::Test {
    private:
     void note(const std::string& event);
     void hear();
+    void say(const auto& publisher, const auto& msg);
     void say_killed();
     void launch();
     void end_process();
@@ -123,7 +120,6 @@ class MissionTest : public ::testing::Test {
     std::vector<std::pair<double, std::function<void()>>> answers_;
 
     bool killed_ = true;
-    bool armed_ = false;
     bool let_go_ = true;
     std::uint64_t rejected_id_ = 0;
     std::uint32_t resets_ = 0;
@@ -132,7 +128,6 @@ class MissionTest : public ::testing::Test {
     Place origin_;
 
     int failures_before_ = 0;
-    bool run_is_over_ = false;
     bool ended_ = false;
     double run_time_ = 0.0;  // [s]
     bool surfacing_ = false;

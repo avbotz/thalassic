@@ -15,7 +15,7 @@
 
 namespace sub_serial_drivers {
 
-// UART user manual V1.7. A line is "<timestamp>, <sensor ID>, <values>...", at 115200 baud.
+// UART user manual V1.7. A line is "<timestamp>, <sensor ID>, <values>...".
 namespace naviguider {
 
 // Virtual sensors (Table 4-2)
@@ -25,10 +25,10 @@ constexpr int GAME_ROTATION_VECTOR = 15;  // x, y, z, w by accelerometer and gyr
 constexpr int GYRO_RATE = 100;        // [Hz]
 constexpr int ORIENTATION_RATE = 50;  // [Hz]
 
-constexpr double MAX_ORIENTATION_AGE = 0.2;         // [s]
-constexpr double ACCURACY_MEDIUM = 2.0;             // of the gyro, from 0 to 3
-constexpr double MAX_QUATERNION_NORM_ERROR = 0.01;  // or the line has lost digits
-constexpr double MAX_RATE = 35.0;                   // [rad/s]
+constexpr double MAX_ORIENTATION_AGE = 0.2;  // [s]
+constexpr double ACCURACY_MEDIUM = 2.0;      // from 0 to 3
+constexpr double MAX_QUATERNION_NORM_ERROR = 0.01;
+constexpr double MAX_RATE = 35.0;  // [rad/s]
 constexpr double TICKS_PER_SECOND = 32000.0;
 
 // Roll, pitch, yaw [rad^2], measured still on the bench.
@@ -53,7 +53,6 @@ struct Sample {
     int sensor;
     double ticks;
     std::array<double, 5> values;
-    double accuracy;
 };
 
 std::optional<Sample> parse_line(std::string_view line);
@@ -61,8 +60,6 @@ bool restarted(double before, double after, double out_of_touch);
 
 }
 
-// PNI's NaviGuider as imu/data (ENU). An orientation goes out only once, so that the EKF takes it once.
-// The module has no compass: after a restart its heading is turned to carry on from the last one.
 class NaviGuiderImu : public SerialNode {
    public:
     explicit NaviGuiderImu(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());

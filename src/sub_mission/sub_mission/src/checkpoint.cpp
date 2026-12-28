@@ -45,10 +45,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(RunRecord, started, crashes, pose_resets, has
                                    spent, bumps, way, blackboard)
 
 void Checkpoint::save(const std::filesystem::path& file) const {
-    nlohmann::json json = {{"next", next}, {"release", release}, {"run", nullptr}};
-    if (run) {
-        json["run"] = *run;
-    }
+    const nlohmann::json json = {{"next", next}, {"release", release}, {"run", run}};
     const std::filesystem::path partial = file.string() + ".tmp";
     std::ofstream stream;
     stream.exceptions(std::ios::failbit | std::ios::badbit);

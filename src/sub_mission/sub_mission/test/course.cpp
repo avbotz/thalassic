@@ -149,10 +149,8 @@ void Course::step() {
 
     seen.reset();
     constexpr int LOOK = static_cast<int>(Vision::LOOK / Hull::DT + 0.5);
-    if (++steps_ % LOOK != 0) {
-        return;
-    }
-    if (!(time > scenario.dark_from && time < scenario.dark_to)) {
+    const bool dark = time > scenario.dark_from && time < scenario.dark_to;
+    if (++steps_ % LOOK == 0 && !dark) {
         seen = vision.look(time);
     }
 }

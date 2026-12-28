@@ -26,7 +26,6 @@ constexpr double MIN_FACING_DISTANCE = 1.0;      // [m]
 constexpr auto RESTS_FOR = 500ms;
 constexpr auto DVL_WAIT = 8s;
 
-// Unset axes keep their targets, x and y along the frame. Failed or halted, it holds.
 class Move : public MissionAction<BT::StatefulActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -235,7 +234,6 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         if ((there && settle_ == 0ms) || has_come_to_rest(there)) {
             return BT::NodeStatus::SUCCESS;
         }
-        // Until a command is taken up, the errors are the last one's.
         if (progress != Vehicle::Progress::PENDING) {
             approach_.measure(vehicle_, axes_, tolerance_, speed_);
         }
@@ -245,7 +243,6 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         return now < deadline_ ? BT::NodeStatus::RUNNING : give_up("timed out");
     }
 
-    // The errors are guesses: neither arrived nor stuck.
     BT::NodeStatus wait_for_measurement(const MissionClock::duration elapsed) {
         unmeasured_ += elapsed;
         deadline_ += elapsed;
@@ -282,7 +279,7 @@ class Move : public MissionAction<BT::StatefulActionNode> {
         return BT::NodeStatus::RUNNING;
     }
 
-    // m from the move's y, z to where the tool's x axis meets the frame's x = 0 plane.
+    // [m]
     double aim_error() const {
         const Pose& pose = vehicle_.measured();
         tf2::Quaternion attitude;
@@ -321,9 +318,8 @@ class Move : public MissionAction<BT::StatefulActionNode> {
     }
 
     BT::NodeStatus fail(const std::string& why) {
-        RCLCPP_ERROR(logger(), "%s: %s.", name().c_str(), why.c_str());
         vehicle_.hold(axes_);
-        return BT::NodeStatus::FAILURE;
+        return refuse(why);
     }
 
     std::string where_;
@@ -341,11 +337,11 @@ class Move : public MissionAction<BT::StatefulActionNode> {
     bool blind_ = false;
     bool optional_ = false;
     MissionClock::duration settle_{};
-    MissionClock::duration timeout_{};  // 0: scaled with the move
+    MissionClock::duration timeout_{};
 
     Axes axes_{};
     TargetFrame frame_;
-    tf2::Transform mount_;  // the tool's, in base_link
+    tf2::Transform mount_;  // in base_link
     Detour detour_{vehicle_, surroundings_};
     Approach approach_;
     Retreat retreat_{vehicle_};

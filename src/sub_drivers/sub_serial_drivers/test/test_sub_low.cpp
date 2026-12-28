@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
-#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
@@ -78,7 +77,6 @@ std::string framed(const std::string& body) { return '\0' + maritime::cobs_encod
 
 }
 
-// The protocol, against Wikipedia's examples of COBS and the firmware's own description of its frames.
 TEST(Wire, FramesAreWhatTheBoardExpects) {
     std::string ascending;
     for (int byte = 1; byte <= 0xFE; ++byte) {
@@ -135,7 +133,6 @@ class SubLowTest : public ::testing::Test {
         }));
     }
 
-    // The driver drops what comes for SETTLE_TIME after connecting, then the first record, as the end of one cut off.
     void settle() {
         std::this_thread::sleep_for(sub_serial_drivers::SETTLE_TIME + 50ms);
         board.send("\0"s);
@@ -208,14 +205,16 @@ class SubLowTest : public ::testing::Test {
     }
 
     template <class Service>
-    auto call(const std::shared_ptr<rclcpp::Client<Service>>& client, const typename Service::Request& request) {
-        return client->async_send_request(std::make_shared<typename Service::Request>(request)).future.share();
+    std::shared_future<bool> call(const std::shared_ptr<rclcpp::Client<Service>>& client,
+                                  const typename Service::Request& request) {
+        auto response = client->async_send_request(std::make_shared<typename Service::Request>(request)).future.share();
+        return std::async(std::launch::deferred, [response]() { return response.get()->success; }).share();
     }
-    auto launch(std::uint8_t id, bool open = true) {
-        LaunchTorpedo::Request request;
-        request.torpedo_id = id;
-        request.open = open;
-        return call(torpedoes, request);
+    std::shared_future<bool> launch(std::uint8_t id, bool open = true) {
+        return call(torpedoes, LaunchTorpedo::Request().set__torpedo_id(id).set__open(open));
+    }
+    std::shared_future<bool> drop(std::uint8_t id, bool open) {
+        return call(droppers, SetDropper::Request().set__dropper_id(id).set__open(open));
     }
 
     static std::string record(const std::string& frame) { return frame.substr(1, frame.size() - 2); }
@@ -238,11 +237,10 @@ class SubLowTest : public ::testing::Test {
     Inbox<double> heights;
 };
 
-// Somebody may be at the propellers after a kill, and after a silence of 3 s that may have hidden one.
 struct Rule {
     bool killed{false};
-    bool unsure{false};   // a kill may have gone by unheard; only the next one ends that
-    bool answered{true};  // sub_control has said stop since the kill began: it knows of it
+    bool unsure{false};
+    bool answered{true};
     bool in_touch{false};
 
     void heard(bool board_killed, std::uint32_t silence_ms) {
@@ -299,7 +297,6 @@ TEST_F(SubLowTest, AfterTheLinkWasGoneOnlyTheBoardCanAllowThrustAgain) {
         board.send(framed(state_body(KILLED, 0.0, uptime)));
         settle();
         EXPECT_FALSE(thrusts());
-        // The second time it has reset itself 2 s ago and carries on, which it would not had it been killed since.
         uptime_ms = uptime;
         EXPECT_FALSE(state(ESC_INIT));
         EXPECT_TRUE(thrusts());
@@ -313,7 +310,7 @@ TEST_F(SubLowTest, ABoardOfAnotherProtocolGetsNoThrustAndSaysNothingToAnybody) {
     const size_t before = kills.size();
     board.send(framed(state_body(RELEASED, 0.0, uptime_ms += 100, 3)));
     EXPECT_TRUE(eventually([this]() { return !thrusts(); }));
-    EXPECT_FALSE(launch(0).get()->success);
+    EXPECT_FALSE(launch(0).get());
     EXPECT_EQ(kills.size(), before);
 }
 
@@ -335,13 +332,13 @@ TEST_F(SubLowTest, NothingElseOnTheWireIsTakenForAState) {
     for (int k = 0; k < 200; ++k) {
         const size_t cut = std::uniform_int_distribution<size_t>(0, whole.size() - 1)(random);
         const std::vector<std::string> noise = {
-            framed(whole.substr(0, cut)),                               // too short
-            framed(whole + "x"),                                        // too long
-            framed("\x82"s + whole.substr(1)),                          // of another kind
-            '\0' + maritime::cobs_encode(whole).substr(0, cut) + '\0',  // cut off
+            framed(whole.substr(0, cut)),
+            framed(whole + "x"),
+            framed("\x82"s + whole.substr(1)),
+            '\0' + maritime::cobs_encode(whole).substr(0, cut) + '\0',
             "[00:00:01.000] <err> main: "s + std::string(3 * cut, 'x') + '\0',
             std::string(cut, '\0'),
-            std::string(600, 'y') + '\0',  // longer than any
+            std::string(600, 'y') + '\0',
         };
         wire += noise[k % noise.size()];
         sent.push_back(-0.01 * (k + 1));
@@ -375,7 +372,6 @@ TEST_F(SubLowTest, DepthIsThatOfTheVehicleAtAnyAttitude) {
         const double norm = std::hypot(std::hypot(q[0], q[1]), std::hypot(q[2], q[3]));
         std::ranges::transform(q, q.begin(), [&](double v) { return v / norm; });
         const auto& [w, x, y, z] = q;
-        // v + 2 u x (u x v + w v), of which z
         const std::array<double, 3> t{y * sensor[2] - z * sensor[1] + w * sensor[0],
                                       z * sensor[0] - x * sensor[2] + w * sensor[1],
                                       x * sensor[1] - y * sensor[0] + w * sensor[2]};
@@ -392,22 +388,19 @@ TEST_F(SubLowTest, DepthIsThatOfTheVehicleAtAnyAttitude) {
     EXPECT_TRUE(eventually([&]() { return std::abs(height(RELEASED, {1.0}) - level) < 1e-5; }, 2s));
 }
 
-// The board counts from where it was when it started, or was released, even if that was under water.
+// The board counts from where it was when it started, or was released.
 TEST_F(SubLowTest, DepthIsFromTheSurfaceWhereverTheBoardHasItsZero) {
     ASSERT_NO_FATAL_FAILURE(start());
     height(RELEASED, {1.2});
-    // It restarts and carries on, or was killed meanwhile: it has kept its zero.
     uptime_ms = 0;
     EXPECT_NEAR(height(ESC_INIT, {0.4}), -0.4, 1e-6);
     height(RELEASED, {0.8, 1.2});
     uptime_ms = 0;
     EXPECT_NEAR(height(KILLED, {1.1}), -1.1, 1e-6);
     height(KILLED, {1.1});
-    // It takes a new one 1.1 m down, and rises.
     uptime_ms = 0;
     EXPECT_NEAR(height(KILLED, {-0.2}), -0.9, 1e-6);
     EXPECT_NEAR(height(KILLED, {-0.3}), -0.8, 1e-6);
-    // The release there gives it another, 0.8 m down; one at the surface puts it right.
     EXPECT_NEAR(height(RELEASED, {0.0}), -0.8, 1e-6);
     height(RELEASED, {-0.2, -0.4, -0.6, -0.8});
     height(KILLED | ESC_INIT, {-0.8});
@@ -417,45 +410,22 @@ TEST_F(SubLowTest, DepthIsFromTheSurfaceWhereverTheBoardHasItsZero) {
 TEST_F(SubLowTest, EachServoIsMovedAsAskedAndSaysSoOnceItHas) {
     ASSERT_NO_FATAL_FAILURE(start());
     state(RELEASED);
-    struct Move {
-        std::function<std::shared_future<bool>()> ask;
-        std::string expected;
-    };
-    const auto torpedo = [this](std::uint8_t id, bool open) {
-        return std::async(std::launch::deferred, [answer = launch(id, open)]() { return answer.get()->success; })
-            .share();
-    };
-    const auto dropper = [this](std::uint8_t id, bool open) {
-        SetDropper::Request request;
-        request.dropper_id = id;
-        request.open = open;
-        return std::async(std::launch::deferred, [answer = call(droppers, request)]() { return answer.get()->success; })
-            .share();
-    };
-    const auto grab = [this](bool open) {
-        SetGrabber::Request request;
-        request.open = open;
-        return std::async(std::launch::deferred, [answer = call(grabber, request)]() { return answer.get()->success; })
-            .share();
-    };
-    const std::vector<Move> moves = {
-        {[&]() { return torpedo(0, true); }, servo(maritime::TORPEDO, 0, 1)},
-        {[&]() { return dropper(0, true); }, servo(maritime::DROPPER, 0, 1)},
-        {[&]() { return dropper(1, false); }, servo(maritime::DROPPER, 1, 0)},
-        {[&]() { return grab(true); }, record(maritime::grabber_frame(true))},
+    std::vector<std::shared_future<bool>> answers;
+    const auto moves = [&](const std::shared_future<bool>& answer, const std::string& expected) {
+        answers.push_back(answer);
+        EXPECT_TRUE(board.wait_for(expected));
     };
     const auto began = std::chrono::steady_clock::now();
-    std::vector<std::shared_future<bool>> answers;
-    for (const Move& move : moves) {
-        answers.push_back(move.ask());
-        EXPECT_TRUE(board.wait_for(move.expected));
-    }
+    moves(launch(0), servo(maritime::TORPEDO, 0, 1));
+    moves(drop(0, true), servo(maritime::DROPPER, 0, 1));
+    moves(drop(1, false), servo(maritime::DROPPER, 1, 0));
+    moves(call(grabber, SetGrabber::Request().set__open(true)), record(maritime::grabber_frame(true)));
     for (const auto& answer : answers) {
         EXPECT_TRUE(answer.get());
     }
     EXPECT_GT(std::chrono::steady_clock::now() - began, 900ms) << "it cannot have moved yet";
-    EXPECT_FALSE(torpedo(2, true).get());
-    EXPECT_FALSE(dropper(2, true).get());
+    EXPECT_FALSE(launch(2).get());
+    EXPECT_FALSE(drop(2, true).get());
 }
 
 TEST_F(SubLowTest, AServoThatAKillOrABrokenLinkStopsIsNoSuccess) {
@@ -464,7 +434,7 @@ TEST_F(SubLowTest, AServoThatAKillOrABrokenLinkStopsIsNoSuccess) {
     auto answer = launch(0);
     ASSERT_TRUE(board.wait_for(servo(maritime::TORPEDO, 0, 1)));
     EXPECT_TRUE(state(KILLED));
-    EXPECT_FALSE(answer.get()->success);
+    EXPECT_FALSE(answer.get());
     EXPECT_TRUE(board.wait_for(servo(maritime::TORPEDO, 0, 0)));
     EXPECT_TRUE(board.wait_for(servo(maritime::DROPPER, 0, 0)));
     board.clear();
@@ -474,7 +444,7 @@ TEST_F(SubLowTest, AServoThatAKillOrABrokenLinkStopsIsNoSuccess) {
     board.read_for(20ms);
     EXPECT_EQ(std::ranges::count(board.log(), servo(maritime::TORPEDO, 0, 0)), 0);
     board.unplug();
-    EXPECT_FALSE(answer.get()->success);
+    EXPECT_FALSE(answer.get());
 }
 
 // One servo serves both tubes, and passes tube 0 on its way to tube 1.
@@ -483,18 +453,18 @@ TEST_F(SubLowTest, Torpedo1DoesNotTakeTorpedo0WithIt) {
     state(KILLED);
     state(KILLED, 5000);
     state(RELEASED);
-    EXPECT_TRUE(launch(1).get()->success);
+    EXPECT_TRUE(launch(1).get());
     state(KILLED);
     state(KILLED, 10000);
     state(RELEASED);
     board.read_for(20ms);
     board.clear();
-    EXPECT_FALSE(launch(1).get()->success);
+    EXPECT_FALSE(launch(1).get());
     board.read_for(20ms);
     EXPECT_EQ(std::ranges::count(board.log(), servo(maritime::TORPEDO, 1, 1)), 0);
-    EXPECT_TRUE(launch(0).get()->success);
-    EXPECT_TRUE(launch(0, false).get()->success);
-    EXPECT_TRUE(launch(1).get()->success);
+    EXPECT_TRUE(launch(0).get());
+    EXPECT_TRUE(launch(0, false).get());
+    EXPECT_TRUE(launch(1).get());
 }
 
 TEST_F(SubLowTest, DiagnosticsSayWhatIsWrongWithTheBoard) {

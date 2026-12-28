@@ -7,7 +7,6 @@
 #include <cmath>
 #include <exception>
 #include <format>
-#include <stdexcept>
 #include <utility>
 
 #include "tf2/LinearMath/Quaternion.hpp"
@@ -28,7 +27,6 @@ constexpr auto TAKEOVER_PROPS = 2s;
 constexpr auto LET_GO_WAIT = 10s;
 constexpr const char* RELEASE = "the kill switch release";
 
-// The launch that respawns this process finds it again, another launch does not.
 std::filesystem::path checkpoint_in(const std::filesystem::path& directory, std::string space) {
     std::ranges::replace(space, '/', '_');
     return directory / std::format("sub_mission_{}{}.json", getppid(), space);
@@ -97,7 +95,7 @@ MissionNode::MissionNode(const std::filesystem::path& directory)
 }
 
 MissionNode::~MissionNode() {
-    mission_.report = [] {};  // a tree that is still running reports its end
+    mission_.report = [] {};
 }
 
 void MissionNode::subscribe() {
@@ -192,7 +190,6 @@ void MissionNode::on_control_status(const ControllerStatus& msg) {
                !std::exchange(has_moved_vehicle_, true)) {
         save();
     }
-    // Only sub_control may have heard a command to let go: resending ours would restart the propellers.
     let_go_by_others_ =
         let_go_by_others_ || (checkpoint_.run && has_moved_vehicle_ && msg.let_go && !mission_.vehicle.is_limp());
 }
@@ -333,7 +330,6 @@ void MissionNode::begin() {
     mission_.begin(run.parameters,
                    MissionClock::unpaused() - MissionClock::duration(now().nanoseconds() - run.started));
     try {
-        tree_.reset();  // Groot2's port has to be free for the next
         tree_.emplace(run.parameters, mission_);
     } catch (const std::exception& error) {
         RCLCPP_ERROR(get_logger(), "Mission '%s' does not load, nothing runs: %s", run.parameters.mission.c_str(),
@@ -411,7 +407,6 @@ void MissionNode::end(const std::uint8_t state) {
     for (const TaskRecord& task : mission_.tasks.records()) {
         RCLCPP_INFO(get_logger(), "  %-16s %-12s %5.0f s", task.name.c_str(), to_string(task.state), task.duration);
     }
-    // The officials' clock stops while the vehicle is fetched, and in practice starts anew.
     RCLCPP_INFO(get_logger(), "The run took %.0f of %.0f s: for another one in the same slot, set run_time.",
                 mission_.elapsed(), mission_.parameters().run_time);
     if (vehicle.is_surfacing() || let_go_by_others_) {
@@ -427,7 +422,6 @@ void MissionNode::end(const std::uint8_t state) {
 }
 
 void MissionNode::abandon() {
-    // Or this run's commands could start the next one's propellers.
     mission_.vehicle.fall_silent();
     if (phase_ == Phase::RUNNING) {
         end(MissionStatus::STOPPED);

@@ -3,9 +3,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
-#include <format>
-#include <functional>
 #include <random>
 #include <utility>
 
@@ -29,13 +26,7 @@ const Interruption INTERRUPTIONS[] = {
      8500.0},
     {"TheNextCommandIsLost", [](MissionTest& run) { run.lost_commands = 1; }, 9000.0},
     {"SubVisionStartsAgain", [](MissionTest& run) { run.restart_vision(); }, 9000.0},
-    {"TheMissionProcessDies",
-     [](MissionTest& run) {
-         run.crash();
-         run.pass(3.0);
-         run.replace();
-     },
-     8000.0, sub_mission::MissionNode::MAX_TAKEOVERS},
+    {"TheMissionProcessDies", [](MissionTest& run) { run.die(3.0); }, 8000.0, sub_mission::MissionNode::MAX_TAKEOVERS},
 };
 
 class Interruptions : public MissionTest, public ::testing::WithParamInterface<Interruption> {};
@@ -46,8 +37,7 @@ constexpr std::array MOMENTS = {15.0, 60.0, 100.0, 125.0, 150.0, 175.0, 205.0}; 
 
 TEST_P(Interruptions, CostNextToNothingWheneverTheyHappen) {
     for (std::size_t next = 0; next < MOMENTS.size();) {
-        start(scenario_of("drift=0"));
-        release();
+        set_off(scenario_of("drift=0"));
         for (std::size_t times = 0; times < GetParam().times && next < MOMENTS.size(); ++times, ++next) {
             ASSERT_TRUE(until([&] { return course->time >= MOMENTS[next]; }, MOMENTS[next]));
             GetParam().happen(*this);
@@ -64,8 +54,7 @@ TEST_F(MissionTest, AnyMixOfThemLeavesARunThatScores) {
     std::mt19937 random(7);
     for (int flight = 0; flight < 3; ++flight) {
         SCOPED_TRACE(flight);
-        start(scenario_of("drift=0 layout=" + LAYOUTS[2 * flight].name));
-        release();
+        set_off(scenario_of("drift=0 layout=" + LAYOUTS[2 * flight].name));
         while (tick() && !ended()) {
             if (std::uniform_real_distribution(0.0, 25.0)(random) < DT) {
                 INTERRUPTIONS[random() % std::size(INTERRUPTIONS)].happen(*this);
@@ -78,7 +67,6 @@ TEST_F(MissionTest, AnyMixOfThemLeavesARunThatScores) {
 }
 
 TEST_F(MissionTest, APoseResetTurnsTheDoubtAboutTheGateWithIt) {
-    // 0.8 m left of its middle, known to 5 cm that way and to 1.5 m along it: the left lane.
     Prop gate = make_prop("gate", {3.0, 0.0, 0.0, -0.2}, 0);
     gate.pose.covariance[0] = 1.5 * 1.5;
     gate.pose.covariance[7] = 0.05 * 0.05;
@@ -98,8 +86,7 @@ TEST_F(MissionTest, APoseResetTurnsTheDoubtAboutTheGateWithIt) {
 TEST_F(MissionTest, WhileSubControlIsGoneTheMissionWaitsAndNothingRunsOutButTheRun) {
     Scenario scenario = scenario_of("map=0 drift=0 unseen=ALL");
     scenario.mission = R"(<Move x="0.0" y="6.0" timeout_msec="20000"/>)";
-    start(scenario);
-    release();
+    set_off(scenario);
     pass(5.0);
     lose_sub_control(15.0);
     pass(1.0);
@@ -114,8 +101,7 @@ TEST_F(MissionTest, WhileSubControlIsGoneTheMissionWaitsAndNothingRunsOutButTheR
 }
 
 TEST_F(MissionTest, TheStatusSaysWhatIsWrong) {
-    start(scenario_of("mission=gate dvl_period=60 dvl_off=8 dark_from=8"));
-    release();
+    set_off(scenario_of("mission=gate dvl_period=60 dvl_off=8 dark_from=8"));
     pass(5.0);
     EXPECT_TRUE(warns("x and y are not measured (no DVL)"));
     EXPECT_FALSE(warns("vision/props"));
@@ -125,12 +111,10 @@ TEST_F(MissionTest, TheStatusSaysWhatIsWrong) {
 }
 
 TEST_F(MissionTest, AKillEndsTheRunWhateverItDoes) {
-    // check_command() fails if the mission says another word to the vehicle.
     bool is_released_at_once = false;
     for (const double moment : MOMENTS) {
         SCOPED_TRACE(moment);
-        start(scenario_of("drift=0"));
-        release();
+        set_off(scenario_of("drift=0"));
         pass(moment);
         kill();
         EXPECT_TRUE(ended());
@@ -148,8 +132,7 @@ TEST_F(MissionTest, AKillEndsTheRunWhateverItDoes) {
 TEST_F(MissionTest, InterruptedItStopsTheVehicleBeforeItGoes) {
     for (const double moment : {15.0, 60.0, 172.0}) {
         SCOPED_TRACE(moment);
-        start(scenario_of("drift=0"));
-        release();
+        set_off(scenario_of("drift=0"));
         pass(moment);
         const bool at_the_surface = course->hull.pose.z > course->scenario.ceiling;
         interrupt();
@@ -167,8 +150,7 @@ TEST_F(MissionTest, WhoeverLetsGoOfTheVehicleEndsTheRun) {
     held.mode[2] = MotionSetpoint::HOLD;
     for (const bool heard : {true, false}) {
         SCOPED_TRACE(heard);
-        start(scenario_of("drift=0"));
-        release();
+        set_off(scenario_of("drift=0"));
         pass(10.0);
         command(held);
         pass(1.0);
@@ -181,8 +163,7 @@ TEST_F(MissionTest, WhoeverLetsGoOfTheVehicleEndsTheRun) {
 }
 
 TEST_F(MissionTest, LettingGoIsSaidUntilSubControlHearsIt) {
-    start(scenario_of("mission=qualification"));
-    release();
+    set_off(scenario_of("mission=qualification"));
     ASSERT_TRUE(
         until([this] { return !commands.empty() && commands.back().mode[2] == MotionSetpoint::EFFORT; }, 200.0));
     pass(4.8);
@@ -214,8 +195,7 @@ INSTANTIATE_TEST_SUITE_P(Without, Beginnings,
 
 TEST_P(Beginnings, WaitAndSayWhatFor) {
     silent = {GetParam().topic};
-    start(scenario_of("mission=gate"));
-    release();
+    set_off(scenario_of("mission=gate"));
     pass(3.0);
     EXPECT_EQ(status.state, MissionStatus::WAITING);
     EXPECT_TRUE(warns(std::string("waiting for ") + GetParam().says)) << ::testing::PrintToString(status.warnings);
@@ -229,8 +209,7 @@ TEST_P(Beginnings, WaitAndSayWhatFor) {
 
 TEST_F(MissionTest, AKillBeforeTheRunBeganLeavesItToTheNextRelease) {
     silent = {"control/status"};
-    start(scenario_of("mission=gate"));
-    release();
+    set_off(scenario_of("mission=gate"));
     pass(4.0);
     kill();
     pass(3.0);
@@ -259,14 +238,11 @@ TEST_F(MissionTest, OneThatTakesOverDoesNothingTwiceAndGivesUpWhatBroughtTheLast
           <ForceSuccess><Task name="bins"><Task name="search"><Wait msec="60000"/></Task></Task></ForceSuccess>
           <Task name="home"><ScriptCondition code="@role == 'SEARCH' &amp;&amp; @home_x == 4.5"/></Task>
         </Sequence>)";
-    start(scenario);
-    release();
+    set_off(scenario);
     for (int deaths = 0; deaths < 2; ++deaths) {
         pass(5.0);
         EXPECT_EQ(status.task, "search");
-        crash();
-        pass(3.0);
-        replace();
+        die(3.0);
     }
     ASSERT_TRUE(until([this] { return ended(); }, 5.0));
     EXPECT_EQ(status.state, MissionStatus::SUCCEEDED);
@@ -280,8 +256,7 @@ TEST_F(MissionTest, OneThatTakesOverAfterAnotherReleaseBeginsAnew) {
     Scenario scenario = scenario_of("drift=0 unseen=ALL gate_x=3 gate_y=6");
     scenario.mission = R"(<Sequence><Task name="ahead"><Move frame="start" x="2.0" y="0.0" tolerance="0.05"/></Task>
                                     <Wait msec="60000"/></Sequence>)";
-    start(scenario);
-    release();
+    set_off(scenario);
     ASSERT_TRUE(until([this] { return task("ahead") == TaskStatus::SUCCEEDED; }));
     reset_pose();
     pass(1.0);

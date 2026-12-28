@@ -132,9 +132,11 @@ std::optional<Prop> Vision::possible_crate() const {
     return make_prop("maybe_bin", best->second.odom, best->second.times_seen, best->second.id);
 }
 
-// Turned and shifted to fit what was seen, and the start until the gate is, as sub_vision does.
 void Vision::lay_map(std::vector<Prop>& message) {
-    constexpr double YAW_SIGMA = 0.15;  // [rad]
+    constexpr double YAW_SIGMA = 0.15;     // [rad]
+    constexpr double GYRO_SIGMA = 1.7e-4;  // [rad/s]
+    constexpr double DVL_SCALE_SIGMA = 0.012;
+    constexpr double WANDER = 0.015;  // [m/√s]
     from_start_ += std::hypot(hull_.estimate.x, hull_.estimate.y) * LOOK;
     if (map_.empty() || !(known("gate") || scenario_.heading_known)) {
         return;
@@ -153,9 +155,9 @@ void Vision::lay_map(std::vector<Prop>& message) {
         }
     }
     if (!known("gate")) {
-        // As in sub_vision's drift.py: the gyro, the DVL and what comes and goes.
-        const double drifted = std::hypot(1.7e-4 * from_start_, 0.012 * std::hypot(hull_.estimate.x, hull_.estimate.y),
-                                          0.015 * std::sqrt(time_));
+        const double drifted =
+            std::hypot(GYRO_SIGMA * from_start_, DVL_SCALE_SIGMA * std::hypot(hull_.estimate.x, hull_.estimate.y),
+                       WANDER * std::sqrt(time_));
         anchors.push_back({{}, {0.0, 0.0, bearing_}, 1.0 / (map_variance + square(drifted)), 1.0 / square(YAW_SIGMA)});
     }
 
@@ -180,7 +182,6 @@ void Vision::lay_map(std::vector<Prop>& message) {
     }
     here.yaw = std::atan2(across, along);
 
-    // Props further off than the map admits to cast the same doubt on the rest.
     double misses = 0.0;
     int seen = 0;
     for (const auto& [name, on_map] : map_) {
@@ -271,7 +272,7 @@ std::string Vision::called(const std::string& name) const {
     return name.substr(0, name.size() - 1) + (name.ends_with('1') ? "2" : "1");
 }
 
-// m to a point in the front camera's view.
+// [m]
 std::optional<double> Vision::ahead(const Place& point) const {
     const Place at = to_frame(hull_.pose, point);
     const double x = at.x - 0.33, z = at.z - 0.166;
@@ -279,7 +280,7 @@ std::optional<double> Vision::ahead(const Place& point) const {
     return in_view ? std::optional(std::hypot(x, at.y, z)) : std::nullopt;
 }
 
-// m below the down camera, if in its view.
+// [m]
 std::optional<double> Vision::below(const Place& point) const {
     const Place at = to_frame(hull_.pose, point);
     const double depth = -(at.z + 0.12);
@@ -301,7 +302,6 @@ Place Vision::pictured(const Place& truth) const {
     return seen;
 }
 
-// A constant part of the distance, plus noise, which the track averages out.
 void Vision::measure(const std::string& name, const double distance, const double relative, const double turned) {
     Place seen = pictured(props_.at(name));
     Track& track = tracks_[name];
@@ -361,14 +361,10 @@ void Vision::look_ahead() {
             continue;
         }
         const double facing = std::cos(std::atan2(place.y - hull_.pose.y, place.x - hull_.pose.x) - place.yaw);
-        if (name.starts_with("slalom_") && *distance < scenario_.clarity * 5.5) {
-            if (recognized(name)) {
-                measure(name, *distance);
-            }
-        } else if (name.starts_with("path_") && *distance < scenario_.clarity * 4.0) {
-            if (recognized(name)) {
-                measure(name, *distance, 0.02, 0.25);
-            }
+        if (name.starts_with("slalom_") && *distance < scenario_.clarity * 5.5 && recognized(name)) {
+            measure(name, *distance);
+        } else if (name.starts_with("path_") && *distance < scenario_.clarity * 4.0 && recognized(name)) {
+            measure(name, *distance, 0.02, 0.25);
         } else if (name == "torpedo_board" && facing > 0.4 && *distance < scenario_.clarity * 7.0) {
             look_at_board(*distance, facing);
         } else if (name.starts_with("image_") && facing > 0.4 && *distance < scenario_.clarity * 6.0 &&

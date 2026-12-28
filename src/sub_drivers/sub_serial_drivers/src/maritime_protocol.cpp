@@ -15,17 +15,15 @@ constexpr std::uint8_t STATE_KILLED = 1 << 0;
 constexpr std::uint8_t STATE_DEPTH_VALID = 1 << 1;
 constexpr std::uint8_t STATE_ESC_INIT = 1 << 2;
 
-void put_u32(std::string& out, std::uint32_t value) {
-    for (int i = 0; i < 4; ++i) {
-        out += static_cast<char>(value >> (8 * i));
-    }
-}
+static_assert(std::endian::native == std::endian::little,
+              "numbers go out as they lie in memory, and the board is little-endian");
 
-std::uint32_t get_u32(std::string_view in) {
-    std::uint32_t value = 0;
-    for (int i = 0; i < 4; ++i) {
-        value |= static_cast<std::uint32_t>(static_cast<std::uint8_t>(in[i])) << (8 * i);
-    }
+void put(std::string& out, float value) { out.append(reinterpret_cast<const char*>(&value), sizeof value); }
+
+template <class T>
+T get(std::string_view in) {
+    T value;
+    in.copy(reinterpret_cast<char*>(&value), sizeof value);
     return value;
 }
 
@@ -77,7 +75,6 @@ std::optional<std::string> cobs_decode(std::string_view encoded) {
 std::string frame(std::uint8_t type, std::string_view payload) {
     std::string body(1, static_cast<char>(type));
     body += payload;
-    // The first delimiter ends a frame that was cut off when the port closed.
     return '\0' + cobs_encode(body) + '\0';
 }
 
@@ -96,15 +93,15 @@ std::optional<State> parse_state(std::string_view record) {
         return std::nullopt;
     }
     const auto flags = static_cast<std::uint8_t>(payload[1]);
-    const auto depth = std::bit_cast<float>(get_u32(payload.substr(2)));
+    const auto depth = get<float>(payload.substr(2));
     state.killed = (flags & STATE_KILLED) != 0;
     state.esc_init = (flags & STATE_ESC_INIT) != 0;
     if ((flags & STATE_DEPTH_VALID) != 0 && std::isfinite(depth)) {
         state.depth = depth;
     }
-    state.uptime_ms = get_u32(payload.substr(6));
-    state.stops = get_u32(payload.substr(10));
-    state.rx_errors = get_u32(payload.substr(14));
+    state.uptime_ms = get<std::uint32_t>(payload.substr(6));
+    state.stops = get<std::uint32_t>(payload.substr(10));
+    state.rx_errors = get<std::uint32_t>(payload.substr(14));
     return state;
 }
 
@@ -115,14 +112,14 @@ double sanitize(double command) {
 std::string thruster_frame(const std::array<double, NUM_THRUSTERS>& commands) {
     std::string payload;
     for (const double command : commands) {
-        put_u32(payload, std::bit_cast<std::uint32_t>(static_cast<float>(command)));
+        put(payload, static_cast<float>(command));
     }
     return frame(THRUSTERS, payload);
 }
 
 std::string grabber_frame(bool open) {
     std::string payload;
-    put_u32(payload, std::bit_cast<std::uint32_t>(open ? 0.0f : 1.0f));
+    put(payload, open ? 0.0f : 1.0f);
     return frame(GRABBER, payload);
 }
 

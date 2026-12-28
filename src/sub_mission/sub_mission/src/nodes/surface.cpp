@@ -12,7 +12,7 @@ namespace sub_mission {
 
 namespace {
 
-// base_link floats at about -0.3: out of reach even with the depth's zero 0.4 m under water.
+// base_link floats at about -0.3.
 constexpr double ABOVE_WATER = 0.3;  // [m]
 constexpr double ASCENT_SPEED = 0.6;
 constexpr double RISE = 0.03;  // [m]
@@ -21,7 +21,6 @@ constexpr double HULL_RADIUS = 0.69;  // [m]
 constexpr double DRIFT = 0.3;         // [m]
 constexpr Axes DEPTH = {false, false, true, false, false, false};
 
-// The only way above the ceiling: a breach outside the octagon ends the run.
 class Surface : public MissionAction<BT::StatefulActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -55,19 +54,16 @@ class Surface : public MissionAction<BT::StatefulActionNode> {
             return now - *up_since_ >= hold_ ? BT::NodeStatus::SUCCESS : BT::NodeStatus::RUNNING;
         }
         if (!anywhere_ && from_middle() > inside() + DRIFT) {
-            RCLCPP_ERROR(logger(), "%s: drifted out of the octagon, diving.", name().c_str());
             vehicle_.move_to({UNSET, UNSET, vehicle_.ceiling(), UNSET, UNSET, UNSET});
-            return BT::NodeStatus::FAILURE;
+            return refuse("drifted out of the octagon, diving");
         }
         rising_.note(z, RISE);
-        // Where it stops rising is the surface, whatever the depth sensor says.
         if (z > vehicle_.ceiling() && rising_.idle() > STOPPED_RISING) {
             up_since_ = now;
             vehicle_.stay_up();
         } else if (rising_.is_stuck()) {
-            RCLCPP_ERROR(logger(), "%s: held down at z = %.2f.", name().c_str(), z);
             vehicle_.hold(DEPTH);
-            return BT::NodeStatus::FAILURE;
+            return refuse(std::format("held down at z = {:.2f}", z));
         }
         return BT::NodeStatus::RUNNING;
     }

@@ -10,6 +10,8 @@ using namespace std::chrono_literals;
 namespace sub_serial_drivers {
 namespace {
 
+using Seconds = std::chrono::duration<double>;
+
 constexpr auto POLL_PERIOD = 5ms;
 constexpr auto WRITE_TIMEOUT = 50ms;
 constexpr size_t MAX_RECORD_LENGTH = 256;
@@ -19,8 +21,6 @@ constexpr size_t MAX_RECORD_LENGTH = 256;
 SerialNode::SerialNode(const std::string& name, const rclcpp::NodeOptions& options, char delimiter)
     : Node(name, options),
       serial_params_(serial_node::ParamListener(get_node_parameters_interface(), get_logger()).get_params()),
-      reconnect_period_(serial_params_.reconnect_period),
-      data_timeout_(serial_params_.data_timeout),
       delimiter_(delimiter) {
     diagnostics_ = std::make_unique<diagnostic_updater::Updater>(this);
     diagnostics_->add("serial link", this, &SerialNode::diagnose);
@@ -45,7 +45,7 @@ bool SerialNode::write(std::string_view data) {
 void SerialNode::poll() {
     const SteadyTime now = std::chrono::steady_clock::now();
     if (!port_) {
-        if (!last_open_attempt_ || now - *last_open_attempt_ >= reconnect_period_) {
+        if (!last_open_attempt_ || now - *last_open_attempt_ >= Seconds(serial_params_.reconnect_period)) {
             connect();
         }
         return;
@@ -55,11 +55,9 @@ void SerialNode::poll() {
         return;
     }
     if (now - connected_at_ < SETTLE_TIME) {
-        // What the device kept from before the open is old, but would look current.
         received_.clear();
         return;
     }
-    // handle_record() may write, and a failed write disconnects.
     size_t start = 0;
     for (size_t end; port_ && (end = received_.find(delimiter_, start)) != std::string::npos; start = end + 1) {
         if (skip_record_) {
@@ -76,8 +74,8 @@ void SerialNode::poll() {
         received_.clear();
         skip_record_ = true;
     }
-    if (now - last_data_.value_or(connected_at_) > data_timeout_) {
-        disconnect(std::format("nothing from the device for {:g} s", data_timeout_.count()));
+    if (now - last_data_.value_or(connected_at_) > Seconds(serial_params_.data_timeout)) {
+        disconnect(std::format("nothing from the device for {:g} s", serial_params_.data_timeout));
     }
 }
 
@@ -99,9 +97,6 @@ void SerialNode::connect() {
 }
 
 void SerialNode::disconnect(const std::string& reason) {
-    if (!port_) {
-        return;
-    }
     port_.reset();
     ++disconnects_;
     RCLCPP_ERROR(get_logger(), "%s: %s lost, reconnecting", reason.c_str(), serial_params_.device.c_str());
@@ -123,7 +118,7 @@ std::string since(std::optional<SteadyTime> time) {
     if (!time) {
         return "never";
     }
-    return std::format("{:.2f} s ago", std::chrono::duration<double>(std::chrono::steady_clock::now() - *time).count());
+    return std::format("{:.2f} s ago", Seconds(std::chrono::steady_clock::now() - *time).count());
 }
 
 std::string_view trim(std::string_view text) {

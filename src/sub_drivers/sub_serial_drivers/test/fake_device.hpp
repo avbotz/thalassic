@@ -22,7 +22,6 @@
 
 using namespace std::chrono_literals;
 
-// Waits up to `timeout` for `condition`; whether it came true.
 inline bool eventually(const std::function<bool()>& condition, std::chrono::milliseconds timeout = 3s) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     while (!condition()) {
@@ -34,11 +33,6 @@ inline bool eventually(const std::function<bool()>& condition, std::chrono::mill
     return true;
 }
 
-inline std::function<bool(const std::string&)> starts_with(const std::string& prefix) {
-    return [prefix](const std::string& text) { return text.starts_with(prefix); };
-}
-
-// A pseudo-terminal behind a symlink, as /dev/maritime is. Unplugging closes it.
 class FakeDevice {
    public:
     explicit FakeDevice(char terminator = '\n') : terminator_(terminator) {
@@ -75,7 +69,7 @@ class FakeDevice {
 
     void unplug() {
         if (master_ >= 0) {
-            // As udev does. Its number may be another process's terminal next, which the driver would then take.
+            // Its number may be another process's terminal next.
             std::filesystem::remove(directory_ / "device");
             ::close(master_);
             master_ = -1;
@@ -158,16 +152,10 @@ class Inbox {
     std::vector<T> items_;
 };
 
+// A node takes the last of two values for a parameter.
 inline std::vector<rclcpp::Parameter> merged(std::vector<rclcpp::Parameter> defaults,
                                              const std::vector<rclcpp::Parameter>& overrides) {
-    for (const rclcpp::Parameter& parameter : overrides) {
-        const auto same = std::ranges::find(defaults, parameter.get_name(), &rclcpp::Parameter::get_name);
-        if (same != defaults.end()) {
-            *same = parameter;
-        } else {
-            defaults.push_back(parameter);
-        }
-    }
+    defaults.insert(defaults.end(), overrides.begin(), overrides.end());
     return defaults;
 }
 
@@ -197,7 +185,6 @@ struct Rig {
     Rig(const Rig&) = delete;
     Rig& operator=(const Rig&) = delete;
 
-    // In this order: the context is up first and down last.
     RosContext context;
     rclcpp::executors::SingleThreadedExecutor executor;
     std::shared_ptr<NodeT> node;

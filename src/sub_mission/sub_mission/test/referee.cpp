@@ -1,17 +1,13 @@
 #include "referee.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <format>
 #include <utility>
 
 #include "game.hpp"
 
 namespace {
-
-constexpr std::array<Place, 2> DROPPERS = {{{-0.3575, 0.193}, {-0.3575, 0.225}}};  // [m]
-constexpr std::array<Place, 2> TUBES = {{{0.35, -0.009676, 0.0, -0.05146}, {0.35, 0.010095, 0.0, -0.05146}}};
-constexpr Place GRASP = {-0.350735, -0.073819, 0.0, -0.241335};
 
 constexpr double MARKER = 0.02;        // [m]
 constexpr double TORPEDO = 0.0127;     // [m]
@@ -168,7 +164,7 @@ void Referee::end() {
 }
 
 void Referee::drop_marker(const int marker) {
-    const Place at = from_frame(hull_.pose, DROPPERS.at(marker));
+    const Place at = from_frame(hull_.pose, TOOLS.at(std::format("dropper_{}_link", marker)));
     std::string hit = "beside the crates";
     double points = 0.0;
     for (const auto& [name, crate] : props_) {
@@ -184,7 +180,7 @@ void Referee::drop_marker(const int marker) {
 
 void Referee::fire_torpedo(const int torpedo) {
     const Place& board = props_.at("torpedo_board");
-    const Place tube = to_frame(board, from_frame(hull_.pose, TUBES.at(torpedo)));
+    const Place tube = to_frame(board, from_frame(hull_.pose, TOOLS.at(std::format("torpedo_{}_link", torpedo))));
     const Errors& errors = scenario_.errors;
     const double left = tube.yaw + errors.tubes[0] + dice_.within(errors.scatter);
     const double up = errors.tubes[1] + dice_.within(errors.scatter);
@@ -221,7 +217,7 @@ void Referee::fire_torpedo(const int torpedo) {
 }
 
 void Referee::move_gripper(const bool open) {
-    const Place grasp = from_frame(hull_.pose, GRASP);
+    const Place grasp = from_frame(hull_.pose, TOOLS.at("grasp_link"));
     if (!open) {
         for (auto& [name, object] : props_) {
             const double off = std::hypot(object.x - grasp.x, object.y - grasp.y, object.z - 0.02 - grasp.z);

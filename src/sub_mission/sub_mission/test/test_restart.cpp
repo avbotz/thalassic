@@ -5,9 +5,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <csignal>
 #include <filesystem>
 #include <format>
@@ -50,10 +48,6 @@ class Restart : public MissionTest {
         pass(3.0);
         return status.state != MissionStatus::RUNNING && commands.empty();
     }
-    void die() {
-        crash();
-        replace();
-    }
 };
 
 }
@@ -86,8 +80,7 @@ TEST_F(Restart, EachReleaseStartsAMissionWithTheParametersOfThatMoment) {
 }
 
 TEST_F(Restart, AMissionThatIsOverIsNotBegunAgainBeforeTheNextRelease) {
-    start(mission(SHORT));
-    release();
+    set_off(mission(SHORT));
     ASSERT_TRUE(until([this] { return ended(); }, 2.0));
     EXPECT_EQ(status.state, MissionStatus::SUCCEEDED);
     commands.clear();
@@ -206,15 +199,13 @@ TEST_F(Restart, AMissionThatDiesInItsRunIsTakenUpThreeTimes) {
 }
 
 TEST_F(Restart, ARunThatIsOverIsNotTakenUp) {
-    start(mission(SHORT));
-    release();
+    set_off(mission(SHORT));
     ASSERT_TRUE(until([this] { return ended(); }, 2.0));
     die();
     commands.clear();
     EXPECT_TRUE(runs_nothing()) << "by itself";
 
-    start(mission(LONG));
-    release();
+    set_off(mission(LONG));
     ASSERT_TRUE(runs());
     crash();
     kill();
@@ -269,7 +260,6 @@ TEST(Process, LeavesACheckpointOnlyIfItDies) {
     const std::filesystem::path directory =
         std::filesystem::path(::testing::TempDir()) / std::format("sub_mission_process_{}", getpid());
     std::filesystem::create_directories(directory);
-    // As a process that died in a run leaves it, named by the pid of its parent.
     const std::filesystem::path file = directory / std::format("sub_mission_{}_.json", getpid());
     sub_mission::Checkpoint left;
     left.next.mission = "gate";

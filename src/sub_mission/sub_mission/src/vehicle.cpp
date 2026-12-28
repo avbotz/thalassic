@@ -1,7 +1,6 @@
 #include "sub_mission/vehicle.hpp"
 
 #include <algorithm>
-#include <utility>
 
 #include "tf2/LinearMath/Matrix3x3.hpp"
 #include "tf2/LinearMath/Quaternion.hpp"
@@ -60,7 +59,6 @@ std::chrono::milliseconds move_timeout(const double horizontal, const double ver
 Vehicle::Vehicle(rclcpp::Node& node)
     : clock_(node.get_clock()),
       logger_(node.get_logger()),
-      // One topic keeps the commands in order.
       publisher_(node.create_publisher<SetpointMsg>("motion_setpoint", 10)),
       next_id_(static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) | 1U) {}
 
@@ -162,7 +160,6 @@ std::uint64_t Vehicle::hold(const Axes& axes) {
     SetpointMsg msg = command();
     for (std::size_t axis = 0; axis < axes.size(); ++axis) {
         if (axes[axis] || ((axis == X || axis == Y) && (axes[X] || axes[Y]))) {
-            // A tilt left holding would last for the rest of the run.
             const bool level = axis == ROLL || axis == PITCH;
             msg.mode[axis] = level ? SetpointMsg::POSITION : SetpointMsg::HOLD;
             targets_[axis] = level ? 0.0 : UNSET;
@@ -202,12 +199,10 @@ bool Vehicle::is_unanswered() const {
 
 Vehicle::Progress Vehicle::progress(const std::uint64_t id, const Axes& axes, const double position,
                                     const double angle_tolerance, const bool dead_reckoned) const {
-    // A resend stands for every command before it.
     const std::uint64_t standing = std::max(id, last_resend_id_);
     if (error_ && error_->rejected_id == standing) {
         return Progress::REJECTED;
     }
-    // An error about an earlier command would read as arrival.
     if (!error_ || error_->command_id < standing) {
         return Progress::PENDING;
     }

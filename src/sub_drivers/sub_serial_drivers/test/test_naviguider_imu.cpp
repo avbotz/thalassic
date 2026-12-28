@@ -30,10 +30,8 @@ class NaviGuiderTest : public ::testing::Test {
         ASSERT_NO_FATAL_FAILURE(set_up());
         ASSERT_TRUE(eventually([this]() { return subscription->get_publisher_count() > 0; }));
     }
-    // Whenever the driver connects it sets the module up, the orientation last. Then it drops everything for
-    // SETTLE_TIME.
     void set_up() {
-        ASSERT_TRUE(module.wait_for(starts_with("s 15,")));
+        ASSERT_TRUE(module.wait_for([](const std::string& c) { return c.starts_with("s 15,"); }));
         commands = module.log();
         std::this_thread::sleep_for(sub_serial_drivers::SETTLE_TIME + 50ms);
         module.send("\n");
@@ -74,13 +72,13 @@ TEST_F(NaviGuiderTest, PassesOnEveryReadingAndNothingElse) {
     EXPECT_EQ(commands, (std::vector<std::string>{"M1", "V0", "J4", "m0", "D1", "s 1,0", "s 4,100", "s 15,50"}));
     const std::vector<std::string> rubbish = {
         "junk\n",
-        "1000, gyroscope, 0.0, 0.0, 0.0, 3\n",                         // verbose
-        "1000, 254, 7, 1, 0\n",                                        // a meta event
-        "1000, 4, 0.0, 0.0, 3\n",                                      // a value lost on the link
-        "1000, 4, 0.022246511950, 4, 0.0, 0.002131, 0.0, 3.000000\n",  // two lines in one
+        "1000, gyroscope, 0.0, 0.0, 0.0, 3\n",  // verbose
+        "1000, 254, 7, 1, 0\n",                 // a meta event
+        "1000, 4, 0.0, 0.0, 3\n",
+        "1000, 4, 0.022246511950, 4, 0.0, 0.002131, 0.0, 3.000000\n",
         "1000, 4, nan, 0.0, 0.0, 3\n",
-        "1000, 4, 0.1, 40.0, 0.3, 3\n",       // faster than it can measure
-        "1000, 15, 0.0, 0.0, 0.0, 0.5, 3\n",  // no rotation
+        "1000, 4, 0.1, 40.0, 0.3, 3\n",
+        "1000, 15, 0.0, 0.0, 0.0, 0.5, 3\n",
         std::string(3000, 'x') + "\n",
     };
     std::string lines = orientation(1.0);
@@ -116,7 +114,6 @@ TEST_F(NaviGuiderTest, SaysNothingWithoutAnOrientation) {
     EXPECT_DOUBLE_EQ(received.items()[1].angular_velocity.z, 0.4);
 }
 
-// The module forgets its heading whenever it loses its power. The vehicle must not.
 TEST_F(NaviGuiderTest, TheHeadingCarriesOnWhateverHappensToTheModule) {
     ASSERT_NO_FATAL_FAILURE(start());
     std::mt19937 random(6);
@@ -143,7 +140,7 @@ TEST_F(NaviGuiderTest, TheHeadingCarriesOnWhateverHappensToTheModule) {
         const auto& q = msg.orientation;
         const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
         EXPECT_NEAR(std::remainder(yaw - vehicle, 2.0 * M_PI), 0.0, 1e-4) << k;
-        EXPECT_NEAR(std::asin(2.0 * (q.w * q.y - q.z * q.x)), 0.2, 1e-4) << k;  // gravity's, which it does not forget
+        EXPECT_NEAR(std::asin(2.0 * (q.w * q.y - q.z * q.x)), 0.2, 1e-4) << k;
     }
 }
 

@@ -36,6 +36,13 @@ double approach(const double distance, const double limit) { return std::clamp(1
 
 }
 
+const std::map<std::string, Place> TOOLS = {
+    {"dropper_0_link", {-0.3575, 0.193, 0.0, -0.115}},      {"dropper_1_link", {-0.3575, 0.225, 0.0, -0.115}},
+    {"torpedo_0_link", {0.35, -0.009676, 0.0, -0.05146}},   {"torpedo_1_link", {0.35, 0.010095, 0.0, -0.05146}},
+    {"grasp_link", {-0.350735, -0.073819, 0.0, -0.241335}}, {"front_camera_link", {0.33, 0.0, 0.0, 0.16631}},
+    {"down_camera_link", {-0.22841, 0.078914, 0.0, -0.12}},
+};
+
 Hull::Hull(const Scenario& scenario, const Props& props)
     : scenario_(scenario), props_(props), gate_(layout_of(scenario).gate) {
     const Place& start = scenario.errors.start;
@@ -74,20 +81,13 @@ void Hull::let_go() {
     mode_.fill(MotionSetpoint::EFFORT);
 }
 
-nav_msgs::msg::Odometry Hull::odometry() const {
-    nav_msgs::msg::Odometry msg;
-    msg.header.frame_id = "marlin_v3/odom";
-    msg.child_frame_id = "marlin_v3/base_link";
-    msg.pose.pose.position.x = estimate.x;
-    msg.pose.pose.position.y = estimate.y;
-    msg.pose.pose.position.z = estimate.z;
-    msg.pose.pose.orientation.z = std::sin(estimate.yaw / 2.0);
-    msg.pose.pose.orientation.w = std::cos(estimate.yaw / 2.0);
+geometry_msgs::msg::Twist Hull::twist() const {
+    geometry_msgs::msg::Twist msg;
     const Place in_body = to_frame({0.0, 0.0, pose.yaw}, {velocity.x, velocity.y});
-    msg.twist.twist.linear.x = in_body.x;
-    msg.twist.twist.linear.y = in_body.y;
-    msg.twist.twist.linear.z = velocity.z;
-    msg.twist.twist.angular.z = velocity.yaw;
+    msg.linear.x = in_body.x;
+    msg.linear.y = in_body.y;
+    msg.linear.z = velocity.z;
+    msg.angular.z = velocity.yaw;
     return msg;
 }
 
@@ -198,7 +198,6 @@ void Hull::reckon() {
     estimate.y += 0.8 * drift;
 }
 
-// Held beside its middle, the vehicle swings around a pole in its frame, by up to 1 rad in the full simulator.
 bool Hull::swing_around(const Place& before, const std::array<double, 2>& wanted, const double heading) {
     const double push = std::hypot(wanted[0], wanted[1]);
     if (push < 0.05) {
@@ -304,7 +303,7 @@ std::string Hull::collision() const {
         if (name.starts_with("bin_") && touches(prop.x, prop.y, CRATE) && bottom < prop.z) {
             return "a crate";
         }
-        if (name == "table" && touches_table(prop)) {
+        if (name == "table" && touches(prop.x, prop.y, 0.36) && pose.z - FRAME_BOTTOM < prop.z + PIPES) {
             return "the pipes around the table";
         }
     }
@@ -322,10 +321,6 @@ bool Hull::touches_wall() const {
         }
     }
     return false;
-}
-
-bool Hull::touches_table(const Place& table) const {
-    return touches(table.x, table.y, 0.36) && pose.z - FRAME_BOTTOM < table.z + PIPES;
 }
 
 // Where the DVL's beams graze the crates' walls, and it loses the bottom.

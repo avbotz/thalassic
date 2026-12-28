@@ -15,6 +15,8 @@
 
 namespace sub_serial_drivers {
 
+using diagnostic_msgs::msg::DiagnosticStatus;
+
 namespace naviguider {
 
 std::optional<Sample> parse_line(std::string_view line) {
@@ -31,7 +33,7 @@ std::optional<Sample> parse_line(std::string_view line) {
     if (!ticks) {
         return std::nullopt;
     }
-    Sample sample{*sensor, *ticks, {}, 0.0};
+    Sample sample{*sensor, *ticks, {}};
     for (size_t i = 0; i < size; ++i) {
         const auto value = parse_number<double>(fields[2 + i]);
         if (!value) {
@@ -39,7 +41,6 @@ std::optional<Sample> parse_line(std::string_view line) {
         }
         sample.values[i] = *value;
     }
-    sample.accuracy = sample.values[size - 1];
     return sample;
 }
 
@@ -68,7 +69,7 @@ void NaviGuiderImu::on_connect() {
     reconnected_ = true;
     gyro_time_.reset();
     gyro_accuracy_.reset();
-    // Defaults too, as the module keeps settings.
+    // The module keeps its settings.
     constexpr const char* SETUP =
         "M1\r"      // standard mounting
         "V0\r"      // non-verbose
@@ -101,11 +102,11 @@ bool NaviGuiderImu::handle_record(std::string_view line) {
     msg_.angular_velocity.x = v[0];
     msg_.angular_velocity.y = v[1];
     msg_.angular_velocity.z = v[2];
-    msg_.angular_velocity_covariance = sample->accuracy >= naviguider::ACCURACY_MEDIUM
+    gyro_time_ = now;
+    gyro_accuracy_ = v[3];
+    msg_.angular_velocity_covariance = *gyro_accuracy_ >= naviguider::ACCURACY_MEDIUM
                                            ? naviguider::GYRO_COVARIANCE
                                            : naviguider::GYRO_COVARIANCE_UNCALIBRATED;
-    gyro_time_ = now;
-    gyro_accuracy_ = sample->accuracy;
     return publish(now);
 }
 
@@ -152,16 +153,15 @@ void NaviGuiderImu::diagnose(diagnostic_updater::DiagnosticStatusWrapper& status
     status.add("module restarts seen", module_restarts_);
     status.add("last gyro", since(gyro_time_));
     if (!gyro_accuracy_) {
-        status.summary(diagnostic_msgs::msg::DiagnosticStatus::OK, "no gyro samples yet");
+        status.summary(DiagnosticStatus::OK, "no gyro samples yet");
     } else if (*gyro_accuracy_ < naviguider::ACCURACY_MEDIUM) {
-        status.summary(diagnostic_msgs::msg::DiagnosticStatus::WARN,
+        status.summary(DiagnosticStatus::WARN,
                        std::format("gyro calibration low (accuracy {:g} of 3)", *gyro_accuracy_));
     } else if (module_restarts_ > 0) {
-        status.summary(diagnostic_msgs::msg::DiagnosticStatus::WARN,
+        status.summary(DiagnosticStatus::WARN,
                        "the module has restarted: the heading is off by whatever turn was made meanwhile");
     } else {
-        status.summary(diagnostic_msgs::msg::DiagnosticStatus::OK,
-                       std::format("gyro calibrated (accuracy {:g} of 3)", *gyro_accuracy_));
+        status.summary(DiagnosticStatus::OK, std::format("gyro calibrated (accuracy {:g} of 3)", *gyro_accuracy_));
     }
 }
 

@@ -26,12 +26,10 @@ using SteadyTime = std::chrono::steady_clock::time_point;
 // A CDC-ACM board first delivers seconds of old states.
 constexpr std::chrono::milliseconds SETTLE_TIME{100};
 
-// Opens the port again when the device goes away, takes no writes, or sends nothing that handle_record() accepts.
 class SerialNode : public rclcpp::Node {
    protected:
     SerialNode(const std::string& name, const rclcpp::NodeOptions& options, char delimiter = '\n');
 
-    // True if it shows that the device works.
     virtual bool handle_record(std::string_view record) = 0;
     virtual void on_connect() {}
 
@@ -48,8 +46,6 @@ class SerialNode : public rclcpp::Node {
     void diagnose(diagnostic_updater::DiagnosticStatusWrapper& status);
 
     const serial_node::Params serial_params_;
-    const std::chrono::duration<double> reconnect_period_;
-    const std::chrono::duration<double> data_timeout_;
     const char delimiter_;
 
     std::unique_ptr<SerialPort> port_;
@@ -78,7 +74,7 @@ std::optional<T> parse_number(std::string_view text) {
         return std::nullopt;
     }
     if constexpr (std::is_floating_point_v<T>) {
-        // from_chars reads "nan" and "inf", neither of which is a measurement.
+        // from_chars reads "nan" and "inf".
         if (!std::isfinite(value)) {
             return std::nullopt;
         }
