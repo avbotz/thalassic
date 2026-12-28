@@ -7,17 +7,29 @@
 
 #include "nodes.hpp"
 #include "sub_mission/mission_clock.hpp"
+#include "sub_mission_interfaces/msg/task_status.hpp"
 
 namespace sub_mission {
 
 namespace {
 
-using TaskMsg = MissionNode::TaskMsg;
+using sub_mission_interfaces::msg::TaskStatus;
 
-double seconds(const MissionClock::duration duration) { return std::chrono::duration<double>(duration).count(); }
+constexpr int MAX_CRASHES = 2;
+constexpr double LEAST_SHARE = 0.25;
 
-// Bounds a part of the mission: in time, in the props the models look for, and in what an error can take down. A task
-// is done once in a run, by its name: met again, or after the mission process died, it returns how it ended.
+const char* outcome(const std::uint8_t state) {
+    switch (state) {
+        case TaskStatus::SUCCEEDED:
+            return "succeeded";
+        case TaskStatus::TIMED_OUT:
+            return "ran out of time";
+        default:
+            return "failed";
+    }
+}
+
+// Done once in a run, by its name: after that, or after a crash, it returns how it ended.
 class Task : public MissionAction<BT::DecoratorNode> {
    public:
     using MissionAction::MissionAction;
@@ -42,11 +54,10 @@ class Task : public MissionAction<BT::DecoratorNode> {
             setStatus(BT::NodeStatus::RUNNING);
         }
 
-        TaskRecord &record = mission.task(name());
-        record.duration = seconds(MissionClock::now() - began);
-        if ((budget > 0.0 && record.duration > budget) || (reserve > 0.0 && mission.time_left() < reserve)) {
+        const double duration = record().duration = to_seconds(MissionClock::now() - began_);
+        if ((budget_ > 0.0 && duration > budget_) || (reserve_ > 0.0 && mission_.time_left() < reserve_)) {
             haltChild();
-            return finish(TaskMsg::TIMED_OUT);
+            return finish(TaskStatus::TIMED_OUT);
         }
         try {
             const BT::NodeStatus result = child_node_->executeTick();
@@ -54,12 +65,12 @@ class Task : public MissionAction<BT::DecoratorNode> {
                 return result;
             }
             resetChild();
-            return finish(result == BT::NodeStatus::FAILURE ? TaskMsg::FAILED : TaskMsg::SUCCEEDED);
-        } catch (const std::exception &error) {
-            // A mistake in one task's tree, such as a script reading an unset entry, must not cost the others.
+            return finish(result == BT::NodeStatus::FAILURE ? TaskStatus::FAILED : TaskStatus::SUCCEEDED);
+        } catch (const std::exception& error) {
+            // A mistake in one task's tree, such as an unset entry, must not cost the others.
             RCLCPP_ERROR(logger(), "%s: %s", name().c_str(), error.what());
             haltChild();
-            return finish(TaskMsg::FAILED);
+            return finish(TaskStatus::FAILED);
         }
     }
 
@@ -67,74 +78,64 @@ class Task : public MissionAction<BT::DecoratorNode> {
         const bool running = status() == BT::NodeStatus::RUNNING;
         DecoratorNode::halt();
         if (running) {
-            mission.task(name()).state = TaskMsg::PENDING;
-            mission.focus(focus_before);
-            mission.report();
+            record().state = TaskStatus::PENDING;
+            mission_.focus(focus_before_);
+            mission_.report();
         }
     }
 
    private:
-    // A task whose innermost work has brought the process down this often is given up.
-    static constexpr int MAX_CRASHES = 2;
+    TaskRecord& record() { return mission_.tasks.at(name()); }
 
     BT::NodeStatus start() {
         std::vector<std::string> props;
-        if (!read("budget_sec", budget) || !read("reserve_sec", reserve) || !read("props", props)) {
+        if (!read("budget_sec", budget_) || !read("reserve_sec", reserve_) || !read("props", props)) {
             return BT::NodeStatus::FAILURE;
         }
         if (name() == registrationName()) {
             return refuse("needs a name, which it is remembered by");
         }
-        TaskRecord &record = mission.task(name());
-        if (record.crashes >= MAX_CRASHES && record.state == TaskMsg::PENDING) {
+        TaskRecord& record = this->record();
+        if (record.crashes >= MAX_CRASHES && record.state == TaskStatus::PENDING) {
             RCLCPP_ERROR(logger(), "%s: brought the mission down %d times, given up.", name().c_str(), record.crashes);
-            record.state = TaskMsg::FAILED;
+            record.state = TaskStatus::FAILED;
         }
-        if (record.state != TaskMsg::PENDING) {
+        if (record.state != TaskStatus::PENDING) {
             RCLCPP_INFO(logger(), "Task %s is over already.", name().c_str());
-            return record.state == TaskMsg::SUCCEEDED ? BT::NodeStatus::SUCCESS : BT::NodeStatus::FAILURE;
+            return record.state == TaskStatus::SUCCEEDED ? BT::NodeStatus::SUCCESS : BT::NodeStatus::FAILURE;
         }
-        const double left = mission.time_left() - reserve;
-        if (reserve > 0.0 && left < budget / 4.0) {
+        if (reserve_ > 0.0 && mission_.time_left() - reserve_ < LEAST_SHARE * budget_) {
             RCLCPP_WARN(logger(), "Task %s skipped: %.0f s left, %.0f of them for later.", name().c_str(),
-                        mission.time_left(), reserve);
-            record.state = TaskMsg::SKIPPED;
-            mission.report();
+                        mission_.time_left(), reserve_);
+            record.state = TaskStatus::SKIPPED;
+            mission_.report();
             return BT::NodeStatus::FAILURE;
         }
         RCLCPP_INFO(logger(), "Task %s started: %s, %.0f s of the run left.", name().c_str(),
-                    budget > 0.0 ? std::format("{:.0f} s for it", budget).c_str() : "no limit", mission.time_left());
-        began = MissionClock::now();
-        record.state = TaskMsg::RUNNING;
-        focus_before = mission.focused;
-        mission.focus(props);
-        mission.report();
+                    budget_ > 0.0 ? std::format("{:.0f} s for it", budget_).c_str() : "no limit", mission_.time_left());
+        began_ = MissionClock::now();
+        record.state = TaskStatus::RUNNING;
+        focus_before_ = mission_.focused();
+        mission_.focus(props);
+        mission_.report();
         return BT::NodeStatus::RUNNING;
     }
 
     BT::NodeStatus finish(const std::uint8_t state) {
-        TaskRecord &record = mission.task(name());
-        record.state = state;
-        const bool succeeded = state == TaskMsg::SUCCEEDED;
-        RCLCPP_INFO(logger(), "Task %s %s after %.0f s.", name().c_str(),
-                    succeeded                     ? "succeeded"
-                    : state == TaskMsg::TIMED_OUT ? "ran out of time"
-                                                  : "failed",
-                    record.duration);
-        mission.focus(focus_before);
-        mission.report();
-        return succeeded ? BT::NodeStatus::SUCCESS : BT::NodeStatus::FAILURE;
+        record().state = state;
+        RCLCPP_INFO(logger(), "Task %s %s after %.0f s.", name().c_str(), outcome(state), record().duration);
+        mission_.focus(focus_before_);
+        mission_.report();
+        return state == TaskStatus::SUCCEEDED ? BT::NodeStatus::SUCCESS : BT::NodeStatus::FAILURE;
     }
 
-    double budget = 0.0;
-    double reserve = 0.0;
-    MissionClock::time_point began;
-    // An outer task's, to go back to.
-    std::vector<std::string> focus_before;
+    double budget_ = 0.0;   // [s]
+    double reserve_ = 0.0;  // [s]
+    MissionClock::time_point began_;
+    std::vector<std::string> focus_before_;
 };
 
-// Waits on the mission's clock. BehaviorTree.CPP's own Sleep, Delay and Timeout run on wall time and halt their
-// children from another thread: a test keeps them out of our trees.
+// BehaviorTree.CPP's Sleep, Delay and Timeout run on wall time and halt their children from another thread.
 class Wait : public MissionAction<BT::StatefulActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -146,25 +147,25 @@ class Wait : public MissionAction<BT::StatefulActionNode> {
         if (!read("msec", msec)) {
             return BT::NodeStatus::FAILURE;
         }
-        end = MissionClock::now() + std::chrono::milliseconds(msec);
+        end_ = MissionClock::now() + std::chrono::milliseconds(msec);
         return onRunning();
     }
 
     BT::NodeStatus onRunning() override {
-        return MissionClock::now() < end ? BT::NodeStatus::RUNNING : BT::NodeStatus::SUCCESS;
+        return MissionClock::now() < end_ ? BT::NodeStatus::RUNNING : BT::NodeStatus::SUCCESS;
     }
 
     void onHalted() override {}
 
    private:
-    MissionClock::time_point end;
+    MissionClock::time_point end_;
 };
 
-}  // namespace
+}
 
-void registerTaskNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission) {
+void register_task_nodes(BT::BehaviorTreeFactory& factory, Mission& mission) {
     factory.registerNodeType<Task>("Task", std::ref(mission));
     factory.registerNodeType<Wait>("Wait", std::ref(mission));
 }
 
-}  // namespace sub_mission
+}

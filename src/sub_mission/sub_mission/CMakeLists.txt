@@ -25,23 +25,32 @@ find_package(tf2 REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 
-# Everything but main(): the mission executable and the tests link it.
 add_library(mission_core STATIC
     src/checkpoint.cpp
+    src/lane.cpp
+    src/mission.cpp
     src/mission_clock.cpp
     src/mission_node.cpp
     src/nodes/actuators.cpp
     src/nodes/motion.cpp
+    src/nodes/move.cpp
     src/nodes/props.cpp
+    src/nodes/spin.cpp
+    src/nodes/spiral.cpp
+    src/nodes/surface.cpp
     src/nodes/task.cpp
     src/parameters.cpp
+    src/payload.cpp
     src/props.cpp
     src/resources.cpp
     src/route.cpp
+    src/surroundings.cpp
+    src/tasks.cpp
+    src/trees.cpp
     src/vehicle.cpp
 )
 target_include_directories(mission_core PUBLIC include)
-target_link_libraries(mission_core PUBLIC nlohmann_json::nlohmann_json)
+target_link_libraries(mission_core PRIVATE nlohmann_json::nlohmann_json)
 ament_target_dependencies(mission_core PUBLIC
     "rclcpp"
     "rmw"
@@ -60,42 +69,31 @@ ament_target_dependencies(mission_core PUBLIC
 
 add_executable(mission src/main.cpp)
 target_link_libraries(mission PRIVATE mission_core)
-
-# Only follows the runs and keeps `mission` going in a child process.
-add_library(supervisor_core STATIC src/supervisor.cpp src/checkpoint.cpp src/parameters.cpp)
-target_include_directories(supervisor_core PUBLIC include)
-target_link_libraries(supervisor_core PUBLIC nlohmann_json::nlohmann_json)
-ament_target_dependencies(supervisor_core PUBLIC
-    "rclcpp"
-    "ament_index_cpp"
-    "std_msgs"
-    "sub_control_interfaces"
-    "sub_mission_interfaces"
-)
-
-add_executable(restart src/restart.cpp)
-target_link_libraries(restart PRIVATE supervisor_core)
-
-install(TARGETS
-    mission
-    restart
-    DESTINATION lib/${PROJECT_NAME}
-)
+install(TARGETS mission DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)
     find_package(ament_cmake_gtest REQUIRED)
     find_package(yaml-cpp REQUIRED)
-    # OFF: these nodes and a stack that is running are not to hear each other.
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+    set(GAME_FILE ${CMAKE_CURRENT_SOURCE_DIR}/../../sub_description/games/robosub_2026.yaml)
+    set(SIZES_FILE ${CMAKE_CURRENT_BINARY_DIR}/sizes.txt)
+    add_custom_command(OUTPUT ${SIZES_FILE}
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/print_sizes.py ${GAME_FILE} ${SIZES_FILE}
+        DEPENDS test/print_sizes.py ${GAME_FILE}
+        VERBATIM)
+
     ament_add_gtest(test_course
         test/course.cpp test/fixture.cpp test/game.cpp test/hull.cpp test/referee.cpp test/scenario.cpp test/vision.cpp
-        test/test_course.cpp test/test_interruptions.cpp test/test_nodes.cpp test/test_route.cpp test/test_trees.cpp
+        test/test_course.cpp test/test_interruptions.cpp test/test_nodes.cpp test/test_restart.cpp test/test_route.cpp
+        test/test_trees.cpp ${SIZES_FILE}
         TIMEOUT 600 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF)
     target_link_libraries(test_course mission_core yaml-cpp::yaml-cpp)
     target_compile_definitions(test_course PRIVATE
+        MISSION_EXECUTABLE="$<TARGET_FILE:mission>"
         SUB_MISSION_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/resources"
-        GAME_FILE="${CMAKE_CURRENT_SOURCE_DIR}/../../sub_description/games/robosub_2026.yaml")
-    ament_add_gtest(test_restart test/test_restart.cpp TIMEOUT 120 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=OFF)
-    target_link_libraries(test_restart supervisor_core)
+        GAME_FILE="${GAME_FILE}"
+        SIZES_FILE="${SIZES_FILE}")
 endif()
 
 install(DIRECTORY

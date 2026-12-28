@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- How to look for a prop, and how to get to one. What is seen from further away than 8 m is the next course's. -->
+<!-- What is seen from further away than 8 m is the next course's. -->
 <root BTCPP_format="4">
-  <!-- With the front camera, {view_z} deep, until it is seen: from {view_x} in front of where the course map has it, and
-       there {look_z} deep; and all the way round, here and {steps} times {step} m further on. -->
+  <!-- With the front camera: from {view_x} in front of where the map has it, then all the way round, here and
+       {steps} times {step} m further on. -->
   <BehaviorTree ID="Find">
     <ReactiveFallback name="find">
       <PropSeen prop="{prop}" within="8.0"/>
@@ -30,7 +30,7 @@
     </ReactiveFallback>
   </BehaviorTree>
 
-  <!-- To both sides, from {view_x} in front of where the course map has {prop}, {look_z} deep there. -->
+  <!-- To both sides, from {view_x} in front of where the course map has {prop}. -->
   <BehaviorTree ID="LookAt">
     <Sequence name="look_at">
       <Move name="view" optional="true" frame="{prop}" x="{view_x}" y="0.0" yaw="0.0" around="true"/>
@@ -42,8 +42,7 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- Goes to {x}, {y} of {from}'s frame, or as near as it gets, and turns all the way round there: over the crates and the
-       table and under the octagon's pictures. Never fails: whoever looks for something stops it once that is seen. -->
+  <!-- Goes to {x}, {y} of {from}'s frame, or as near as it gets, and turns all the way round there. Never fails. -->
   <BehaviorTree ID="LookFrom">
     <Sequence name="look_from">
       <Move name="depth" optional="true" z="-0.8" tolerance="0.05"/>
@@ -56,8 +55,7 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- Whether the networks recognize much in this water: they had the gate, or a row of the slalom, for a few seconds. Or
-       nobody can tell, as it did not come that way: @home_x and @home_y are still the start's. -->
+  <!-- Whether the networks recognize much in this water: the gate or a row of the slalom, for a few seconds. -->
   <BehaviorTree ID="SeesWell">
     <Fallback name="sees_well">
       <PropSeen prop="gate" min_seen="40"/>
@@ -66,9 +64,8 @@
     </Fallback>
   </BehaviorTree>
 
-  <!-- With the down camera, until it is seen: from high up, spiraling outwards from here. Networks that recognize a thing
-       only once in many looks need them all where it most likely is: then it hardly moves, or stays over what sub_vision
-       says may be one ({maybe}). -->
+  <!-- With the down camera, spiraling outwards from here, or staying over what sub_vision says may be one
+       ({maybe}). -->
   <BehaviorTree ID="FindBelow">
     <ReactiveFallback name="find_below">
       <PropSeen prop="{prop}"/>
@@ -87,8 +84,7 @@
     </ReactiveFallback>
   </BehaviorTree>
 
-  <!-- To {x}, {y} of {prop}, if need be by dead reckoning, and around what stands in the way. A move that something unknown
-       is in the way of backs off and remembers it: the next goes around that too. -->
+  <!-- To {x}, {y} of {prop}, if need be by dead reckoning, and around what stands in the way. -->
   <BehaviorTree ID="GoTo">
     <Sequence name="go_to">
       <PropSeen name="known" prop="{prop}" min_seen="0"/>

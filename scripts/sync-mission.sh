@@ -51,8 +51,6 @@ fi
 
 echo "==> Copying src/sub_mission/sub_mission/resources to $VEHICLE"
 # --delete: a leftover tree on the vehicle could replace a tested one by ID.
-# --checksum, no -t: a file only a checkout touched is not sent.
-# --backup: somebody may have edited one of them there. Seen from the folder it copies to.
 replaced=$REMOTE.edited/$(date +%Y-%m-%d_%H-%M-%S)
 changes=$(rsync -rl --checksum --delete --itemize-changes -e "${SSH[*]}" \
   --backup --backup-dir="../../../../../$replaced/src/sub_mission/sub_mission/resources" \
@@ -74,4 +72,4 @@ if grep -q '^<f+++++++++ ' <<<"$changes"; then
   there "cd $REMOTE && PATH=\$HOME/.pixi/bin:\$PATH pixi run --frozen -e jetson colcon build --packages-select sub_mission"
 fi
 
-echo "sync-mission: done; under restart, the next release runs these trees"
+echo "sync-mission: done, the next release runs these trees"

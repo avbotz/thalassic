@@ -3,22 +3,18 @@
 #include <cmath>
 #include <format>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <map>
-#include <optional>
 #include <string>
-#include <utility>
-#include <vector>
 
 #include "nodes.hpp"
+#include "sub_mission/lane.hpp"
 #include "sub_mission/mission_clock.hpp"
 
 namespace sub_mission {
 
 namespace {
 
-// The ports of a node that asks for a sighting, and the nearest prop that answers them.
 template <class Base>
 class Sighting : public MissionAction<Base> {
    public:
@@ -36,24 +32,23 @@ class Sighting : public MissionAction<Base> {
         };
     }
 
-    bool readPorts() {
-        return this->read("prop", pattern) && this->read("min_seen", min_seen) && this->read("within", within) &&
-               this->read("ahead", ahead) && this->read("max_sigma", max_sigma);
+    bool read_ports() {
+        return this->read("prop", pattern_) && this->read("min_seen", min_seen_) && this->read("within", within_) &&
+               this->read("ahead", ahead_) && this->read("max_sigma", max_sigma_);
     }
 
-    // `accept` says what else it has to be.
     template <class Accept>
-    const Prop *find(const Accept &accept) {
-        const Prop *nearest = nullptr;
-        double least = within > 0.0 ? within : std::numeric_limits<double>::infinity();
-        for (const std::string &name : this->mission.prop_names()) {
-            const Prop *prop = matches(pattern, name) ? this->mission.prop(name, min_seen) : nullptr;
-            if (prop == nullptr || (max_sigma > 0.0 && sigma(*prop) > max_sigma) || !accept(*prop)) {
+    const Prop* find(const Accept& accept) {
+        const Prop* nearest = nullptr;
+        double least = within_ > 0.0 ? within_ : std::numeric_limits<double>::infinity();
+        for (const std::string& name : this->surroundings_.prop_names()) {
+            const Prop* prop = matches(pattern_, name) ? this->surroundings_.prop(name, min_seen_) : nullptr;
+            if (prop == nullptr || (max_sigma_ > 0.0 && sigma(*prop) > max_sigma_) || !accept(*prop)) {
                 continue;
             }
-            const Pose at = into(origin(*prop), this->vehicle.measured());
+            const Pose at = into(origin(*prop), this->vehicle_.measured());
             const double distance = std::hypot(at[X], at[Y]);
-            if (distance <= least && (!ahead || at[X] < 0.0)) {
+            if (distance <= least && (!ahead_ || at[X] < 0.0)) {
                 least = distance;
                 nearest = prop;
             }
@@ -64,14 +59,15 @@ class Sighting : public MissionAction<Base> {
         return nearest;
     }
 
-    std::string pattern;
-    unsigned min_seen = 0;
-    double within = 0.0;
-    bool ahead = false;
-    double max_sigma = 0.0;
+    std::string pattern_;
+
+   private:
+    unsigned min_seen_ = 0;
+    double within_ = 0.0;
+    bool ahead_ = false;
+    double max_sigma_ = 0.0;
 };
 
-// Whether a prop is known, for reactive searches and for choosing what to do.
 class PropSeen : public Sighting<BT::ConditionNode> {
    public:
     using Sighting::Sighting;
@@ -79,12 +75,11 @@ class PropSeen : public Sighting<BT::ConditionNode> {
     static BT::PortsList providedPorts() { return ports(); }
 
     BT::NodeStatus tick() override {
-        return readPorts() && find([](const Prop &) { return true; }) != nullptr ? BT::NodeStatus::SUCCESS
+        return read_ports() && find([](const Prop&) { return true; }) != nullptr ? BT::NodeStatus::SUCCESS
                                                                                  : BT::NodeStatus::FAILURE;
     }
 };
 
-// Waits until a prop has been seen min_seen times, `fresh` of them since the wait began.
 class WaitForProp : public Sighting<BT::StatefulActionNode> {
    public:
     using Sighting::Sighting;
@@ -98,36 +93,25 @@ class WaitForProp : public Sighting<BT::StatefulActionNode> {
 
     BT::NodeStatus onStart() override {
         int timeout_msec = 0;
-        if (!readPorts() || !read("fresh", fresh) || !read("timeout_msec", timeout_msec)) {
+        if (!read_ports() || !read("fresh", fresh_) || !read("timeout_msec", timeout_msec)) {
             return BT::NodeStatus::FAILURE;
         }
-        before.clear();
-        for (const std::string &name : mission.prop_names()) {
-            if (const Prop *prop = mission.prop(name)) {
-                before[name] = *prop;
-            }
+        before_.clear();
+        for (const std::string& name : surroundings_.prop_names()) {
+            before_[name] = *surroundings_.prop(name);
         }
-        deadline = MissionClock::now() + std::chrono::milliseconds(timeout_msec);
+        deadline_ = MissionClock::now() + std::chrono::milliseconds(timeout_msec);
         return onRunning();
     }
 
     BT::NodeStatus onRunning() override {
-        const Prop *found = find([this](const Prop &prop) {
-            Prop &old = before[prop.name];
-            if (old.id != prop.id) {  // another track, which is all new
-                old = prop;
-                old.times_seen = 0;
-            }
-            // A crate goes by its neighbor's sightings until it has some of its own: then the count falls.
-            old.times_seen = std::min(old.times_seen, prop.times_seen);
-            return prop.times_seen >= old.times_seen + fresh;
-        });
+        const Prop* found = find([this](const Prop& prop) { return is_fresh(prop); });
         if (found != nullptr) {
             RCLCPP_INFO(logger(), "%s: found the %s, %.2f m sure.", name().c_str(), found->name.c_str(), sigma(*found));
             return BT::NodeStatus::SUCCESS;
         }
-        if (MissionClock::now() >= deadline) {
-            RCLCPP_WARN(logger(), "%s: no %s found.", name().c_str(), pattern.c_str());
+        if (MissionClock::now() >= deadline_) {
+            RCLCPP_WARN(logger(), "%s: no %s found.", name().c_str(), pattern_.c_str());
             return BT::NodeStatus::FAILURE;
         }
         return BT::NodeStatus::RUNNING;
@@ -136,12 +120,23 @@ class WaitForProp : public Sighting<BT::StatefulActionNode> {
     void onHalted() override {}
 
    private:
-    unsigned fresh = 0;
-    std::map<std::string, Prop> before;
-    MissionClock::time_point deadline;
+    bool is_fresh(const Prop& prop) {
+        Prop& old = before_[prop.name];
+        const bool is_another_track = old.id != prop.id;
+        if (is_another_track) {
+            old = prop;
+            old.times_seen = 0;
+        }
+        // A crate goes by its neighbor's sightings until it has some of its own: then the count falls.
+        old.times_seen = std::min(old.times_seen, prop.times_seen);
+        return prop.times_seen >= old.times_seen + fresh_;
+    }
+
+    unsigned fresh_ = 0;
+    std::map<std::string, Prop> before_;
+    MissionClock::time_point deadline_;
 };
 
-// What sub_vision has read off a prop, e.g. the gate's left_panel. FAILURE if nothing yet.
 class ReadLabel : public MissionAction<BT::SyncActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -157,7 +152,7 @@ class ReadLabel : public MissionAction<BT::SyncActionNode> {
         if (!read("prop", prop) || !read("label", key)) {
             return BT::NodeStatus::FAILURE;
         }
-        const Prop *seen = mission.prop(prop);
+        const Prop* seen = surroundings_.prop(prop);
         const std::string value = seen != nullptr ? label(*seen, key) : "";
         if (value.empty()) {
             return BT::NodeStatus::FAILURE;
@@ -168,7 +163,6 @@ class ReadLabel : public MissionAction<BT::SyncActionNode> {
     }
 };
 
-// Where a prop, or the vehicle, is in a frame: for a tree to choose a side by.
 class Locate : public MissionAction<BT::SyncActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -184,21 +178,18 @@ class Locate : public MissionAction<BT::SyncActionNode> {
         if (!read("prop", wanted) || !read("frame", where)) {
             return BT::NodeStatus::FAILURE;
         }
-        const Prop *prop = mission.prop(wanted);
-        const Prop *frame = mission.prop(where);
+        const Prop* prop = surroundings_.prop(wanted);
+        const Prop* frame = surroundings_.prop(where);
         if (frame == nullptr || (prop == nullptr && wanted != "vehicle")) {
             return BT::NodeStatus::FAILURE;
         }
-        const Pose at = into(origin(*frame), prop != nullptr ? origin(*prop) : vehicle.measured());
+        const Pose at = into(origin(*frame), prop != nullptr ? origin(*prop) : vehicle_.measured());
         setOutput("x", at[X]);
         setOutput("y", at[Y]);
         return BT::NodeStatus::SUCCESS;
     }
 };
 
-// By the way that the vehicle came: whether it has been through the gate, by which of its lanes, and where to try next.
-// Of several passes the first that led through counts, wherever the gate may be by its covariance and by what the
-// vehicle ran into: a leg of it, another pole, or the pool's wall.
 class LaneTaken : public MissionAction<BT::SyncActionNode> {
    public:
     using MissionAction::MissionAction;
@@ -211,201 +202,36 @@ class LaneTaken : public MissionAction<BT::SyncActionNode> {
     }
 
     BT::NodeStatus tick() override {
-        const Prop *gate = mission.prop("gate");
+        const Prop* gate = surroundings_.prop("gate");
         if (gate == nullptr) {
             return BT::NodeStatus::FAILURE;
         }
-        const Pose at = origin(*gate);
-        const auto fromIt = [&](const Point &point) -> Point {
-            const Pose there = into(at, {point.x, point.y, 0.0, 0.0, 0.0, 0.0});
-            return {there[X], there[Y]};
-        };
-        std::vector<Point> way;
-        std::ranges::transform(mission.way, std::back_inserter(way), fromIt);
-        const std::vector<Pole> poles = polesFrom(at);
-        std::vector<Point> course = {fromIt({0.0, 0.0})};  // what is known of it, and the start
-        std::ranges::transform(poles, std::back_inserter(course), &Pole::at);
-        for (const std::string &name : mission.prop_names()) {
-            const Pose there = origin(*mission.prop(name));
-            course.push_back(fromIt({there[X], there[Y]}));
-        }
-        std::vector<Bump> bumps;
-        for (const Point &bump : mission.bumps) {
-            // Once for each place, however often it tried that.
-            const Point there = fromIt(bump);
-            if (!way.empty() &&
-                std::ranges::all_of(bumps, [&](const Bump &other) { return distance(there, other.at) > NEAR; })) {
-                const Point from =
-                    *std::ranges::min_element(way, {}, [&](const Point &p) { return distance(p, there); });
-                bumps.push_back({there, from, outside(course, there)});
-            }
-        }
-        // Its covariance, through it and to its left. `besides`: to the side, once it is known how far on it is.
-        const auto &odom = gate->pose.covariance;  // of x, y, z, roll, pitch, yaw, by rows
-        const double cosine = std::cos(at[YAW]), sine = std::sin(at[YAW]);
-        const double xx = cosine * cosine * odom[0] + 2.0 * cosine * sine * odom[1] + sine * sine * odom[7] + EXACT;
-        const double yy = sine * sine * odom[0] - 2.0 * cosine * sine * odom[1] + cosine * cosine * odom[7] + EXACT;
-        const double xy = cosine * sine * (odom[7] - odom[0]) + (cosine * cosine - sine * sine) * odom[1];
-        const double besides = std::sqrt(std::max(yy - xy * xy / xx, EXACT));
+        const LaneGuess guess = guess_lane(*gate, surroundings_, mission_.measure("gate_lane"));
+        log(guess);
+        setOutput("through", guess.through);
+        setOutput("left", guess.left);
+        setOutput("x", guess.next.x);
+        setOutput("y", guess.next.y);
+        return BT::NodeStatus::SUCCESS;
+    }
 
-        const double leg = 2.0 * mission.parameters.measures().at("gate_lane");
-        double all = 0.0, left = 0.0, right = 0.0;
-        std::vector<std::pair<Point, double>> elsewhere;  // where it may stand if no pass led through, by how likely
-        for (double i = -2.95; i < 3.0; i += 0.1) {       // sigmas
-            const double further = i * std::sqrt(xx);
-            const std::vector<double> passed = passes(way, further);
-            for (double j = -2.95; j < 3.0; j += 0.1) {
-                const double aside = xy / xx * further + j * besides;
-                double weight = std::exp(-(i * i + j * j) / 2.0);
-                for (const Bump &bump : bumps) {
-                    weight *= ranInto(bump, poles, {further, aside}, leg);
-                }
-                all += weight;
-                const auto first =
-                    std::ranges::find_if(passed, [&](const double pass) { return std::fabs(pass - aside) < leg; });
-                if (first != passed.end()) {
-                    (*first > aside ? left : right) += weight;
-                } else {
-                    elsewhere.push_back({{further, aside}, weight});
-                }
-            }
-        }
-        const double through = (left + right) / all;
-        const double chance = through > 0.0 ? left / (left + right) : 0.5;
-        const Point next = whereMost(elsewhere, bumps, leg);
+   private:
+    void log(const LaneGuess& guess) const {
         std::string went;
-        for (const double pass : passes(way, 0.0)) {
+        for (const double pass : guess.passes) {
             went += std::format("{}{:.2f}", went.empty() ? "" : ", ", pass);
         }
         RCLCPP_INFO(logger(),
                     "%s: through it by %.0f %%, and then the left one by %.0f %% (went %s m left of its middle, "
                     "which is %.2f m sure, and %.2f m through it; bumps: %zu); else try %.2f, %.2f.",
-                    name().c_str(), 100.0 * through, 100.0 * chance, went.empty() ? "nowhere" : went.c_str(),
-                    std::sqrt(yy), std::sqrt(xx), bumps.size(), next.x, next.y);
-        setOutput("through", through);
-        setOutput("left", chance);
-        setOutput("x", next.x);
-        setOutput("y", next.y);
-        return BT::NodeStatus::SUCCESS;
+                    name().c_str(), 100.0 * guess.through, 100.0 * guess.left, went.empty() ? "nowhere" : went.c_str(),
+                    guess.across, guess.along, guess.bumps, guess.next.x, guess.next.y);
     }
-
-   private:
-    struct Bump {
-        Point at, from;  // what stopped the vehicle, and where the vehicle was
-        bool wall;       // it may have been the pool's
-    };
-
-    struct Pole {
-        Point at;      // from the gate
-        double sigma;  // m, of a bump to it
-        bool shifts;   // it is off as the gate is
-    };
-
-    std::vector<Pole> polesFrom(const Pose &gate) const {
-        constexpr double MAPPED = 0.4;  // m, one sigma: of the map in the places of two props to each other
-        std::vector<Pole> poles;
-        for (const Solid &solid : mission.parameters.solids()) {
-            for (const std::string &name : mission.prop_names()) {
-                const Prop *known = matches(solid.prop, name) ? mission.prop(name) : nullptr;
-                // Whoever has not seen the gate goes under its divider: in 1240 simulated flights that stopped 10, the
-                // legs 378.
-                const bool divider = name == "gate" && solid.left == 0.0;
-                if (known != nullptr && !divider) {
-                    const Pose at = into(gate, outOf(origin(*known), {0.0, solid.left, 0.0, 0.0, 0.0, 0.0}));
-                    const bool seen = known->id != 0;
-                    const double own = name == "gate" ? 0.0 : seen ? sigma(*known) : MAPPED;
-                    poles.push_back({{at[X], at[Y]}, std::hypot(NEAR, own), name == "gate" || !seen});
-                }
-            }
-        }
-        return poles;
-    }
-
-    // Whether that is well outside of all of the `course`: further out, one way, than any of it.
-    static bool outside(const std::vector<Point> &course, const Point &there) {
-        constexpr double WELL = 1.0;  // m
-        for (double way = 0.0; way < 2.0 * M_PI; way += 0.2) {
-            const auto out = [&](const Point &point) { return point.x * std::cos(way) + point.y * std::sin(way); };
-            if (std::ranges::all_of(course, [&](const Point &point) { return out(point) < out(there) - WELL; })) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // How likely the vehicle got stuck there, if the gate stands `off` where it should be, its legs `leg` to either
-    // side: at one of the `poles`, or at the pool's wall, and then all of the gate is on this side of that.
-    static double ranInto(const Bump &bump, const std::vector<Pole> &poles, const Point &off, const double leg) {
-        constexpr double ANYTHING = 0.1;  // of a bump into a pole, right where that is
-        const double length = std::max(distance(bump.from, bump.at), 0.01);
-        const Point towards{(bump.at.x - bump.from.x) / length, (bump.at.y - bump.from.y) / length};
-        const double beyond = (off.x - bump.at.x) * towards.x + (off.y - bump.at.y) * towards.y;
-        double likely = ANYTHING + (bump.wall && beyond < -leg * std::fabs(towards.y) ? 1.0 : 0.0);
-        for (const Pole &pole : poles) {
-            const Point at = pole.shifts ? Point{pole.at.x + off.x, pole.at.y + off.y} : pole.at;
-            const double sigmas = distance(bump.at, at) / pole.sigma;
-            likely += std::pow(NEAR / pole.sigma, 2) * std::exp(-sigmas * sigmas / 2.0);
-        }
-        return likely;
-    }
-
-    // How far left of its middle the `way` led past `x` in the gate's direction, first to last.
-    static std::vector<double> passes(const std::vector<Point> &way, const double x) {
-        std::vector<double> passes;
-        for (std::size_t i = 1; i < way.size(); ++i) {
-            const Point &from = way[i - 1], &to = way[i];
-            if (from.x < x && to.x >= x) {
-                passes.push_back(from.y + (x - from.x) / (to.x - from.x) * (to.y - from.y));
-            }
-        }
-        return passes;
-    }
-
-    // The middle of what one more pass would lead through most of, `leg` being how far the gate's legs are from there.
-    // But not where it would run into the same thing again, nor so far off that the next course may begin there. Else
-    // where the gate should be.
-    static Point whereMost(const std::vector<std::pair<Point, double>> &places, const std::vector<Bump> &bumps,
-                           const double leg) {
-        constexpr double HULL = 0.3;   // m to either side
-        constexpr double ALONG = 1.5;  // m: as far as a pass goes on either side of the gate
-        // m: from the farthest start of 2026 a bearing 10 degrees off makes 3.8, and the next gate was 11 from ours.
-        constexpr double OURS = 4.5;
-        Point best{};
-        double most = 0.0;
-        for (std::size_t i = 0; i < places.size(); i += 7) {
-            const Point &aim = places[i].first;
-            double sum = 0.0;
-            Point middle{};
-            for (const auto &[at, weight] : places) {
-                if (std::fabs(at.x - aim.x) < ALONG && std::fabs(at.y - aim.y) < leg - HULL) {
-                    sum += weight;
-                    middle = {middle.x + weight * at.x, middle.y + weight * at.y};
-                }
-            }
-            if (sum <= most) {
-                continue;
-            }
-            middle = {middle.x / sum, middle.y / sum};
-            if (std::hypot(middle.x, middle.y) < OURS && std::ranges::none_of(bumps, [&](const Bump &bump) {
-                    return std::fabs(bump.at.x - middle.x) < ALONG + HULL &&
-                           std::fabs(bump.at.y - middle.y) < HULL + NEAR;
-                })) {
-                most = sum;
-                best = middle;
-            }
-        }
-        return best;
-    }
-
-    // As exact as it can be known by now where the vehicle passed, m².
-    static constexpr double EXACT = 0.05 * 0.05;
-    // From the hull's end to what stopped it, one sigma, m.
-    static constexpr double NEAR = 0.4;
 };
 
-}  // namespace
+}
 
-void registerPropNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission) {
+void register_prop_nodes(BT::BehaviorTreeFactory& factory, Mission& mission) {
     factory.registerNodeType<PropSeen>("PropSeen", std::ref(mission));
     factory.registerNodeType<WaitForProp>("WaitForProp", std::ref(mission));
     factory.registerNodeType<ReadLabel>("ReadLabel", std::ref(mission));
@@ -413,4 +239,4 @@ void registerPropNodes(BT::BehaviorTreeFactory &factory, MissionNode &mission) {
     factory.registerNodeType<LaneTaken>("LaneTaken", std::ref(mission));
 }
 
-}  // namespace sub_mission
+}

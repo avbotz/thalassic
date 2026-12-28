@@ -1,11 +1,10 @@
-# One Task of the mission's tree.
 uint8 PENDING=0
 uint8 RUNNING=1
 uint8 SUCCEEDED=2
 uint8 FAILED=3
-uint8 TIMED_OUT=4  # went over its budget
-uint8 SKIPPED=5    # not enough of the run was left for it
+uint8 TIMED_OUT=4
+uint8 SKIPPED=5  # too little of the run was left for it
 
 string name
 uint8 state
-float32 duration  # [s], so far if running
+float32 duration  # [s]

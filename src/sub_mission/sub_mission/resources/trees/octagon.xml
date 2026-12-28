@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-  A ring 2.7 m across at the surface, with four pictures hanging inside it to 0.36 m down, over a table with two objects of
-  each role and a basket at either end. A breach anywhere else ends the run. So the vehicle goes in under the pictures,
-  surfaces in the middle, and dives again before it moves sideways.
--->
+<!-- Four pictures hang inside the ring to 0.36 m down, and a breach anywhere else ends the run: in under the
+     pictures, up in the middle, and down again before moving sideways. -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Octagon">
     <Task name="octagon" budget_sec="480" props="octagon;image_*;table;object_*;basket_*">
@@ -14,14 +11,11 @@
   <BehaviorTree ID="VisitOctagon">
     <Sequence name="visit_octagon">
       <SubTree ID="ReachOctagon"/>
-      <!-- It surfaces with each of them, which without the gate ends a run that is worth nothing. -->
       <ForceSuccess _skipIf="@passed_unseen == 1 || @grabber &lt; 1">
         <SubTree ID="Objects"/>
       </ForceSuccess>
-      <!-- Where its place is not known to a meter, or the gate is in doubt, that can wait until there is nothing left to
-           lose. -->
       <SubTree ID="SurfaceInside" max_sigma="{max_sigma}" _failureIf="@passed_unseen == 1"/>
-      <!-- Whatever it takes, unless that was the end: any higher it would run into the pictures. -->
+      <!-- Any higher it would run into the pictures. -->
       <ForceSuccess _skipIf="max_sigma &lt;= 0">
         <RetryUntilSuccessful name="three_times" num_attempts="3">
           <Move name="dive" z="-0.95"/>
@@ -37,11 +31,10 @@
         <Sequence name="known">
           <SubTree ID="OursKnown"/>
           <SubTree ID="GoUnderOctagon"/>
-          <!-- What looked like it in passing may be nothing from up close. -->
           <PropSeen name="still_known" prop="octagon" min_seen="0"/>
         </Sequence>
-        <!-- Without a map. In every course of 2026 it was 4 to 6 m to the right of the torpedo board or 3 to 10 m to the
-             left, and 12 to 21 m past the gate. In murky water only the places closest to it will do. -->
+        <!-- Without a map: in every course of 2026 it was 4 to 6 m right of the torpedo board or 3 to 10 m left,
+             and 12 to 21 m past the gate. -->
         <ReactiveFallback name="search">
           <Sequence name="in_sight">
             <PropSeen prop="octagon" within="8.0"/>
@@ -87,7 +80,7 @@
     <Sequence name="stand_in_octagon">
       <Move name="depth" optional="true" z="-0.95"/>
       <SubTree ID="GoUnderOctagon"/>
-      <!-- High enough to see the pictures from inside, which say best where the middle is, if not one of them alone. -->
+      <!-- High enough to see the pictures from inside, which say best where the middle is. -->
       <Move name="higher" optional="true" z="-0.65"/>
       <Script code="first := 'image_' .. @role .. '_1'"/>
       <ForceSuccess>
@@ -102,8 +95,8 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- On the map, or in sight and in our lane: in every course of 2026 ours was from 2 m to the right of the gate's middle to
-       13.4 m to its left, and the next ones at least 7 m to the right or 15.4 m to the left. -->
+  <!-- In every course of 2026 ours was from 2 m right of the gate's middle to 13.4 m left, and the next ones at
+       least 7 m right or 15.4 m left. -->
   <BehaviorTree ID="OursKnown">
     <Sequence name="ours_known">
       <PropSeen prop="octagon" min_seen="0"/>
@@ -117,7 +110,6 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- The last of it slowly, so that the pictures are seen in time to stop. -->
   <BehaviorTree ID="GoUnderOctagon">
     <Sequence name="go_under">
       <SubTree ID="GoTo" prop="octagon" x="0.0" y="0.0" tolerance="2.5"/>
@@ -125,13 +117,12 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- Only if its place is known well enough to bet on: a miss ends the run, and there is about 1 m to spare. -->
+  <!-- A miss ends the run, and there is about 1 m to spare. -->
   <BehaviorTree ID="SurfaceInside">
     <Sequence name="surface_inside">
       <PropSeen name="sure_enough" prop="octagon" min_seen="0" max_sigma="{max_sigma}"/>
       <RetryUntilSuccessful name="three_times" num_attempts="3">
         <Sequence name="up_in_the_middle">
-          <!-- Deep enough to pass under the pictures, in case it came up at one of them. -->
           <Move name="middle" optional="true" frame="octagon" x="0.0" y="0.0" z="-0.75" tolerance="0.15"
                 timeout_msec="10000" blind="true"/>
           <Surface hold_msec="2000"/>
@@ -139,7 +130,7 @@
       </RetryUntilSuccessful>
       <Script code="@surfaced := 1"/>
       <SubTree ID="RoleByTheLane"/>
-      <!-- One object in the baskets: the role's first picture. More: its second. None: either scores a little less. -->
+      <!-- One object in the baskets: the role's first picture. More: its second. -->
       <Script code="image := 'image_' .. @role .. (@objects &gt; 1 ? '_2' : @objects &gt; 0 ? '_1' : '_*')"/>
       <ForceSuccess>
         <Fallback name="face_a_picture">
@@ -147,7 +138,6 @@
             <ReactiveFallback name="until_seen">
               <PropSeen prop="{image}" found="{image}"/>
               <Sequence name="look">
-                <!-- Else a turn is too short for them. -->
                 <SubTree ID="SeesWell"/>
                 <ForceFailure>
                   <!-- Any faster and some of the pictures are a blur. -->
@@ -157,7 +147,6 @@
             </ReactiveFallback>
             <Move name="face_it" frame="{image}" yaw="0.0"/>
           </Sequence>
-          <!-- Else one picture after the other, as they hang at a right angle to each other. -->
           <Repeat num_cycles="8">
             <Sequence>
               <Spin name="an_eighth" yaw="0.7854"/>
@@ -170,10 +159,9 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- As many as there is time for, the role's own first, each into its own role's basket. Then a turn for each. -->
+  <!-- As many as there is time for, each into its own role's basket. Then a turn for each. -->
   <BehaviorTree ID="Objects">
     <Sequence name="objects">
-      <!-- It hardly fits into the picture from this high. Any further to the side the pictures are in the way. -->
       <Move name="over_it" optional="true" frame="octagon" tool="down_camera_link" x="0.0" y="0.0" z="-0.67"
             tolerance="0.1"/>
       <ReactiveFallback name="until_seen">
@@ -187,7 +175,6 @@
       <SubTree ID="RoleByTheLane"/>
       <!-- Nobody knows how the jaws were left. -->
       <Script code="other := @role == 'SURVEY' ? 'SEARCH' : 'SURVEY'; @shut := 1"/>
-      <!-- As long as there are some left: one may have been overlooked, or pushed away. -->
       <Repeat num_cycles="3">
         <Sequence name="those_in_sight" _skipIf="@objects &gt; 3 || @time_left &lt; 180">
           <ForceSuccess>
@@ -203,8 +190,7 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- They are too close below to be seen all at once. With the camera's wide side along the table, which also keeps the
-       hull's ends from the pictures. -->
+  <!-- The camera's wide side along the table also keeps the hull's ends from the pictures. -->
   <BehaviorTree ID="LookOverTable">
     <Sequence name="look_over_table">
       <Move name="up" z="-0.55" tolerance="0.1"/>
@@ -239,12 +225,10 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- One object: grabbed, shown at the surface, dropped into {basket}. That takes half a minute, and what comes after the
-       last one, up to the way home, two. -->
+  <!-- One object: grabbed, shown at the surface, dropped into {basket}. That takes half a minute. -->
   <BehaviorTree ID="Deliver">
     <Sequence name="deliver" _failureIf="@time_left &lt; 180">
       <PropSeen prop="{object}"/>
-      <!-- From above, one in a basket is still to be seen: the baskets take up both ends of the table. -->
       <Inverter>
         <Sequence name="in_a_basket_already">
           <Locate prop="{object}" frame="table" x="{along}" y="{across}"/>
@@ -259,7 +243,6 @@
       <ForceSuccess>
         <Surface name="show_it" hold_msec="2000"/>
       </ForceSuccess>
-      <!-- If the pictures in them do not tell which is whose, either: there is one at both ends of the table. -->
       <Script code="to := basket; x := 0.0; z := 0.15"/>
       <Fallback name="which">
         <Sequence name="its_own">
@@ -277,14 +260,12 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- Down on {object} from above, close, and up again to the middle. If it is seen on the table meanwhile it has only been
-       pushed. Sight does not tell heights well enough, so it sits down with its frame on the pipes around the table, for
-       which the gripper has the right length. -->
+  <!-- It sits down with its frame on the pipes around the table, for which the gripper has the right length. -->
   <BehaviorTree ID="Grab">
     <Sequence name="grab">
       <SubTree ID="LookFor" prop="{object}"/>
-      <!-- The open jaws reach 14 cm to either side, and must not come down on the rail around the table: so along its
-           nearest edge, facing inwards, as the gripper is behind the vehicle's middle. -->
+      <!-- The open jaws reach 14 cm to either side and must not come down on the rail: along its nearest edge,
+           facing inwards. -->
       <Locate prop="{object}" frame="table" x="{x}" y="{y}"/>
       <Script code="inwards := x * x &gt; y * y ? (x &gt; 0 ? 3.1416 : 0.0) : (y &gt; 0 ? -1.5708 : 1.5708)"/>
       <Sequence name="reopen" _skipIf="@shut &lt; 1">
@@ -296,7 +277,7 @@
       <ForceSuccess>
         <WaitForProp prop="{object}" fresh="3" timeout_msec="3000"/>
       </ForceSuccess>
-      <!-- Blind: this low some of the DVL's beams graze the baskets, and waiting would not end that. -->
+      <!-- This low some of the DVL's beams graze the baskets. -->
       <Move name="over" frame="{object}" tool="grasp_link" x="0.0" y="0.0" z="0.12" speed="0.4" tolerance="0.03"
             timeout_msec="15000" loose_tolerance="0.06" max_shift="0.2" blind="true"/>
       <!-- 4 to 6 cm lower than it gets, to sit there firmly. -->

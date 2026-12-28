@@ -9,18 +9,16 @@
 
 namespace {
 
-const double FLOOR = -game_number("pool.depth");  // m
-constexpr double GATE_BAR = -0.2;                 // m, of the origins that the course hangs or stands somewhere
+const double FLOOR = -game_number("pool.depth");  // [m]
+constexpr double GATE_BAR = -0.2;                 // [m]
 constexpr double POLES = -1.2;
 constexpr double BOARD = -1.223;
 
-// Where the drawing has everything.
-Props drawn(const Scenario &scenario) {
+Props drawn(const Scenario& scenario) {
     const Layout layout = layout_of(scenario);
     const Place gate = {layout.gate.x, layout.gate.y, layout.gate.yaw, 0.0};
     Props props;
-    // At `local` of a place that is given from the gate.
-    const auto put = [&](const std::string &name, const Place &where, const Place &local) {
+    const auto put = [&](const std::string& name, const Place& where, const Place& local) {
         props[name] = from_frame(gate, from_frame(where, local));
     };
     put("gate", {}, {0.0, 0.0, 0.0, GATE_BAR});
@@ -35,7 +33,6 @@ Props drawn(const Scenario &scenario) {
     const double top = FLOOR + game_number("props.table.height");
     put("table", layout.octagon, {0.0, 0.0, 0.0, top});
 
-    // What is on them goes by the art of each role.
     for (const std::string role : {"SURVEY", "SEARCH"}) {
         const std::string art = "roles." + role + ".";
         for (int i = 0, crates = 0; i < 4; ++i) {
@@ -70,12 +67,11 @@ Props drawn(const Scenario &scenario) {
              top + game_number("props.table.baskets.rim")});
     }
 
-    // The objects lie anywhere on the table.
     static const std::map<std::string, Place> objects = {{"SURVEY_1", {-0.14, 0.07}},
                                                          {"SURVEY_2", {0.22, 0.13}},
                                                          {"SEARCH_1", {0.13, -0.12}},
                                                          {"SEARCH_2", {-0.08, -0.18}}};
-    for (const auto &[name, at] : objects) {
+    for (const auto& [name, at] : objects) {
         const std::string object = game_word(std::format("roles.{}.objects.{}", name.substr(0, 6), name.back() - '1'));
         const std::string shape = game_word("props.table.object_shapes." + object);
         put("object_" + name, layout.octagon,
@@ -84,8 +80,7 @@ Props drawn(const Scenario &scenario) {
     return props;
 }
 
-// Where it was put up. Each part of it, by the prefixes of what belongs together, is moved as a whole.
-Props built(const Scenario &scenario, Dice &dice) {
+Props built(const Scenario& scenario, Dice& dice) {
     static const std::vector<std::vector<std::string>> parts = {
         {"path_1"},
         {"path_2"},
@@ -96,8 +91,8 @@ Props built(const Scenario &scenario, Dice &dice) {
         {"gate"},
     };
     Props props = drawn(scenario);
-    for (const auto &together : parts) {
-        const Place &first = props.lower_bound(together.front())->second;
+    for (const auto& together : parts) {
+        const Place& first = props.lower_bound(together.front())->second;
         const Place from = {first.x, first.y};
         Place to = from;
         to.x += dice.within(scenario.moved);
@@ -108,8 +103,8 @@ Props built(const Scenario &scenario, Dice &dice) {
             to.x += by->second[0];
             to.y += by->second[1];
         }
-        for (auto &[name, prop] : props) {
-            if (std::ranges::any_of(together, [&name = name](const auto &kind) { return name.starts_with(kind); })) {
+        for (auto& [name, prop] : props) {
+            if (std::ranges::any_of(together, [&name = name](const auto& kind) { return name.starts_with(kind); })) {
                 prop = from_frame(to, to_frame(from, prop));
             }
         }
@@ -117,17 +112,16 @@ Props built(const Scenario &scenario, Dice &dice) {
     return props;
 }
 
-// From where the vehicle is put down, less how far to the side of x the drawing has the gate.
-double typed_bearing(const Scenario &scenario, const Place &gate) {
-    const Place &start = scenario.errors.start;
+double typed_bearing(const Scenario& scenario, const Place& gate) {
+    const Place& start = scenario.errors.start;
     const Place on_drawing = layout_of(scenario).gate;
     const double aside = std::atan2(gate.y - start.y, gate.x - start.x) - std::atan2(on_drawing.y, on_drawing.x);
-    return wrap(aside + scenario.turned - start.yaw + scenario.errors.bearing);  // nobody says more than 180 degrees
+    return wrap(aside + scenario.turned - start.yaw + scenario.errors.bearing);
 }
 
-}  // namespace
+}
 
-Course::Course(const Scenario &given)
+Course::Course(const Scenario& given)
     : scenario(given),
       dice(scenario.seed),
       props(built(scenario, dice)),
@@ -142,7 +136,7 @@ void Course::step() {
     if (scenario.meanwhile) {
         scenario.meanwhile(time);
     }
-    const Errors &errors = scenario.errors;
+    const Errors& errors = scenario.errors;
     if (errors.gaps > 0.0 && time > gap_ends_ && dice.chance(errors.gaps / 60.0 * Hull::DT)) {
         gap_ends_ = time + errors.gap;
     }
@@ -163,7 +157,7 @@ void Course::step() {
     }
 }
 
-bool Course::move_servo(const std::string &payload, const bool open) {
+bool Course::move_servo(const std::string& payload, const bool open) {
     if (payload == "grabber") {
         referee.move_gripper(open);
         hull.jaws_open = open;

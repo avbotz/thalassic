@@ -1,11 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-  Four crates on a pipeline, two of each role's, seen from above by the down camera. One marker into each of the role's two
-  scores most, but any crate is better than keeping a marker. The markers fall from dropper_0_link and _1_, behind and to
-  the left of the vehicle's middle. Offsets are in a crate's frame, from its rim up. The highest rim is 1.23 m deep, so the
-  vehicle moves about at 0.65 m and is down among them only to drop. There the DVL loses the bottom, so every move over them
-  is blind: the camera keeps the crate where it is.
--->
+<!-- Four crates on a pipeline, two of each role's, seen from above by the down camera. One marker into each of the
+     role's two scores most. Offsets are in a crate's frame, from its rim up. -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Bins">
     <Task name="bins" budget_sec="210" reserve_sec="90" props="bin_*;path_2">
@@ -25,7 +20,6 @@
           <SubTree ID="DropAnywhere" bin="{one}"/>
         </Fallback>
       </ForceSuccess>
-      <!-- After a restart too, this is the one without a marker. -->
       <Script code="empty := @filled == two ? one : two"/>
       <ForceSuccess>
         <Fallback name="second_marker">
@@ -38,9 +32,7 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- A crate alone may be either of its role's two, and all the others are placed by that: a marker would fall a meter
-       beside them. A second one settles it: from over the middle of the four, or from the other side of the first. Never
-       fails. -->
+  <!-- A crate alone may be either of its role's two: a second one settles it. Never fails. -->
   <BehaviorTree ID="TellThemApart">
     <ForceSuccess>
       <Sequence name="tell_them_apart">
@@ -64,13 +56,10 @@
     </ForceSuccess>
   </BehaviorTree>
 
-  <!-- Over the crates: seen, or at least where the course map has them. On the way there the hull is above their rims and
-       below the octagon's pictures. -->
   <BehaviorTree ID="FindBins">
     <Sequence name="find_bins">
       <Move name="depth" optional="true" z="-0.9" tolerance="0.1"/>
       <Fallback name="where">
-        <!-- What looked like a crate on the way past may be nothing from right above it. -->
         <Sequence name="seen">
           <PropSeen prop="bin_*" found="{near}"/>
           <ForceSuccess>
@@ -97,8 +86,7 @@
             </Inverter>
           </Fallback>
         </Sequence>
-        <!-- The second path marker points at them, from up to 10 m away. If it points a little past them, they are to one side
-             of the line, near its end. -->
+        <!-- The second path marker points at them, from up to 10 m away. -->
         <Sequence name="along_the_path">
           <Fallback name="marker">
             <Sequence name="known">
@@ -115,7 +103,6 @@
           <ReactiveFallback name="until_seen">
             <PropSeen prop="bin_*"/>
             <Sequence name="look_along_it">
-              <!-- The line may run close by the slalom's last poles. -->
               <ForceSuccess>
                 <Sequence name="clear_of_the_slalom">
                   <Locate prop="slalom_3" frame="path_2" y="{beside}"/>
@@ -141,8 +128,7 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- Around the middle of the four, which is between two of the same role: the map may be a meter off to any side, so from
-       half a turn of the spiral before that. -->
+  <!-- Around the middle of the four: the map may be a meter off. -->
   <BehaviorTree ID="SearchCrates">
     <Sequence name="search_crates">
       <Move name="rise" optional="true" z="-0.65" tolerance="0.1"/>
@@ -158,8 +144,7 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- The second path marker: in every course of 2026 it lay a meter past the last row of the slalom, at most 1.6 m to its
-       side. Or else further around, where the front camera sees it from 2 to 5 m away. -->
+  <!-- The second path marker: in every course of 2026 it lay a meter past the last row of the slalom. -->
   <BehaviorTree ID="FindMarker">
     <ReactiveFallback name="until_seen">
       <PropSeen prop="path_2"/>
@@ -184,7 +169,6 @@
     </ReactiveFallback>
   </BehaviorTree>
 
-  <!-- Whether it is one, and which way it points, is only seen from above. -->
   <BehaviorTree ID="LookAtMarker">
     <Sequence name="look_at_marker">
       <Move name="up" optional="true" z="-0.65" tolerance="0.1"/>
@@ -193,14 +177,12 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- The next marker into {bin}. It need not be seen: all four hang on one frame, and sub_vision knows by any of them
-       where the others are. -->
+  <!-- The next marker into {bin}. It need not be seen: sub_vision knows by any of them where the others are. -->
   <BehaviorTree ID="DropInto">
     <Sequence name="drop_into">
       <Script code="dropper := 'dropper_' .. @marker .. '_link'"/>
       <Move name="up" z="-0.65" tolerance="0.1"/>
       <Fallback name="look_again">
-        <!-- Networks that recognize it only now and then lose it at once: straight there. -->
         <Inverter name="no_use">
           <SubTree ID="SeesWell"/>
         </Inverter>
@@ -220,11 +202,9 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- The next marker into {bin}, or the nearest of them. If it has not been seen yet it is looked for around one of the
-       others. -->
+  <!-- The next marker into {bin}, or the nearest of them. -->
   <BehaviorTree ID="LookAndDrop">
     <Sequence name="look_and_drop">
-      <!-- Lost from sight among them, they come back from above. -->
       <Fallback name="any_of_them">
         <PropSeen prop="bin_*" found="{other}"/>
         <Sequence name="lost" _failureIf="@marker &lt; 1">
@@ -242,7 +222,6 @@
           <SubTree ID="FindBelow" prop="{bin}" timeout_msec="25000"/>
         </Sequence>
       </ReactiveFallback>
-      <!-- A closer look may show that it was another crate, or sub_vision may lose them all for a moment. -->
       <RetryUntilSuccessful name="three_times" num_attempts="3">
         <Sequence>
           <Fallback name="which">

@@ -5,13 +5,10 @@
 
 namespace sub_mission {
 
-// Accepts a mission name ("gate") or a file path.
-std::string resolveMissionPath(const std::string &name_or_path);
+std::string mission_path(const std::string& name_or_path);
 
-// Sorted.
-std::vector<std::string> availableMissions();
+std::vector<std::string> available_missions();
 
-// Groot2's, which includes every tree and mission.
-std::string projectFile();
+std::string project_file();
 
-}  // namespace sub_mission
+}

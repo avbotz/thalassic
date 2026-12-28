@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -12,57 +11,50 @@
 
 namespace sub_mission {
 
-// Something that stands in the water, for the vehicle to go around, or over.
 struct Solid {
-    std::string prop;     // it belongs to; slalom_* is each of them
-    double left = 0.0;    // of the prop's origin, m
-    double radius = 0.0;  // from above, m
-    // How far it reaches above the prop's origin, m; infinite if there is no way over it.
-    double top = std::numeric_limits<double>::infinity();
+    std::string prop;  // name, or a prefix ending in *
+    double left = 0.0;
+    double radius = 0.0;                                   // [m]
+    double top = std::numeric_limits<double>::infinity();  // [m] above the prop's origin; infinite: no way over it
 };
 
-// What `mission` runs with, and `restart` takes at each release and hands on.
 struct MissionParameters {
-    // Name (resources/missions/<name>.xml) or path. Empty for none: then a release does nothing.
-    std::string mission;
-    std::string role = "SURVEY";  // or SEARCH
-    // Whose pictures hang on the gate's left as seen from the start, if the crew said so: SURVEY, SEARCH or empty.
-    std::string left_role;
-    // The gate's bearing from the heading at the release, rad, counter-clockwise; nan if unknown.
-    double start_heading = std::numeric_limits<double>::quiet_NaN();
-    double run_time = 900.0;  // s of the run
-    // Where base_link's z must stay, except to surface in the octagon, m.
+    std::string mission;  // name (resources/missions/<name>.xml) or path; empty: a release does nothing
+    std::string role = "SURVEY";
+    std::string left_role;  // on the gate's left as seen from the start; empty: unknown
+    double start_heading = std::numeric_limits<double>::quiet_NaN();  // [rad] of the gate at the release; nan: unknown
+    double run_time = 900.0;                                          // [s]
+    // [m], base_link's z, except to surface in the octagon.
     double ceiling = -0.55;
     double floor = -1.75;
-    // What is fitted: torpedoes, droppers, grabber.
-    std::vector<std::string> capabilities = {"torpedoes", "droppers"};
-    bool fitted(const std::string &device) const { return std::ranges::count(capabilities, device) > 0; }
-    // Each a Solid in words: "slalom_* 1.524 0.02", or with a top "table 0.0 0.72 0.11".
-    std::vector<std::string> obstacles;
-    // The season's measures, m, which trees have as @gate_lane and so on (sub_description's Game.sizes). These are
-    // RoboSub 2026's.
-    std::vector<std::string> sizes = {
-        "gate_lane 0.7375",         "slalom_half_gap 0.762", "slalom_2_x 2.0",     "slalom_2_y 1.0",
-        "slalom_3_x 4.0",           "slalom_3_y 0.4",        "hole_large_y 0.204", "hole_large_z 0.0555",
-        "hole_small_y -0.004",      "hole_small_z 0.186",    "basket_x 0.456",     "basket_edge 0.3365",
-        "basket_half_width 0.1745", "octagon_radius 1.386",
-    };
-    std::int64_t groot_port = 5555;  // of the Groot2 live view, which takes the next one too; 0 turns it off
+    std::vector<std::string> capabilities;  // torpedoes, droppers, grabber
+    std::vector<std::string> obstacles;     // each a Solid, prop left radius [top]: "table 0.0 0.72 0.11"
+    std::vector<std::string> sizes;         // the season's, m: "gate_lane 0.7375"
+    std::int64_t groot_port = 5555;         // of Groot2, which takes the next one too; 0: none
 
-    // Declares them on the node and takes its values.
-    void declare(rclcpp::Node &node);
-    // Takes over one that changed. False if it is none of these.
-    bool take(const rclcpp::Parameter &parameter);
-    // Throws std::invalid_argument, naming what no mission can run with.
+    template <class Parameters, class Visit>
+    static void for_each(Parameters& parameters, const Visit& visit) {
+        visit("mission", parameters.mission);
+        visit("role", parameters.role);
+        visit("left_role", parameters.left_role);
+        visit("start_heading", parameters.start_heading);
+        visit("run_time", parameters.run_time);
+        visit("ceiling", parameters.ceiling);
+        visit("floor", parameters.floor);
+        visit("capabilities", parameters.capabilities);
+        visit("obstacles", parameters.obstacles);
+        visit("sizes", parameters.sizes);
+        visit("groot_port", parameters.groot_port);
+    }
+
+    void declare(rclcpp::Node& node);
+    bool take(const rclcpp::Parameter& parameter);
+    std::vector<rclcpp::Parameter> as_ros() const;
     void validate() const;
-    // The obstacles. Throws std::invalid_argument if one of them is none.
+
+    bool has(const std::string& device) const;
     std::vector<Solid> solids() const;
-    // The sizes by name. Throws std::invalid_argument if one of them is none, or missing.
     std::map<std::string, double> measures() const;
-    // For a command line: -p role:=SEARCH ...
-    std::vector<std::string> arguments() const;
-    // For a parameter file.
-    std::string yaml() const;
 };
 
-}  // namespace sub_mission
+}

@@ -1,22 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-  A whole run: the gate first, as nothing scores before it, then the tasks in the order of the course, home, and up, which
-  stops the clock for the time bonus. Those before the octagon leave 90 s for it. A task that fails costs the others
-  nothing, and may get a second chance.
-  Networks that recognize little find the torpedo board at least, and until then the course map is as far off as the bearing
-  that the crew typed in. So what nobody has seen waits for the board.
--->
+<!-- The gate first, as nothing scores before it, then the tasks in the order of the course, home, and up, which
+     stops the clock for the time bonus. -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Competition">
     <Sequence name="competition">
-      <!-- One of its ways may have led through all the same: in doubt, as after a pass unseen. -->
       <Fallback name="the_gate">
         <SubTree ID="Gate"/>
         <Script code="@passed_unseen := 1"/>
       </Fallback>
       <Wait name="look_down_the_course" msec="2000"/>
-      <!-- Or on the way home. A task is done once in a run: so if this was put off it stays put off for a process that
-           takes over, from wherever the vehicle is by then. -->
       <ForceSuccess>
         <Task name="slalom_on_the_way">
           <Sequence name="not_in_the_dark">
@@ -34,8 +26,7 @@
       <ForceSuccess _skipIf="@torpedo &gt; 1">
         <SubTree ID="Torpedoes"/>
       </ForceSuccess>
-      <!-- Passes at once if it is done. If the board was not found, the markers are kept until it has been looked for once
-           more. -->
+      <!-- If the board was not found, the markers are kept until it has been looked for once more. -->
       <ForceSuccess _skipIf="@marker &gt; 1">
         <Sequence name="with_markers">
           <SubTree ID="AsSureAsItGets" prop="bin_*"/>
@@ -52,8 +43,7 @@
         <SubTree ID="Home"/>
       </ForceSuccess>
       <Fallback name="finish">
-        <!-- With nothing left to lose, however uncertain its place is. But not in the next course's, where another team's
-             vehicle may be. -->
+        <!-- With nothing left to lose. But not in the next course's, where another team's vehicle may be. -->
         <Task name="octagon_last" props="octagon;image_*;table;object_*;basket_*"
               _failureIf="@surfaced &gt; 0 || @time_left &lt; 60">
           <Sequence>
@@ -79,10 +69,8 @@
     </Fallback>
   </BehaviorTree>
 
-  <!-- What was not found when it was its turn may have come into view since, or the models with it. -->
   <BehaviorTree ID="SecondChances">
     <Sequence name="second_chances">
-      <!-- Without the gate nothing counts, and nothing that was seen has told whether it was through. -->
       <Sequence name="gate_in_doubt" _skipIf="@passed_unseen != 1">
         <ForceSuccess>
           <Sequence name="not_sure">
@@ -96,7 +84,6 @@
             </Task>
           </Sequence>
         </ForceSuccess>
-        <!-- Until something is seen that tells. -->
         <Script code="@passed_unseen := @passed_unseen &gt; 0 ? 2 : 0"/>
       </Sequence>
       <ForceSuccess _skipIf="@torpedo &gt; 1">
@@ -125,7 +112,6 @@
           </Task>
         </Sequence>
       </ForceSuccess>
-      <!-- Without a row there is no time bonus. From just past the gate, as the first time. -->
       <ForceSuccess _skipIf="@rows &gt; 0">
         <Task name="slalom_again" budget_sec="300" reserve_sec="110" props="slalom_*;path_1">
           <Sequence>

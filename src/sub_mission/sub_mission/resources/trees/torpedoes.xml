@@ -1,10 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-  A board with four openings, a large and a small one for each role: through the role's large one, then its small one. They
-  leave a torpedo 3.7 cm or 2.4 cm on each side, so what counts is where the tube points on the board (Move's aim). The
-  pinger stands beside the board: come and go straight. Offsets are in the board's frame or an opening's: x through it, so
-  in front is negative, y left, z up.
--->
+<!-- Through the role's large opening, then its small one. The pinger stands beside the board: come and go straight.
+     Offsets are in the board's frame or an opening's: x through it, so in front is negative. -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Torpedoes">
     <Task name="torpedoes" budget_sec="210" reserve_sec="90" props="torpedo_board;opening_*">
@@ -12,12 +8,11 @@
     </Task>
   </BehaviorTree>
 
-  <!-- Those there are left. Once the board is lost from sight it is where the course map has it, which may be a meter off:
-       a torpedo is better kept for later then, unless there is no later ({insist}). -->
+  <!-- Where the map has it may be a meter off: a torpedo is better kept for later, unless there is no later
+       ({insist}). -->
   <BehaviorTree ID="FireTorpedoes">
     <Sequence name="fire_torpedoes">
       <SubTree ID="FaceBoard" insist="{insist}"/>
-      <!-- The role may turn out to be the other one now, or that it has to go back to the gate. -->
       <SubTree ID="TellTheLane"/>
       <Locate frame="torpedo_board" x="{away}"/>
       <SubTree ID="FaceBoard" insist="{insist}" _skipIf="away &gt; -4"/>
@@ -27,7 +22,6 @@
       </ForceSuccess>
       <ForceSuccess>
         <Sequence name="next_one">
-          <!-- Out of sight for a little longer, it would go through the large one again. -->
           <RetryUntilSuccessful name="twice" num_attempts="2">
             <Fallback name="still_in_sight">
               <WaitForProp prop="torpedo_board" max_sigma="0.15" timeout_msec="8000"/>
@@ -42,7 +36,6 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- From in front of it, near, and just now. -->
   <BehaviorTree ID="FaceBoard">
     <Sequence name="face_board">
       <SubTree ID="FindBoard"/>
@@ -51,7 +44,7 @@
       </ForceSuccess>
       <Move name="square_up" optional="true" frame="torpedo_board" tool="front_camera_link" x="-1.1" y="0.0" z="0.0"
             yaw="0.0" tolerance="0.1" angle_tolerance="0.035" timeout_msec="20000" blind="true"/>
-      <!-- What was seen from further away is not exact enough. A sub_vision that just died is back within that time. -->
+      <!-- What was seen from further away is not exact enough. -->
       <Fallback name="fresh_look">
         <WaitForProp prop="torpedo_board" fresh="10" timeout_msec="20000"/>
         <ScriptCondition name="or_never" code="insist &gt; 0"/>
@@ -59,13 +52,11 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- And go in front of it, no deeper on the way than over the crates or the table. Without a map: in every course of 2026
-       it was within 4 m of one of the first two places, and faced it. -->
+  <!-- Without a map: in every course of 2026 it was within 4 m of one of the first two places, and faced it. -->
   <BehaviorTree ID="FindBoard">
     <Sequence name="find_board">
       <Move name="depth" optional="true" z="-0.9" yaw="{@home_yaw}"/>
       <Fallback name="find">
-        <!-- What looked like it in passing may be nothing from in front of it. -->
         <Sequence name="seen">
           <PropSeen prop="torpedo_board"/>
           <SubTree ID="StandBeforeBoard"/>
@@ -76,8 +67,6 @@
           <Fallback name="where_the_map_has_it">
             <!-- Nearer than the map has it, its lower openings would be below the picture from higher up. -->
             <SubTree ID="Find" prop="torpedo_board" view_x="-2.8" view_z="-0.9" look_z="-1.1" steps="0"/>
-            <!-- Or a few meters to one side, as a map has it that is turned about the start: past where its front should
-                 be, looking at it all the way. -->
             <Sequence name="anywhere_beside_it">
               <Inverter>
                 <PropSeen name="well_known" prop="torpedo_board" min_seen="0" max_sigma="1.0"/>
@@ -94,8 +83,7 @@
                 </ForceFailure>
               </ReactiveFallback>
             </Sequence>
-            <!-- In murky water from closer by, and from its own height, or it is not in the picture. No closer than this, and
-                 only to both sides: it may stand a meter from where the map has it, and the hull reaches 0.6 m around. -->
+            <!-- No closer, and only to both sides: it may stand a meter from where the map has it. -->
             <ReactiveFallback name="closer">
               <PropSeen prop="torpedo_board" within="8.0"/>
               <ForceFailure>
@@ -131,8 +119,6 @@
     </Sequence>
   </BehaviorTree>
 
-  <!-- Until it is known which opening is whose: from in front, from both sides, and from further back, as near to each as
-       it gets. -->
   <BehaviorTree ID="ReadBoard">
     <ReactiveFallback name="until_read">
       <PropSeen prop="opening_*"/>
@@ -154,8 +140,8 @@
     </ReactiveFallback>
   </BehaviorTree>
 
-  <!-- The next torpedo, through {opening}. If the board was not read, through the hole at {y}, {z}: both layouts have holes
-       in the same places, and these two are always one role's. -->
+  <!-- The next torpedo, through {opening}. If the board was not read, through the hole at {y}, {z}: both layouts
+       have holes in the same places. -->
   <BehaviorTree ID="Shoot">
     <Sequence name="shoot">
       <Script code="tube := 'torpedo_' .. @torpedo .. '_link'"/>
@@ -166,7 +152,7 @@
         </Sequence>
         <Script name="not_read" code="target := 'torpedo_board'; left := y; up := z"/>
       </Fallback>
-      <!-- Also without the DVL, by sight: a torpedo that only touches the board scores, too. -->
+      <!-- A torpedo that only touches the board scores, too. -->
       <Move name="aim" frame="{target}" tool="{tube}" x="-0.7" y="{left}" z="{up}" yaw="0.0" aim="true" blind="true"
             tolerance="{tolerance}" loose_tolerance="0.15" settle_msec="1000" speed="0.25" max_shift="0.3"
             timeout_msec="45000"/>

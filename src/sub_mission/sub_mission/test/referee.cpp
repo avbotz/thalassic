@@ -9,14 +9,13 @@
 
 namespace {
 
-// Where the vehicle's tools are, by sub_description's vehicle.yaml, m from base_link.
-constexpr std::array<Place, 2> DROPPERS = {{{-0.3575, 0.193}, {-0.3575, 0.225}}};
+constexpr std::array<Place, 2> DROPPERS = {{{-0.3575, 0.193}, {-0.3575, 0.225}}};  // [m]
 constexpr std::array<Place, 2> TUBES = {{{0.35, -0.009676, 0.0, -0.05146}, {0.35, 0.010095, 0.0, -0.05146}}};
 constexpr Place GRASP = {-0.350735, -0.073819, 0.0, -0.241335};
 
-constexpr double MARKER = 0.02;        // m, half of one
-constexpr double TORPEDO = 0.0127;     // m, half of one
-constexpr double TORPEDO_RANGE = 1.7;  // m
+constexpr double MARKER = 0.02;        // [m]
+constexpr double TORPEDO = 0.0127;     // [m]
+constexpr double TORPEDO_RANGE = 1.7;  // [m]
 const double CRATE = game_number("props.bins.opening") / 2.0;
 const double BOARD = game_number("props.torpedo_board.size") / 2.0;
 const double POLE_SPACING = game_number("props.slalom.spacing");
@@ -24,12 +23,11 @@ const double GATE = game_number("props.gate.half_width");
 const double OCTAGON = game_number("props.octagon.radius");
 const double BASKET_LENGTH = game_number("props.table.baskets.size.0");
 const double BASKET_WIDTH = game_number("props.table.baskets.size.1");
-// From the octagon's middle, with all of the hull inside.
-const double WHOLE_HULL = OCTAGON - std::hypot(Hull::FRONT, Hull::SIDE);
+const double WHOLE_HULL = OCTAGON - std::hypot(Hull::FRONT, Hull::SIDE);  // [m]
 
-double points_for(const std::string &what) { return game_number("points." + what); }
+double points_for(const std::string& what) { return game_number("points." + what); }
 
-}  // namespace
+}
 
 void QuarterTurns::turn(const double by) {
     angle_ += by;
@@ -42,7 +40,7 @@ void QuarterTurns::turn(const double by) {
     }
 }
 
-Referee::Referee(const Scenario &scenario, Props &props, const Hull &hull, Dice &dice)
+Referee::Referee(const Scenario& scenario, Props& props, const Hull& hull, Dice& dice)
     : role(scenario.passed_gate ? scenario.role : ""),
       scenario_(scenario),
       props_(props),
@@ -50,9 +48,9 @@ Referee::Referee(const Scenario &scenario, Props &props, const Hull &hull, Dice 
       dice_(dice),
       left_lane_((scenario.role == "SEARCH") == scenario.swapped) {}
 
-void Referee::award(const std::string &name, const std::string &what, const double points) {
+void Referee::award(const std::string& name, const std::string& what, const double points) {
     if (role.empty() || over_) {
-        return;  // nothing scores before the gate
+        return;
     }
     const auto had = awards.find(name);
     if (had == awards.end() || had->second.points < points) {
@@ -60,7 +58,7 @@ void Referee::award(const std::string &name, const std::string &what, const doub
     }
 }
 
-void Referee::judge(const Place &before, const double time) {
+void Referee::judge(const Place& before, const double time) {
     if (over_) {
         return;
     }
@@ -80,11 +78,10 @@ void Referee::judge(const Place &before, const double time) {
     }
 }
 
-void Referee::judge_gate(const Place &before, const double turn, const bool under) {
+void Referee::judge_gate(const Place& before, const double turn, const bool under) {
     const Place was = to_frame(props_.at("gate"), before), now = to_frame(props_.at("gate"), hull_.pose);
     const bool between = std::fabs(now.y) < GATE && now.z < 0.0;
     const double away = std::hypot(now.x, std::max(std::fabs(now.y) - GATE, 0.0));
-    // Turning towards the gate is no style.
     faced_gate_ = faced_gate_ || (under && std::cos(now.yaw) > 0.7);
     if (away < 3.0 && faced_gate_) {
         style_.turn(turn);
@@ -109,7 +106,7 @@ void Referee::judge_gate(const Place &before, const double turn, const bool unde
     }
 }
 
-void Referee::judge_slalom(const Place &before) {
+void Referee::judge_slalom(const Place& before) {
     for (const std::string row : {"slalom_1", "slalom_2", "slalom_3"}) {
         const Place was = to_frame(props_.at(row), before), now = to_frame(props_.at(row), hull_.pose);
         if (was.x < 0.0 && now.x >= 0.0 && std::fabs(now.y) < POLE_SPACING) {
@@ -123,7 +120,7 @@ void Referee::judge_slalom(const Place &before) {
 }
 
 void Referee::judge_octagon(const double turn, const bool under) {
-    const Place &middle = props_.at("octagon");
+    const Place& middle = props_.at("octagon");
     const double from_middle = distance_between(middle, hull_.pose);
     const bool inside = from_middle < OCTAGON;
     const bool turning = std::fabs(hull_.velocity.yaw) >= 0.1;
@@ -144,7 +141,7 @@ void Referee::judge_octagon(const double turn, const bool under) {
     if (!held.empty()) {
         award("shown " + held, "", points_for("octagon_with_object"));
     }
-    for (const auto &[name, picture] : props_) {
+    for (const auto& [name, picture] : props_) {
         if (!name.starts_with("image_")) {
             continue;
         }
@@ -162,7 +159,6 @@ void Referee::judge_octagon(const double turn, const bool under) {
     }
 }
 
-// What is left of the time counts after a row, a marker or torpedo that hit, and surfacing with all of the hull inside.
 void Referee::end() {
     const auto surfaced = awards.find("surface");
     const bool earned = points("slalom_") > 0.0 && (!shots_.empty() || points("marker") > 0.0) &&
@@ -175,7 +171,7 @@ void Referee::drop_marker(const int marker) {
     const Place at = from_frame(hull_.pose, DROPPERS.at(marker));
     std::string hit = "beside the crates";
     double points = 0.0;
-    for (const auto &[name, crate] : props_) {
+    for (const auto& [name, crate] : props_) {
         const Place off = to_frame(crate, at);
         if (name.starts_with("bin_") && std::max(std::fabs(off.x), std::fabs(off.y)) <= CRATE - MARKER) {
             const bool first = name.starts_with("bin_" + role) && filled_.insert(name).second;
@@ -187,9 +183,9 @@ void Referee::drop_marker(const int marker) {
 }
 
 void Referee::fire_torpedo(const int torpedo) {
-    const Place &board = props_.at("torpedo_board");
+    const Place& board = props_.at("torpedo_board");
     const Place tube = to_frame(board, from_frame(hull_.pose, TUBES.at(torpedo)));
-    const Errors &errors = scenario_.errors;
+    const Errors& errors = scenario_.errors;
     const double left = tube.yaw + errors.tubes[0] + dice_.within(errors.scatter);
     const double up = errors.tubes[1] + dice_.within(errors.scatter);
     const double range = -tube.x / std::cos(left);
@@ -203,7 +199,7 @@ void Referee::fire_torpedo(const int torpedo) {
             hit = "the board";
             points = points_for("torpedo_any") / 2.0;
         }
-        for (const auto &[name, opening] : props_) {
+        for (const auto& [name, opening] : props_) {
             const std::string size = name.substr(name.rfind('_') + 1);
             const Place middle = to_frame(board, opening);
             if (name.starts_with("opening_") &&
@@ -227,7 +223,7 @@ void Referee::fire_torpedo(const int torpedo) {
 void Referee::move_gripper(const bool open) {
     const Place grasp = from_frame(hull_.pose, GRASP);
     if (!open) {
-        for (auto &[name, object] : props_) {
+        for (auto& [name, object] : props_) {
             const double off = std::hypot(object.x - grasp.x, object.y - grasp.y, object.z - 0.02 - grasp.z);
             if (hull_.jaws_open && name.starts_with("object_") && off < 0.05) {
                 held = name;
@@ -241,16 +237,15 @@ void Referee::move_gripper(const bool open) {
     }
     const std::string object = std::exchange(held, "");
     award("drop " + object, "let go", points_for("octagon_drop_object"));
-    props_.at(object).z = -2.0;  // off the table, sub_vision has nothing to say of it
-    for (const char *of : {"SURVEY", "SEARCH"}) {
-        const Place &basket = props_.at(std::string("basket_") + of);
+    props_.at(object).z = -2.0;  // [m]
+    for (const char* of : {"SURVEY", "SEARCH"}) {
+        const Place& basket = props_.at(std::string("basket_") + of);
         const Place off = to_frame(basket, grasp);
         if (std::fabs(off.x) < BASKET_LENGTH / 2.0 && std::fabs(off.y) < BASKET_WIDTH / 2.0) {
             const bool own = object.starts_with(std::string("object_") + of);
             award("basket " + object, of, points_for(own ? "basket_correct" : "basket_any"));
             in_baskets_.insert(object);
             turned_ = 0.0;
-            // Where it is still to be seen, and could be taken out again.
             props_.at(object) = {grasp.x, grasp.y, 0.0, basket.z - 0.1};
         }
     }
@@ -258,9 +253,9 @@ void Referee::move_gripper(const bool open) {
 
 double Referee::score() const { return points(""); }
 
-double Referee::points(const std::string &prefix) const {
+double Referee::points(const std::string& prefix) const {
     double total = 0.0;
-    for (const auto &[name, award] : awards) {
+    for (const auto& [name, award] : awards) {
         total += name.starts_with(prefix) ? award.points : 0.0;
     }
     return total;
@@ -268,13 +263,13 @@ double Referee::points(const std::string &prefix) const {
 
 std::string Referee::report() const {
     std::vector<std::pair<std::string, Award>> given(awards.begin(), awards.end());
-    std::ranges::sort(given, {}, [](const auto &entry) { return entry.second.time; });
+    std::ranges::sort(given, {}, [](const auto& entry) { return entry.second.time; });
     const auto whole = [](const double number) { return std::to_string(static_cast<int>(number)); };
     std::string text;
-    for (const auto &[name, award] : given) {
+    for (const auto& [name, award] : given) {
         text += whole(award.time) + " s  " + name + ": " + award.what + ", " + whole(award.points) + "\n";
     }
-    for (const auto &[hit, when] : hull_.hits) {
+    for (const auto& [hit, when] : hull_.hits) {
         text += "hit " + hit + " after " + whole(when) + " s\n";
     }
     text += breached ? "breached outside the octagon\n" : "";

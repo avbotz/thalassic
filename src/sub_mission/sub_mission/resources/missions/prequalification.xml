@@ -1,13 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-  The handbook's pre-qualification (3.4.1): from 3 m behind a gate, whose only bar is 1 m down, under it, around a marker
-  10 m beyond it, and back, without breaching. Neither looks like the course's props, so it goes by dead reckoning, from
-  where it is released: 3 m from the gate's middle and facing it.
--->
+<!-- The handbook's pre-qualification (3.4.1), by dead reckoning, from 3 m in front of the gate's middle and facing
+     it. -->
 <root BTCPP_format="4" main_tree_to_execute="PrequalificationRun">
   <BehaviorTree ID="PrequalificationRun">
     <Sequence name="prequalification">
-      <!-- The hull reaches 0.34 m above base_link. -->
       <Move name="dive" z="-1.55" yaw="{@start_heading}"/>
       <Move name="through_the_gate" frame="start" x="5.0" y="0.0" yaw="0.0"/>
       <Move name="left_of_the_marker" frame="start" x="12.0" y="1.6" face="true"/>

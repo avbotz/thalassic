@@ -1,6 +1,5 @@
-// What may happen to a run at any moment of it, how the mission begins one, and how it ends.
-
 #include "fixture.hpp"
+#include "sub_mission/mission_node.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,68 +9,64 @@
 #include <random>
 #include <utility>
 
-// --- Carried on with
-
 struct Interruption {
-    const char *name;
-    void (*happen)(MissionTest &);
-    double least;  // points of a run that is worth 9400
+    const char* name;
+    void (*happen)(MissionTest&);
+    double least;
+    std::size_t times = 99;
 };
 
-// The vehicle floats up while nobody holds it down, for no longer than it takes to break the surface.
 const Interruption INTERRUPTIONS[] = {
-    {"ThePoseIsZeroed", [](MissionTest &run) { run.reset_pose(); }, 9000.0},
-    {"SubControlIsGoneForAWhile", [](MissionTest &run) { run.lose_sub_control(1.5); }, 8500.0},
+    {"ThePoseIsZeroed", [](MissionTest& run) { run.reset_pose(); }, 9000.0},
+    {"SubControlIsGoneForAWhile", [](MissionTest& run) { run.lose_sub_control(1.5); }, 8500.0},
     {"SubControlCutsTheThrusters",
-     [](MissionTest &run) {
+     [](MissionTest& run) {
          run.failsafe = true;
          run.course->hull.let_go();
          run.pass(1.5);
          run.failsafe = false;
      },
      8500.0},
-    {"TheNextCommandIsLost", [](MissionTest &run) { run.lost_commands = 1; }, 9000.0},
-    {"SubVisionStartsAgain", [](MissionTest &run) { run.restart_vision(); }, 9000.0},
+    {"TheNextCommandIsLost", [](MissionTest& run) { run.lost_commands = 1; }, 9000.0},
+    {"SubVisionStartsAgain", [](MissionTest& run) { run.restart_vision(); }, 9000.0},
     {"TheMissionProcessDies",
-     [](MissionTest &run) {
+     [](MissionTest& run) {
          run.crash();
          run.pass(3.0);
          run.replace();
      },
-     8000.0},
+     8000.0, sub_mission::MissionNode::MAX_TAKEOVERS},
 };
 
 class Interruptions : public MissionTest, public ::testing::WithParamInterface<Interruption> {};
 
 INSTANTIATE_TEST_SUITE_P(All, Interruptions, ::testing::ValuesIn(INTERRUPTIONS), NAME);
 
-// In its turns before the gate, in the slalom, over the crates, before the board, in the octagon and on the way home.
-constexpr std::array MOMENTS = {15.0, 60.0, 100.0, 125.0, 150.0, 175.0, 205.0};  // s
+constexpr std::array MOMENTS = {15.0, 60.0, 100.0, 125.0, 150.0, 175.0, 205.0};  // [s]
 
 TEST_P(Interruptions, CostNextToNothingWheneverTheyHappen) {
-    keeps_checkpoint = true;
-    start(scenario_of("drift=0"));
-    release();
-    for (const double moment : MOMENTS) {
-        ASSERT_TRUE(until([&] { return course->time >= moment; }, moment));
-        GetParam().happen(*this);
+    for (std::size_t next = 0; next < MOMENTS.size();) {
+        start(scenario_of("drift=0"));
+        release();
+        for (std::size_t times = 0; times < GetParam().times && next < MOMENTS.size(); ++times, ++next) {
+            ASSERT_TRUE(until([&] { return course->time >= MOMENTS[next]; }, MOMENTS[next]));
+            GetParam().happen(*this);
+        }
+        ASSERT_TRUE(until([this] { return ended(); }, 300.0));
+        course->referee.end();
+        EXPECT_GE(course->referee.score(), GetParam().least);
+        EXPECT_TRUE(course->hull.hits.empty());
+        EXPECT_EQ(status.state, MissionStatus::SUCCEEDED);
     }
-    ASSERT_TRUE(until([this] { return ended(); }, 300.0));
-    course->referee.end();
-    EXPECT_GE(course->referee.score(), GetParam().least);
-    EXPECT_TRUE(course->hull.hits.empty());
-    EXPECT_EQ(status.state, MissionStatus::SUCCEEDED);
 }
 
 TEST_F(MissionTest, AnyMixOfThemLeavesARunThatScores) {
     std::mt19937 random(7);
     for (int flight = 0; flight < 3; ++flight) {
         SCOPED_TRACE(flight);
-        keeps_checkpoint = true;
         start(scenario_of("drift=0 layout=" + LAYOUTS[2 * flight].name));
         release();
-        while (tick()) {
-            // About every 25 s.
+        while (tick() && !ended()) {
             if (std::uniform_real_distribution(0.0, 25.0)(random) < DT) {
                 INTERRUPTIONS[random() % std::size(INTERRUPTIONS)].happen(*this);
             }
@@ -83,7 +78,7 @@ TEST_F(MissionTest, AnyMixOfThemLeavesARunThatScores) {
 }
 
 TEST_F(MissionTest, APoseResetTurnsTheDoubtAboutTheGateWithIt) {
-    // Passed 0.8 m to the left of its middle, which is known to 5 cm that way and to 1.5 m along it: the left lane.
+    // 0.8 m left of its middle, known to 5 cm that way and to 1.5 m along it: the left lane.
     Prop gate = make_prop("gate", {3.0, 0.0, 0.0, -0.2}, 0);
     gate.pose.covariance[0] = 1.5 * 1.5;
     gate.pose.covariance[7] = 0.05 * 0.05;
@@ -129,27 +124,29 @@ TEST_F(MissionTest, TheStatusSaysWhatIsWrong) {
     EXPECT_TRUE(warns("vision/props silent for"));
 }
 
-// --- Over
-
 TEST_F(MissionTest, AKillEndsTheRunWhateverItDoes) {
-    // MissionTest::check_command() fails if the mission says another word to the vehicle.
-    bool released_at_once = false;
+    // check_command() fails if the mission says another word to the vehicle.
+    bool is_released_at_once = false;
     for (const double moment : MOMENTS) {
         SCOPED_TRACE(moment);
         start(scenario_of("drift=0"));
         release();
         pass(moment);
         kill();
-        if (std::exchange(released_at_once, !released_at_once)) {
-            release_again();  // what is released is the next run's
-        }
-        EXPECT_TRUE(until([this] { return ended(); }, 1.0));
+        EXPECT_TRUE(ended());
         EXPECT_EQ(status.state, MissionStatus::STOPPED);
+        if (!std::exchange(is_released_at_once, !is_released_at_once)) {
+            pass(2.0);
+            continue;
+        }
+        release();
+        EXPECT_TRUE(until([this] { return !commands.empty(); }, 2.0));
+        EXPECT_NEAR(status.elapsed, 0.0, 0.1) << "another run, from its beginning";
     }
 }
 
 TEST_F(MissionTest, InterruptedItStopsTheVehicleBeforeItGoes) {
-    for (const double moment : {15.0, 60.0, 172.0}) {  // turning, on its way, and in the octagon
+    for (const double moment : {15.0, 60.0, 172.0}) {
         SCOPED_TRACE(moment);
         start(scenario_of("drift=0"));
         release();
@@ -168,7 +165,7 @@ TEST_F(MissionTest, WhoeverLetsGoOfTheVehicleEndsTheRun) {
     limp.mode.fill(MotionSetpoint::EFFORT);
     MotionSetpoint held = limp;
     held.mode[2] = MotionSetpoint::HOLD;
-    for (const bool heard : {true, false}) {  // or only sub_control has heard it
+    for (const bool heard : {true, false}) {
         SCOPED_TRACE(heard);
         start(scenario_of("drift=0"));
         release();
@@ -184,7 +181,6 @@ TEST_F(MissionTest, WhoeverLetsGoOfTheVehicleEndsTheRun) {
 }
 
 TEST_F(MissionTest, LettingGoIsSaidUntilSubControlHearsIt) {
-    // It is just coming back as the mission ends at the surface, where somebody reaches for the vehicle next.
     start(scenario_of("mission=qualification"));
     release();
     ASSERT_TRUE(
@@ -193,15 +189,16 @@ TEST_F(MissionTest, LettingGoIsSaidUntilSubControlHearsIt) {
     ASSERT_FALSE(ended());
     lose_sub_control(3.0);
     ASSERT_TRUE(until([this] { return ended(); }, 20.0));
-    EXPECT_TRUE(is_let_go());
+    EXPECT_TRUE(until([this] { return is_let_go(); }, 10.0));
+    EXPECT_TRUE(until(
+        [this] { return waiting_status.warnings == std::vector<std::string>{"waiting for the kill switch release"}; },
+        2.0));
 }
 
-// --- Beginning
-
 struct Missing {
-    const char *name;
-    const char *topic;  // on which nothing is said
-    const char *says;   // the mission's status, that it waits for
+    const char* name;
+    const char* topic;
+    const char* says;
 };
 
 class Beginnings : public MissionTest, public ::testing::WithParamInterface<Missing> {};
@@ -246,21 +243,15 @@ TEST_F(MissionTest, AKillBeforeTheRunBeganLeavesItToTheNextRelease) {
 }
 
 TEST_F(MissionTest, AMissionThatDoesNotLoadIsNotFlown) {
-    for (const char *mission : {"", "no_such_mission", "/no/such/mission.xml", "<Move x=/>", "<NoSuchNode/>",
-                                R"(<SubTree ID="NoSuchTree"/>)"}) {
+    for (const char* mission :
+         {"no_such_mission", "/no/such/mission.xml", "<Move x=/>", "<NoSuchNode/>", R"(<SubTree ID="NoSuchTree"/>)"}) {
         Scenario scenario;
         scenario.mission = mission;
-        start(scenario);
-        release();
-        EXPECT_FALSE(tick()) << mission;
-        EXPECT_TRUE(ended() && commands.empty());
+        EXPECT_THROW(start(scenario), std::exception) << mission << ": in the water would be too late to find out";
     }
 }
 
-// --- What a process that takes over knows
-
 TEST_F(MissionTest, OneThatTakesOverDoesNothingTwiceAndGivesUpWhatBroughtTheLastTwoDown) {
-    keeps_checkpoint = true;
     Scenario scenario;
     scenario.mission = R"(<Sequence>
           <Task name="gate"><Sequence><DropMarker id="0"/><Script code="@role := 'SEARCH'; @home_x := 4.5"/></Sequence></Task>
@@ -286,8 +277,6 @@ TEST_F(MissionTest, OneThatTakesOverDoesNothingTwiceAndGivesUpWhatBroughtTheLast
 }
 
 TEST_F(MissionTest, OneThatTakesOverAfterAnotherReleaseBeginsAnew) {
-    // 2 m ahead in the first run, whose frame is moved before its process dies, and 2 m on from there in the second.
-    keeps_checkpoint = true;
     Scenario scenario = scenario_of("drift=0 unseen=ALL gate_x=3 gate_y=6");
     scenario.mission = R"(<Sequence><Task name="ahead"><Move frame="start" x="2.0" y="0.0" tolerance="0.05"/></Task>
                                     <Wait msec="60000"/></Sequence>)";

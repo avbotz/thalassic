@@ -14,41 +14,40 @@ enum Axis : std::size_t { X, Y, Z, ROLL, PITCH, YAW };
 using Coordinate = double Place::*;
 constexpr std::array<Coordinate, 4> COORDINATES = {&Place::x, &Place::y, &Place::z, &Place::yaw};
 
-constexpr double FULL_SPEED = 0.55;  // m/s, sub_control's limit
-constexpr double CEILING = -0.5;     // m, sub_control's safety.min_depth
+constexpr double FULL_SPEED = 0.55;  // [m/s]
+constexpr double CEILING = -0.5;     // [m]
 const double POLE = game_number("props.slalom.pole_diameter") / 2.0;
 const double POLE_HEIGHT = game_number("props.slalom.pole_height");
 const double POLE_SPACING = game_number("props.slalom.spacing");
-const double GATE_LEG = game_number("props.gate.keypoints.upper_left.1");  // to its left
+const double GATE_LEG = game_number("props.gate.keypoints.upper_left.1");
 const double DIVIDER = game_number("props.gate.divider");
 const double BOARD = game_number("props.torpedo_board.size") / 2.0;
 const double CRATE = game_number("props.bins.opening") / 2.0;
 const double PINGER = game_number("pinger.height") - game_number("pool.depth");
-const double PIPES = game_number("obstacles.table.0.2");  // around the table, above its top
+const double PIPES = game_number("obstacles.table.0.2");  // [m]
 
 constexpr double FRAME_BOTTOM = 0.181;
 
-void accelerate(double &velocity, const double wanted, const double most) {
+void accelerate(double& velocity, const double wanted, const double most) {
     velocity += std::clamp(wanted - velocity, -most, most);
 }
 
-// The speed towards a target that is so far off.
 double approach(const double distance, const double limit) { return std::clamp(1.2 * distance, -limit, limit); }
 
-}  // namespace
+}
 
-Hull::Hull(const Scenario &scenario, const Props &props)
+Hull::Hull(const Scenario& scenario, const Props& props)
     : scenario_(scenario), props_(props), gate_(layout_of(scenario).gate) {
-    const Place &start = scenario.errors.start;
+    const Place& start = scenario.errors.start;
     pose = reckoned_ = {start.x, start.y, wrap(start.yaw - scenario.turned), AFLOAT};
     estimate = target_ = {0.0, 0.0, 0.0, AFLOAT};
     mode_.fill(MotionSetpoint::POSITION);
     speed_.fill(1.0);
 }
 
-void Hull::obey(const MotionSetpoint &msg) {
+void Hull::obey(const MotionSetpoint& msg) {
     command_id_ = msg.id;
-    const std::array<double *, 6> targets = {&target_.x, &target_.y, &target_.z, nullptr, nullptr, &target_.yaw};
+    const std::array<double*, 6> targets = {&target_.x, &target_.y, &target_.z, nullptr, nullptr, &target_.yaw};
     for (std::size_t axis = 0; axis < 6; ++axis) {
         if (msg.mode[axis] == MotionSetpoint::KEEP) {
             continue;
@@ -114,7 +113,7 @@ void Hull::step(const double time) {
 }
 
 void Hull::move() {
-    for (std::uint8_t &mode : mode_) {
+    for (std::uint8_t& mode : mode_) {
         if (mode == MotionSetpoint::VELOCITY && time_ > stream_ends_) {
             mode = MotionSetpoint::HOLD;
         }
@@ -122,7 +121,7 @@ void Hull::move() {
     const Place target = to_truth(target_);
     const double pace = scenario_.speed / FULL_SPEED;
 
-    std::array<double, 2> wanted{};  // m/s, of the pool
+    std::array<double, 2> wanted{};  // [m/s]
     if (mode_[X] == MotionSetpoint::POSITION) {
         const double distance = distance_between(pose, target);
         const double speed = approach(distance, FULL_SPEED * pace * speed_[X]);
@@ -140,7 +139,7 @@ void Hull::move() {
     const double rise = mode_[Z] == MotionSetpoint::POSITION
                             ? approach(std::min(target.z, ceiling) - pose.z, 0.3 * pace * speed_[Z])
                         : mode_[Z] == MotionSetpoint::VELOCITY ? wanted_velocity_[Z]
-                        : mode_[Z] == MotionSetpoint::EFFORT   ? 0.1  // it floats
+                        : mode_[Z] == MotionSetpoint::EFFORT   ? 0.1
                                                                : 0.0;
     accelerate(velocity.z, rise, 0.3 * pace * DT);
     const double turn = mode_[YAW] == MotionSetpoint::POSITION
@@ -149,7 +148,6 @@ void Hull::move() {
                                                                  : 0.0;
     accelerate(velocity.yaw, turn, 1.0 * pace * DT);
 
-    // A held axis stays where it came to rest.
     const auto rest = [&](const Axis axis, const double speed, const Coordinate coordinate) {
         if (mode_[axis] == MotionSetpoint::HOLD && std::fabs(speed) < 0.02) {
             target_.*coordinate = estimate.*coordinate;
@@ -186,9 +184,8 @@ void Hull::move() {
     }
 }
 
-// What the DVL and the gyro make of the way since the last time.
 void Hull::reckon() {
-    const Errors &errors = scenario_.errors;
+    const Errors& errors = scenario_.errors;
     const Place way = to_frame(std::exchange(reckoned_, pose), pose);
     const double drift = (measured() ? scenario_.drift : 0.08) * std::hypot(way.x, way.y);
     const double scale = 1.0 + errors.dvl_scale;
@@ -201,9 +198,8 @@ void Hull::reckon() {
     estimate.y += 0.8 * drift;
 }
 
-// What stands upright gets caught in the frame of the hull: held back beside its middle the vehicle swings around it,
-// by up to 1 rad in the full simulator. False if it is held in its middle, or cannot.
-bool Hull::swing_around(const Place &before, const std::array<double, 2> &wanted, const double heading) {
+// Held beside its middle, the vehicle swings around a pole in its frame, by up to 1 rad in the full simulator.
+bool Hull::swing_around(const Place& before, const std::array<double, 2>& wanted, const double heading) {
     const double push = std::hypot(wanted[0], wanted[1]);
     if (push < 0.05) {
         return false;
@@ -212,7 +208,7 @@ bool Hull::swing_around(const Place &before, const std::array<double, 2> &wanted
     const Place held = to_frame(before, pole);
     const Place way = to_frame({0.0, 0.0, before.yaw}, {wanted[0] / push, wanted[1] / push});
     if (way.x * held.x + way.y * held.y < 0.1) {
-        return false;  // it is going away from that
+        return false;
     }
     const double beside = way.x * held.y - way.y * held.x;
     if (std::fabs(beside) < 0.03) {
@@ -236,13 +232,12 @@ bool Hull::swing_around(const Place &before, const std::array<double, 2> &wanted
     return true;
 }
 
-// Up against something the vehicle only goes on the ways that are free: it may still turn, dive or move sideways.
-void Hull::give_way(const Place &before) {
+void Hull::give_way(const Place& before) {
     constexpr Coordinate x = &Place::x, y = &Place::y, z = &Place::z, yaw = &Place::yaw;
     static const std::vector<std::vector<Coordinate>> ways = {{yaw},       {z},       {x, y},        {z, yaw},
                                                               {x, y, yaw}, {x, y, z}, {x, y, z, yaw}};
     const Place free = pose;
-    for (const auto &blocked : ways) {
+    for (const auto& blocked : ways) {
         pose = free;
         for (const Coordinate coordinate : blocked) {
             pose.*coordinate = before.*coordinate;
@@ -267,10 +262,9 @@ bool Hull::touches(const double x, const double y, const double radius) const {
     return true;
 }
 
-// Poles, the gate's legs, the board. It passes under the gate's divider and pictures.
 std::string Hull::collision() const {
     const double top = pose.z + TOP, bottom = pose.z - BOTTOM;
-    for (const char *row : {"slalom_1", "slalom_2", "slalom_3"}) {
+    for (const char* row : {"slalom_1", "slalom_2", "slalom_3"}) {
         for (const double left : {-POLE_SPACING, 0.0, POLE_SPACING}) {
             const Place pole = from_frame(props_.at(row), {0.0, left});
             if (touches(pole.x, pole.y, POLE) && bottom < pole.z + POLE_HEIGHT / 2.0 &&
@@ -279,7 +273,7 @@ std::string Hull::collision() const {
             }
         }
     }
-    const Place &gate = props_.at("gate");
+    const Place& gate = props_.at("gate");
     for (const double left : {-GATE_LEG, GATE_LEG}) {
         const Place leg = from_frame(gate, {0.0, left});
         if (touches(leg.x, leg.y, 0.045) && bottom < -0.2) {
@@ -289,7 +283,7 @@ std::string Hull::collision() const {
     if (touches(gate.x, gate.y, 0.025) && top > gate.z - DIVIDER) {
         return "the gate's divider";
     }
-    const Place &board = props_.at("torpedo_board");
+    const Place& board = props_.at("torpedo_board");
     for (int i = -3; i <= 3; ++i) {
         const Place part = from_frame(board, {0.0, BOARD * i / 3.0});
         if (touches(part.x, part.y, 0.01) && top > board.z - BOARD && bottom < board.z + BOARD) {
@@ -303,7 +297,7 @@ std::string Hull::collision() const {
     if (touches(post.x, post.y, 0.04) && bottom < PINGER) {
         return "the pinger's post";
     }
-    for (const auto &[name, prop] : props_) {
+    for (const auto& [name, prop] : props_) {
         if (name.starts_with("image_") && touches(prop.x, prop.y, 0.1) && top > -0.36) {
             return "a picture of the octagon";
         }
@@ -318,8 +312,8 @@ std::string Hull::collision() const {
 }
 
 bool Hull::touches_wall() const {
-    for (const auto &[towards, away] : scenario_.walls) {
-        for (const auto &[x, y] : {std::pair{FRONT, SIDE}, {FRONT, -SIDE}, {-REAR, SIDE}, {-REAR, -SIDE}}) {
+    for (const auto& [towards, away] : scenario_.walls) {
+        for (const auto& [x, y] : {std::pair{FRONT, SIDE}, {FRONT, -SIDE}, {-REAR, SIDE}, {-REAR, -SIDE}}) {
             const Place corner = to_frame(gate_, from_frame(pose, {x, y}));
             if (corner.x * std::cos(towards) + corner.y * std::sin(towards) > away) {
                 contact_ = {x, y};
@@ -330,13 +324,13 @@ bool Hull::touches_wall() const {
     return false;
 }
 
-bool Hull::touches_table(const Place &table) const {
+bool Hull::touches_table(const Place& table) const {
     return touches(table.x, table.y, 0.36) && pose.z - FRAME_BOTTOM < table.z + PIPES;
 }
 
-// Where the DVL's beams graze the walls, and it loses the bottom.
+// Where the DVL's beams graze the crates' walls, and it loses the bottom.
 bool Hull::among_crates() const {
-    return std::ranges::any_of(props_, [this](const auto &entry) {
+    return std::ranges::any_of(props_, [this](const auto& entry) {
         return entry.first.starts_with("bin_") && pose.z < -0.8 && distance_between(entry.second, pose) < 0.6;
     });
 }

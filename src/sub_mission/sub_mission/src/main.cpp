@@ -1,69 +1,44 @@
-#include "sub_mission/mission_node.hpp"
-
-#include <atomic>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <exception>
 #include <memory>
-#include <thread>
 
-using sub_mission::MissionNode;
+#include "rclcpp/rclcpp.hpp"
+#include "sub_mission/mission_node.hpp"
+#include "sub_mission/watchdog.hpp"
+
+using namespace std::chrono_literals;
 
 namespace {
 
-// The node SIGINT and SIGTERM interrupt, once it exists.
-std::atomic<MissionNode*> interruptible{nullptr};
-static_assert(std::atomic<MissionNode*>::is_always_lock_free, "read in a signal handler");
-static_assert(std::atomic<bool>::is_always_lock_free, "MissionNode::interrupt() runs in a signal handler");
+volatile std::sig_atomic_t stop_requested = 0;
 
-void handle_signal(int) {
-    if (MissionNode* node = interruptible.load()) {
-        node->interrupt();
-    }
 }
 
-}  // namespace
-
 int main(int argc, char** argv) {
-    // SIGINT/SIGTERM go through MissionNode::interrupt, not rclcpp shutdown, so the mission can still stop the vehicle.
+    // Not rclcpp's handlers: the vehicle has to be stopped before the context shuts down.
     rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
-    std::shared_ptr<MissionNode> node;
+    for (const int signal : {SIGINT, SIGTERM}) {
+        std::signal(signal, [](int) { stop_requested = 1; });
+    }
+
+    std::shared_ptr<sub_mission::MissionNode> node;
     try {
-        node = std::make_shared<MissionNode>();
+        node = std::make_shared<sub_mission::MissionNode>();
     } catch (const std::exception& error) {
-        RCLCPP_FATAL(rclcpp::get_logger("mission"), "%s", error.what());
+        RCLCPP_FATAL(rclcpp::get_logger("sub_mission"), "%s", error.what());
         rclcpp::shutdown();
         return EXIT_FAILURE;
     }
-    if (node->check) {
-        // Nothing of this is anyone else's business: no spinning, so not a word on the topics of a run.
-        const bool loads = node->load_mission();
-        rclcpp::shutdown();
-        return loads ? EXIT_SUCCESS : EXIT_FAILURE;
-    }
-    interruptible = node.get();
-    std::signal(SIGINT, handle_signal);
-    std::signal(SIGTERM, handle_signal);
-
     rclcpp::executors::SingleThreadedExecutor executor;
     executor.add_node(node);
-    std::thread spin_thread([&executor]() { executor.spin(); });
-
-    bool succeeded = false;
-    try {
-        succeeded = node->run();
-    } catch (const std::exception& error) {
-        RCLCPP_FATAL(node->get_logger(), "%s", error.what());
+    sub_mission::Watchdog watchdog(10s);
+    while (!stop_requested) {
+        watchdog.feed();
+        executor.spin_once(50ms);
     }
-
-    // From here a signal ends the process: there is nothing left to stop.
-    std::signal(SIGINT, SIG_DFL);
-    std::signal(SIGTERM, SIG_DFL);
-    interruptible = nullptr;
-
-    // Shut down before joining: unlike executor.cancel(), it also ends a spin() that had not started yet.
+    node->shut_down();
     rclcpp::shutdown();
-    spin_thread.join();
-
-    return succeeded ? EXIT_SUCCESS : EXIT_FAILURE;
+    return EXIT_SUCCESS;
 }

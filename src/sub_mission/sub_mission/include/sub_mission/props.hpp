@@ -17,42 +17,36 @@ namespace sub_mission {
 
 using Prop = sub_vision_interfaces::msg::Prop;
 
-// Where the prop's frame is. Upright: a rotation about z only.
-Pose origin(const Prop &prop);
+Pose origin(const Prop& prop);
 
-// How well the prop's place is known: the standard deviation across the water, in the worst direction, m.
-double sigma(const Prop &prop);
+// [m], one standard deviation across the water, in the worst direction.
+double sigma(const Prop& prop);
 
-// What was read off the prop, e.g. the gate's left_panel; empty if nothing.
-std::string label(const Prop &prop, const std::string &key);
-// The role whose pictures hang on the gate's left, by its panels. One is enough: the other role's is on the other side.
-// Empty while none was read.
-std::string leftPanel(const Prop &gate);
+std::string label(const Prop& prop, const std::string& key);
 
-// Whether `name` is `pattern`, or starts with it if it ends in *: bin_*.
-bool matches(const std::string &pattern, const std::string &name);
+std::string left_panel(const Prop& gate);
 
-// The props one topic reports. Each message is its publisher's whole set, so what it drops is gone. But a publisher
-// that died and came back knows nothing yet: what the last one had seen stays until the new one has seen it too.
+// `pattern` is a name, or a prefix ending in *: bin_*.
+bool matches(const std::string& pattern, const std::string& name);
+
+// What sub_vision drops from a message is gone. What one that died had seen stays until the new one has seen it too.
 class PropSet {
    public:
     using Publisher = std::array<std::uint8_t, RMW_GID_STORAGE_SIZE>;
 
-    void update(const std::vector<Prop> &props, const Publisher &publisher);
+    void update(const std::vector<Prop>& props, const Publisher& publisher);
     void clear();
 
-    // The best known, seen at least `min_seen` times; 0 takes one that is only on the course map.
-    const Prop *find(const std::string &name, unsigned min_seen) const;
-    // The name of every prop heard of.
+    // Null if seen less than `min_seen` times; 0 takes one that is only on the course map.
+    const Prop* find(const std::string& name, unsigned min_seen) const;
     std::set<std::string> names() const;
-
-    // When the last message came, on MissionClock::unpaused().
-    std::optional<MissionClock::time_point> heard;
+    const std::optional<MissionClock::time_point>& heard() const { return heard_; }
 
    private:
-    std::map<std::string, Prop> latest;
-    std::map<std::string, Prop> remembered;
-    Publisher publisher{};
+    std::map<std::string, Prop> latest_;
+    std::map<std::string, Prop> remembered_;
+    Publisher publisher_{};
+    std::optional<MissionClock::time_point> heard_;
 };
 
-}  // namespace sub_mission
+}

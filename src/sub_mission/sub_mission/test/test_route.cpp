@@ -1,5 +1,3 @@
-// The way around obstacles, over random courses. MissionTest's Moves go by it.
-
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -13,8 +11,7 @@ using namespace sub_mission;
 
 namespace {
 
-// How far the way from `a` to `b` passes from a point: by looking at 1000 places on it.
-double clearance(const Point &point, const Point &a, const Point &b) {
+double clearance(const Point& point, const Point& a, const Point& b) {
     double nearest = distance(point, a);
     for (int i = 1; i <= 1000; ++i) {
         nearest = std::min(nearest, distance(point, {a.x + 0.001 * i * (b.x - a.x), a.y + 0.001 * i * (b.y - a.y)}));
@@ -30,7 +27,7 @@ std::vector<Obstacle> row(const double x, const double y, const double yaw) {
     return poles;
 }
 
-}  // namespace
+}
 
 TEST(Route, KeepsClearOfEverythingOnAnyCourseAndIsNotLongForIt) {
     std::mt19937 random(1);
@@ -49,16 +46,14 @@ TEST(Route, KeepsClearOfEverythingOnAnyCourseAndIsNotLongForIt) {
         const auto way = route(from, to, obstacles);
         ASSERT_FALSE(way.empty());
         EXPECT_EQ(distance(way.back(), to), 0.0);
-        // Past four rows, half the width of each to the side is the most that there is to go around.
         EXPECT_LT(length(from, way), distance(from, to) + 6.0);
         const bool straight = std::ranges::all_of(
-            obstacles, [&](const Obstacle &one) { return clearance(one.at, from, to) >= one.berth; });
+            obstacles, [&](const Obstacle& one) { return clearance(one.at, from, to) >= one.berth; });
         EXPECT_TRUE(!straight || way.size() == 1) << "nothing is in the way";
         Point at = from;
-        double leeway = 0.1;  // of the first leg
-        for (const Point &corner : way) {
-            for (const auto &[pole, radius, berth] : obstacles) {
-                // From closer than its berth it leads away.
+        double leeway = 0.1;  // [m]
+        for (const Point& corner : way) {
+            for (const auto& [pole, radius, berth] : obstacles) {
                 const double least = std::min({berth, distance(pole, at), distance(pole, corner)}) - leeway;
                 ASSERT_GE(clearance(pole, at, corner), least - 1e-5);
             }
@@ -73,7 +68,6 @@ TEST(Route, IsKeptToByAVehicleALittleBesideIt) {
     const Point to = {9.0, 0.0};
     const auto way = route({0.0, 0.1}, to, poles);
     ASSERT_GT(way.size(), 1u);
-    // At each corner the next leg is open, wherever within 7 cm of the corner the vehicle is.
     for (std::size_t i = 0; i + 1 < way.size(); ++i) {
         for (double angle = 0.0; angle < 6.0; angle += 0.8) {
             const Point near = {way[i].x + 0.07 * std::cos(angle), way[i].y + 0.07 * std::sin(angle)};

@@ -8,13 +8,11 @@
 
 namespace {
 
-// The handbook's rows.
 const std::array<std::array<double, 2>, 3> DRAWN = {
     {{0.0, 0.0},
      {game_number("props.slalom.rows.1.0"), game_number("props.slalom.rows.1.1")},
      {game_number("props.slalom.rows.2.0"), game_number("props.slalom.rows.2.1")}}};
 
-// The second from the other side of the pool: once through the gate, all the rest lies behind the vehicle.
 const Layout ACROSS = {"across",
                        {17.80, 0.00, 0.0},
                        {-2.67, -2.33, PI},
@@ -24,7 +22,7 @@ const Layout ACROSS = {"across",
                        {-11.12, 3.31, 2.84},
                        {-15.81, -4.02, PI}};
 
-}  // namespace
+}
 
 const std::vector<Layout> LAYOUTS = {
     {"A",
@@ -93,7 +91,7 @@ const std::vector<Layout> LAYOUTS = {
      {15.90, -0.71, 1.57}},
 };
 
-Layout layout_of(const Scenario &scenario) {
+Layout layout_of(const Scenario& scenario) {
     if (scenario.layout == ACROSS.name) {
         Layout across = ACROSS;
         across.gate = scenario.gate.value_or(across.gate);
@@ -109,7 +107,7 @@ Layout layout_of(const Scenario &scenario) {
 }
 
 Scenario pool(const unsigned seed) {
-    std::mt19937 random(~seed);  // another stream than the course's own
+    std::mt19937 random(~seed);
     const auto within = [&](const double limit) { return std::uniform_real_distribution(-limit, limit)(random); };
     Scenario scenario;
     scenario.seed = seed;
@@ -120,7 +118,7 @@ Scenario pool(const unsigned seed) {
     scenario.map_error = 0.0;
     scenario.moved = 0.5;
     scenario.moved_up = scenario.moved_yaw = 0.15;
-    // Of a look, in which the front camera takes 1.6 frames. The four pictures on the gate, or the board, each count.
+    // Per look, which is 1.6 frames of the front camera; each of the four pictures on the gate or the board counts.
     scenario.recall = {{"", 0.03},        {"gate", 0.15},  {"panel", 0.12}, {"torpedo_board", 0.24},
                        {"opening_", 0.5}, {"print", 0.12}, {"bin_", 0.06}};
     scenario.drift = 0.0;
@@ -137,12 +135,11 @@ Scenario pool(const unsigned seed) {
                        .late = std::fabs(within(0.05)),
                        .tubes = {within(1.0 * DEG), within(1.0 * DEG)},
                        .scatter = 2.0 * DEG};
-    // By sub_vision's code, from where the map was known to be in 71 recorded searches.
     scenario.misnamed = within(1.0) > 0.7;
     return scenario;
 }
 
-Scenario scenario_of(const std::string &words) {
+Scenario scenario_of(const std::string& words) {
     static const std::map<std::string, std::string Scenario::*> texts = {{"layout", &Scenario::layout},
                                                                          {"mission", &Scenario::mission},
                                                                          {"role", &Scenario::role},
@@ -165,7 +162,7 @@ Scenario scenario_of(const std::string &words) {
     static const std::map<std::string, double Place::*> gate = {
         {"gate_x", &Place::x}, {"gate_y", &Place::y}, {"gate_yaw", &Place::yaw}};
 
-    // The errors of a pool come first, wherever they are named.
+    // pool= goes first wherever it stands, as other words change what it sets.
     const std::size_t errors = words.find("pool=");
     Scenario s = errors == std::string::npos ? Scenario{} : pool(std::stoul(words.substr(errors + 5)));
     std::map<std::string, double> gate_words;
@@ -205,7 +202,7 @@ Scenario scenario_of(const std::string &words) {
         } else if (key == "grabber") {
             s.capabilities.push_back("grabber");
         } else if (key == "dvl") {
-            s.dvl_period = number() > 0.0 ? s.dvl_period : s.dvl_off;  // else it is always off
+            s.dvl_period = number() > 0.0 ? s.dvl_period : s.dvl_off;
         } else if (key == "caught") {
             s.caught_from = std::stod(name);
             s.caught_to = number();
@@ -221,7 +218,7 @@ Scenario scenario_of(const std::string &words) {
             throw std::invalid_argument("no scenario knows " + word);
         }
     }
-    for (const auto &[key, given] : gate_words) {
+    for (const auto& [key, given] : gate_words) {
         s.gate = s.gate.value_or(layout_of(s).gate);
         (*s.gate).*gate.at(key) = given;
     }

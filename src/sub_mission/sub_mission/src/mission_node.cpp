@@ -1,21 +1,15 @@
 #include "sub_mission/mission_node.hpp"
 
+#include <unistd.h>
+
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <exception>
-#include <filesystem>
-#include <map>
-#include <regex>
-#include <set>
-#include <string>
-#include <thread>
+#include <format>
+#include <stdexcept>
 #include <utility>
-#include <variant>
 
-#include "nodes/nodes.hpp"
-#include "sub_mission/resources.hpp"
 #include "tf2/LinearMath/Quaternion.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 
@@ -25,68 +19,22 @@ namespace sub_mission {
 
 namespace {
 
+using sub_mission_interfaces::msg::TaskStatus;
+
 constexpr auto TICK = 50ms;
-// Lets Groot2, which polls, fetch the tree's final state before the process exits.
-constexpr auto GROOT_LINGER = 2s;
-// sub_vision publishes at 2 Hz even without a camera.
 constexpr auto PROPS_FRESH = 2s;
-// For sub_vision to hear of a rebased pose and put its props in the new frame.
 constexpr auto REBASE_SETTLE = 1s;
-// How long a resumed mission waits for the props the last process knew.
-constexpr auto RESUME_PROPS = 2s;
-// A sub_control that crashed takes commands again after some 3 s.
+constexpr auto TAKEOVER_PROPS = 2s;
 constexpr auto LET_GO_WAIT = 10s;
-// Points: the way it has come is written down with every checkpoint.
-constexpr std::size_t MOST_OF_THE_WAY = 400;
+constexpr const char* RELEASE = "the kill switch release";
 
-double seconds(const MissionClock::duration duration) { return std::chrono::duration<double>(duration).count(); }
+// The launch that respawns this process finds it again, another launch does not.
+std::filesystem::path checkpoint_in(const std::filesystem::path& directory, std::string space) {
+    std::ranges::replace(space, '/', '_');
+    return directory / std::format("sub_mission_{}{}.json", getppid(), space);
+}
 
-// Logs what fails, from the node that failed up to the root, and each SubTree as it starts.
-class TraceLogger : public BT::StatusChangeLogger {
-   public:
-    TraceLogger(BT::TreeNode *root, rclcpp::Logger logger) : BT::StatusChangeLogger(root), logger(logger) {}
-
-    void callback(BT::Duration, const BT::TreeNode &node, const BT::NodeStatus previous,
-                  const BT::NodeStatus status) override {
-        // A reactive parent asks its conditions at every tick: those answers are no news.
-        const bool news = node.type() == BT::NodeType::ACTION || previous == BT::NodeStatus::RUNNING;
-        if (status == BT::NodeStatus::FAILURE && news) {
-            if (!again(failed, node)) {
-                RCLCPP_WARN(logger, "%s failed", path(node).c_str());
-            }
-        } else if (status == BT::NodeStatus::RUNNING && previous == BT::NodeStatus::IDLE &&
-                   node.type() == BT::NodeType::SUBTREE) {
-            if (!again(started, node)) {
-                RCLCPP_INFO(logger, "Starting %s", path(node).c_str());
-            }
-        }
-    }
-
-    void flush() override {}
-
-   private:
-    using Times = std::map<std::uint16_t, MissionClock::time_point>;
-
-    // Whether it did so a few ticks ago too: under a reactive parent a sequence fails at every tick.
-    static bool again(Times &last, const BT::TreeNode &node) {
-        const auto now = MissionClock::now();
-        const auto [entry, first] = last.try_emplace(node.UID(), now);
-        return !first && now - std::exchange(entry->second, now) < 5 * TICK;
-    }
-
-    // Gate/in_front rather than Gate::1/in_front.
-    static std::string path(const BT::TreeNode &node) {
-        static const std::regex uid("::[0-9]+");
-        return std::regex_replace(node.fullPath(), uid, "");
-    }
-
-    rclcpp::Logger logger;
-    Times failed;
-    Times started;
-};
-
-const char *toStr(const std::uint8_t task_state) {
-    using sub_mission_interfaces::msg::TaskStatus;
+const char* to_string(const std::uint8_t task_state) {
     switch (task_state) {
         case TaskStatus::SUCCEEDED:
             return "succeeded";
@@ -101,658 +49,491 @@ const char *toStr(const std::uint8_t task_state) {
     }
 }
 
-}  // namespace
+bool lets_go(const Vehicle::SetpointMsg& msg) {
+    return std::ranges::all_of(msg.mode, [](auto mode) { return mode == Vehicle::SetpointMsg::EFFORT; }) &&
+           std::ranges::all_of(msg.effort, [](double effort) { return effort == 0.0; });
+}
 
-MissionNode::MissionNode() : rclcpp::Node("mission"), vehicle(*this) {
-    parameters.declare(*this);
-    parameters.validate();
-    vehicle.ceiling = parameters.ceiling;
-    vehicle.floor = parameters.floor;
-    check = declare_parameter<bool>("check", false);
-    checkpoint = declare_parameter<std::string>("checkpoint", "");
-    if (declare_parameter<bool>("resume", false) && !restore()) {
-        RCLCPP_WARN(get_logger(), "No run to carry on with in '%s': starting one.", checkpoint.c_str());
+bool is_finite(const Prop& prop) {
+    const Pose pose = origin(prop);
+    return std::isfinite(pose[X] + pose[Y] + pose[Z] + pose[YAW]);
+}
+
+Prop in_run(Prop prop, const Vehicle& vehicle) {
+    const Pose pose = vehicle.in_run(origin(prop));
+    const tf2::Vector3 up(0.0, 0.0, 1.0);
+    prop.pose.covariance =
+        tf2::transformCovariance(prop.pose.covariance, tf2::Transform(tf2::Quaternion(up, vehicle.odom()[2])));
+    prop.pose.pose.position.x = pose[X];
+    prop.pose.pose.position.y = pose[Y];
+    prop.pose.pose.orientation = tf2::toMsg(tf2::Quaternion(up, pose[YAW]));
+    return prop;
+}
+
+}
+
+MissionNode::MissionNode(const std::filesystem::path& directory)
+    : rclcpp::Node("sub_mission"), checkpoint_file_(checkpoint_in(directory, get_namespace())), mission_(*this) {
+    const auto clock =
+        get_parameter("use_sim_time").as_bool() ? get_clock() : std::make_shared<rclcpp::Clock>(RCL_STEADY_TIME);
+    MissionClock::follow(clock);
+    process_began_ = MissionClock::unpaused();
+    mission_.report = [this] { report_and_save(); };
+
+    checkpoint_.next.declare(*this);
+    take_over_checkpoint();
+    checkpoint_.next.validate();
+    if (!checkpoint_.next.mission.empty()) {
+        MissionTree(checkpoint_.next, mission_);
     }
+    on_parameters_ = add_on_set_parameters_callback(
+        [this](const std::vector<rclcpp::Parameter>& changes) { return on_parameters(changes); });
 
-    // Before anything times a wait.
-    MissionClock::follow(get_clock(), get_parameter("use_sim_time").as_bool());
+    subscribe();
+    status_publisher_ = create_publisher<MissionStatus>("mission/status", rclcpp::QoS(1).transient_local());
+    status_timer_ = create_wall_timer(1s, [this] { report_and_save(); });
+    tick_timer_ = rclcpp::create_timer(this, clock, TICK, [this] { tick(); });
+    announce();
+}
 
-    // Deeper than the one latched state, so a kill and its release both arrive while a tick holds state_mutex.
+MissionNode::~MissionNode() {
+    mission_.report = [] {};  // a tree that is still running reports its end
+}
+
+void MissionNode::subscribe() {
     const auto latched = rclcpp::QoS(10).transient_local();
-    subscriptions.push_back(create_subscription<std_msgs::msg::Bool>(
-        "kill_switch", latched, [this](const std_msgs::msg::Bool &msg) { kill_callback(msg); }));
-    subscriptions.push_back(create_subscription<Vehicle::SetpointMsg>(
-        "motion_setpoint", 10, [this](const Vehicle::SetpointMsg &msg, const rclcpp::MessageInfo &info) {
-            if (!vehicle.sent(info)) {
-                setpoint_callback(msg);
-            }
-        }));
-    subscriptions.push_back(create_subscription<PoseReset>("control/pose_reset", latched,
-                                                           [this](const PoseReset &msg) { reset_callback(msg); }));
-    subscriptions.push_back(create_subscription<ControllerStatus>(
-        "control/status", 1, [this](const ControllerStatus &msg) { status_callback(msg); }));
-    subscriptions.push_back(
-        create_subscription<Vehicle::ErrorMsg>("control/error", 10, [this](const Vehicle::ErrorMsg &msg) {
-            const std::lock_guard<std::mutex> lock(state_mutex);
-            vehicle.onError(msg);
-        }));
-    subscriptions.push_back(create_subscription<nav_msgs::msg::Odometry>(
-        "odometry/filtered", 10, [this](const nav_msgs::msg::Odometry &msg) {
-            const std::lock_guard<std::mutex> lock(state_mutex);
-            vehicle.onOdometry(msg);
-        }));
-    subscriptions.push_back(create_subscription<PropArray>(
-        "vision/props", 10, [this](const PropArray &msg, const rclcpp::MessageInfo &info) {
-            props_callback(msg, std::to_array(info.get_rmw_message_info().publisher_gid.data));
-        }));
-    tf_listener = std::make_unique<tf2_ros::StaticTransformListener>(tf_buffer, this, false);
-
-    launch_torpedo = create_client<LaunchTorpedo>("launch_torpedo");
-    set_dropper = create_client<SetDropper>("set_dropper");
-    set_grabber = create_client<SetGrabber>("set_grabber");
-
-    focus_publisher =
-        create_publisher<sub_vision_interfaces::msg::Focus>("vision/focus", rclcpp::QoS(1).transient_local());
-    status_publisher = create_publisher<StatusMsg>("mission/status", rclcpp::QoS(1).transient_local());
-    status_timer = create_wall_timer(1s, [this] {
-        const std::lock_guard<std::mutex> lock(state_mutex);
-        report();
-    });
-}
-
-void MissionNode::kill_callback(const std_msgs::msg::Bool &msg) {
-    const std::lock_guard<std::mutex> lock(state_mutex);
-    if (msg.data == killed) {
-        return;
-    }
-    killed = msg.data;
-    if (killed) {
-        RCLCPP_WARN(get_logger(), "Kill switch engaged.");
-        // The next release begins another run, and no propeller of that one may start by this one's commands.
-        vehicle.silent = vehicle.silent || state != StatusMsg::WAITING;
-    } else {
-        RCLCPP_INFO(get_logger(), "Kill switch released.");
-    }
-}
-
-void MissionNode::setpoint_callback(const Vehicle::SetpointMsg &msg) {
-    const bool lets_go =
-        std::ranges::all_of(msg.mode, [](auto mode) { return mode == Vehicle::SetpointMsg::EFFORT; }) &&
-        std::ranges::all_of(msg.effort, [](double effort) { return effort == 0.0; });
-    const std::lock_guard<std::mutex> lock(state_mutex);
-    let_go = let_go || (lets_go && state == StatusMsg::RUNNING);
-}
-
-void MissionNode::status_callback(const ControllerStatus &msg) {
-    const std::lock_guard<std::mutex> lock(state_mutex);
-    armed = msg.armed;
-    failsafe = msg.failsafe;
-    resets = msg.pose_resets;
-    // Whoever sends a single command to let go does not wait until the mission hears it as well; and it may be one that
-    // hangs, or is just being replaced. Taken for a command that got lost, that would start the propellers again.
-    const bool ours = vehicle.last_sent.id != 0 && msg.command_id == vehicle.last_sent.id;
-    if (!armed || reset_to_come()) {
-        followed = false;
-    } else if (state == StatusMsg::RUNNING && ours && !msg.let_go && !std::exchange(followed, true)) {
-        save_progress();
-    }
-    const bool going_on = state == StatusMsg::RUNNING || (resume && state == StatusMsg::WAITING);
-    let_go = let_go || (going_on && followed && msg.let_go && !vehicle.limp);
-}
-
-void MissionNode::reset_callback(const PoseReset &msg) {
-    const std::lock_guard<std::mutex> lock(state_mutex);
-    const bool first = !zeroed;
-    zeroed = msg.header.stamp;
-    if (resume && state == StatusMsg::WAITING) {
-        if (first && (msg.new_run ? zeroed->nanoseconds() == progress.run : msg.count == progress.resets)) {
-            return;  // the run to carry on with already knows this one
-        }
-        if (msg.new_run) {
-            RCLCPP_WARN(get_logger(), "The checkpoint is from an earlier run: starting a new one.");
-            resume = false;
-            progress = {};
-            way.clear();
-            way_step = WAY_STEP;
-            bumps.clear();
-        }
-    }
-    progress.resets = msg.count;
-    if (msg.new_run || (first && !resume)) {
-        // Nothing in odom from before still holds: no target, prop or place.
-        vehicle.silent = vehicle.silent || state != StatusMsg::WAITING;
-        vehicle.onNewRun();
-        vision.clear();
-        return;
-    }
-    RCLCPP_WARN(get_logger(),
-                "The pose was re-zeroed during the run, at (%.2f, %.2f), %.2f rad: carrying on from there.", msg.x,
-                msg.y, msg.yaw);
-    vehicle.onRebase(msg.x, msg.y, msg.yaw);
-    rebased = MissionClock::unpaused();
-    save_progress();
-}
-
-void MissionNode::props_callback(const PropArray &msg, const PropSet::Publisher &publisher) {
-    const std::lock_guard<std::mutex> lock(state_mutex);
-    if (rebased && MissionClock::unpaused() - *rebased < REBASE_SETTLE) {
-        return;
-    }
-    std::vector<Prop> in_run = msg.props;
-    std::erase_if(in_run, [](const Prop &prop) {
-        const Pose pose = origin(prop);
-        return !std::isfinite(pose[X] + pose[Y] + pose[Z] + pose[YAW]);
-    });
-    const tf2::Transform turn(tf2::Quaternion(tf2::Vector3(0.0, 0.0, 1.0), vehicle.origin[YAW]));
-    for (Prop &prop : in_run) {
-        const Pose pose = vehicle.inRun(origin(prop));
-        prop.pose.covariance = tf2::transformCovariance(prop.pose.covariance, turn);
-        prop.pose.pose.position.x = pose[X];
-        prop.pose.pose.position.y = pose[Y];
-        prop.pose.pose.orientation = tf2::toMsg(tf2::Quaternion(tf2::Vector3(0.0, 0.0, 1.0), pose[YAW]));
-    }
-    vision.update(in_run, publisher);
-}
-
-const Prop *MissionNode::prop(const std::string &name, const unsigned min_seen) const {
-    return vision.find(name, min_seen);
-}
-
-std::string MissionNode::leftRole() const {
-    const Prop *gate = prop("gate");
-    if (const std::string read = gate != nullptr ? leftPanel(*gate) : ""; !read.empty()) {
-        return read;
-    }
-    return !parameters.left_role.empty() ? parameters.left_role : gate != nullptr ? label(*gate, "left_role") : "";
-}
-
-std::set<std::string> MissionNode::prop_names() const { return vision.names(); }
-
-std::vector<Obstacle> MissionNode::obstacles(const double room, const double doubt) const {
-    // The hull reaches 0.21 m below base_link.
-    constexpr double BENEATH = 0.3;  // m
-    const double lowest = std::min(vehicle.measured()[Z], vehicle.target(Z));
-    std::vector<Obstacle> found;
-    const std::set<std::string> names = prop_names();
-    for (const Solid &solid : parameters.solids()) {
-        for (const std::string &name : names) {
-            const Prop *known = matches(solid.prop, name) ? prop(name) : nullptr;
-            if (known != nullptr && origin(*known)[Z] + solid.top + BENEATH > lowest) {
-                const Pose at = outOf(origin(*known), {0.0, solid.left, 0.0, 0.0, 0.0, 0.0});
-                found.push_back({{at[X], at[Y]}, solid.radius, solid.radius + room + std::min(sigma(*known), doubt)});
-            }
-        }
-    }
-    for (const Point &bump : bumps) {
-        found.push_back({bump, 0.0, room});
-    }
-    return found;
-}
-
-const tf2::Transform *MissionNode::tool(const std::string &name) {
-    const auto known = tools.find(name);
-    if (known != tools.end()) {
-        return &known->second;
-    }
-    // Frames share the robot's prefix, marlin_v3/.
-    const std::string &base = vehicle.base_frame;
-    try {
-        const std::string frame = base.substr(0, base.rfind('/') + 1) + name;
-        tf2::Transform transform;
-        tf2::fromMsg(tf_buffer.lookupTransform(base, frame, tf2::TimePointZero).transform, transform);
-        return &tools.emplace(name, transform).first->second;
-    } catch (const tf2::TransformException &error) {
-        RCLCPP_ERROR(get_logger(), "No %s on the vehicle: %s", name.c_str(), error.what());
-        return nullptr;
-    }
-}
-
-double MissionNode::elapsed() const {
-    return state == StatusMsg::WAITING ? 0.0 : seconds(MissionClock::unpaused() - began);
-}
-
-TaskRecord &MissionNode::task(const std::string &name) {
-    auto &tasks = progress.tasks;
-    const auto known = std::ranges::find(tasks, name, &TaskRecord::name);
-    return known != tasks.end() ? *known : tasks.emplace_back(TaskRecord{.name = name});
-}
-
-void MissionNode::focus(const std::vector<std::string> &props) {
-    focused = props;
-    sub_vision_interfaces::msg::Focus msg;
-    msg.props = props;
-    focus_publisher->publish(msg);
-}
-
-void MissionNode::report() {
-    publish_status();
-    save_progress();
-}
-
-void MissionNode::use(const std::string &payload) {
-    progress.spent.insert(payload);
-    refresh_blackboard();
-    report();
-}
-
-void MissionNode::expect(const std::string &payload, std::function<std::optional<bool>()> gone) {
-    expected.push_back({payload, std::move(gone)});
-}
-
-void MissionNode::collect() {
-    std::erase_if(expected, [this](const auto &asked) {
-        const std::optional<bool> gone = asked.gone();
-        if (gone.value_or(false)) {
-            use(asked.payload);
-        }
-        return gone.has_value();
-    });
-}
-
-void MissionNode::refresh_blackboard() {
-    if (!tree) {
-        return;
-    }
-    const auto next = [this](const std::string &payload, const char *device) {
-        const auto spent = progress.spent.count(payload + "_0") + progress.spent.count(payload + "_1");
-        return parameters.fitted(device) ? static_cast<int>(spent) : 2;
+    subscriptions_ = {
+        create_subscription<std_msgs::msg::Bool>("kill_switch", latched,
+                                                 [this](const std_msgs::msg::Bool& msg) { on_kill_switch(msg.data); }),
+        create_subscription<Vehicle::SetpointMsg>(
+            "motion_setpoint", 10,
+            [this](const Vehicle::SetpointMsg& msg, const rclcpp::MessageInfo& info) {
+                if (!mission_.vehicle.is_own_command(info)) {
+                    on_setpoint_from_elsewhere(msg);
+                }
+            }),
+        create_subscription<PoseReset>("control/pose_reset", latched,
+                                       [this](const PoseReset& msg) { on_pose_reset(msg); }),
+        create_subscription<ControllerStatus>("control/status", 1,
+                                              [this](const ControllerStatus& msg) { on_control_status(msg); }),
+        create_subscription<Vehicle::ErrorMsg>(
+            "control/error", 10, [this](const Vehicle::ErrorMsg& msg) { mission_.vehicle.on_error(msg); }),
+        create_subscription<nav_msgs::msg::Odometry>(
+            "odometry/filtered", 10, [this](const nav_msgs::msg::Odometry& msg) { mission_.vehicle.on_odometry(msg); }),
+        create_subscription<PropArray>("vision/props", 10,
+                                       [this](const PropArray& msg, const rclcpp::MessageInfo& info) {
+                                           on_props(msg, std::to_array(info.get_rmw_message_info().publisher_gid.data));
+                                       }),
     };
-    const auto blackboard = tree->rootBlackboard();
-    blackboard->set("time_left", time_left());
-    blackboard->set("torpedo", next("torpedo", "torpedoes"));
-    blackboard->set("marker", next("marker", "droppers"));
-    blackboard->set("left_role", leftRole());
-    const Prop *gate = prop("gate");
-    blackboard->set("panel_read", gate != nullptr && !leftPanel(*gate).empty() ? 1 : 0);
 }
 
-void MissionNode::save_progress() {
-    // Until begin() the file is another process's, maybe with the run to carry on with.
-    if (checkpoint.empty() || state == StatusMsg::WAITING || !tree) {
+void MissionNode::on_kill_switch(const bool killed) {
+    if (killed != std::exchange(killed_, killed)) {
+        RCLCPP_WARN(get_logger(), "Kill switch %s.", killed ? "engaged" : "released");
+    }
+    if (!killed) {
         return;
     }
-    // Whom it is let go by, if not by the mission itself, is somebody else.
-    progress.followed = followed && !vehicle.limp;
-    progress.odom = {vehicle.origin[X], vehicle.origin[Y], vehicle.origin[YAW]};
-    progress.bumps = bumps;
-    progress.way = way;
-    const auto blackboard = tree->rootBlackboard();
-    progress.blackboard.clear();
-    for (const auto &key : blackboard->getKeys()) {
-        const auto entry = blackboard->getAnyLocked(std::string(key));
-        if (entry->isNumber()) {
-            progress.blackboard[std::string(key)] = entry->cast<double>();
-        } else if (entry->isString()) {
-            progress.blackboard[std::string(key)] = entry->cast<std::string>();
-        }
+    pending_release_.reset();
+    abandon();
+    if (std::exchange(checkpoint_.run, std::nullopt)) {
+        RCLCPP_INFO(get_logger(), "The run of the one that died is over: waiting for the next release.");
+        save();
+    }
+}
+
+rcl_interfaces::msg::SetParametersResult MissionNode::on_parameters(const std::vector<rclcpp::Parameter>& changes) {
+    rcl_interfaces::msg::SetParametersResult result;
+    result.successful = true;
+    MissionParameters changed = checkpoint_.next;
+    if (std::ranges::count_if(changes, [&](const rclcpp::Parameter& change) { return changed.take(change); }) == 0) {
+        return result;
     }
     try {
-        progress.save(checkpoint);
-    } catch (const std::exception &error) {
-        RCLCPP_WARN(get_logger(), "No checkpoint: %s", error.what());
+        changed.validate();
+        if (!changed.mission.empty() && changed.mission != checkpoint_.next.mission) {
+            MissionTree(changed, mission_);
+        }
+        checkpoint_.next = changed;
+        announce();
+        save();
+    } catch (const std::exception& error) {
+        result.successful = false;
+        result.reason = std::format("mission '{}': {}", changed.mission, error.what());
+        RCLCPP_ERROR(get_logger(), "%s. The next release still runs '%s' as %s.", result.reason.c_str(),
+                     checkpoint_.next.mission.c_str(), checkpoint_.next.role.c_str());
     }
+    return result;
+}
+
+void MissionNode::announce() {
+    if (checkpoint_.next.mission.empty()) {
+        RCLCPP_INFO(get_logger(), "No mission is chosen: a release does nothing.");
+    } else {
+        RCLCPP_INFO(get_logger(), "The next release runs '%s' as %s.", checkpoint_.next.mission.c_str(),
+                    checkpoint_.next.role.c_str());
+    }
+    if (phase_ == Phase::WAITING) {
+        publish_status(MissionStatus::WAITING);
+    }
+}
+
+void MissionNode::on_setpoint_from_elsewhere(const Vehicle::SetpointMsg& msg) {
+    let_go_by_others_ = let_go_by_others_ || (lets_go(msg) && phase_ == Phase::RUNNING);
+}
+
+void MissionNode::on_control_status(const ControllerStatus& msg) {
+    armed_ = msg.armed;
+    failsafe_ = msg.failsafe;
+    resets_announced_ = msg.pose_resets;
+    if (!armed_ || is_reset_to_come()) {
+        has_moved_vehicle_ = false;
+    } else if (phase_ == Phase::RUNNING && mission_.vehicle.is_last(msg.command_id) && !msg.let_go &&
+               !std::exchange(has_moved_vehicle_, true)) {
+        save();
+    }
+    // Only sub_control may have heard a command to let go: resending ours would restart the propellers.
+    let_go_by_others_ =
+        let_go_by_others_ || (checkpoint_.run && has_moved_vehicle_ && msg.let_go && !mission_.vehicle.is_limp());
+}
+
+void MissionNode::on_pose_reset(const PoseReset& msg) {
+    const std::int64_t stamp = rclcpp::Time(msg.header.stamp).nanoseconds();
+    const bool is_known = msg.new_run ? stamp == checkpoint_.release : msg.count == resets_heard_;
+    resets_heard_ = msg.count;
+    zeroed_ = msg.header.stamp;
+    if (msg.new_run && !is_known) {
+        on_release(stamp);
+        return;
+    }
+    if (!checkpoint_.run) {
+        return;
+    }
+    if (phase_ == Phase::WAITING) {
+        pending_release_ = checkpoint_.release;
+    }
+    if (!is_known) {
+        RCLCPP_WARN(get_logger(),
+                    "The pose was re-zeroed during the run, at (%.2f, %.2f), %.2f rad: carrying on from there.", msg.x,
+                    msg.y, msg.yaw);
+        mission_.vehicle.rebase(msg.x, msg.y, msg.yaw);
+        rebased_ = MissionClock::unpaused();
+        save();
+    }
+}
+
+void MissionNode::on_release(const std::int64_t stamp) {
+    abandon();
+    checkpoint_.run.reset();
+    mission_.forget_last_run();
+    has_moved_vehicle_ = let_go_by_others_ = false;
+    if (checkpoint_.next.mission.empty()) {
+        RCLCPP_WARN(get_logger(), "Released, but no mission is chosen: nothing runs.");
+        pending_release_.reset();
+        checkpoint_.release = stamp;
+        save();
+    } else {
+        pending_release_ = stamp;
+    }
+}
+
+void MissionNode::on_props(const PropArray& msg, const PropSet::Publisher& publisher) {
+    if (rebased_ && MissionClock::unpaused() - *rebased_ < REBASE_SETTLE) {
+        return;
+    }
+    std::vector<Prop> props;
+    for (const Prop& prop : msg.props) {
+        if (is_finite(prop)) {
+            props.push_back(in_run(prop, mission_.vehicle));
+        }
+    }
+    mission_.surroundings.update_props(props, publisher);
+}
+
+void MissionNode::take_over_checkpoint() {
+    const std::optional<Checkpoint> left = Checkpoint::load(checkpoint_file_);
+    if (!left) {
+        return;
+    }
+    RCLCPP_WARN(get_logger(), "Started in place of one that died, with the parameters that were set in it.");
+    checkpoint_ = *left;
+    set_parameters_atomically(checkpoint_.next.as_ros());
+    if (!checkpoint_.run) {
+        return;
+    }
+    RunRecord& run = *checkpoint_.run;
+    if (++run.crashes > MAX_TAKEOVERS) {
+        RCLCPP_ERROR(get_logger(), "The mission died %d times: giving up until the next release.", run.crashes);
+        checkpoint_.run.reset();
+    } else {
+        RCLCPP_WARN(get_logger(), "Taking up the run (%d of %d).", run.crashes, MAX_TAKEOVERS);
+        mission_.take_over(run);
+        resets_heard_ = run.pose_resets;
+        has_moved_vehicle_ = run.has_moved_vehicle;
+    }
+    save();
+}
+
+void MissionNode::tick() {
+    if (phase_ == Phase::WAITING && missing_to_control().empty() && missing_to_begin().empty()) {
+        begin();
+    }
+    if (phase_ == Phase::RUNNING) {
+        carry_on();
+    } else if (phase_ == Phase::LETTING_GO) {
+        insist_on_letting_go();
+    }
+}
+
+std::string MissionNode::missing_to_control() const {
+    if (killed_) {
+        return RELEASE;
+    }
+    if (!armed_) {
+        return "sub_control to arm (control/status)";
+    }
+    if (is_reset_to_come()) {
+        return "the last pose reset (control/pose_reset)";
+    }
+    if (failsafe_) {
+        return "sub_control's failsafe to end (no state estimate or IMU)";
+    }
+    return mission_.vehicle.is_controlled() ? "" : "sub_control (control/error)";
+}
+
+std::string MissionNode::missing_to_begin() const {
+    if (!pending_release_) {
+        return RELEASE;
+    }
+    if (now().nanoseconds() == 0) {
+        return "the simulator's time (/clock)";
+    }
+    if (!mission_.vehicle.is_connected()) {
+        return "sub_control to listen (motion_setpoint)";
+    }
+    if (mission_.vehicle.odometry_stamp() < zeroed_) {
+        return "the zeroed pose (odometry/filtered)";
+    }
+    if (checkpoint_.run && !mission_.surroundings.props_heard() &&
+        MissionClock::unpaused() - process_began_ < TAKEOVER_PROPS) {
+        return "sub_vision (vision/props)";
+    }
+    return "";
+}
+
+void MissionNode::begin() {
+    checkpoint_.release = *std::exchange(pending_release_, std::nullopt);
+    const bool taken_over = checkpoint_.run.has_value();
+    if (!taken_over) {
+        checkpoint_.run.emplace();
+        checkpoint_.run->started = now().nanoseconds();
+        checkpoint_.run->parameters = checkpoint_.next;
+    }
+    const RunRecord run = *checkpoint_.run;
+    mission_.begin(run.parameters,
+                   MissionClock::unpaused() - MissionClock::duration(now().nanoseconds() - run.started));
+    try {
+        tree_.reset();  // Groot2's port has to be free for the next
+        tree_.emplace(run.parameters, mission_);
+    } catch (const std::exception& error) {
+        RCLCPP_ERROR(get_logger(), "Mission '%s' does not load, nothing runs: %s", run.parameters.mission.c_str(),
+                     error.what());
+        checkpoint_.run.reset();
+        save();
+        return;
+    }
+    if (run.parameters.groot_port != 0) {
+        tree_->publish_to_groot(static_cast<unsigned>(run.parameters.groot_port));
+    }
+    tree_->restore_blackboard(run.blackboard);
+    phase_ = Phase::RUNNING;
+    RCLCPP_INFO(get_logger(), "%s mission '%s' as %s with %.0f s left.", taken_over ? "Carrying on with" : "Executing",
+                run.parameters.mission.c_str(), run.parameters.role.c_str(), mission_.time_left());
+    report_and_save();
+}
+
+void MissionNode::carry_on() {
+    if (let_go_by_others_) {
+        RCLCPP_WARN(get_logger(), "Somebody let go of the vehicle: the run is over.");
+        end(MissionStatus::STOPPED);
+        return;
+    }
+    if (const std::string waiting = missing_to_control(); !waiting.empty()) {
+        pause(waiting);
+        return;
+    }
+    resume();
+    if (mission_.vehicle.is_unanswered()) {
+        RCLCPP_WARN(get_logger(), "sub_control has not taken up the last command: sending the targets again.");
+        mission_.vehicle.resend();
+    }
+    mission_.collect_answers();
+    mission_.surroundings.add_to_way(mission_.vehicle.place());
+    std::uint8_t outcome = MissionStatus::FAILED;
+    try {
+        const BT::NodeStatus status = tree_->tick();
+        if (status == BT::NodeStatus::RUNNING) {
+            return;
+        }
+        RCLCPP_INFO(get_logger(), "The mission finished with %s.", BT::toStr(status).c_str());
+        outcome = status == BT::NodeStatus::SUCCESS ? MissionStatus::SUCCEEDED : MissionStatus::FAILED;
+    } catch (const std::exception& error) {
+        RCLCPP_ERROR(get_logger(), "The mission threw: %s", error.what());
+    }
+    end(outcome);
+}
+
+void MissionNode::pause(const std::string& waiting) {
+    if (paused_for_ != waiting) {
+        RCLCPP_WARN(get_logger(), "Paused: waiting for %s.", waiting.c_str());
+        paused_for_ = waiting;
+        MissionClock::pause();
+    }
+}
+
+void MissionNode::resume() {
+    if (!paused_for_.empty()) {
+        RCLCPP_INFO(get_logger(), "Carrying on.");
+        paused_for_.clear();
+        MissionClock::resume();
+        mission_.vehicle.resend();
+    }
+}
+
+void MissionNode::end(const std::uint8_t state) {
+    Vehicle& vehicle = mission_.vehicle;
+    if (is_reset_to_come()) {
+        vehicle.fall_silent();
+    }
+    tree_->halt();
+    paused_for_.clear();
+    MissionClock::resume();
+    for (const TaskRecord& task : mission_.tasks.records()) {
+        RCLCPP_INFO(get_logger(), "  %-16s %-12s %5.0f s", task.name.c_str(), to_string(task.state), task.duration);
+    }
+    // The officials' clock stops while the vehicle is fetched, and in practice starts anew.
+    RCLCPP_INFO(get_logger(), "The run took %.0f of %.0f s: for another one in the same slot, set run_time.",
+                mission_.elapsed(), mission_.parameters().run_time);
+    if (vehicle.is_surfacing() || let_go_by_others_) {
+        vehicle.go_limp();
+    } else {
+        vehicle.hold(ALL_AXES);
+    }
+    publish_status(state);
+    checkpoint_.run.reset();
+    save();
+    let_go_since_ = MissionClock::unpaused();
+    phase_ = vehicle.is_limp() ? Phase::LETTING_GO : Phase::WAITING;
+}
+
+void MissionNode::abandon() {
+    // Or this run's commands could start the next one's propellers.
+    mission_.vehicle.fall_silent();
+    if (phase_ == Phase::RUNNING) {
+        end(MissionStatus::STOPPED);
+    }
+    phase_ = Phase::WAITING;
+}
+
+void MissionNode::insist_on_letting_go() {
+    if (mission_.vehicle.is_answered()) {
+        phase_ = Phase::WAITING;
+    } else if (MissionClock::unpaused() - let_go_since_ > LET_GO_WAIT) {
+        RCLCPP_ERROR(get_logger(), "sub_control does not say that it let go of the vehicle: kill it first.");
+        phase_ = Phase::WAITING;
+    } else if (mission_.vehicle.is_unanswered() && !is_reset_to_come()) {
+        mission_.vehicle.resend();
+    }
+}
+
+void MissionNode::shut_down() {
+    if (phase_ == Phase::RUNNING) {
+        RCLCPP_WARN(get_logger(), "The mission is interrupted.");
+        end(MissionStatus::STOPPED);
+    }
+    mission_.vehicle.flush();
+    std::filesystem::remove(checkpoint_file_);
+}
+
+void MissionNode::report_and_save() {
+    if (phase_ == Phase::RUNNING) {
+        tree_->refresh_blackboard();
+        save();
+    }
+    publish_status(phase_ == Phase::RUNNING ? MissionStatus::RUNNING : MissionStatus::WAITING);
+}
+
+void MissionNode::publish_status(const std::uint8_t state) {
+    MissionStatus msg;
+    msg.header.stamp = now();
+    msg.state = state;
+    msg.warnings = warnings();
+    if (state == MissionStatus::WAITING) {
+        const MissionParameters& next = checkpoint_.run ? checkpoint_.run->parameters : checkpoint_.next;
+        msg.mission = next.mission;
+        msg.role = next.role;
+        msg.start_heading = static_cast<float>(next.start_heading);
+        msg.time_left = static_cast<float>(next.run_time);
+    } else {
+        msg.mission = mission_.parameters().mission;
+        msg.role = tree_->role();
+        msg.start_heading = static_cast<float>(mission_.parameters().start_heading);
+        msg.elapsed = static_cast<float>(mission_.elapsed());
+        msg.time_left = static_cast<float>(mission_.time_left());
+        for (const TaskRecord& record : mission_.tasks.records()) {
+            TaskStatus task;
+            task.name = record.name;
+            task.state = record.state;
+            task.duration = static_cast<float>(record.duration);
+            msg.tasks.push_back(task);
+        }
+        const TaskRecord* running = mission_.tasks.running();
+        msg.task = running != nullptr ? running->name : "";
+    }
+    status_publisher_->publish(msg);
 }
 
 std::vector<std::string> MissionNode::warnings() const {
-    std::vector<std::string> warnings;
-    if (!paused.empty()) {
-        warnings.push_back((state == StatusMsg::WAITING ? "waiting for " : "paused, waiting for ") + paused);
+    if (phase_ == Phase::LETTING_GO) {
+        return {"waiting for sub_control to let go of the vehicle"};
     }
-    if (state == StatusMsg::RUNNING) {
-        if (!vision.heard) {
-            warnings.emplace_back("no vision/props yet");
-        } else if (const auto age = MissionClock::unpaused() - *vision.heard; age > PROPS_FRESH) {
-            warnings.push_back("vision/props silent for " + std::to_string(std::lround(seconds(age))) + " s");
+    if (phase_ == Phase::WAITING) {
+        if (checkpoint_.next.mission.empty() && !checkpoint_.run) {
+            return {"no mission is chosen: a release does nothing"};
         }
-        if (vehicle.error && !vehicle.error->xy_measured) {
-            warnings.emplace_back("x and y are not measured (no DVL)");
-        }
+        const std::string waiting = missing_to_control();
+        return {"waiting for " + (waiting.empty() ? missing_to_begin() : waiting)};
+    }
+    std::vector<std::string> warnings;
+    if (!paused_for_.empty()) {
+        warnings.push_back("paused, waiting for " + paused_for_);
+    }
+    if (const auto& heard = mission_.surroundings.props_heard(); !heard) {
+        warnings.emplace_back("no vision/props yet");
+    } else if (const auto age = MissionClock::unpaused() - *heard; age > PROPS_FRESH) {
+        warnings.push_back(std::format("vision/props silent for {:.0f} s", to_seconds(age)));
+    }
+    if (!mission_.vehicle.measures(HORIZONTAL)) {
+        warnings.emplace_back("x and y are not measured (no DVL)");
     }
     return warnings;
 }
 
-void MissionNode::publish_status() {
-    StatusMsg msg;
-    msg.header.stamp = now();
-    msg.state = state;
-    msg.mission = parameters.mission;
-    msg.role = tree ? tree->rootBlackboard()->get<std::string>("role") : parameters.role;
-    msg.start_heading = static_cast<float>(parameters.start_heading);
-    msg.elapsed = static_cast<float>(elapsed());
-    msg.time_left = static_cast<float>(time_left());
-    for (const TaskRecord &record : progress.tasks) {
-        TaskMsg task;
-        task.name = record.name;
-        task.state = record.state;
-        task.duration = static_cast<float>(record.duration);
-        msg.tasks.push_back(task);
-        if (record.state == TaskMsg::RUNNING) {
-            msg.task = record.name;  // the innermost, which began last
+void MissionNode::save() {
+    if (checkpoint_.run) {
+        RunRecord& run = *checkpoint_.run;
+        mission_.write_down(run);
+        run.pose_resets = resets_heard_;
+        run.has_moved_vehicle = has_moved_vehicle_ && !mission_.vehicle.is_limp();
+        if (phase_ == Phase::RUNNING) {
+            run.blackboard = tree_->blackboard();
         }
-    }
-    msg.warnings = warnings();
-    status_publisher->publish(msg);
-}
-
-void MissionNode::registerNodes(BT::BehaviorTreeFactory &factory) {
-    registerMotionNodes(factory, *this);
-    registerPropNodes(factory, *this);
-    registerActuatorNodes(factory, *this);
-    registerTaskNodes(factory, *this);
-}
-
-void MissionNode::initBlackboard(BT::Blackboard &blackboard) const {
-    for (const auto &[name, value] : parameters.measures()) {
-        blackboard.set(name, value);
-    }
-    blackboard.set("role", parameters.role);
-    blackboard.set("left_role", parameters.left_role);
-    blackboard.set("panel_read", 0);
-    blackboard.set("side", 1.0);
-    blackboard.set("passed_unseen", 0.0);
-    blackboard.set("grabber", parameters.fitted("grabber") ? 1 : 0);
-    blackboard.set("objects", 0.0);
-    blackboard.set("surfaced", 0);
-    blackboard.set("start_heading", parameters.start_heading);
-    blackboard.set("home_x", 0.0);
-    blackboard.set("home_y", 0.0);
-    blackboard.set("home_yaw", std::isfinite(parameters.start_heading) ? parameters.start_heading : 0.0);
-    blackboard.set("torpedo", 0);
-    blackboard.set("marker", 0);
-    blackboard.set("filled", std::string());
-    blackboard.set("time_left", parameters.run_time);
-}
-
-bool MissionNode::load_mission() {
-    std::string available;
-    for (const std::string &name : availableMissions()) {
-        available += "\n  " + name;
-    }
-    if (parameters.mission.empty()) {
-        RCLCPP_ERROR(get_logger(), "No mission selected. Relaunch with -p mission:=<name or path>. Available:%s",
-                     available.c_str());
-        return false;
-    }
-    const std::string path = resolveMissionPath(parameters.mission);
-    if (!std::filesystem::exists(path)) {
-        RCLCPP_ERROR(get_logger(), "Mission file '%s' does not exist. Available:%s", path.c_str(), available.c_str());
-        return false;
-    }
-
-    try {
-        BT::BehaviorTreeFactory factory;
-        registerNodes(factory);
-        // Every tree and mission, so that one can run any other as a SubTree, and the defaults of their ports.
-        factory.registerBehaviorTreeFromFile(projectFile());
-        // The mission's again, last, so an explicit path's trees win.
-        auto blackboard = BT::Blackboard::create();
-        initBlackboard(*blackboard);
-        const std::lock_guard<std::mutex> lock(state_mutex);
-        tree = factory.createTreeFromFile(path, blackboard);
-        RCLCPP_INFO(get_logger(), "Loaded mission from %s (role %s)", path.c_str(), parameters.role.c_str());
-    } catch (const std::exception &error) {
-        RCLCPP_ERROR(get_logger(), "Failed to load mission '%s': %s", path.c_str(), error.what());
-        return false;
-    }
-
-    status_logger = std::make_unique<TraceLogger>(tree->rootNode(), get_logger());
-    // Up before the run so Groot2 can connect. Optional: a port taken by another process must not cost the run.
-    const auto port = static_cast<unsigned>(parameters.groot_port);
-    if (port != 0) {
-        try {
-            groot_publisher = std::make_unique<BT::Groot2Publisher>(*tree, port);
-            RCLCPP_INFO(get_logger(), "Groot2 live view on port %u.", port);
-        } catch (const std::exception &error) {
-            RCLCPP_WARN(get_logger(), "Groot2 live view unavailable on port %u (%s); running without it.", port,
-                        error.what());
-        }
-    }
-    return true;
-}
-
-bool MissionNode::restore() {
-    const auto saved = Checkpoint::load(checkpoint);
-    if (!saved) {
-        return false;
-    }
-    progress = *saved;
-    vehicle.origin = {progress.odom[0], progress.odom[1], 0.0, 0.0, 0.0, progress.odom[2]};
-    bumps = progress.bumps;
-    way = progress.way;
-    followed = progress.followed;
-    resume = true;
-    return true;
-}
-
-std::string MissionNode::missing() const {
-    if (killed) {
-        return std::string(RELEASE);
-    }
-    if (!armed) {
-        return "sub_control to arm (control/status)";
-    }
-    if (reset_to_come()) {
-        return "the last pose reset (control/pose_reset)";
-    }
-    if (failsafe) {
-        return "sub_control's failsafe to end (no state estimate or IMU)";
-    }
-    return vehicle.controlled() ? "" : "sub_control (control/error)";
-}
-
-bool MissionNode::activate() {
-    const auto asked = std::chrono::steady_clock::now();
-    rclcpp::Clock steady(RCL_STEADY_TIME);  // the simulator's may not have started yet
-    while (rclcpp::ok() && !interrupted) {
-        std::string waiting;
-        {
-            const std::lock_guard<std::mutex> lock(state_mutex);
-            waiting = missing();
-            if (waiting.empty() && now().nanoseconds() == 0) {
-                waiting = "the simulator's time (/clock)";
-            } else if (waiting.empty() && !zeroed) {
-                waiting = "sub_control to zero the pose (control/pose_reset)";
-            } else if (waiting.empty() && !vehicle.connected()) {
-                waiting = "sub_control to listen (motion_setpoint)";
-            } else if (waiting.empty() && vehicle.odometry_stamp < *zeroed) {
-                waiting = "the zeroed pose (odometry/filtered)";
-            } else if (waiting.empty() && resume && !vision.heard &&
-                       std::chrono::steady_clock::now() - asked < RESUME_PROPS) {
-                waiting = "sub_vision (vision/props)";
-            }
-            paused = waiting;
-        }
-        if (waiting.empty()) {
-            return true;
-        }
-        RCLCPP_INFO_THROTTLE(get_logger(), steady, 5000, "Waiting for %s...", waiting.c_str());
-        std::this_thread::sleep_for(20ms);
-    }
-    return false;
-}
-
-void MissionNode::begin() {
-    const std::lock_guard<std::mutex> lock(state_mutex);
-    if (resume) {
-        // Whatever was running did not finish. The innermost, met last, may be what brought the process down.
-        const auto running = [](const TaskRecord &record) { return record.state == TaskMsg::RUNNING; };
-        const auto culprit = std::find_if(progress.tasks.rbegin(), progress.tasks.rend(), running);
-        if (culprit != progress.tasks.rend()) {
-            ++culprit->crashes;
-        }
-        for (TaskRecord &record : progress.tasks) {
-            record.state = running(record) ? TaskMsg::PENDING : record.state;
-        }
-        for (const auto &[key, value] : progress.blackboard) {
-            try {
-                std::visit([&](const auto &held) { tree->rootBlackboard()->set(key, held); }, value);
-            } catch (const std::exception &error) {
-                RCLCPP_WARN(get_logger(), "Not restored: %s", error.what());
-            }
-        }
-    } else {
-        const auto known = progress.resets;
-        progress = {};
-        progress.run = zeroed ? zeroed->nanoseconds() : 0;
-        progress.arguments = parameters.arguments();
-        progress.started = now().nanoseconds();
-        progress.resets = known;
-    }
-    began = MissionClock::unpaused() - MissionClock::duration(now().nanoseconds() - progress.started);
-    state = StatusMsg::RUNNING;
-    RCLCPP_INFO(get_logger(), "%s mission '%s' with %.0f s left.", resume ? "Carrying on with" : "Executing",
-                parameters.mission.c_str(), time_left());
-    refresh_blackboard();
-    report();
-}
-
-bool MissionNode::step() {
-    const std::lock_guard<std::mutex> lock(state_mutex);
-    if (vehicle.silent) {
-        return false;
-    }
-    if (let_go) {
-        RCLCPP_WARN(get_logger(), "Somebody let go of the vehicle: the run is over.");
-        state = StatusMsg::STOPPED;
-        return false;
-    }
-    if (const std::string waiting = missing(); !waiting.empty()) {
-        if (paused != waiting) {
-            RCLCPP_WARN(get_logger(), "Paused: waiting for %s.", waiting.c_str());
-            paused = waiting;
-            MissionClock::pause();
-        }
-        return true;
-    }
-    if (!paused.empty()) {
-        RCLCPP_INFO(get_logger(), "Carrying on.");
-        paused.clear();
-        MissionClock::resume();
-        // sub_control may have let go of them, or be another process than the one that had them.
-        vehicle.resend();
-    }
-
-    if (vehicle.unanswered()) {
-        RCLCPP_WARN(get_logger(), "sub_control has not taken up the last command: sending the targets again.");
-        vehicle.resend();
-    }
-
-    collect();
-    refresh_blackboard();
-    const auto note = [this](const Point &at) {
-        if (way.empty() || distance(way.back(), at) > way_step) {
-            way.push_back(at);
-        }
-    };
-    note({vehicle.measured()[X], vehicle.measured()[Y]});
-    if (way.size() > MOST_OF_THE_WAY) {
-        way_step *= 2.0;
-        std::ranges::for_each(std::exchange(way, {}), note);
     }
     try {
-        // Exactly once: tickOnce() would let a node that asks to be woken, as each retry does, keep the lock.
-        const BT::NodeStatus status = tree->tickExactlyOnce();
-        if (status == BT::NodeStatus::RUNNING) {
-            return true;
-        }
-        state = status == BT::NodeStatus::FAILURE ? StatusMsg::FAILED : StatusMsg::SUCCEEDED;
-        RCLCPP_INFO(get_logger(), "Mission '%s' finished with %s.", parameters.mission.c_str(),
-                    BT::toStr(status).c_str());
-    } catch (const std::exception &error) {
-        RCLCPP_ERROR(get_logger(), "Mission '%s' threw: %s", parameters.mission.c_str(), error.what());
-        state = StatusMsg::FAILED;
-    }
-    return false;
-}
-
-void MissionNode::finish() {
-    {
-        const std::lock_guard<std::mutex> lock(state_mutex);
-        vehicle.silent = vehicle.silent || killed || reset_to_come();
-        if (state == StatusMsg::RUNNING) {
-            // By a kill, by interrupt() (SIGINT or SIGTERM, e.g. `restart` stopping us) or by an rclcpp shutdown.
-            RCLCPP_WARN(get_logger(), "Mission '%s' %s.", parameters.mission.c_str(),
-                        vehicle.silent ? "killed" : "interrupted");
-            state = StatusMsg::STOPPED;
-        }
-        tree->haltTree();
-        MissionClock::resume();
-        if (!rclcpp::ok()) {
-            return;  // nothing left to publish on
-        }
-        // An interrupted run is not over: `restart` may have died, and its successor carries on with it.
-        progress.over = !interrupted || vehicle.silent;
-        for (const TaskRecord &record : progress.tasks) {
-            RCLCPP_INFO(get_logger(), "  %-16s %-12s %5.0f s", record.name.c_str(), toStr(record.state),
-                        record.duration);
-        }
-        // Not taken off by itself: the officials' clock stops while the vehicle is fetched, and in practice starts
-        // anew.
-        RCLCPP_INFO(get_logger(), "The run took %.0f of %.0f s: for another one in the same slot, set run_time.",
-                    elapsed(), parameters.run_time);
-        if (vehicle.surfacing() || let_go) {
-            // However it ended: the divers see it, and reach for the kill switch. Or once more, after a command that
-            // was on its way.
-            vehicle.goLimp();
-        } else {
-            // Don't leave a velocity running. Submerged, as a breach outside the octagon ends a run.
-            vehicle.stop();
-        }
-        report();
-    }
-    // The process exits next, which could drop the stop before sub_control has it.
-    vehicle.flush();
-}
-
-bool MissionNode::lettingGo() {
-    const std::lock_guard<std::mutex> lock(state_mutex);
-    if (!vehicle.limp || vehicle.silent || vehicle.answered()) {
-        return false;
-    }
-    // Not while a pose reset is on its way, which may have begun another run.
-    if (vehicle.unanswered() && !reset_to_come()) {
-        vehicle.resend();
-    }
-    return true;
-}
-
-void MissionNode::execute() {
-    begin();
-    while (rclcpp::ok() && !interrupted && step()) {
-        // Unlocked, so the callbacks get in.
-        MissionClock::sleep(TICK);
-    }
-    finish();
-    // Somebody reaches for the vehicle next. A sub_control that is coming back from a crash would take hold of it, if
-    // nobody told that one to let go.
-    const auto deadline = std::chrono::steady_clock::now() + LET_GO_WAIT;
-    while (rclcpp::ok() && !interrupted && lettingGo()) {
-        if (std::chrono::steady_clock::now() > deadline) {
-            RCLCPP_ERROR(get_logger(), "sub_control does not say that it let go of the vehicle: kill it first.");
-            break;
-        }
-        std::this_thread::sleep_for(TICK);
+        checkpoint_.save(checkpoint_file_);
+    } catch (const std::exception& error) {
+        RCLCPP_WARN(get_logger(), "Should this process die, the next one will not know this: %s.", error.what());
     }
 }
 
-bool MissionNode::run() {
-    // Load first so XML mistakes surface at launch, before the sub is unkilled.
-    if (!load_mission()) {
-        return false;
-    }
-    if (!activate()) {
-        RCLCPP_INFO(get_logger(), "Interrupted before mission '%s' started.", parameters.mission.c_str());
-        return true;
-    }
-    execute();
-
-    if (groot_publisher && state != StatusMsg::STOPPED) {
-        const auto deadline = std::chrono::steady_clock::now() + GROOT_LINGER;
-        while (!interrupted && std::chrono::steady_clock::now() < deadline) {
-            std::this_thread::sleep_for(100ms);
-        }
-    }
-    return true;
 }
-
-}  // namespace sub_mission

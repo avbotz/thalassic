@@ -175,9 +175,9 @@
             <inout_port name="further">Meters that the rows stand further on than the map has them, or nearer (below 0)</inout_port>
         </SubTree>
         <Action ID="SavePose">
-            <output_port name="x">Odom x, m</output_port>
-            <output_port name="y">Odom y, m</output_port>
-            <output_port name="yaw">Odom yaw, rad</output_port>
+            <output_port name="x">In the run's frame, m</output_port>
+            <output_port name="y">In the run's frame, m</output_port>
+            <output_port name="yaw">In the run's frame, rad</output_port>
         </Action>
         <SubTree ID="SearchCrates"/>
         <SubTree ID="SecondChances"/>

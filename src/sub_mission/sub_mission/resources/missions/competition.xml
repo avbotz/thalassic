@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- A whole run, for the most points. -->
 <root BTCPP_format="4" main_tree_to_execute="CompetitionRun">
   <BehaviorTree ID="CompetitionRun">
     <SubTree ID="Competition"/>

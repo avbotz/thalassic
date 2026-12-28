@@ -1,16 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-  Back through the gate, under water, and around the slalom, which lies between here and there. Offsets are in the gate's
-  frame, whose x is the way out.
--->
+<!-- Back through the gate, under water, and around the slalom. Offsets are in the gate's frame, whose x is the way
+     out. -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Home">
     <Task name="home" budget_sec="120" props="gate;slalom_*">
       <Sequence>
-        <!-- Under the octagon's pictures and over the bins. -->
         <Move name="depth" optional="true" z="-0.9"/>
         <SubTree ID="BackThroughGate"/>
-        <!-- The better of the two attempts counts: this one insures the first. -->
+        <!-- The better of the two attempts counts. -->
         <ForceSuccess _skipIf="@time_left &lt; 60">
           <Task name="style_again" budget_sec="45">
             <Spin name="two_turns" yaw="-13.3518" rate="1.0"/>
@@ -20,11 +17,9 @@
     </Task>
   </BehaviorTree>
 
-  <!-- In the middle and under the divider, where up to a meter off is still through: the gate's back is blank, so it may
-       only be known from the way out. -->
+  <!-- The gate's back is blank: in the middle and under the divider, up to a meter off is still through. -->
   <BehaviorTree ID="BackThroughGate">
     <Sequence name="back_through_gate">
-      <!-- The slalom may begin 2.4 m behind it. -->
       <SubTree ID="GoTo" prop="gate" x="1.2" y="0.0"/>
       <Move name="turn_to_it" frame="gate" yaw="3.1416"/>
       <Move name="under_the_divider" optional="true" z="-1.37"/>

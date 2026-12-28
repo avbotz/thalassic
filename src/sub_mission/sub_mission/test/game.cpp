@@ -8,7 +8,7 @@
 
 namespace {
 
-YAML::Node find(const std::string &path) {
+YAML::Node find(const std::string& path) {
     static const YAML::Node game = YAML::LoadFile(GAME_FILE);
     YAML::Node found = game;
     std::istringstream keys(path);
@@ -22,12 +22,12 @@ YAML::Node find(const std::string &path) {
     return found;
 }
 
-}  // namespace
+}
 
-double game_number(const std::string &path) {
-    static std::map<std::string, double> known;  // the referee asks in every tick
+double game_number(const std::string& path) {
+    static std::map<std::string, double> known;
     const auto number = known.find(path);
     return number != known.end() ? number->second : known[path] = find(path).as<double>();
 }
 
-std::string game_word(const std::string &path) { return find(path).as<std::string>(); }
+std::string game_word(const std::string& path) { return find(path).as<std::string>(); }

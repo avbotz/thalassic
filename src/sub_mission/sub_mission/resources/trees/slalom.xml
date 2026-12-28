@@ -1,10 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-  Three rows of a red pole between two white ones, 1.5 m apart, to be passed on the same side of the red pole as of the
-  gate's red divider (@side). 1.2 m deep the hull is between the poles' ends however they are moored. It leaves 0.4 m on
-  each side of a gap's middle, which a course map does not promise: so each row is looked at before it is passed, and only
-  if it stays out of sight flown by the map, or by the handbook's drawing.
--->
+<!-- Three rows of a red pole between two white ones, 1.5 m apart, passed on the same side of the red pole as of the
+     gate's red divider (@side). 1.2 m deep the hull is between the poles' ends however they are moored. -->
 <root BTCPP_format="4">
   <BehaviorTree ID="Slalom">
     <Task name="slalom" budget_sec="200" reserve_sec="90" props="slalom_*;path_1">
@@ -25,14 +21,12 @@
       <Repeat num_cycles="4">
         <SubTree ID="Row" beside="{beside}" further="{further}" _skipIf="@rows &gt; 2"/>
       </Repeat>
-      <!-- The bins may lie back beside the slalom: far enough to turn that way clear of the last poles. -->
       <Move name="clear_of_it" optional="true" frame="relative" x="1.0" blind="true" _skipIf="@rows &lt; 1"/>
       <ScriptCondition name="any_passed" code="@rows &gt; 0"/>
     </Sequence>
   </BehaviorTree>
 
-  <!-- Until all three are known: from just past the gate the first may be too far to the side to be seen before the others.
-       If none is, the first path marker, 1 to 2 m past the gate, points towards them. -->
+  <!-- If no row is seen, the first path marker, 1 to 2 m past the gate, points towards them. -->
   <BehaviorTree ID="FindSlalom">
     <Fallback name="find_slalom">
       <PropSeen name="all" prop="slalom_3" min_seen="0"/>
@@ -59,18 +53,16 @@
     </Fallback>
   </BehaviorTree>
 
-  <!-- The next row ahead, whatever its number is. The handbook draws the second at @slalom_2_x, @slalom_2_y from the first,
-       and the third at @slalom_3_x, @slalom_3_y. At the venue it was 0.3 to 1.4 m to the side of the one before. -->
+  <!-- The handbook draws the second row at @slalom_2_x, @slalom_2_y from the first, and the third at @slalom_3_x,
+       @slalom_3_y. -->
   <BehaviorTree ID="Row">
     <Fallback name="row">
       <Sequence name="known">
         <Script code="on := @rows == 1 ? @slalom_2_x : @slalom_3_x - @slalom_2_x;
                       left := @rows == 1 ? @slalom_2_y : @slalom_3_y - @slalom_2_y"/>
-        <!-- After the first, one half as far again would be the third. -->
         <Script code="reach := @rows == 1 ? 1.5 * on : 0.0; strayed := 0"/>
         <Fallback name="which">
           <PropSeen name="next" prop="slalom_*" min_seen="0" ahead="true" within="{reach}" found="{row}"/>
-          <!-- The search may have led past the first one. -->
           <PropSeen name="gone_past" prop="slalom_*" found="{row}" _failureIf="@rows &gt; 0"/>
           <ReactiveFallback name="look_to_both_sides">
             <PropSeen name="next" prop="slalom_*" ahead="true" within="{reach}" found="{row}"/>
@@ -94,22 +86,19 @@
                 <Script code="beside := 0; further := 0.0"/>
               </Sequence>
             </ForceSuccess>
-            <!-- However near it is, past where the map has it: or it would be the next one ahead again. -->
             <Script code="line := beside &gt; 0 ? 0 : gap; before := further - 1;
                           behind := further &gt; -0.4 ? further + 0.8 : 0.4"/>
             <Fallback name="through">
               <Sequence name="on_that_line">
                 <Fallback name="before_it">
                   <Move name="line_up" frame="{row}" x="{before}" y="{line}" yaw="0.0" around="true" tolerance="0.15" blind="true"/>
-                  <!-- Something is ahead already: so the rows stand nearer than the map has them. -->
                   <ForceFailure>
                     <Script code="further := further &gt; -1 ? further - 0.6 : further"/>
                   </ForceFailure>
                 </Fallback>
                 <Move name="pass" frame="{row}" x="{behind}" y="{line}" yaw="0.0" blind="true"/>
               </Sequence>
-              <!-- One of its poles is in the way, so they are not where the map has them. Half a gap further, where the red
-                   one ought to be, is clear of them all, whichever it was. -->
+              <!-- Half a gap further, where the red one ought to be, is clear of them all. -->
               <ForceFailure>
                 <Script code="beside := 1 - beside"/>
               </ForceFailure>
@@ -118,8 +107,8 @@
         </RetryUntilSuccessful>
         <Script code="@rows += 1"/>
       </Sequence>
-      <!-- From 0.8 m past the last row, in the middle of its gap. From anywhere else there is no telling where they are, and
-           nothing to be had from running into them. -->
+      <!-- From 0.8 m past the last row, in the middle of its gap: from anywhere else there is no telling where they
+           are. -->
       <Sequence name="by_the_drawing" _failureIf="@rows &lt; 1 || strayed &gt; 0">
         <Script code="on := on - 0.2"/>
         <Move name="line_up" frame="relative" x="0.2" y="{left}" blind="true"/>
@@ -130,8 +119,7 @@
     </Fallback>
   </BehaviorTree>
 
-  <!-- From 2 m before the gap the camera has both of its poles in view. Between two rows there is no room for that, and it
-       has to turn to the red one. -->
+  <!-- From 2 m before the gap the camera has both of its poles in view. -->
   <BehaviorTree ID="LookAtRow">
     <ReactiveFallback name="until_seen">
       <PropSeen prop="{row}"/>
@@ -143,8 +131,7 @@
         <ForceSuccess>
           <Fallback name="in_front">
             <Move name="there" frame="{row}" x="{before}" y="{gap}" yaw="0.0" around="true" blind="true"/>
-            <!-- Right after a row, what is beside the hull must be that one's poles still: so the rows stand further on than
-                 the map has them. -->
+            <!-- Right after a row, what is beside the hull must be that one's poles still. -->
             <Sequence name="further_on" _failureIf="@rows &lt; 1 || further &gt; 0">
               <Script code="further := further + 0.6; before := before + 0.6"/>
               <Move name="clear_of_them" frame="relative" x="0.6" blind="true"/>
