@@ -1,6 +1,5 @@
 # The front camera as /dev/front_camera: the C922, or a C920, which has the same optics.
 # Its controls are set here, at every plug-in, because usb_cam 0.8 uses names that Linux 6 has dropped.
-# These are Linux 6.8's: v4l2-ctl -d /dev/front_camera -L lists them with their ranges and values.
 ACTION=="remove", GOTO="front_camera_end"
 # Index 0 streams; the camera's other node only carries metadata.
 SUBSYSTEM=="video4linux", ATTR{index}=="0", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="085c|08e5|0892|082d", GOTO="front_camera"

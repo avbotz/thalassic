@@ -1,5 +1,4 @@
-# Runs linting on files being committed.
-# Uses local hooks rather than the tools' pre-commit mirrors so the versions of the tools installed with pixi are used.
+# Local hooks, so that the versions installed with pixi are used.
 repos:
   - repo: local
     hooks:

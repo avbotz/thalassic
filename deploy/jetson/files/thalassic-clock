@@ -4,15 +4,14 @@ set -eu
 
 now() { date '+%Y-%m-%d %H:%M:%S'; }
 
-# It has no battery, and after a power cut starts from some earlier day. What is edited then looks older than what was
-# built last week, and make leaves it at that. thalassic-clock-save.timer touches this file every minute.
+# Without a battery the clock starts from some earlier day, and make then takes edited files for older than what was
+# built.
 saved=${CLOCK_FILE:-/var/lib/thalassic/clock} # the variable is for the tests
 if [ -e "$saved" ] && [ "$(stat -c %Y "$saved")" -gt "$(date +%s)" ]; then
 	date -s "@$(stat -c %Y "$saved")" >/dev/null
 	echo "set to when it last ran: $(now)"
 fi
 
-# No router, as on an autonomous run: no time server either, and nothing to wait for.
 router() {
 	gateway=$(ip route show default | awk '{ print $3; exit }')
 	[ -n "$gateway" ] && ping -c 1 -W 1 "$gateway" >/dev/null 2>&1

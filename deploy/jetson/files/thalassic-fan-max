@@ -1,5 +1,4 @@
 #!/bin/sh
-# Runs the Jetson fan at full speed.
 set -eu
 
 found=0
@@ -9,7 +8,7 @@ for hwmon in /sys/class/hwmon/hwmon*; do
 	if [ -e "$hwmon/pwm1_enable" ]; then
 		echo 1 >"$hwmon/pwm1_enable"
 	fi
-	echo 255 >"$hwmon/pwm1" # 0-255; 255 is full speed
+	echo 255 >"$hwmon/pwm1"
 	echo "  $hwmon/pwm1 = $(cat "$hwmon/pwm1")"
 	found=1
 done

@@ -1,7 +1,6 @@
 line-length = 100
-target-version = "py312"   # pin to Python version (3.12) on Ubuntu 24.04 matching Jetson
+target-version = "py312"  # Ubuntu 24.04's, as on the Jetson
 
-# Exclude submodules
 extend-exclude = [
     "src/sub_sim/stonefish_ros2",
     "src/sub_drivers/flir_camera_driver",
@@ -21,12 +20,8 @@ select = [
     "RUF",  # ruff's own checks
 ]
 ignore = [
-    # The formatter decides line breaks. This prevents long string literals and URLs from being
-    # flagged.
     "E501",
-    # RUF046 related to code like int(round(x)), which is usually redundant is able to be replaced
-    # by int(x). This codebase extensively uses numpy, which overloads various dunder-methods, so
-    # this doesn't hold.
+    # int(round(x)) is not redundant with numpy's numbers.
     "RUF046",
 ]
 

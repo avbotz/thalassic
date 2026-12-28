@@ -15,8 +15,7 @@ esac
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# --cached still lists a file deleted from the working tree until the deletion is
-# staged, so keep only the files that exist.
+# --cached still lists a file that was deleted.
 ours() {
   git ls-files --cached --others --exclude-standard "$@" |
     while IFS= read -r file; do [ ! -e "$file" ] || printf '%s\n' "$file"; done

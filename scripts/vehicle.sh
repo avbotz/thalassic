@@ -1,4 +1,4 @@
-# Sourced by the scripts that reach the vehicle from a laptop. One SSH connection, so one password, for all they do.
+# Sourced by the scripts that reach the vehicle from a laptop: one SSH connection, so one password.
 # They set ROOT, this checkout, before.
 # shellcheck shell=bash
 
@@ -25,14 +25,13 @@ disconnect() {
 
 there() { "${SSH[@]}" "$VEHICLE" "$@"; }
 
-# Runs one of this checkout's scripts there and on the checkout there, whose own may be an older one or none.
+# Runs this checkout's script there, as the one there may be older.
 script_there() { # SCRIPT WORD ...
   local script=$1
   shift
   there "THALASSIC_ROOT=\$HOME/$REMOTE bash -s -- $*" <"$ROOT/scripts/$script"
 }
 
-# What is not committed here of the PATHs, as one diff; it goes into the vehicle's bags.
 uncommitted() { # PATH ...
   local file
   git diff HEAD --submodule=diff -- "$@"

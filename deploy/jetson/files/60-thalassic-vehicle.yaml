@@ -1,5 +1,3 @@
-# Vehicle network.
-
 network:
   version: 2
   ethernets:
@@ -12,12 +10,9 @@ network:
       routes:
         - to: default
           via: 192.168.5.1
-      # The router's, and Cloudflare's if it has none.
       nameservers:
         addresses: [192.168.5.1, 1.1.1.1]
-      # Not 9000: the GigE camera is told to send 1500-byte packets (flir_blackfly_s.yaml), so nothing gains from jumbo
-      # frames, and a laptop at the usual 1500 drops them: it would never get a ROS message over 1.5 KB. Raise both
-      # together, and only with a switch and laptops that can do it: ping -M do -s 8972 192.168.5.245
+      # Not 9000: laptops at the usual 1500 drop jumbo frames, and would never get a ROS message over 1.5 KB.
       mtu: 1500
       # Boot without waiting for the link.
       optional: true

@@ -11,7 +11,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # What needs no build, first
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -23,7 +22,7 @@ jobs:
           pixi-version: v0.83.0
           run-install: false
 
-      # The vehicle installs pixi.lock as it is (--frozen), so a pixi.toml that was not locked again does nothing there.
+      # The vehicle installs pixi.lock as it is (--frozen).
       - name: pixi.lock matches pixi.toml, for every environment
         run: pixi lock --check
 
@@ -37,7 +36,6 @@ jobs:
       - name: systemd units
         run: |
           said=$(systemd-analyze verify --man=no deploy/jetson/files/*.{service,timer} 2>&1 || true)
-          # Their programs are only on the vehicle.
           ! grep thalassic <<<"$said" | grep -v 'is not executable'
 
   build-and-test:
@@ -50,7 +48,6 @@ jobs:
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
-      # Identify the compiler by its contents rather than its timestamp.
       CCACHE_COMPILERCHECK: content
       CCACHE_MAXSIZE: 500M
     steps:
@@ -67,7 +64,6 @@ jobs:
       - name: Lint
         run: pixi run format --check
 
-      # Restores the newest cache from this branch or main
       - uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ccache
@@ -91,16 +87,14 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-${{ matrix.runner }}-run-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # A simulator on the vehicle's network would start its mission. ROS's own activation says SUBNET, if it comes first.
+      # A simulator on the vehicle's network would start its mission.
       - name: ROS keeps to this computer
         run: test "$(pixi run printenv ROS_AUTOMATIC_DISCOVERY_RANGE)" = LOCALHOST
 
-      # It fails with a domain that is empty, which no node minds and no test noticed.
       - name: The ros2 command works
         run: pixi run ros2 topic list
 
-      # With the released networks there, sub_vision's tests open each and compare it with models.yaml: a class of another
-      # name would otherwise first show on the vehicle, which then has no vision. 70 MB, the same until the manifest changes.
+      # With the released networks there, sub_vision's tests compare each with models.yaml.
       - uses: actions/cache@v6
         if: ${{ matrix.runner == 'ubuntu-24.04' }}
         with:
@@ -112,7 +106,6 @@ jobs:
         timeout-minutes: 10
         run: pixi run fetch-weights
 
-      # A test that hangs should not take the logs with it.
       - name: Test
         timeout-minutes: 30
         run: pixi run test
@@ -121,10 +114,9 @@ jobs:
         if: always()
         run: pixi run colcon test-result --verbose
 
-      # A whole competition in the headless simulator, scored by the handbook: the unit tests' course has no physics. In
-      # ideal conditions and with a gripper it scores 17000 to 17700, and is below the floor without the torpedoes, without
-      # the octagon, or without both slalom and bins. At twice real time it takes 5 minutes. `score` without --conditions
-      # says what to expect of a pool.
+      # A whole competition in the headless simulator. In ideal conditions and with a gripper it scores 17000 to 17800,
+      # and is
+      # below the floor without the torpedoes, without the octagon, or without both slalom and bins.
       - name: Competition
         if: ${{ matrix.runner == 'ubuntu-24.04' }}
         timeout-minutes: 25
@@ -140,8 +132,7 @@ jobs:
           path: log/
           retention-days: 7
 
-  # What the vehicle runs: its own environment, with its own ONNX Runtime and without the simulator. No hosted runner has
-  # an Orin's GPU, so whether the models run on it only shows on the vehicle (preflight).
+  # The vehicle's own environment. No hosted runner has an Orin's GPU: that the models run on it only preflight shows.
   jetson:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 75
@@ -163,7 +154,7 @@ jobs:
           pixi-version: v0.83.0
           environments: jetson
           locked: true
-          # Several GB, of which GitHub keeps 10 for all jobs: it would push out the others' caches.
+          # GitHub keeps 10 GB for all jobs: this would push out the others' caches.
           cache: false
 
       - name: The lock file has ONNX Runtime with CUDA
@@ -174,7 +165,6 @@ jobs:
           providers = onnxruntime.get_available_providers()
           assert 'CUDAExecutionProvider' in providers, providers"
 
-      # The environment has none: compiling on the vehicle is rare.
       - name: ccache
         run: sudo apt-get update && sudo apt-get install -y ccache
 

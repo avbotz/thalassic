@@ -54,8 +54,7 @@ fi
 trap 'echo " ! failed during the step above; fix the error and rerun" >&2' ERR
 
 step "Packages"
-# chrony: time for the DVL and the camera. v4l-utils: the front camera's udev rule sets its focus with it. rsync:
-# deploy.sh and the bags. git, lsb-release: the build.
+# chrony: time for the DVL and the camera. v4l-utils: the front camera's udev rule sets its focus with it.
 missing=()
 for package in chrony v4l-utils rsync git lsb-release; do
   state=$(dpkg-query --show --showformat='${db:Status-Status}' "$package" 2>/dev/null || true)
@@ -75,9 +74,9 @@ for group in dialout video render systemd-journal; do
 done
 
 step "Nothing takes the serial ports, or the processor in the middle of a run"
-# ModemManager tries new serial ports for modems, brltty takes FTDI cables such as the IMU's for braille displays, apt
-# upgrades what it finds as soon as the router has internet, at the first boot of the day (upgrade by hand), and a
-# desktop without a user may put the computer to sleep.
+# ModemManager and brltty grab serial ports, apt upgrades what it finds as soon as the router has internet, and a
+# desktop
+# without a user may put the computer to sleep.
 for unit in ModemManager.service brltty.service brltty-udev.service \
   apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service \
   sleep.target suspend.target hibernate.target hybrid-sleep.target; do
@@ -96,7 +95,7 @@ put 0644 60-thalassic-gige.conf "$ETC/sysctl.d"
 sysctl --system >/dev/null
 
 step "pixi installs pixi.lock as it is"
-# Else a pixi.toml that was not locked again has `pixi run` look for packages, which takes the internet.
+# Else `pixi run` may look for packages, which takes the internet.
 grep -qx PIXI_FROZEN=true "$ETC/environment" 2>/dev/null || echo PIXI_FROZEN=true >>"$ETC/environment"
 
 step "Time: NTP server, and no steps once the stack may run"
@@ -175,7 +174,7 @@ check "logind still deletes the stack's shared memory: reboot" contains "b false
 address=$(sed -nE 's|^ *- ([0-9.]+/[0-9]+) *$|\1|p' "$FILES/60-thalassic-vehicle.yaml")
 address_there() {
   local _
-  for _ in {1..10}; do # it takes netplan a moment
+  for _ in {1..10}; do
     ! contains " $address " ip -4 -oneline address show dev end0 || return 0
     sleep 0.5
   done
@@ -187,7 +186,6 @@ absent=()
 for device in maritime naviguider_imu front_camera; do
   link="${SETUP_ROOT:-}/dev/$device"
   if [ -e "$link" ]; then
-    # Another FT232 or webcam may have got the name.
     echo "  /dev/$device is $(readlink -f "$link"): $(udevadm info --query=property --property=ID_SERIAL --value "$link")"
   else
     absent+=("/dev/$device")

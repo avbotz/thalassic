@@ -23,8 +23,7 @@ EOF
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 PACKAGES="$ROOT/.cache/jetson"
 SOURCES=(src scripts deploy weights/manifest.toml colcon.meta colcon_defaults.yaml pixi.lock pixi.toml)
-DEPLOYED=install/deployed # notes about the deploy, which sub_bringup's version.py reads there
-# Has the vehicle's address, and connect, there and die
+DEPLOYED=install/deployed
 # shellcheck source=scripts/vehicle.sh
 . "$ROOT/scripts/vehicle.sh"
 cd "$ROOT"
@@ -34,7 +33,7 @@ step() { echo "==> $*"; }
 pack() {
   step "Getting the packages of the jetson environment, 2 to 3 GB"
   PIXI_CACHE_DIR="$PACKAGES" pixi install --frozen --environment jetson --platform jetson &&
-    cp pixi.lock "$PACKAGES/pixi.lock" # for is_packed
+    cp pixi.lock "$PACKAGES/pixi.lock"
 }
 
 if [ $# -gt 1 ]; then
@@ -85,12 +84,11 @@ copy() {
     "${SOURCES[@]}" weights/*.onnx "$VEHICLE:$REMOTE/"
 }
 
-record_version() { # for the bags, into the folder $1
+record_version() {
   local version
   mkdir "$1"
   uncommitted "${SOURCES[@]}" >"$1/changes.diff"
   version=$(git describe --always)
-  # The hash tells several uncommitted versions of one commit apart.
   [ ! -s "$1/changes.diff" ] || version+=-dirty.$(sha256sum <"$1/changes.diff" | cut -c 1-6)
   echo "$version" >"$1/version"
 }

@@ -19,7 +19,6 @@ from pathlib import Path
 
 WEIGHTS = Path(__file__).resolve().parent.parent / "weights"
 MANIFEST = WEIGHTS / "manifest.toml"
-# Kept in weights/ but never listed: this script's own.
 UNLISTED = {".old", ".part"}
 
 

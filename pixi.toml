@@ -28,80 +28,72 @@ platforms = ["jetson"]
 # Holds ROS at its last 3.12 build: RoboStack has since moved Jazzy to 3.14 (RoboStack/robostack#61).
 python = ">=3.12,<3.13"
 
-# Build tooling
 c-compiler = ">=2,<3"
 cxx-compiler = ">=2,<3"
 cmake = ">=4,<5"
 make = ">=4,<5"
 colcon-common-extensions = ">=0.3,<0.4"
 
-# ROS packages
 ros-jazzy-ros-core = ">=0.11,<0.12"
 ros-jazzy-robot-state-publisher = ">=3,<4"
 ros-jazzy-tf2-ros = ">=0.36,<0.37"
-ros-jazzy-ros2bag = ">=0.26,<0.27"                    # recorder
-ros-jazzy-rosbag2-py = ">=0.26,<0.27"                 # calibrate, replay
+ros-jazzy-ros2bag = ">=0.26,<0.27"
+ros-jazzy-rosbag2-py = ">=0.26,<0.27"
 ros-jazzy-rosbag2-storage-mcap = ">=0.26,<0.27"
-ros-jazzy-generate-parameter-library = ">=0.7,<0.8"   # sub_control, sub_serial_drivers, waterlinked_dvl_driver
+ros-jazzy-generate-parameter-library = ">=0.7,<0.8"
 ros-jazzy-tf2-geometry-msgs = ">=0.36,<0.37"
 ros-jazzy-foxglove-bridge = ">=3,<4"
-ros-jazzy-robot-localization = ">=3,<4"               # EKF
-ros-jazzy-behaviortree-cpp = ">=4,<5"                 # sub_mission
-ros-jazzy-marine-acoustic-msgs = ">=2,<3"             # DVL messages
+ros-jazzy-robot-localization = ">=3,<4"
+ros-jazzy-behaviortree-cpp = ">=4,<5"
+ros-jazzy-marine-acoustic-msgs = ">=2,<3"
 ros-jazzy-cv-bridge = ">=4,<5"
 ros-jazzy-vision-msgs = ">=4,<5"
-ros-jazzy-diagnostic-updater = ">=4,<5"               # drivers', sub_control's and sub_vision's /diagnostics
-ros-jazzy-diagnostic-aggregator = ">=4,<5"            # /diagnostics_agg (config/diagnostics.yaml)
+ros-jazzy-diagnostic-updater = ">=4,<5"
+ros-jazzy-diagnostic-aggregator = ">=4,<5"
 ros-jazzy-image-transport = ">=5,<6"
-ros-jazzy-compressed-image-transport = ">=4,<5"       # off-board vision
-ros-jazzy-camera-info-manager = ">=5,<6"              # spinnaker_camera_driver
-ros-jazzy-usb-cam = ">=0.8,<0.9"                      # Logitech C922 front camera
-ros-jazzy-rclcpp-components = ">=28,<29"              # sub_control, sub_serial_drivers, sub_sim_sensors
-ros2-tf2-eigen = ">=0.36,<0.37"                       # sub_control
-ros2-domain-coordinator = ">=0.12,<0.13"              # sub_description, for tests and sub_sim's score
+ros-jazzy-compressed-image-transport = ">=4,<5"
+ros-jazzy-camera-info-manager = ">=5,<6"
+ros-jazzy-usb-cam = ">=0.8,<0.9"
+ros-jazzy-rclcpp-components = ">=28,<29"
+ros2-tf2-eigen = ">=0.36,<0.37"
+ros2-domain-coordinator = ">=0.12,<0.13"
 
-# Native libraries
-eigen = ">=5,<6"                                      # sub_control, libwaterlinked
-nlohmann_json = ">=3,<4"                              # sub_mission, libwaterlinked
-yaml-cpp = ">=0.8,<0.9"                               # spinnaker_camera_driver
-libusb = ">=1,<2"                                     # Spinnaker SDK runtime
-ffmpeg = ">=9,<10"                                    # Spinnaker SDK runtime
-llvm-openmp = ">=23,<24"                              # Spinnaker SDK runtime
+eigen = ">=5,<6"
+nlohmann_json = ">=3,<4"
+yaml-cpp = ">=0.8,<0.9"
+libusb = ">=1,<2"  # Spinnaker SDK runtime
+ffmpeg = ">=9,<10"  # Spinnaker SDK runtime
+llvm-openmp = ">=23,<24"  # Spinnaker SDK runtime
 
-# Python
 numpy = ">=2,<3"
-opencv = { version = ">=4,<5", build = "headless*" }  # cv_bridge
-pyyaml = ">=6,<7"                                     # sub_description, sub_vision, sub_sim
+opencv = { version = ">=4,<5", build = "headless*" }
+pyyaml = ">=6,<7"
 onnxruntime = ">=1.32,<2"
-setuptools = "<80"                                    # needed for colcon (see colcon/colcon-core#696 and RoboStack/ros-jazzy#103)
+setuptools = "<80"  # needed for colcon (see colcon/colcon-core#696 and RoboStack/ros-jazzy#103)
 
 # Jazzy's launch_testing pytest plugins fail to load under pytest 9 (fixed in Rolling by ros2/launch#972).
 pytest = ">=8,<9"
 ros2-tf-transformations = ">=1.1.1,<2"
 
 [feature.dev.dependencies]
-# ROS packages
-ros-jazzy-tf2-tools = ">=0.36,<0.37"                  # view_frames
-ros-jazzy-ament-cmake-vendor-package = ">=2,<3"       # stonefish_vendor
-ros-jazzy-pcl-conversions = ">=2,<3"                  # stonefish_ros2
+ros-jazzy-tf2-tools = ">=0.36,<0.37"
+ros-jazzy-ament-cmake-vendor-package = ">=2,<3"
+ros-jazzy-pcl-conversions = ">=2,<3"
 
-# Native libraries needed by Stonefish
+# Stonefish needs these
 pcl = ">=1,<2"
 sdl2 = ">=2,<3"
 freetype = ">=2,<3"
 glm = ">=1,<2"
 libgl-devel = ">=1,<2"
 
-# Python
-jinja2 = ">=3,<4"                                     # sub_sim
+jinja2 = ">=3,<4"
 
-# Linting and formatting
 ruff = ">=0.17,<0.18"
 clang-format = ">=23,<24"
 go-shfmt = ">=3,<4"
 pre-commit = ">=4,<5"
 
-# Compile cache for CI builds
 ccache = ">=4,<5"
 
 [feature.jetson.dependencies]
@@ -147,17 +139,16 @@ RMW_IMPLEMENTATION = "rmw_fastrtps_cpp"
 SPINNAKER_GENTL64_CTI = "$PIXI_PROJECT_ROOT/install/lib/spinnaker-gentl/Spinnaker_GenTL.cti"
 
 [feature.dev.activation.env]
-# ROS looks for nodes on this computer only: a simulator that the vehicle hears starts its mission. To reach the vehicle:
-# THALASSIC_DISCOVERY=SUBNET pixi shell. A name of our own, as ROS's activation has set its variable to SUBNET by now.
+# A simulator that the vehicle hears starts its mission, so nodes stay on this computer. To reach the vehicle:
+# THALASSIC_DISCOVERY=SUBNET pixi shell. ROS's activation has already set its own variable to SUBNET.
 ROS_AUTOMATIC_DISCOVERY_RANGE = "${THALASSIC_DISCOVERY:-LOCALHOST}"
-# The one that somebody chose, or else the vehicle's for whoever wants to reach it, or 0. Never empty, at which the ros2
-# command fails; and a 0 is no choice, as the pixi shell around this one may have set it.
+# The vehicle's domain for whoever wants to reach it, else 0. Never empty, at which the ros2 command fails; and a 0 may
+# only be what the pixi shell around this one has set.
 ROS_DOMAIN_ID = "$((${ROS_DOMAIN_ID:-0} ? ${ROS_DOMAIN_ID:-0} : 0${THALASSIC_DISCOVERY:+1}))"
-# conda provides SDL2 using a shim that passes calls to SDL3. SDL2 uses X11 by default, while SDL3 uses Wayland.
-# When using Wayland, the title bar disappear, so this line switches back to x11. Can be removed when Stonefish migrates to SDL3.
+# conda's SDL2 runs on SDL3, which picks Wayland: there Stonefish's window has no title bar.
 SDL_VIDEODRIVER = "x11"
 
 [feature.jetson.activation.env]
 ROS_AUTOMATIC_DISCOVERY_RANGE = "SUBNET"
-# The vehicle's own: checkouts from before 2027 look all over the network by default, in domain 0. So may other teams.
+# Other teams look all over the network in domain 0.
 ROS_DOMAIN_ID = "1"

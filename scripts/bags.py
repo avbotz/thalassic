@@ -25,7 +25,7 @@ from pathlib import Path
 WORKSPACE = Path(__file__).resolve().parent.parent
 VEHICLE = os.environ.get("THALASSIC_VEHICLE", "avbotz@192.168.5.245")
 GB = 1e9
-# A bag without metadata.yaml, which comes last, is being recorded if written to this lately [s]
+# [s] a bag that was written to this lately is still being recorded
 RECORDING = 30.0
 
 
@@ -33,7 +33,7 @@ RECORDING = 30.0
 class Bag:
     path: Path
     size: int  # [bytes]
-    written: float  # when last [s]
+    written: float
 
     @property
     def finished(self) -> bool:
@@ -45,7 +45,6 @@ class Bag:
 
 
 def bags(folder: Path) -> list[Bag]:
-    """Oldest first. Folders without recordings are none: bags/ may be a link to a whole disk."""
     found = []
     for path in folder.iterdir() if folder.is_dir() else ():
         if any(path.glob("*.mcap")):
@@ -109,12 +108,10 @@ def prune(folder: Path, names: Sequence[str], keep: int | None, yes: bool) -> in
 
 
 def fetch(folder: Path, vehicle: str, name: str | None) -> int:
-    """The copy goes on where a broken one stopped."""
     with tempfile.TemporaryDirectory() as control:
-        # One connection, so one password
         ssh = ["ssh", "-o", "ControlMaster=auto", "-o", f"ControlPath={control}/ssh"]
         ssh += ["-o", "ControlPersist=60", "-o", "ConnectTimeout=5"]
-        ssh += ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=4"]  # a pulled tether
+        ssh += ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=4"]
 
         def there(command: str) -> str:
             run = subprocess.run(
