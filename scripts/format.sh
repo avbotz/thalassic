@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Uses ruff for Python, clang-format for C/C++, and shfmt for shell scripts.
 set -euo pipefail
 
 CHECK=0
@@ -16,13 +15,10 @@ esac
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # --cached still lists a file that was deleted.
-ours() {
-  git ls-files --cached --others --exclude-standard "$@" |
+mapfile -t CC_FILES < <(
+  git ls-files --cached --others --exclude-standard '*.c' '*.h' '*.cpp' '*.hpp' |
     while IFS= read -r file; do [ ! -e "$file" ] || printf '%s\n' "$file"; done
-}
-
-mapfile -t PY_FILES < <(ours '*.py')
-mapfile -t CC_FILES < <(ours '*.c' '*.h' '*.cpp' '*.hpp')
+)
 
 status=0
 run() {
@@ -32,21 +28,16 @@ run() {
 }
 
 if [ "$CHECK" -eq 1 ]; then
-  run "ruff format" ruff format --check "${PY_FILES[@]}"
-  run "ruff check" ruff check "${PY_FILES[@]}"
+  run "ruff format" ruff format --check
+  run "ruff check" ruff check
   run "clang-format" clang-format --dry-run --Werror "${CC_FILES[@]}"
   run "shfmt" shfmt -l scripts deploy
+  [ "$status" -eq 0 ] || printf '\nFormatting or lint problems.\n' >&2
 else
-  run "ruff format" ruff format "${PY_FILES[@]}"
-  run "ruff check --fix" ruff check --fix "${PY_FILES[@]}"
+  run "ruff format" ruff format
+  run "ruff check --fix" ruff check --fix
   run "clang-format -i" clang-format -i "${CC_FILES[@]}"
   run "shfmt" shfmt -w scripts deploy
 fi
 
-if [ "$status" -ne 0 ]; then
-  if [ "$CHECK" -eq 1 ]; then
-    echo
-    echo "Formatting or lint problems." >&2
-  fi
-  exit "$status"
-fi
+exit "$status"

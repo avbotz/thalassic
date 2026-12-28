@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Copies this checkout to the vehicle over the tether, without the internet, and builds it there.
 
 set -euo pipefail
 
@@ -40,21 +39,11 @@ if [ $# -gt 1 ]; then
   usage >&2
   exit 2
 fi
-case ${1:-} in
--h | --help)
-  usage
-  exit
-  ;;
---pack)
+if [ "${1:-}" = --pack ]; then
   pack
   exit
-  ;;
--*)
-  usage >&2
-  exit 2
-  ;;
-?*) VEHICLE=$1 ;;
-esac
+fi
+choose_vehicle "$@"
 
 is_packed() { cmp --silent pixi.lock "$PACKAGES/pixi.lock"; }
 
@@ -64,9 +53,9 @@ copy_packages() {
   rsync --archive -e "${SSH[*]}" "$PACKAGES/" "$VEHICLE:$REMOTE/.cache/jetson/"
 }
 
-list_ignored() { # what git ignores here, as rsync's patterns: /src/package/file
+list_ignored() { # as rsync's patterns: /src/package/file
   git ls-files --others --ignored --exclude-standard --directory src scripts deploy | sed 's|^|/|'
-  # shellcheck disable=SC2016 # expanded by git's shell, in each submodule
+  # shellcheck disable=SC2016 # expanded by git's shell
   git submodule --quiet foreach --recursive \
     'git ls-files --others --ignored --exclude-standard --directory | sed "s|^|/$displaypath/|"'
 }
@@ -75,8 +64,8 @@ copy() {
   local backup
   backup=$REMOTE.edited/$(date +%Y-%m-%d_%H-%M-%S)
   step "Copying to $VEHICLE. What this replaces or deletes goes to ~/$backup there"
-  # No --times: a changed file gets the time of its arrival, so make sees that it is newer than the last build.
-  # weights/*.onnx, not weights: --delete cleans whole folders, and the vehicle may have models of its own.
+  # No --times: make must see that a changed file is newer than the last build.
+  # weights/*.onnx, not weights: --delete cleans whole folders.
   # --backup-dir is seen from the folder that this copies to.
   rsync --recursive --links --perms --checksum --relative --delete --itemize-changes -e "${SSH[*]}" \
     --exclude=.git --exclude=__pycache__ --exclude='*.egg-info' --exclude-from="$TEMPORARY/ignored" \
@@ -100,7 +89,6 @@ build() {
     [ ! -d .cache/jetson ] || export PIXI_CACHE_DIR=\$PWD/.cache/jetson
     pixi install --frozen -e jetson
     pixi run --frozen -e jetson build
-    # Its own commit, not the deployed one: another one later means that somebody checked something out there.
     git rev-parse HEAD >$DEPLOYED/vehicle_head || true
     rm -f $DEPLOYED/unfinished"
 }
@@ -119,7 +107,6 @@ fi
 HALF="the vehicle may have half of it, and starts no stack until a deploy succeeds"
 list_ignored >"$TEMPORARY/ignored"
 record_version "$TEMPORARY/deployed"
-# stack.sh starts nothing while this file is there.
 there "mkdir -p $REMOTE/$DEPLOYED && touch $REMOTE/$DEPLOYED/unfinished"
 copy || die "$HALF"
 # --checksum: by size and time alone, two records of the same second look the same.

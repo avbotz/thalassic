@@ -64,4 +64,4 @@ These run on the vehicle, over SSH. A laptop looks for ROS nodes on itself only,
 
 The networks are trained in [remora](https://github.com/avbotz/remora), a repository of its own.
 
-CI runs `pixi run lint`, `pixi run build` and `pixi run test`: so should you before a pull request. It also flies a whole competition in the simulator, which has to score.
+CI runs `pixi run lint`, `pixi run build`, `pixi run typecheck` and `pixi run test`: so should you before a pull request. It also flies a whole competition in the simulator, which has to score.

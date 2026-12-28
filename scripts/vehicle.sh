@@ -1,20 +1,32 @@
-# Sourced by the scripts that reach the vehicle from a laptop: one SSH connection, so one password.
-# They set ROOT, this checkout, before.
 # shellcheck shell=bash
 
 VEHICLE="${THALASSIC_VEHICLE:-avbotz@192.168.5.245}"
-REMOTE=thalassic # the checkout there, from its user's home
+REMOTE=thalassic
 
 die() {
   echo "$(basename "$0"): $*" >&2
   exit 1
 }
 
+choose_vehicle() { # [-h | --help | USER@HOST]
+  case ${1:-} in
+  -h | --help)
+    usage
+    exit
+    ;;
+  -*)
+    usage >&2
+    exit 2
+    ;;
+  ?*) VEHICLE=$1 ;;
+  esac
+}
+
 connect() {
   TEMPORARY=$(mktemp -d)
   trap disconnect EXIT
   SSH=(ssh -o ControlMaster=auto -o ControlPath="$TEMPORARY/ssh" -o ControlPersist=60 -o ConnectTimeout=5)
-  SSH+=(-o ServerAliveInterval=5 -o ServerAliveCountMax=4) # a tether that was pulled is noticed in 20 s, not in 15 min
+  SSH+=(-o ServerAliveInterval=5 -o ServerAliveCountMax=4)
   "${SSH[@]}" "$VEHICLE" "test -d $REMOTE" || die "no ~/$REMOTE at $VEHICLE. Is the tether in? ping ${VEHICLE#*@}"
 }
 
@@ -25,7 +37,6 @@ disconnect() {
 
 there() { "${SSH[@]}" "$VEHICLE" "$@"; }
 
-# Runs this checkout's script there, as the one there may be older.
 script_there() { # SCRIPT WORD ...
   local script=$1
   shift

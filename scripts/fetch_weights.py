@@ -19,7 +19,6 @@ from pathlib import Path
 
 WEIGHTS = Path(__file__).resolve().parent.parent / "weights"
 MANIFEST = WEIGHTS / "manifest.toml"
-UNLISTED = {".old", ".part"}
 
 
 def sha256(path: Path) -> str:
@@ -52,8 +51,7 @@ def main() -> int:
     args = parser.parse_args()
 
     manifest = tomllib.loads(MANIFEST.read_text())
-    unknown = sorted(set(args.files) - manifest.keys())
-    if unknown:
+    if unknown := sorted(set(args.files) - manifest.keys()):
         print(f"not in {MANIFEST.name}: {', '.join(unknown)}", file=sys.stderr)
         return 2
 
@@ -80,7 +78,10 @@ def main() -> int:
         extra = sorted(
             p.name
             for p in WEIGHTS.iterdir()
-            if p.is_file() and p != MANIFEST and p.suffix not in UNLISTED and p.name not in manifest
+            if p.is_file()
+            and p != MANIFEST
+            and p.suffix not in (".old", ".part")
+            and p.name not in manifest
         )
         if extra:
             print(f"not in {MANIFEST.name} (left alone): {', '.join(extra)}")

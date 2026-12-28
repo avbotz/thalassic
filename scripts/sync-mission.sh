@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Copies the mission trees to the vehicle once sub_mission's tests pass on them.
 
 set -euo pipefail
 
@@ -20,21 +19,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 . "$ROOT/scripts/vehicle.sh"
 cd "$ROOT"
 
-case ${1:-} in
--h | --help)
-  usage
-  exit
-  ;;
--*)
-  usage >&2
-  exit 2
-  ;;
-?*) VEHICLE=$1 ;;
-esac
+choose_vehicle "$@"
 
 echo "==> Testing sub_mission"
 colcon build --packages-select sub_mission
-# OFF: with the tether in, the test's nodes would join the vehicle's graph.
 if ! ROS_AUTOMATIC_DISCOVERY_RANGE=OFF colcon test --packages-select sub_mission --return-code-on-test-failure; then
   colcon test-result --test-result-base build/sub_mission --verbose || true
   die "tests failed, nothing copied"
@@ -42,7 +30,6 @@ fi
 
 connect
 
-# The C++ the tests ran against, as one hash; run here and on the vehicle.
 sources_hash='cd src/sub_mission/sub_mission && find src include -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum'
 if [ "$(bash -c "$sources_hash")" != "$(there "cd $REMOTE && $sources_hash")" ]; then
   die "sub_mission's C++ on $VEHICLE differs from this checkout's, so these tests do not cover what it runs." \
@@ -50,7 +37,6 @@ if [ "$(bash -c "$sources_hash")" != "$(there "cd $REMOTE && $sources_hash")" ];
 fi
 
 echo "==> Copying src/sub_mission/sub_mission/resources to $VEHICLE"
-# --delete: a leftover tree on the vehicle could replace a tested one by ID.
 replaced=$REMOTE.edited/$(date +%Y-%m-%d_%H-%M-%S)
 changes=$(rsync -rl --checksum --delete --itemize-changes -e "${SSH[*]}" \
   --backup --backup-dir="../../../../../$replaced/src/sub_mission/sub_mission/resources" \

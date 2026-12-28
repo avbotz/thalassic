@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Vehicle OS configuration for the Jetson AGX Orin: installs deploy/jetson/files and deploy/udev.
 
 set -euo pipefail
 
@@ -31,7 +30,7 @@ esac
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 FILES="$REPO_ROOT/deploy/jetson/files"
-ETC="${SETUP_ROOT:-}/etc" # the tests install to another root
+ETC="${SETUP_ROOT:-}/etc"
 SBIN="${SETUP_ROOT:-}/usr/local/sbin"
 
 step() { echo "==> $*"; }
@@ -45,7 +44,6 @@ put() { # MODE FILE FOLDER [NAME]
 
 [ "$(id -u)" -eq 0 ] || die "run with sudo"
 [ -e "$ETC/nv_tegra_release" ] || die "not a Jetson (no /etc/nv_tegra_release)"
-# Under sudo $USER is root, who needs none of this.
 user=${SUDO_USER:-}
 if [ -z "$user" ] || [ "$user" = root ]; then
   die "run it with sudo from the vehicle's user, not as root: that user runs the stack"
@@ -54,7 +52,6 @@ fi
 trap 'echo " ! failed during the step above; fix the error and rerun" >&2' ERR
 
 step "Packages"
-# chrony: time for the DVL and the camera. v4l-utils: the front camera's udev rule sets its focus with it.
 missing=()
 for package in chrony v4l-utils rsync git lsb-release; do
   state=$(dpkg-query --show --showformat='${db:Status-Status}' "$package" 2>/dev/null || true)
@@ -66,7 +63,6 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 
 step "Groups for $user"
-# dialout: serial devices, video and render: cameras and GPU, systemd-journal: the stack's log
 for group in dialout video render systemd-journal; do
   if getent group "$group" >/dev/null; then
     usermod -aG "$group" "$user"
@@ -74,14 +70,11 @@ for group in dialout video render systemd-journal; do
 done
 
 step "Nothing takes the serial ports, or the processor in the middle of a run"
-# ModemManager and brltty grab serial ports, apt upgrades what it finds as soon as the router has internet, and a
-# desktop
-# without a user may put the computer to sleep.
 for unit in ModemManager.service brltty.service brltty-udev.service \
   apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service \
   sleep.target suspend.target hibernate.target hybrid-sleep.target; do
   if systemctl mask "$unit"; then
-    systemctl stop "$unit" 2>/dev/null || true # not all are there
+    systemctl stop "$unit" 2>/dev/null || true
   fi
 done
 
@@ -95,17 +88,13 @@ put 0644 60-thalassic-gige.conf "$ETC/sysctl.d"
 sysctl --system >/dev/null
 
 step "pixi installs pixi.lock as it is"
-# Else `pixi run` may look for packages, which takes the internet.
 grep -qx PIXI_FROZEN=true "$ETC/environment" 2>/dev/null || echo PIXI_FROZEN=true >>"$ETC/environment"
 
 step "Time: NTP server, and no steps once the stack may run"
 put 0644 thalassic-ntp.conf "$ETC/chrony/conf.d" thalassic.conf
-# Ubuntu's own file comes after conf.d and would allow steps again.
+# Ubuntu's own file comes after conf.d.
 sed -i 's/^makestep/# thalassic.conf has it: &/' "$ETC/chrony/chrony.conf"
 put 0755 thalassic-clock "$SBIN"
-for unit in thalassic-clock.service thalassic-clock-save.service thalassic-clock-save.timer; do
-  put 0644 "$unit" "$ETC/systemd/system"
-done
 systemctl enable chrony
 systemctl restart chrony
 
@@ -118,13 +107,10 @@ systemctl restart systemd-journald
 step "Power mode, fan and GPU"
 systemctl disable --now nvfancontrol.service
 put 0755 thalassic-fan-max "$SBIN"
-for unit in thalassic-power-mode thalassic-fan thalassic-gpu-firmware; do
-  put 0644 "$unit.service" "$ETC/systemd/system"
-done
 
 step "The stack as a service, for $user in $REPO_ROOT"
 unit="$ETC/systemd/system/thalassic.service"
-put 0644 thalassic.service "$ETC/systemd/system"
+install -D -m 0644 -t "$ETC/systemd/system" "$FILES"/*.{service,timer}
 sed -i "s|^User=avbotz$|User=$user|; s|/home/avbotz/thalassic|$REPO_ROOT|g" "$unit"
 put 0644 thalassic-polkit.rules "$ETC/polkit-1/rules.d" 50-thalassic.rules
 sed -i "s|\"avbotz\"|\"$user\"|" "$ETC/polkit-1/rules.d/50-thalassic.rules"
@@ -147,7 +133,7 @@ netplan apply
 step "Checking"
 trap - ERR
 problems=0
-check() { # WHAT IS WRONG IF COMMAND FAILS, COMMAND ...
+check() {
   local wrong=$1
   shift
   if ! "$@" >/dev/null 2>&1; then

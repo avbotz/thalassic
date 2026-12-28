@@ -58,7 +58,8 @@ ros2-tf2-eigen = ">=0.45,<0.46"
 ros2-domain-coordinator = ">=0.15,<0.16"
 
 eigen = ">=5,<6"
-nlohmann_json = ">=3,<4"
+eiquadprog = ">=1.3,<2"
+nlohmann_json = ">=3.12,<4"
 yaml-cpp = ">=0.8,<0.9"
 libusb = ">=1,<2"  # Spinnaker SDK runtime
 ffmpeg = ">=9,<10"  # Spinnaker SDK runtime
@@ -67,9 +68,11 @@ llvm-openmp = ">=23,<24"  # Spinnaker SDK runtime
 numpy = ">=2,<3"
 opencv = { version = ">=5,<6", build = "headless*" }
 pyyaml = ">=6,<7"
+scipy = ">=1.18,<2"
 onnxruntime = ">=1.32,<2"
-setuptools = "<80"  # needed for colcon (see colcon/colcon-core#696 and RoboStack/ros-jazzy#103)
+setuptools = "<80"  # colcon: colcon/colcon-core#696, RoboStack/ros-jazzy#103
 
+onnx = ">=1.19,<2"
 pytest = ">=9,<10"
 ros2-tf-transformations = ">=1.1.1,<2"
 
@@ -78,7 +81,6 @@ ros2-tf2-tools = ">=0.45,<0.46"
 ros2-ament-cmake-vendor-package = ">=2,<3"
 ros2-pcl-conversions = ">=2,<3"
 
-# Stonefish needs these
 pcl = ">=1,<2"
 sdl2 = ">=2,<3"
 freetype = ">=2,<3"
@@ -90,6 +92,7 @@ jinja2 = ">=3,<4"
 ruff = ">=0.17,<0.18"
 clang-format = ">=23,<24"
 go-shfmt = ">=3,<4"
+pyright = ">=1.1.400,<2"
 pre-commit = ">=4,<5"
 
 ccache = ">=4,<5"
@@ -114,6 +117,7 @@ _prune-symlinks = "find build install -xtype l -delete 2>/dev/null || true"
 up = { cmd = "ros2 launch sub_sim sim_launch.py", description = "Start the simulator in this terminal" }
 format = { cmd = "scripts/format.sh", description = "Format files (--check just lints)" }
 lint = { cmd = "scripts/format.sh --check", description = "Lint files" }
+typecheck = { cmd = "pyright", description = "Check the types of the Python code: needs the built messages" }
 sync-mission = { cmd = "scripts/sync-mission.sh", description = "Test the mission behavior trees and copy them to the vehicle" }
 deploy = { cmd = "scripts/deploy.sh", description = "Copy this checkout to the vehicle over the tether and build it there" }
 
@@ -137,16 +141,13 @@ RMW_IMPLEMENTATION = "rmw_fastrtps_cpp"
 SPINNAKER_GENTL64_CTI = "$PIXI_PROJECT_ROOT/install/lib/spinnaker-gentl/Spinnaker_GenTL.cti"
 
 [feature.dev.activation.env]
-# A simulator that the vehicle hears starts its mission, so nodes stay on this computer. To reach the vehicle:
-# THALASSIC_DISCOVERY=SUBNET pixi shell. ROS's activation has already set its own variable to SUBNET.
+# ROS's activation has already set its own variable to SUBNET.
 ROS_AUTOMATIC_DISCOVERY_RANGE = "${THALASSIC_DISCOVERY:-LOCALHOST}"
-# The vehicle's domain for whoever wants to reach it, else 0. Never empty, at which the ros2 command fails; and a 0 may
-# only be what the pixi shell around this one has set.
+# Never empty, at which the ros2 command fails.
 ROS_DOMAIN_ID = "$((${ROS_DOMAIN_ID:-0} ? ${ROS_DOMAIN_ID:-0} : 0${THALASSIC_DISCOVERY:+1}))"
-# conda's SDL2 runs on SDL3, which picks Wayland: there Stonefish's window has no title bar.
+# conda's SDL2 runs on SDL3, which picks Wayland, without a title bar.
 SDL_VIDEODRIVER = "x11"
 
 [feature.jetson.activation.env]
 ROS_AUTOMATIC_DISCOVERY_RANGE = "SUBNET"
-# Other teams look all over the network in domain 0.
 ROS_DOMAIN_ID = "1"

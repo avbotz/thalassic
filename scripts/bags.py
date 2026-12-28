@@ -25,7 +25,7 @@ from pathlib import Path
 WORKSPACE = Path(__file__).resolve().parent.parent
 VEHICLE = os.environ.get("THALASSIC_VEHICLE", "avbotz@192.168.5.245")
 GB = 1e9
-# [s] a bag that was written to this lately is still being recorded
+# [s]
 RECORDING = 30.0
 
 
@@ -46,7 +46,7 @@ class Bag:
 
 def bags(folder: Path) -> list[Bag]:
     found = []
-    for path in folder.iterdir() if folder.is_dir() else ():
+    for path in folder.glob("*"):
         if any(path.glob("*.mcap")):
             files = [f.stat() for f in path.iterdir() if f.is_file()]
             size, written = sum(f.st_size for f in files), max(f.st_mtime for f in files)
@@ -62,15 +62,12 @@ def free(folder: Path) -> int:
 def show(folder: Path) -> int:
     found = bags(folder)
     for bag in found:
-        state = (
-            ""
-            if bag.finished
-            else "  recording"
-            if bag.recording
-            else "  cut off: ros2 bag reindex"
-        )
-        run = "  a run" if (bag.path / "released").exists() else ""
-        print(f"{bag.size / GB:7.2f} GB  {bag.path.name}{run}{state}")
+        notes = "  a run" if (bag.path / "released").exists() else ""
+        if bag.recording:
+            notes += "  recording"
+        elif not bag.finished:
+            notes += "  cut off: ros2 bag reindex"
+        print(f"{bag.size / GB:7.2f} GB  {bag.path.name}{notes}")
     total = sum(bag.size for bag in found)
     print(f"{total / GB:7.2f} GB in {len(found)} bags in {folder}, {free(folder) / GB:.0f} GB free")
     return 0
@@ -81,10 +78,13 @@ def prune(folder: Path, names: Sequence[str], keep: int | None, yes: bool) -> in
     if unknown := sorted(set(names) - {bag.path.name for bag in found}):
         print(f"no such bag: {', '.join(unknown)}", file=sys.stderr)
         return 2
-    if keep is None and not names:
+    if names:
+        doomed = [bag for bag in found if bag.path.name in names]
+    elif keep is not None:
+        doomed = found[: -keep or None]
+    else:
         print("say what: --keep N, or the names of the bags to delete", file=sys.stderr)
         return 2
-    doomed = [bag for bag in found if bag.path.name in names] if names else found[: -keep or None]
     if busy := [bag for bag in doomed if bag.recording]:
         print(f"left alone, it is being recorded: {', '.join(bag.path.name for bag in busy)}")
         doomed = [bag for bag in doomed if bag not in busy]
@@ -112,18 +112,12 @@ def fetch(folder: Path, vehicle: str, name: str | None) -> int:
         ssh = ["ssh", "-o", "ControlMaster=auto", "-o", f"ControlPath={control}/ssh"]
         ssh += ["-o", "ControlPersist=60", "-o", "ConnectTimeout=5"]
         ssh += ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=4"]
-
-        def there(command: str) -> str:
-            run = subprocess.run(
-                [*ssh, vehicle, command], stdout=subprocess.PIPE, text=True, check=True
-            )
-            return run.stdout
-
         try:
             remote = "thalassic/bags"
-            # metadata.yaml is written last, and released only into a bag with a run
+            # metadata.yaml is written last
             marks = f"cd {remote} && ls -t */metadata.yaml */released 2>/dev/null || true"
-            listed = [mark.split("/") for mark in there(marks).splitlines()]
+            answer = subprocess.check_output([*ssh, vehicle, marks], text=True)
+            listed = [mark.split("/") for mark in answer.splitlines()]
             finished = [bag for bag, file in listed if file == "metadata.yaml"]
             runs = [bag for bag in finished if [bag, "released"] in listed]
             if not (name or runs):
@@ -153,7 +147,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description=doc[0], epilog=doc[2], formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--dir", type=Path, help="where the bags are")
+    parser.add_argument("--dir", type=Path, default=WORKSPACE / "bags", help="where the bags are")
     commands = parser.add_subparsers(dest="command", metavar="list | fetch | prune")
     commands.add_parser("list", help="what there is (the default)")
     pruning = commands.add_parser("prune", help="delete some, after asking")
@@ -164,15 +158,14 @@ def main(argv=None) -> int:
     fetching.add_argument("vehicle", nargs="?", default=VEHICLE, metavar="USER@HOST")
     fetching.add_argument("--bag", metavar="NAME", help="this one, not the last run")
     args = parser.parse_args(argv)
-    folder = args.dir or WORKSPACE / "bags"
 
     if args.command == "prune":
         if args.keep is not None and (args.keep < 0 or args.names):
             parser.error("prune takes names, or --keep and a number of 0 or more")
-        return prune(folder, args.names, args.keep, args.yes)
+        return prune(args.dir, args.names, args.keep, args.yes)
     if args.command == "fetch":
-        return fetch(folder, args.vehicle, args.bag)
-    return show(folder)
+        return fetch(args.dir, args.vehicle, args.bag)
+    return show(args.dir)
 
 
 if __name__ == "__main__":

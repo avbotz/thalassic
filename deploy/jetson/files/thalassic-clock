@@ -1,12 +1,10 @@
 #!/bin/sh
-# Sets the clock at boot, before the stack starts. After that chrony only slews it (thalassic-ntp.conf).
 set -eu
 
 now() { date '+%Y-%m-%d %H:%M:%S'; }
 
-# Without a battery the clock starts from some earlier day, and make then takes edited files for older than what was
-# built.
-saved=${CLOCK_FILE:-/var/lib/thalassic/clock} # the variable is for the tests
+# Without a battery the clock starts from some earlier day.
+saved=${CLOCK_FILE:-/var/lib/thalassic/clock}
 if [ -e "$saved" ] && [ "$(stat -c %Y "$saved")" -gt "$(date +%s)" ]; then
 	date -s "@$(stat -c %Y "$saved")" >/dev/null
 	echo "set to when it last ran: $(now)"
@@ -28,7 +26,7 @@ until router; do
 done
 
 chronyc burst 4/4 >/dev/null || true
-# 15 tries, any correction and skew, 1 s apart; chrony's own clock (local) does not count
+# tries, any correction and skew, [s] apart
 if chronyc waitsync 15 0 0 1 >/dev/null; then
 	chronyc makestep >/dev/null
 	echo "set to $(chronyc -n -c tracking | cut -d , -f 2)'s: $(now)"

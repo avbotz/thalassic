@@ -10,6 +10,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CMAKE_C_COMPILER_LAUNCHER: ccache
+  CMAKE_CXX_COMPILER_LAUNCHER: ccache
+  CCACHE_COMPILERCHECK: content
+  CCACHE_MAXSIZE: 500M
+
 jobs:
   checks:
     runs-on: ubuntu-24.04
@@ -22,7 +28,6 @@ jobs:
           pixi-version: v0.83.0
           run-install: false
 
-      # The vehicle installs pixi.lock as it is (--frozen).
       - name: pixi.lock matches pixi.toml, for every environment
         run: pixi lock --check
 
@@ -45,11 +50,6 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-26.04, ubuntu-24.04-arm, ubuntu-26.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
-    env:
-      CMAKE_C_COMPILER_LAUNCHER: ccache
-      CMAKE_CXX_COMPILER_LAUNCHER: ccache
-      CCACHE_COMPILERCHECK: content
-      CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@v7
         with:
@@ -87,14 +87,12 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-${{ matrix.runner }}-run-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # A simulator on the vehicle's network would start its mission.
       - name: ROS keeps to this computer
         run: test "$(pixi run printenv ROS_AUTOMATIC_DISCOVERY_RANGE)" = LOCALHOST
 
       - name: The ros2 command works
         run: pixi run ros2 topic list
 
-      # With the released networks there, sub_vision's tests compare each with models.yaml.
       - uses: actions/cache@v6
         if: ${{ matrix.runner == 'ubuntu-24.04' }}
         with:
@@ -106,6 +104,10 @@ jobs:
         timeout-minutes: 10
         run: pixi run fetch-weights
 
+      - name: Types
+        timeout-minutes: 5
+        run: pixi run typecheck
+
       - name: Test
         timeout-minutes: 30
         run: pixi run test
@@ -114,9 +116,6 @@ jobs:
         if: always()
         run: pixi run colcon test-result --verbose
 
-      # A whole competition in the headless simulator. In ideal conditions and with a gripper it scores 17000 to 17800,
-      # and is
-      # below the floor without the torpedoes, without the octagon, or without both slalom and bins.
       - name: Competition
         if: ${{ matrix.runner == 'ubuntu-24.04' }}
         timeout-minutes: 25
@@ -132,7 +131,6 @@ jobs:
           path: log/
           retention-days: 7
 
-  # The vehicle's own environment. No hosted runner has an Orin's GPU: that the models run on it only preflight shows.
   jetson:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 75
@@ -140,10 +138,6 @@ jobs:
       # What pixi would find on the Jetson: JetPack 7.2's driver and the Orin's compute capability
       CONDA_OVERRIDE_CUDA: "13.2"
       CONDA_OVERRIDE_CUDA_ARCH: "8.7"
-      CMAKE_C_COMPILER_LAUNCHER: ccache
-      CMAKE_CXX_COMPILER_LAUNCHER: ccache
-      CCACHE_COMPILERCHECK: content
-      CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@v7
         with:
@@ -154,7 +148,7 @@ jobs:
           pixi-version: v0.83.0
           environments: jetson
           locked: true
-          # GitHub keeps 10 GB for all jobs: this would push out the others' caches.
+          # GitHub keeps 10 GB for all jobs.
           cache: false
 
       - name: The lock file has ONNX Runtime with CUDA
