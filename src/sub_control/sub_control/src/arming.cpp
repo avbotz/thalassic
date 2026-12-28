@@ -1,6 +1,5 @@
 #include "sub_control/arming.hpp"
 
-#include <algorithm>
 #include <format>
 #include <limits>
 
@@ -10,13 +9,6 @@ namespace {
 
 constexpr double NEVER = std::numeric_limits<double>::infinity();
 
-}
-
-double message_age(const std::optional<double>& stamp, double now, double max_lead) {
-    if (!stamp || now - *stamp < -max_lead) {
-        return NEVER;
-    }
-    return std::max(now - *stamp, 0.0);
 }
 
 std::vector<std::string> arming_blockers(const ArmingInputs& inputs, const ArmingLimits& limits) {

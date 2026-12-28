@@ -13,6 +13,7 @@
 
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
+#include <tf2_eigen/tf2_eigen.hpp>
 
 using namespace sub_control;
 
@@ -28,20 +29,6 @@ using sub_control_interfaces::msg::ThrusterCommand;
 namespace {
 
 constexpr std::int64_t CYCLE_NS = 20'000'000;
-
-template <typename To>
-void put(const Eigen::Vector3d& from, To& to) {
-    to.x = from.x();
-    to.y = from.y();
-    to.z = from.z();
-}
-
-void put(const Eigen::Quaterniond& from, geometry_msgs::msg::Quaternion& to) {
-    to.w = from.w();
-    to.x = from.x();
-    to.y = from.y();
-    to.z = from.z();
-}
 
 }
 
@@ -114,7 +101,7 @@ void Pool::SetUp() {
     start_node();
 }
 
-// DDS takes a moment to join a new process to the others, which simulated time does not wait for.
+// DDS takes a moment to join a new process to the others.
 void Pool::connect() {
     const auto joined = [this] {
         const auto heard = [](const auto&... publishers) {
@@ -270,9 +257,8 @@ void Pool::start_ekf(bool with_set_pose) {
                 EXPECT_EQ(rclcpp::Time(request->pose.header.stamp).nanoseconds(), time_ns_);
                 const auto& p = request->pose.pose.pose.position;
                 const auto& q = request->pose.pose.pose.orientation;
-                Eigen::Isometry2d pose = Eigen::Isometry2d::Identity();
-                pose.translate(Eigen::Vector2d(p.x, p.y)).rotate(rpy_from_quaternion({q.w, q.x, q.y, q.z}).z());
-                estimate_at(pose);
+                const double yaw = yaw_of(Eigen::Quaterniond(q.w, q.x, q.y, q.z));
+                estimate_at(Eigen::Translation2d(p.x, p.y) * Eigen::Rotation2Dd(yaw));
             });
     }
     if (ros_->control) {
@@ -295,17 +281,15 @@ void Pool::break_thruster(int thruster, bool broken, bool told) {
 
 void Pool::start_node(const std::map<std::string, double>& parameters) {
     std::vector<double> positions, directions;
-    std::vector<bool> reversed;
     for (const ThrusterGeometry& thruster : marlin_thrusters()) {
         positions.insert(positions.end(), thruster.position.begin(), thruster.position.end());
         directions.insert(directions.end(), thruster.direction.begin(), thruster.direction.end());
-        reversed.push_back(thruster.reversed);
     }
     std::vector<rclcpp::Parameter> all = {
         {"use_sim_time", true},
         {"allocation.thruster_positions", positions},
         {"allocation.thruster_directions", directions},
-        {"allocation.thruster_reversed", reversed},
+        {"allocation.thruster_reversed", std::vector<bool>(LEFT_HANDED.begin(), LEFT_HANDED.end())},
         {"thruster_names", thruster_names()},
     };
     for (const auto& [name, value] : parameters) {
@@ -332,7 +316,6 @@ void Pool::stop_node() {
     }
 }
 
-// All that a crash leaves is the run marker, which an orderly end removes.
 void Pool::crash() {
     std::this_thread::sleep_for(120ms);
     cycle();
@@ -378,10 +361,11 @@ void Pool::sense() {
     odometry.header.stamp = now;
     odometry.header.frame_id = "odom";
     odometry.child_frame_id = "base_link";
-    put(Eigen::Vector3d(spoilt ? NAN : seen.x + drift_.x(), seen.y + drift_.y(), seen.z), odometry.pose.pose.position);
-    put(quaternion_from_rpy({hull.rpy().x(), hull.rpy().y(), seen.yaw}), odometry.pose.pose.orientation);
-    put(velocity_, odometry.twist.twist.linear);
-    put(hull.state.angular_velocity, odometry.twist.twist.angular);
+    odometry.pose.pose.position =
+        tf2::toMsg(Eigen::Vector3d(spoilt ? NAN : seen.x + drift_.x(), seen.y + drift_.y(), seen.z));
+    odometry.pose.pose.orientation = tf2::toMsg(quaternion_from_rpy({hull.rpy().x(), hull.rpy().y(), seen.yaw}));
+    tf2::toMsg(velocity_, odometry.twist.twist.linear);
+    tf2::toMsg(hull.state.angular_velocity, odometry.twist.twist.angular);
     odometry.pose.covariance[0] = odometry.pose.covariance[7] = 0.01 + 0.02 * since_dvl_;
     odometry.pose.covariance[14] = unsure_of_depth ? 0.5 : 0.002 + 0.04 * std::min(since_dvl_, since_depth_);
     odometry.twist.covariance[0] = odometry.twist.covariance[7] = 0.005 + 0.02 * since_dvl_;
@@ -395,8 +379,8 @@ void Pool::sense() {
         sensor_msgs::msg::Imu imu;
         imu.header.stamp = now;
         imu.header.frame_id = "base_link";
-        put(hull.state.orientation, imu.orientation);
-        put(hull.state.angular_velocity, imu.angular_velocity);
+        imu.orientation = tf2::toMsg(hull.state.orientation);
+        tf2::toMsg(hull.state.angular_velocity, imu.angular_velocity);
         imu.orientation.w = spoilt ? NAN : imu.orientation.w;
         ros_->imu->publish(imu);
     }
@@ -404,7 +388,7 @@ void Pool::sense() {
         TwistWithCovarianceStamped dvl;
         dvl.header.stamp = now;
         dvl.header.frame_id = "dvl_link";
-        put(hull.state.linear_velocity, dvl.twist.twist.linear);
+        tf2::toMsg(hull.state.linear_velocity, dvl.twist.twist.linear);
         ros_->dvl->publish(dvl);
     }
     if (sensors.dvl && sensors.altitude) {
@@ -417,7 +401,6 @@ void Pool::sense() {
     }
 }
 
-// What holds in every cycle of every test.
 void Pool::check_laws() {
     double current = 0.0;
     for (int t = 0; t < NUM_THRUSTERS; ++t) {
@@ -426,7 +409,7 @@ void Pool::check_laws() {
         if (thrust_[t] != 0.0) {
             ASSERT_LE(std::fabs(thrust_[t] - last_thrust_[t]), 4.0 * DT + 1e-9) << "thruster " << t << " jumps";
         }
-        current += ThrusterCurve::current(thrust_[t], marlin_thrusters()[t].reversed);
+        current += ThrusterCurve::current(thrust_[t], LEFT_HANDED[t]);
     }
     last_thrust_ = thrust_;
     ASSERT_LE(current, 60.0 + 1e-6) << "[A] together";

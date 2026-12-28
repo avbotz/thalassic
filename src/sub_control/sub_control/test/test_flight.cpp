@@ -84,7 +84,7 @@ struct Pace {
     const char* name;
     std::uint8_t frame;
     double x, y;
-    double odom_x, odom_y;  // what comes of it, at a yaw of 90 degrees
+    double odom_x, odom_y;
     friend void PrintTo(const Pace& pace, std::ostream* out) { *out << pace.name; }
 };
 
@@ -137,7 +137,6 @@ TEST_F(Pool, StaysInACurrentAndOnceItIsOver) {
     hull.current_force = {0.0, 12.0, 0.0};
     EXPECT_LT(most(25.0, [&] { return distance(here); }), 0.25);
     EXPECT_LT(distance(here), 0.03);
-    // What it has learnt of the current holds it there while the DVL sees nothing.
     sensors.dvl = false;
     EXPECT_LT(most(10.0, [&] { return distance(here); }), 0.25);
     sensors.dvl = true;
@@ -234,7 +233,7 @@ TEST_F(Pool, PushesAsHardAsItIsToldAndHoldsTheRest) {
 struct Failure {
     std::vector<int> dead;
     bool travels;
-    double tilt;  // [deg] that is all right on the way
+    double tilt;  // [deg]
     friend void PrintTo(const Failure& failure, std::ostream* out) { *out << ::testing::PrintToString(failure.dead); }
 };
 
@@ -243,10 +242,9 @@ class DeadThrusters : public Pool, public ::testing::WithParamInterface<Failure>
 INSTANTIATE_TEST_SUITE_P(All, DeadThrusters,
                          ::testing::Values(Failure{{0}, true, 2}, Failure{{1}, true, 2}, Failure{{2}, true, 2},
                                            Failure{{3}, true, 2}, Failure{{4}, true, 2}, Failure{{5}, true, 2},
-                                           Failure{{6}, true, 2}, Failure{{7}, true, 2},
-                                           // Both in front: only the hull's own stability keeps it from tipping over.
-                                           Failure{{0, 1}, true, 45}, Failure{{0, 3}, true, 5},
-                                           Failure{{4, 5}, false, 2}, Failure{{5, 6}, false, 2}),
+                                           Failure{{6}, true, 2}, Failure{{7}, true, 2}, Failure{{0, 1}, true, 45},
+                                           Failure{{0, 3}, true, 5}, Failure{{4, 5}, false, 2},
+                                           Failure{{5, 6}, false, 2}),
                          [](const auto& info) {
                              std::string name = "T";
                              for (const int t : info.param.dead) {
@@ -302,7 +300,7 @@ TEST_F(Pool, GivesUpSpeedAndNotDepthWhenThereIsLittleCurrent) {
         deeper = std::max(deeper, std::fabs(hull.state.position.z() + 1.0));
         double sum = 0.0;
         for (int t = 0; t < NUM_THRUSTERS; ++t) {
-            sum += ThrusterCurve::current(status.thruster_command[t], marlin_thrusters()[t].reversed);
+            sum += ThrusterCurve::current(status.thruster_command[t], LEFT_HANDED[t]);
         }
         return status.current_limited ? sum : 0.0;
     });

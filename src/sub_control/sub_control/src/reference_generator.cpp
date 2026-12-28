@@ -13,11 +13,9 @@ namespace sub_control {
 namespace {
 
 constexpr double UNLIMITED = std::numeric_limits<double>::infinity();
-constexpr double MAX_PITCH = 1.4;  // [rad], as ZYX Euler angles flip at 90 degrees
-// The reference never gets further from the vehicle.
-constexpr double TRANSLATION_LEASH = 0.5;  // [m]
-constexpr double ROTATION_LEASH = 0.5;     // [rad]
-// A HOLD keeps its place once the reference is this still.
+constexpr double MAX_PITCH = 1.4;              // [rad], as ZYX Euler angles flip at 90 degrees
+constexpr double TRANSLATION_LEASH = 0.5;      // [m]
+constexpr double ROTATION_LEASH = 0.5;         // [rad]
 constexpr double STOPPED_VELOCITY = 0.02;      // [m/s]
 constexpr double STOPPED_ACCELERATION = 0.05;  // [m/s^2]
 
@@ -85,11 +83,8 @@ void ReferenceGenerator::restart(const Vector6d& pose) {
 }
 
 void ReferenceGenerator::reset(const Vector6d& pose) {
-    horizontal_.reset(pose.head<2>());
-    vertical_.reset(scalar(pose[Z]));
-    for (int i = 0; i < 3; ++i) {
-        rotation_[i].reset(scalar(pose[ROLL + i]));
-    }
+    rotation_ = {};
+    restart(pose);
     mode_.fill(AxisMode::POSITION);
     for (int axis = 0; axis < NUM_DOF; ++axis) {
         set_target(axis, axis == ROLL || axis == PITCH ? 0.0 : pose[axis]);

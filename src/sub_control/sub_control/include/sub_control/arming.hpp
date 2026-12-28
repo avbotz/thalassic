@@ -1,13 +1,9 @@
 #pragma once
 
-#include <optional>
 #include <string>
 #include <vector>
 
 namespace sub_control {
-
-// Infinite without a stamp, or with one that is more than `max_lead` ahead.
-double message_age(const std::optional<double>& stamp, double now, double max_lead);
 
 struct ArmingInputs {
     bool kill_cycle_seen{false};

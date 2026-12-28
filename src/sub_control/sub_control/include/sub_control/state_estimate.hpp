@@ -35,7 +35,7 @@ struct Measured {
     bool depth_heard{false};
 };
 
-// Ages are by the messages' stamps [s].
+// Ages [s]
 class StateEstimate {
    public:
     using Limits = Params::Safety;

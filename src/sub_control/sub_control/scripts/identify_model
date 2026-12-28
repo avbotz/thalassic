@@ -23,47 +23,29 @@ import time
 
 import numpy as np
 import rclpy
+import tf_transformations as tft
 from nav_msgs.msg import Odometry
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
+from scipy.ndimage import uniform_filter1d
+from scipy.optimize import lsq_linear
 
 from sub_control_interfaces.msg import ControllerStatus, MotionSetpoint
 
 AXES = ["x", "y", "z", "roll", "pitch", "yaw"]
-TRANSLATION = {"x": 0, "y": 1, "z": 2}
-ROTATION = {"roll": 3, "pitch": 4, "yaw": 5}
 
 
 def quaternion_to_rpy(q) -> tuple[float, float, float]:
-    roll = math.atan2(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y))
-    pitch = math.asin(max(-1.0, min(1.0, 2 * (q.w * q.y - q.z * q.x))))
-    yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
-    return roll, pitch, yaw
-
-
-def smooth(values: np.ndarray, samples: int) -> np.ndarray:
-    if samples <= 1:
-        return values
-    kernel = np.ones(samples) / samples
-    padded = np.pad(values, samples // 2, mode="edge")
-    return np.convolve(padded, kernel, mode="valid")[: len(values)]
+    return tft.euler_from_quaternion([q.x, q.y, q.z, q.w])
 
 
 def least_squares(columns: dict[str, np.ndarray], target: np.ndarray, nonnegative: tuple[str, ...]):
-    names = list(columns)
-    while True:
-        a = np.column_stack([columns[n] for n in names])
-        solution, *_ = np.linalg.lstsq(a, target, rcond=None)
-        negative = [n for n, v in zip(names, solution, strict=True) if n in nonnegative and v < 0]
-        if not negative:
-            break
-        names.remove(negative[0])
-    residual = target - a @ solution
-    r_squared = 1.0 - residual.var() / max(target.var(), 1e-12)
-    fit = dict.fromkeys(columns, 0.0)
-    fit.update(zip(names, solution, strict=True))
-    return fit, r_squared, math.sqrt(float(np.mean(residual**2)))
+    lowest = [0.0 if name in nonnegative else -np.inf for name in columns]
+    solution = lsq_linear(np.column_stack(list(columns.values())), target, (lowest, np.inf))
+    r_squared = 1.0 - solution.fun.var() / max(target.var(), 1e-12)
+    rms = math.sqrt(float(np.mean(solution.fun**2)))
+    return dict(zip(columns, solution.x.tolist(), strict=True)), r_squared, rms
 
 
 class Stopped(Exception):
@@ -79,7 +61,6 @@ class Identifier(Node):
         self.declare_parameter("max_tilt", 0.6)  # [rad]
         self.declare_parameter("settle", 8.0)  # [s]
         self.declare_parameter("response_time", 0.15)  # [s]
-        # About the weight [N]: turns fitted moments into a CB offset; 0 prints the moments only.
         self.declare_parameter("buoyancy", 0.0)
         for axis, efforts, seconds in (
             ("x", [12.0, 30.0, 60.0], 6.0),
@@ -115,20 +96,9 @@ class Identifier(Node):
         if o is None:
             return
         t = msg.header.stamp.sec + 1e-9 * msg.header.stamp.nanosec
+        v, w = o.twist.twist.linear, o.twist.twist.angular
         rpy = quaternion_to_rpy(o.pose.pose.orientation)
-        tw = o.twist.twist
-        row = (
-            t,
-            *msg.wrench_achieved,
-            tw.linear.x,
-            tw.linear.y,
-            tw.linear.z,
-            tw.angular.x,
-            tw.angular.y,
-            tw.angular.z,
-            *rpy,
-            -o.pose.pose.position.z,
-        )
+        row = (t, *msg.wrench_achieved, v.x, v.y, v.z, w.x, w.y, w.z, *rpy)
         with self.lock:
             if self.recording is not None:
                 self.recording.append(row)
@@ -143,20 +113,16 @@ class Identifier(Node):
                 raise Stopped
             time.sleep(0.01)
 
-    def send(self, modes, position=None, effort=None, timeout=0.0):
+    def send(self, **fields):
         if not self.driving:
             raise Stopped
-        msg = MotionSetpoint()
+        msg = MotionSetpoint(**fields)
         msg.header.stamp = self.get_clock().now().to_msg()
-        msg.mode = list(modes)
-        msg.position = list(position if position is not None else [0.0] * 6)
-        msg.effort = list(effort if effort is not None else [0.0] * 6)
-        msg.timeout = timeout
         self.publisher.publish(msg)
 
     def hold(self, depth: float):
         self.send(
-            [MotionSetpoint.HOLD] * 2 + [MotionSetpoint.POSITION] * 3 + [MotionSetpoint.HOLD],
+            mode=[MotionSetpoint.HOLD] * 2 + [MotionSetpoint.POSITION] * 3 + [MotionSetpoint.HOLD],
             position=[0.0, 0.0, -depth, 0.0, 0.0, 0.0],
         )
 
@@ -182,7 +148,7 @@ class Identifier(Node):
         min_depth = self.get_parameter("min_depth").value
         max_tilt = self.get_parameter("max_tilt").value
         while rclpy.ok() and self.sim_now() < end:
-            self.send(modes, effort=effort, timeout=0.5)
+            self.send(mode=modes, effort=effort, timeout=0.5)
             o = self.odom
             if o is not None:
                 roll, pitch, _ = quaternion_to_rpy(o.pose.pose.orientation)
@@ -205,9 +171,8 @@ class Identifier(Node):
             t = data[:, 0]
             dt = float(np.median(np.diff(t)))
             samples = max(1, int(round(0.3 / dt)))
-            # The thrust reaches the vehicle `lag` after it is commanded.
             tau = np.interp(t - lag, t, data[:, 1 + index])
-            speed = smooth(data[:, 7 + index], samples)
+            speed = uniform_filter1d(data[:, 7 + index], samples, mode="nearest")
             accel = np.gradient(speed, t)
             keep = slice(samples, len(t) - samples)
             rows = {"inertia": accel, "linear_drag": speed}
@@ -280,7 +245,7 @@ class Identifier(Node):
         inertia = [value(a, "inertia", float("nan")) for a in ("roll", "pitch", "yaw")]
         linear = [value(a, "linear_drag") for a in AXES]
         quadratic = [value(a, "quadratic_drag") for a in AXES]
-        # z: tau = m dw/dt + drag - net_buoyancy, so bias = -net_buoyancy (else the hold's z).
+        # z: tau = m dw/dt + drag - net_buoyancy
         net = -value("z", "bias") if "z" in results else -hold[2]
         buoyancy = self.get_parameter("buoyancy").value
         righting = [value(a, "righting") for a in ("roll", "pitch") if a in results]

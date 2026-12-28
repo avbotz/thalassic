@@ -2,34 +2,26 @@
 #include "sub_control/sub_control.hpp"
 
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
+#include <rcpputils/join.hpp>
 #include <tf2_eigen/tf2_eigen.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <format>
-#include <string_view>
 
 using diagnostic_msgs::msg::DiagnosticStatus;
 using diagnostic_updater::DiagnosticStatusWrapper;
+using rcpputils::join;
 
 namespace sub_control {
 
 namespace {
 
 constexpr std::array<const char*, NUM_DOF> AXIS_NAMES{"x", "y", "z", "roll", "pitch", "yaw"};
-// [m^2/s^2] Small, or depth noise gets into x and y through a degree of pitch.
+// [m^2/s^2]
 constexpr double RECKONED_VARIANCE = 0.01;
 constexpr double LONGEST_AGE = 1e9;  // [s]
-
-std::string join(const std::vector<std::string>& items, std::string_view separator = ", ") {
-    std::string joined;
-    for (const std::string& item : items) {
-        joined += joined.empty() ? "" : separator;
-        joined += item;
-    }
-    return joined;
-}
 
 void put(const Vector6d& from, std::array<double, NUM_DOF>& to) { Eigen::Map<Vector6d>(to.data()) = from; }
 
@@ -59,7 +51,6 @@ void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
     const double gain = params_.ekf_acceleration_gain;
     const VehicleState& state = estimate_.state();
     const ControlReference reference = generator_.reference();
-    // The control with which the EKF's model follows the reference.
     const Vector6d control = reference.velocity + reference.acceleration / gain;
     Eigen::Vector3d velocity = state.orientation * state.linear_velocity;
     if (hindrance_.holds()) {
@@ -71,7 +62,7 @@ void SubControl::publish_expected_velocity(const rclcpp::Time& now) {
         velocity.z() = control[Z];
     }
     velocity = state.orientation.conjugate() * velocity;
-    // The EKF does not know that a turn moves the body's axes, in which it keeps the velocity.
+    // The EKF keeps the velocity in the body's axes through a turn.
     velocity -= state.angular_velocity.cross(state.linear_velocity) / gain;
 
     geometry_msgs::msg::TwistStamped msg;
@@ -111,7 +102,7 @@ sub_control_interfaces::msg::Error SubControl::error_message() const {
     error.altitude = generator_.altitude();
     error.xy_measured = estimate_.odometry_fresh() && measured_.xy;
     error.z_measured = estimate_.odometry_fresh() && measured_.z;
-    const Vector6d pose = tracked_pose();
+    const Vector6d pose = pose_with_tracked_z();
     const Vector6d target = generator_.target();
     Vector6d goal = pose;
     for (int axis = 0; axis < NUM_DOF; ++axis) {
@@ -121,11 +112,9 @@ sub_control_interfaces::msg::Error SubControl::error_message() const {
         }
     }
     if (in_run_frame()) {
-        const Eigen::Vector3d turn = attitude_error(quaternion_from_rpy(goal.tail<3>()), estimate_.state().orientation);
-        for (int i = 0; i < 3; ++i) {
-            error.pos_error[i] = goal[i] - pose[i];
-            error.att_error[i] = turn[i];
-        }
+        Eigen::Vector3d::Map(error.pos_error.data()) = (goal - pose).head<3>();
+        Eigen::Vector3d::Map(error.att_error.data()) =
+            attitude_error(quaternion_from_rpy(goal.tail<3>()), estimate_.state().orientation);
     }
     return error;
 }
@@ -232,7 +221,7 @@ void SubControl::diagnose_arming(DiagnosticStatusWrapper& status) {
     if (killed_) {
         status.summary(DiagnosticStatus::OK, "killed");
     } else if (!armed()) {
-        status.summary(DiagnosticStatus::ERROR, "released but not armed: " + join(arming_blockers_));
+        status.summary(DiagnosticStatus::ERROR, "released but not armed: " + join(arming_blockers_, ", "));
     } else if (!failsafe_reason_.empty()) {
         status.summary(DiagnosticStatus::ERROR, "failsafe, thrusters off: " + failsafe_reason_);
     } else if (phase_ != Phase::RUNNING) {
@@ -265,7 +254,7 @@ void SubControl::diagnose_sensors(DiagnosticStatusWrapper& status) {
         }
     }
     if (!missing.empty()) {
-        status.summary(DiagnosticStatus::ERROR, "stale or missing: " + join(missing));
+        status.summary(DiagnosticStatus::ERROR, "stale or missing: " + join(missing, ", "));
     } else if (!now.depth_heard) {
         status.summary(DiagnosticStatus::ERROR, "no depth (odometry/depth): z goes on by the DVL alone");
     } else if (!now.xy) {
@@ -297,13 +286,13 @@ void SubControl::diagnose_thrusters(DiagnosticStatusWrapper& status) {
     }
     if (!lost.empty()) {
         status.summary(DiagnosticStatus::ERROR,
-                       std::format("cannot control {} (failed: {})", join(lost), join(failed)));
+                       std::format("cannot control {} (failed: {})", join(lost, ", "), join(failed, ", ")));
     } else if (!failed.empty()) {
-        status.summary(DiagnosticStatus::WARN, std::format("failed: {}; allocating around them", join(failed)));
+        status.summary(DiagnosticStatus::WARN, std::format("failed: {}; allocating around them", join(failed, ", ")));
     } else if (thrusters_.output().current_limited) {
         status.summary(DiagnosticStatus::WARN, std::format("held to {:g} A", thrusters_.settings().current_limit));
     } else if (!saturated.empty()) {
-        status.summary(DiagnosticStatus::WARN, "saturated: " + join(saturated));
+        status.summary(DiagnosticStatus::WARN, "saturated: " + join(saturated, ", "));
     } else {
         status.summary(DiagnosticStatus::OK, "ok");
     }

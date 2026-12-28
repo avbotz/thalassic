@@ -41,7 +41,6 @@ PublisherId publisher_of(const rclcpp::MessageInfo& info) {
 }
 
 EstimateStep step_between(const EkfOdometry& last, const EkfOdometry& next) {
-    // The first DVL velocity after a gap rightly moves the estimate by as much as it was unsure of.
     return {.last = last.state,
             .next = next.state,
             .elapsed = last.stamp ? (*next.stamp - *last.stamp).seconds() : UNKNOWN,
@@ -132,7 +131,6 @@ void SubControl::subscribe() {
 
 void SubControl::apply_parameters(const Params& params) {
     params_ = params;
-    limits_ = sub_control::reference_limits(params);
     estimate_.set_limits(params.safety);
     controller_.set_model(vehicle_model(params));
     controller_.set_gains(control_gains(params));
@@ -143,10 +141,10 @@ void SubControl::apply_parameters(const Params& params) {
 }
 
 bool SubControl::armed() const {
-    return phase_ == Phase::ZEROING || phase_ == Phase::RUNNING || phase_ == Phase::REZEROING;
+    return phase_ == Phase::ZEROING_FOR_RUN || phase_ == Phase::RUNNING || phase_ == Phase::ZEROING_IN_RUN;
 }
 
-bool SubControl::in_run_frame() const { return phase_ != Phase::NO_RUN && phase_ != Phase::ZEROING; }
+bool SubControl::in_run_frame() const { return phase_ != Phase::NO_RUN && phase_ != Phase::ZEROING_FOR_RUN; }
 
 void SubControl::enter(Phase phase) {
     const bool was_armed = armed();
@@ -163,7 +161,7 @@ void SubControl::odom_callback(const nav_msgs::msg::Odometry& msg, const rclcpp:
                              "ignoring odometry with NaN/inf or no orientation in it");
         return;
     }
-    if (phase_ != Phase::REZEROING) {
+    if (phase_ != Phase::ZEROING_IN_RUN) {
         const double imu_heading = estimate_.imu_heading(*next->stamp);
         if (in_run_frame()) {
             frame_.follow(step_between(estimate_.odometry(), *next), imu_heading);
@@ -233,7 +231,7 @@ void SubControl::run() {
     }
     if (!std::exchange(failsafe_reason_, "").empty()) {
         RCLCPP_WARN(get_logger(), "state estimate and IMU are back; resuming");
-        generator_.restart(tracked_pose());
+        generator_.restart(pose_with_tracked_z());
     }
     if (!frame_is_settled(now)) {
         return;
@@ -277,7 +275,7 @@ bool SubControl::try_arm() {
         commanded_ = false;
         reset_requested_.reset();
         reset_done_.reset();
-        enter(Phase::ZEROING);
+        enter(Phase::ZEROING_FOR_RUN);
     }
     return true;
 }
@@ -318,19 +316,18 @@ bool SubControl::frame_is_settled(const rclcpp::Time& now) {
         const Eigen::Vector2d origin = frame_.jump()->translation();
         RCLCPP_ERROR(get_logger(), "the state estimate jumped: its origin is now where %.2f, %.2f (%.0f deg) was",
                      origin.x(), origin.y(), yaw_of(*frame_.jump()) * 180.0 / std::numbers::pi);
-        enter(Phase::REZEROING);
+        enter(Phase::ZEROING_IN_RUN);
         request_pose_reset(now);
     }
-    if (phase_ == Phase::REZEROING) {
+    if (phase_ == Phase::ZEROING_IN_RUN) {
         if (!pose_reset_over(now)) {
-            // The thrust stays as it is: the references are in a frame that is gone.
             publish_thrusters(now);
             publish_status(now);
             return false;
         }
         continue_in_new_frame();
     }
-    if (phase_ == Phase::ZEROING) {
+    if (phase_ == Phase::ZEROING_FOR_RUN) {
         if (!reset_requested_) {
             request_pose_reset(now);
         }
@@ -358,13 +355,12 @@ void SubControl::request_pose_reset(const rclcpp::Time& now) {
     auto request = std::make_shared<SetPose::Request>();
     request->pose.header.frame_id = odometry.odom_frame;
     request->pose.header.stamp = now;
-    // z, roll and pitch stay, as pressure and gravity would only bring them back.
     auto& pose = request->pose.pose;
     const Vector6d held = odometry.state.pose();
     pose.pose.position.z = held[Z];
     pose.pose.orientation = tf2::toMsg(quaternion_from_rpy({held[ROLL], held[PITCH], 0.0}));
     // At a release the board may take a new zero for its depth.
-    const double least = phase_ == Phase::ZEROING ? 0.5 * params_.safety.depth.z_feedback_off_above : 0.0;
+    const double least = phase_ == Phase::ZEROING_FOR_RUN ? 0.5 * params_.safety.depth.z_feedback_off_above : 0.0;
     pose.covariance[14] = std::isfinite(odometry.z_variance) ? std::max(odometry.z_variance, least) : 1e6;
     set_pose_client_->async_send_request(request, [this, requested = now](rclcpp::Client<SetPose>::SharedFuture) {
         if (reset_requested_ == requested) {
@@ -433,7 +429,7 @@ void SubControl::reset_pose_callback(std_srvs::srv::Trigger::Response& response)
     } else if (!set_pose_client_->service_is_ready()) {
         response.message = "EKF set_pose is not available";
     } else {
-        enter(Phase::REZEROING);
+        enter(Phase::ZEROING_IN_RUN);
         request_pose_reset(now());
         response.success = true;
         response.message = commanded_ ? "zeroing x, y and yaw; holding here once the EKF confirms"
@@ -495,7 +491,7 @@ void SubControl::motion_setpoint_callback(const MotionSetpoint& msg) {
             } else {
                 commanded_ = commanded_ || command.asks_for_motion();
                 if (hindrance_.holds() && hindrance_.silent(now().seconds())) {
-                    generator_.restart(tracked_pose());
+                    generator_.restart(pose_with_tracked_z());
                 }
             }
         }
@@ -529,7 +525,6 @@ void SubControl::let_go() {
     commanded_ = false;
     controller_.reset();
     stop_thrusters(now());
-    // A process that took over from this one would otherwise take hold of the vehicle.
     if (auto run = marker_->find(params_.safety.resume_after_crash)) {
         run->commanded = false;
         marker_->refresh(*run);
@@ -542,7 +537,7 @@ void SubControl::stop_thrusters(const rclcpp::Time& now) {
     publish_thrusters(now);
 }
 
-Vector6d SubControl::tracked_pose() const {
+Vector6d SubControl::pose_with_tracked_z() const {
     Vector6d pose = estimate_.state().pose();
     if (generator_.altitude()) {
         pose[Z] = estimate_.altitude();
@@ -562,18 +557,16 @@ void SubControl::fly(const rclcpp::Time& now, double dt) {
         generator_.drop_altitude(estimate_.state().position.z());
     }
     AxisFeedback feedback = choose_feedback();
-    const Vector6d pose = tracked_pose();
+    const Vector6d pose = pose_with_tracked_z();
     generator_.update(now.seconds(), dt, pose, reference_limits(pose));
     look_for_hindrance(now, pose);
     publish_expected_velocity(now);
     if (!estimate_.dvl_heard() && generator_.mode(X) != AxisMode::EFFORT) {
-        // Not while the EKF only rejects the DVL: it takes it up again once it is unsure enough.
         publish_reckoned_velocity(now);
     }
 
     ControlReference reference = generator_.reference();
     if (hindrance_.holds() && hindrance_.silent(now.seconds())) {
-        // The estimate stands still, and so must the vehicle, as it may have got free since.
         reference.velocity.head<2>().setZero();
         reference.acceleration.head<2>().setZero();
         feedback[X] = feedback[Y] = Feedback::NONE;
@@ -605,9 +598,8 @@ AxisFeedback SubControl::choose_feedback() {
 }
 
 ReferenceLimits SubControl::reference_limits(const Vector6d& pose) const {
-    ReferenceLimits limits = limits_;
+    ReferenceLimits limits = sub_control::reference_limits(params_);
     if (params_.safety.min_depth > 0.0) {
-        // A prop under the DVL must not lift the vehicle out of the water.
         limits.z_max = pose[Z] - estimate_.state().position.z() - params_.safety.min_depth;
     }
     return limits;

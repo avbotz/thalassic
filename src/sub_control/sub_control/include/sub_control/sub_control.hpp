@@ -35,7 +35,6 @@
 
 namespace sub_control {
 
-// https://sw.avbotz.com/thalassic/control/
 class SubControl : public rclcpp::Node {
    public:
     explicit SubControl(const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
@@ -43,11 +42,11 @@ class SubControl : public rclcpp::Node {
 
    private:
     enum class Phase {
-        NO_RUN,       // since the start, or since a kill before the pose was zeroed
-        TAKING_OVER,  // the run of a sub_control that crashed, once it may arm
-        ZEROING,      // armed, while the EKF zeroes the pose for a new run
+        NO_RUN,
+        TAKING_OVER,
+        ZEROING_FOR_RUN,
         RUNNING,
-        REZEROING,  // while the EKF zeroes the pose during the run
+        ZEROING_IN_RUN,
         ENDED,
     };
     bool armed() const;
@@ -97,8 +96,7 @@ class SubControl : public rclcpp::Node {
     void reject(std::uint64_t id);
     void drop_targets() { acknowledge(0); }
 
-    // With the altitude for z while that is tracked.
-    Vector6d tracked_pose() const;
+    Vector6d pose_with_tracked_z() const;
     Eigen::Vector2d pull() const;
 
     void publish_thrusters(const rclcpp::Time& now);
@@ -116,7 +114,6 @@ class SubControl : public rclcpp::Node {
 
     std::unique_ptr<ParamListener> param_listener_;
     Params params_;
-    ReferenceLimits limits_;
 
     StateEstimate estimate_;
     ReferenceGenerator generator_;
@@ -155,7 +152,7 @@ class SubControl : public rclcpp::Node {
     tf2_ros::Buffer tf_buffer_;
     std::unique_ptr<tf2_ros::StaticTransformListener> tf_listener_;
     rclcpp::TimerBase::SharedPtr control_timer_;
-    std::unique_ptr<diagnostic_updater::Updater> diagnostics_;  // last, as it reads the others
+    std::unique_ptr<diagnostic_updater::Updater> diagnostics_;
 };
 
 }

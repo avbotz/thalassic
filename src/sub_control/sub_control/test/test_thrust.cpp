@@ -22,9 +22,7 @@ ThrusterAllocator marlin() { return {marlin_thrusters(), CENTER_OF_GRAVITY}; }
 
 ThrusterSettings marlin_settings() {
     ThrusterSettings settings;
-    for (int t = 0; t < NUM_THRUSTERS; ++t) {
-        settings.reversed[t] = marlin_thrusters()[t].reversed;
-    }
+    settings.reversed = LEFT_HANDED;
     settings.axis_weights << 1, 1, 100, 450, 450, 10;
     settings.current_limit = 1e9;
     return settings;
@@ -35,14 +33,9 @@ ThrusterOutput drive(const Vector6d& wrench, const ThrusterSettings& settings) {
 }
 
 Vector6d wrench_of(const ThrusterArray& command) {
-    Vector6d wrench = Vector6d::Zero();
-    for (int t = 0; t < NUM_THRUSTERS; ++t) {
-        const ThrusterGeometry thruster = marlin_thrusters()[t];
-        const Eigen::Vector3d force = CURVE.force(command[t], thruster.reversed) * thruster.direction;
-        wrench.head<3>() += force;
-        wrench.tail<3>() += (thruster.position - CENTER_OF_GRAVITY).cross(force);
-    }
-    return wrench;
+    HullModel hull;
+    hull.center_of_gravity = CENTER_OF_GRAVITY;
+    return hull.thrust_of(command);
 }
 
 }
@@ -113,7 +106,6 @@ TEST(Thrust, OnlyTwoFailuresInOneGroupCostAnAxisAndNeverDepthOrHeading) {
             const AxisFlags kept = marlin().controllable_axes(usable, PRIORITY);
             EXPECT_EQ(std::ranges::count(kept, true), same ? NUM_DOF - 1 : NUM_DOF) << i << "," << j;
             EXPECT_TRUE(kept[Z] && kept[YAW]) << i << "," << j;
-            // Two horizontals at opposite corners only push along one diagonal.
             const bool diagonal = (i == 4 && j == 7) || (i == 5 && j == 6);
             EXPECT_EQ(marlin().moves_straight(usable), !diagonal) << i << "," << j;
         }
@@ -138,7 +130,6 @@ TEST(Thrust, TheCurveIsTheT200sForEitherHandAndVoltage) {
         for (const bool reversed : {false, true}) {
             EXPECT_NEAR(CURVE.force(CURVE.command(force, reversed), reversed), force, 0.05) << reversed;
         }
-        // A left-hand propeller is a right-hand one spun the other way.
         EXPECT_NEAR(CURVE.command(force, true), -CURVE.command(force, false), 1e-12);
     }
     EXPECT_LT(ThrusterCurve(12.0).force(0.6, false), 0.8 * CURVE.force(0.6, false));

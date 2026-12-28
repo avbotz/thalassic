@@ -1,7 +1,5 @@
 #pragma once
 
-// Differs from what the controller believes of it, as the real one will.
-
 #include "sub_control/allocator.hpp"
 #include "sub_control/controller.hpp"
 #include "sub_control/rotations.hpp"
@@ -16,21 +14,22 @@
 
 using namespace sub_control;
 
-// sub_description's vehicles/marlin_v3/vehicle.yaml, in base_link (FLU): 0-3 vertical (mounted +X down), 4-7 vectored
-// horizontal; 1, 2, 5, 6 have left-hand propellers.
+// base_link (FLU): 0-3 vertical, 4-7 vectored horizontal
 inline ThrusterGeometries marlin_thrusters() {
     const double s = std::numbers::sqrt2 / 2.0;
     ThrusterGeometries t;
-    t[0] = {{0.22, 0.2283, -0.012}, {0.0, 0.0, -1.0}, false};
-    t[1] = {{0.22, -0.2283, -0.012}, {0.0, 0.0, -1.0}, true};
-    t[2] = {{-0.22, 0.2283, -0.012}, {0.0, 0.0, -1.0}, true};
-    t[3] = {{-0.22, -0.2283, -0.012}, {0.0, 0.0, -1.0}, false};
-    t[4] = {{0.341, 0.2665, 0.0788}, {s, -s, 0.0}, false};
-    t[5] = {{0.341, -0.2665, 0.0788}, {s, s, 0.0}, true};
-    t[6] = {{-0.319, 0.2885, 0.0788}, {s, s, 0.0}, true};
-    t[7] = {{-0.319, -0.2885, 0.0788}, {s, -s, 0.0}, false};
+    t[0] = {{0.22, 0.2283, -0.012}, {0.0, 0.0, -1.0}};
+    t[1] = {{0.22, -0.2283, -0.012}, {0.0, 0.0, -1.0}};
+    t[2] = {{-0.22, 0.2283, -0.012}, {0.0, 0.0, -1.0}};
+    t[3] = {{-0.22, -0.2283, -0.012}, {0.0, 0.0, -1.0}};
+    t[4] = {{0.341, 0.2665, 0.0788}, {s, -s, 0.0}};
+    t[5] = {{0.341, -0.2665, 0.0788}, {s, s, 0.0}};
+    t[6] = {{-0.319, 0.2885, 0.0788}, {s, s, 0.0}};
+    t[7] = {{-0.319, -0.2885, 0.0788}, {s, -s, 0.0}};
     return t;
 }
+
+inline constexpr ThrusterFlags LEFT_HANDED{false, true, true, false, false, true, true, false};
 
 class HullModel {
    public:
@@ -41,9 +40,9 @@ class HullModel {
     double weight{400.0}, buoyancy{414.0};              // [N]
     Eigen::Vector3d center_of_gravity{0.0, 0.0, 0.07};  // [m]
     Eigen::Vector3d center_of_buoyancy{-0.002, 0.001, 0.15};
-    Eigen::Vector3d current_force{Eigen::Vector3d::Zero()};  // [N] in the pool's axes: a current, or the tether
+    Eigen::Vector3d current_force{Eigen::Vector3d::Zero()};  // [N] in the pool's axes
     ThrusterArray effectiveness{1, 1, 1, 1, 1, 1, 1, 1};
-    double wall{std::numeric_limits<double>::infinity()};  // [m] of x in the pool, which nothing gets past
+    double wall{std::numeric_limits<double>::infinity()};  // [m] of x in the pool
 
     VehicleState state;
 
@@ -68,10 +67,7 @@ class HullModel {
             state.linear_velocity = velocity.head<3>();
             state.angular_velocity = velocity.tail<3>();
             const Eigen::Vector3d turn = h * state.angular_velocity;
-            if (turn.norm() > 0.0) {
-                state.orientation =
-                    (state.orientation * Eigen::AngleAxisd(turn.norm(), turn.normalized())).normalized();
-            }
+            state.orientation = (state.orientation * Eigen::AngleAxisd(turn.norm(), turn.normalized())).normalized();
             Eigen::Vector3d over_ground = state.orientation * state.linear_velocity;
             if (state.position.x() >= wall && over_ground.x() > 0.0) {
                 over_ground.setZero();
@@ -88,20 +84,16 @@ class HullModel {
 
     Eigen::Vector3d rpy() const { return rpy_from_quaternion(state.orientation); }
     Eigen::Isometry2d above() const {
-        Eigen::Isometry2d pose = Eigen::Isometry2d::Identity();
-        pose.translate(Eigen::Vector2d(state.position.head<2>())).rotate(rpy().z());
-        return pose;
+        return Eigen::Translation2d(state.position.head<2>()) * Eigen::Rotation2Dd(rpy().z());
     }
 
-   private:
-    // By hand and not with the allocator, which is under test.
     Vector6d thrust_of(const ThrusterArray& command) const {
         Vector6d wrench = Vector6d::Zero();
         const ThrusterGeometries thrusters = marlin_thrusters();
         static const ThrusterCurve curve(16.0);
         for (int t = 0; t < NUM_THRUSTERS; ++t) {
             const Eigen::Vector3d force =
-                effectiveness[t] * curve.force(command[t], thrusters[t].reversed) * thrusters[t].direction;
+                effectiveness[t] * curve.force(command[t], LEFT_HANDED[t]) * thrusters[t].direction;
             wrench.head<3>() += force;
             wrench.tail<3>() += (thrusters[t].position - center_of_gravity).cross(force);
         }

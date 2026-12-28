@@ -1,9 +1,9 @@
 import importlib.machinery
-import importlib.util
 import re
 import threading
 import time
 from pathlib import Path
+from types import ModuleType
 
 import numpy as np
 import pytest
@@ -23,7 +23,7 @@ LINEAR = np.array([25.0, 32.0, 70.0, 5.0, 6.0, 4.0])
 QUADRATIC = np.array([120.0, 150.0, 90.0, 0.0, 0.0, 6.0])
 NET_BUOYANCY = 12.0  # [N]
 RIGHTING = 30.0  # [N m]
-LAG = 0.15  # [s] between a command and its thrust, as the script takes it to be
+LAG = 0.15  # [s]
 
 
 class Pool:
@@ -77,45 +77,48 @@ class Pool:
 @pytest.fixture
 def script():
     loader = importlib.machinery.SourceFileLoader("identify_model", SCRIPT)
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    module = ModuleType(loader.name)
     loader.exec_module(module)
     rclpy.init()
     yield module
     rclpy.shutdown()
 
 
-@pytest.fixture
-def flying(script):
-    pool = Pool()
-    identifier = script.Identifier()
-    identifier.set_parameters(
-        [Parameter("use_sim_time", value=True), Parameter("settle", value=4.0)]
-    )
-    executor = SingleThreadedExecutor()
-    executor.add_node(identifier)
-    executor.add_node(pool.node)
-    ended = []
+class Flight(Pool):
+    """The script at work."""
 
-    def run():
-        try:
-            identifier.run()
-            ended.append("done")
-        except script.Stopped:
-            ended.append("stopped")
+    def __init__(self, script):
+        super().__init__()
+        self.ended: list[str] = []
+        identifier = script.Identifier()
+        identifier.set_parameters(
+            [Parameter("use_sim_time", value=True), Parameter("settle", value=4.0)]
+        )
+        self.executor = SingleThreadedExecutor()
+        self.executor.add_node(identifier)
+        self.executor.add_node(self.node)
 
-    thread = threading.Thread(target=run, daemon=True)
-    thread.start()
+        def run():
+            try:
+                identifier.run()
+                self.ended.append("done")
+            except script.Stopped:
+                self.ended.append("stopped")
 
-    def until(done, limit: float = 30.0, **state) -> bool:
+        threading.Thread(target=run, daemon=True).start()
+
+    def until(self, done, limit: float = 30.0, **state) -> bool:
         end = time.monotonic() + limit
         while not done() and time.monotonic() < end:
-            pool.step(**state)
+            self.step(**state)
             for _ in range(6):
-                executor.spin_once(timeout_sec=0)
+                self.executor.spin_once(timeout_sec=0)
         return done()
 
-    pool.until, pool.ended, pool.identifier = until, ended, identifier
-    return pool
+
+@pytest.fixture
+def flying(script):
+    return Flight(script)
 
 
 def test_finds_the_model_of_the_hull_it_is_given(flying, capsys):
@@ -131,7 +134,7 @@ def test_finds_the_model_of_the_hull_it_is_given(flying, capsys):
         by_model = found["linear"][axis] * speed + found["quadratic"][axis] * speed**2
         assert by_model == pytest.approx(LINEAR[axis] * speed + QUADRATIC[axis] * speed**2, rel=0.2)
     moment = re.search(r"buoyancy x \(CB - CG\).*\[.*, ([\d.]+)\]", printed)
-    assert float(moment[1]) == pytest.approx(RIGHTING, rel=0.05)
+    assert moment and float(moment[1]) == pytest.approx(RIGHTING, rel=0.05)
 
 
 @pytest.mark.parametrize(

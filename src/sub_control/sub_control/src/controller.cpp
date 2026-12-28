@@ -12,7 +12,6 @@ namespace {
 constexpr double MAX_LINEAR_INTEGRAL = 1.0;   // [m/s^2]
 constexpr double MAX_ANGULAR_INTEGRAL = 6.0;  // [rad/s^2]
 constexpr double ANTI_WINDUP_RATE = 5.0;
-// Of the reference, at which half of the error is integrated: under way it is mostly drag.
 constexpr double SLOW_SPEED = 0.1;  // [m/s]
 constexpr double SLOW_RATE = 0.3;   // [rad/s]
 
@@ -42,12 +41,9 @@ Vector6d VehicleModel::drag(const Vector6d& velocity) const {
 }
 
 Vector6d VehicleModel::restoring(const Eigen::Quaterniond& attitude) const {
-    const Eigen::Matrix3d body_to_world = attitude.toRotationMatrix();
-    const auto world_to_body = body_to_world.transpose();
+    const Eigen::Vector3d up = attitude.toRotationMatrix().transpose().col(2);
     Vector6d wrench;
-    wrench.head<3>() = world_to_body * Eigen::Vector3d(0.0, 0.0, net_buoyancy);
-    wrench.tail<3>() =
-        (center_of_buoyancy - center_of_gravity).cross(world_to_body * Eigen::Vector3d(0.0, 0.0, buoyancy));
+    wrench << net_buoyancy * up, (center_of_buoyancy - center_of_gravity).cross(buoyancy * up);
     return wrench;
 }
 
@@ -111,14 +107,12 @@ Vector6d MotionController::update(const VehicleState& state, const ControlRefere
     }
     integrate(body, reference.velocity, dt);
 
-    Vector6d wrench = model_.inertias().cwiseProduct(acceleration) + model_.drag(body.velocity);
-    wrench.head<3>() -= model_.restoring(state.orientation.normalized()).head<3>();
-    wrench.tail<3>() -= model_.restoring(quaternion_from_rpy(reference.position.tail<3>())).tail<3>();
+    command_ = model_.inertias().cwiseProduct(acceleration) + model_.drag(body.velocity);
+    command_.head<3>() -= model_.restoring(state.orientation.normalized()).head<3>();
+    command_.tail<3>() -= model_.restoring(quaternion_from_rpy(reference.position.tail<3>())).tail<3>();
     const Eigen::Vector3d spin = model_.inertia.cwiseProduct(state.angular_velocity);
-    wrench.tail<3>() += state.angular_velocity.cross(spin);
-
-    command_ = wrench;
-    return wrench;
+    command_.tail<3>() += state.angular_velocity.cross(spin);
+    return command_;
 }
 
 void MotionController::integrate(const BodyReference& reference, const Vector6d& world_velocity, double dt) {

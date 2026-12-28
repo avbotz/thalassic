@@ -50,8 +50,7 @@ ThrusterGeometries thruster_geometries(const Params& params) {
     const auto& layout = params.allocation;
     ThrusterGeometries geometries;
     for (int t = 0; t < NUM_THRUSTERS; ++t) {
-        geometries[t] = {vector3(layout.thruster_positions, 3 * t), vector3(layout.thruster_directions, 3 * t),
-                         layout.thruster_reversed[t]};
+        geometries[t] = {vector3(layout.thruster_positions, 3 * t), vector3(layout.thruster_directions, 3 * t)};
     }
     return geometries;
 }

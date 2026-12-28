@@ -1,4 +1,3 @@
-# The values are in sub_bringup's config/control: https://sw.avbotz.com/thalassic/control/#configuration
 sub_control:
   control_rate_hz:
     type: double
@@ -18,7 +17,7 @@ sub_control:
     default_value: 16.0
     description: "Battery voltage the thrust curve is taken at [V]; the ESCs are open loop"
     validation: {bounds<>: [10.0, 20.0]}
-  # Below the firmware's own limit, 75 A counted at 18 V, which knows no priorities.
+  # The firmware's own limit: 75 A counted at 18 V.
   current_limit:
     type: double
     default_value: 60.0
@@ -137,23 +136,18 @@ sub_control:
       default_value: [0.3, 0.2, 0.4]
       description: "z: [max velocity, max acceleration, max jerk]"
       validation: {fixed_size<>: 3, lower_element_bounds<>: [1.0e-9]}
-    roll:
+    roll: &tilt
       type: double_array
       default_value: [0.5, 1.0, 2.0]
       description: "[max velocity, max acceleration, max jerk]"
       validation: {fixed_size<>: 3, lower_element_bounds<>: [1.0e-9]}
-    pitch:
-      type: double_array
-      default_value: [0.5, 1.0, 2.0]
-      description: "[max velocity, max acceleration, max jerk]"
-      validation: {fixed_size<>: 3, lower_element_bounds<>: [1.0e-9]}
+    pitch: *tilt
     yaw:
       type: double_array
       default_value: [0.6, 0.8, 2.0]
       description: "[max velocity, max acceleration, max jerk]"
       validation: {fixed_size<>: 3, lower_element_bounds<>: [1.0e-9]}
 
-  # https://sw.avbotz.com/thalassic/control/#safety
   safety:
     require_kill_cycle:
       type: bool

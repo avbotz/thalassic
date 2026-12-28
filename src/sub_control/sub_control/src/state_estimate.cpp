@@ -1,6 +1,5 @@
 #include "sub_control/state_estimate.hpp"
 
-#include "sub_control/arming.hpp"
 #include "sub_control/rotations.hpp"
 
 #include <tf2_eigen/tf2_eigen.hpp>
@@ -12,6 +11,7 @@ namespace sub_control {
 
 namespace {
 
+constexpr double NEVER = std::numeric_limits<double>::infinity();
 constexpr double DEPTH_FRESH = 2.0;     // [s]
 constexpr double ALTITUDE_FRESH = 1.0;  // [s]
 constexpr double GYRO_FRESH = 0.2;      // [s]
@@ -24,10 +24,10 @@ T eigen(const auto& msg) {
     return value;
 }
 
-// A zero quaternion stays zero, which would read as level at yaw 0.
+// Eigen normalizes a zero quaternion to zero.
 bool is_rotation(const Eigen::Quaterniond& normalized) { return normalized.norm() > 0.5; }
 
-double variance(double value) { return std::isfinite(value) ? value : std::numeric_limits<double>::infinity(); }
+double variance(double value) { return std::isfinite(value) ? value : NEVER; }
 
 }
 
@@ -110,8 +110,8 @@ rclcpp::Time StateEstimate::stamp_of(const std_msgs::msg::Header& header) const 
 }
 
 double StateEstimate::age(const std::optional<rclcpp::Time>& stamp) const {
-    return message_age(stamp ? std::optional(stamp->seconds()) : std::nullopt, clock_->now().seconds(),
-                       limits_.max_stamp_lead);
+    const double age = stamp ? clock_->now().seconds() - stamp->seconds() : NEVER;
+    return age < -limits_.max_stamp_lead ? NEVER : std::max(age, 0.0);
 }
 
 }
