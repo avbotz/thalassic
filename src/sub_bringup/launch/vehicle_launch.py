@@ -8,9 +8,7 @@ from launch_ros.substitutions import FindPackageShare
 from sub_bringup.launch_arguments import refuse_unknown_arguments
 from sub_description.vehicle import load_vehicle
 
-# [s] Without the board or the IMU the hull floats up. After 3 s without the board, which may hide a
-# kill and its release, sub_low says killed until the switch is pulled and released again.
-RESPAWN_DELAY = 0.5
+RESPAWN_DELAY = 0.5  # [s]
 
 
 def generate_launch_description():
@@ -42,7 +40,6 @@ def generate_launch_description():
                         "depth_frame_id": vehicle.frame("odom"),
                         "depth_child_frame_id": vehicle.frame("base_link"),
                         "depth_z_variance": vehicle.depth.z_variance,
-                        # The sensor's depth with the vehicle afloat, which the board calls zero
                         "depth_afloat": vehicle.depth.afloat,
                         "depth_sensor_position": list(vehicle.depth_position),
                     }
@@ -76,10 +73,8 @@ def generate_launch_description():
                 package="usb_cam",
                 executable="usb_cam_node_exe",
                 name="logitech_c922_driver",
-                # Publishes image_raw in its namespace
                 namespace="front_camera",
                 output="both",
-                # It ends on any error of its camera, a second's loose plug included.
                 respawn=True,
                 respawn_delay=1.0,
                 parameters=[
@@ -97,7 +92,6 @@ def generate_launch_description():
             Node(
                 package="spinnaker_camera_driver",
                 executable="camera_driver_node",
-                # Publishes ~/image_raw
                 name="down_camera",
                 output="both",
                 respawn=True,
@@ -107,7 +101,6 @@ def generate_launch_description():
                     {
                         "frame_id": down_camera.frame,
                         "frame_rate": down_camera.camera.rate,
-                        # The S: the plain Blackfly's has some of its settings elsewhere.
                         "parameter_file": FindPackageShare("spinnaker_camera_driver")
                         / "config"
                         / "blackfly_s.yaml",

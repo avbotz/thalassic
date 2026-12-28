@@ -11,7 +11,6 @@ LAYOUTS = sorted((Path(__file__).resolve().parents[1] / "foxglove").glob("*.json
 
 
 def panels(node):
-    """The panels a layout, or a tab's, places."""
     if isinstance(node, dict):
         yield from panels(node["first"])
         yield from panels(node["second"])
@@ -21,7 +20,6 @@ def panels(node):
 
 @pytest.mark.parametrize("path", LAYOUTS, ids=lambda p: p.stem)
 def test_a_layout_places_the_panels_it_configures(path):
-    """Foxglove shows an empty panel for one without the other, and says nothing."""
     layout = json.loads(path.read_text())
     config = layout["configById"]
     placed = list(panels(layout["layout"]))
@@ -34,8 +32,6 @@ def test_a_layout_places_the_panels_it_configures(path):
 
 @pytest.mark.parametrize("path", LAYOUTS, ids=lambda p: p.stem)
 def test_the_map_shows_the_vehicle_and_all_that_is_found(path):
-    """Foxglove shows a frame that a layout does not name, with a label over the vehicle, and leaves
-    out such a topic."""
     links = ElementTree.fromstring(urdf(load_vehicle("marlin_v3"))).iter("link")
     frames = {f"frame:marlin_v3/{name}" for name in ("odom", *(link.get("name") for link in links))}
     found = ("vision/props", "vision/detections", "vision/detections_down")

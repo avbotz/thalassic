@@ -1,5 +1,4 @@
-# Groups /diagnostics into /diagnostics_agg. Items are named "<node name>: <task>". One that is `expected` and was never
-# heard is reported as missing.
+# Items are "<node>: <task>". One that is `expected` is reported as missing until it is heard.
 /**:
   ros__parameters:
     path: Vehicle

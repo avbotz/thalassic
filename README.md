@@ -34,10 +34,10 @@ pixi run -e jetson up           # on the bench: in this terminal, and without a 
 What the next release of the kill switch runs, set between runs in `pixi shell -e jetson` or in a Parameters panel of Foxglove:
 
 ```bash
-ros2 param set /marlin_v3/sub_mission_restart mission competition
-ros2 param set /marlin_v3/sub_mission_restart role SEARCH                  # or SURVEY
-ros2 param set /marlin_v3/sub_mission_restart start_heading 3.1416         # the gate's bearing [rad], positive to the left; 0.0 ahead, .nan not known
-ros2 param set /marlin_v3/sub_mission_restart run_time 900.0
+ros2 param set /marlin_v3/sub_mission mission competition
+ros2 param set /marlin_v3/sub_mission role SEARCH           # or SURVEY
+ros2 param set /marlin_v3/sub_mission start_heading 3.1416  # the gate's bearing [rad], positive to the left; 0.0 ahead, .nan not known
+ros2 param set /marlin_v3/sub_mission run_time 900.0
 ros2 param set /marlin_v3/sub_vision course_map maps/2027-08-01_10-00-00.yaml
 ros2 param set /marlin_v3/recorder record true
 ```
@@ -54,6 +54,7 @@ These run on the vehicle, over SSH. A laptop looks for ROS nodes on itself only,
 | --- | --- |
 | `src/sub_bringup` | The vehicle's launch files and settings, its recorder, and the checks before a dive |
 | `src/sub_description` | What the vehicle is, and what this season's game is: every size and position the others use |
+| `src/sub_common` | How the Python nodes run, and ROS domains for their tests |
 | `src/sub_mission` | The run, as behavior trees |
 | `src/sub_control` | From "go there" to eight thrusters |
 | `src/sub_vision` | From images to where the props are |

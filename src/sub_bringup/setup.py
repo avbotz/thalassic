@@ -26,6 +26,7 @@ setup(
     entry_points={
         "console_scripts": [
             "preflight = sub_bringup.preflight:main",
+            "record_bag = sub_bringup.record_bag:main",
             "recorder = sub_bringup.recorder:main",
         ],
     },

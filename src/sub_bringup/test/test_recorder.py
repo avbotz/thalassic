@@ -1,5 +1,3 @@
-"""The recorder, with the real `ros2 bag record`."""
-
 import os
 import shutil
 import subprocess
@@ -41,7 +39,6 @@ def recorder(own_domain, folder):
 
 @pytest.fixture
 def switch(recorder):
-    """The kill switch: True kills."""
     latched = QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
     publisher = recorder.create_publisher(Bool, "kill_switch", latched)
     return lambda killed: publisher.publish(Bool(data=killed))
@@ -59,7 +56,6 @@ def spin(recorder: Recorder, until) -> None:
 
 
 def read(bag: Path) -> dict[str, list[bytes]]:
-    """Its messages by topic."""
     reader = rosbag2_py.SequentialReader()
     reader.open_uri(str(bag))
     messages: dict[str, list[bytes]] = {}
@@ -103,7 +99,6 @@ def test_each_run_is_whole_in_a_bag_of_its_own(recorder, switch, folder):
         messages = read(bag)
         found = [deserialize_message(data, Int64).data for data in messages["/count"]]
         assert found == list(range(found[0], found[-1] + 1)), "some were lost"
-        # The last one may still be on its way when the kill arrives.
         assert found[0] < count_at_release and found[-1] >= count_at_kill - 1
         assert "/secret" not in messages
         assert (bag / "released").exists() and (bag / "changes.diff").exists()
@@ -122,7 +117,6 @@ def test_it_records_only_while_it_is_told_to(recorder, folder):
 
 
 def test_a_recording_does_not_outlive_its_node(own_domain, tmp_path):
-    """It would go on without the limit on the disk's space, and beside the next one."""
     (tmp_path / "install/share").mkdir(parents=True)
     command = [sys.executable, "-m", "sub_bringup.recorder", "--ros-args", "-p", "record:=true"]
     node = subprocess.Popen(command, env=os.environ | {"PIXI_PROJECT_ROOT": str(tmp_path)})
@@ -137,11 +131,10 @@ def test_a_recording_does_not_outlive_its_node(own_domain, tmp_path):
 def test_a_recording_that_hangs_at_its_end_costs_no_later_run(
     recorder, switch, folder, monkeypatch, tmp_path
 ):
-    ros2 = tmp_path / "bin/ros2"
-    ros2.parent.mkdir()
-    ros2.write_text("#!/bin/bash\ntrap '' INT TERM\nmkdir \"$7\"\nwhile :; do sleep 0.1; done\n")
-    ros2.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{ros2.parent}:{os.environ['PATH']}")
+    record_bag = tmp_path / "record_bag"
+    record_bag.write_text('#!/bin/bash\nmkdir "$1"\nwhile :; do sleep 0.1; done\n')
+    record_bag.chmod(0o755)
+    monkeypatch.setattr(module, "RECORD_BAG", record_bag)
     monkeypatch.setattr(module, "CLOSING_TIME", 0.5)
     spin(recorder, lambda: recorder.is_recording and recorder.bag.exists())
     first, hanging = recorder.bag, recorder.process

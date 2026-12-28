@@ -1,7 +1,3 @@
-"""scripts/ and deploy/jetson/setup.sh against a checkout, a vehicle and an operating system made of
-temporary folders, with stand-ins for ssh, pixi, systemctl and the like. Only processes started from
-those folders are ever signalled."""
-
 import importlib.util
 import os
 import shutil
@@ -38,7 +34,6 @@ def fill(root: Path, files: dict[str, str]) -> Path:
 
 
 def run(*command, env=None, cwd=None, stdin=None) -> subprocess.CompletedProcess:
-    """Both outputs as one, in stdout."""
     return subprocess.run(
         [str(word) for word in command],
         env=env,
@@ -53,7 +48,6 @@ def run(*command, env=None, cwd=None, stdin=None) -> subprocess.CompletedProcess
 
 
 def test_every_script_has_help_and_refuses_nonsense(tmp_path):
-    """From any directory. scripts/setup.sh and vehicle.sh are not run but sourced."""
     # Copies, without pixi and colcon: none may build this workspace.
     root = tmp_path / "thalassic"
     for folder in ("scripts", "deploy"):
@@ -82,8 +76,6 @@ def test_every_script_has_help_and_refuses_nonsense(tmp_path):
     ],
 )
 def test_a_laptop_is_not_heard_by_the_vehicle_unasked(environment, given, found):
-    """A simulator's kill switch would start its mission. Nor may one with an old checkout, which
-    looks all over the network in domain 0."""
     feature = tomllib.loads((REPO / "pixi.toml").read_text())["feature"][environment]
     names = ("ROS_AUTOMATIC_DISCOVERY_RANGE", "ROS_DOMAIN_ID")
     values = [feature["activation"]["env"][name] for name in names]
@@ -92,8 +84,6 @@ def test_a_laptop_is_not_heard_by_the_vehicle_unasked(environment, given, found)
     printed = run("bash", "-c", "\n".join(f'echo "{value}"' for value in values), env=env).stdout
     assert tuple(printed.split("\n")[:-1]) == found
 
-
-# scripts/stack.sh
 
 # Notes its arguments, and ends its nodes at SIGINT, like the real one.
 ROS2 = """#!/usr/bin/env python3
@@ -119,8 +109,6 @@ STUBBORN = "#!/bin/bash\ntrap '' INT TERM\nwhile :; do sleep 0.1; done\n"
 
 
 class Checkout:
-    """The scripts in a folder of their own, and processes that look like its stack's."""
-
     def __init__(self, root: Path):
         self.root = root
         shutil.copytree(REPO / "scripts", root / "scripts")
@@ -139,8 +127,7 @@ class Checkout:
             "PATH": f"{bin}:{environment / 'bin'}:{os.environ['PATH']}",
             "HOME": str(root),
             "CHECKOUT": str(root),
-            "TEGRA_RELEASE": str(root / "none"),  # a laptop, also where these run on the vehicle
-            # As in a pixi task
+            "TEGRA_RELEASE": str(root / "none"),
             "PIXI_PROJECT_ROOT": str(root),
             "PIXI_ENVIRONMENT_NAME": "default",
             "CONDA_PREFIX": str(environment),
@@ -156,7 +143,6 @@ class Checkout:
         return run(self.root / "scripts/stack.sh", *words, env=self.env)
 
     def launch(self) -> str:
-        """What `stack.sh run` launches, interrupted as systemd does it."""
         running = self.start(self.root / "scripts/stack.sh", "run")
         wait_until(lambda: len(self.processes()) == 3)
         running.send_signal(signal.SIGINT)
@@ -209,7 +195,6 @@ def test_the_stack_is_launched_with_what_was_saved(checkout):
 
 
 def test_the_bench_takes_no_saved_mission():
-    """Hands are near the propellers there. Nor does it start beside another stack."""
     tasks = tomllib.loads((REPO / "pixi.toml").read_text())["feature"]["jetson"]["tasks"]
     guard, launch = tasks["up"]["cmd"].split(" && ")
     assert guard == "scripts/stack.sh idle"
@@ -227,22 +212,19 @@ def test_half_a_deploy_does_not_start(checkout):
 
 
 def test_the_vehicles_stack_runs_in_its_own_environment(checkout):
-    """Not in the one that `pixi run start` has there: on another ROS domain nobody would hear it."""
-    checkout.env["TEGRA_RELEASE"] = str(checkout.root / "deploy")  # any file
+    checkout.env["TEGRA_RELEASE"] = str(checkout.root / "deploy")
     refused = checkout.stack("run")
     assert refused.returncode == 2 and "Say: pixi run -e jetson start\n" in refused.stdout
     assert not (checkout.root / "launched").exists()
 
 
 def test_what_a_crashed_launch_left_is_named(checkout, tmp_path):
-    """And nothing is started beside it: two controllers would drive the same thrusters."""
     tasks = tomllib.loads((REPO / "pixi.toml").read_text())["feature"]["jetson"]["tasks"]
     assert tasks["restart"]["depends-on"] == ["stop", "start"]
 
     def task(name: str) -> subprocess.CompletedProcess:
         return run("bash", "-c", tasks[name]["cmd"], env=checkout.env, cwd=checkout.root)
 
-    # A tool that somebody has open is not a stack.
     program(checkout.ros2, NODE)
     checkout.start(checkout.ros2, "topic", "echo", "/x")
     assert task("start").returncode == 0 and task("stop").returncode == 0
@@ -254,15 +236,14 @@ def test_what_a_crashed_launch_left_is_named(checkout, tmp_path):
     done = (checkout.root / "systemctl").read_text()
     assert done == "start thalassic\nstop thalassic\nstop thalassic\n"
     assert alive(orphan)
-    # ~/thalassic may lead to another disk; processes are known by the path they were started from.
     link = tmp_path / "link"
     link.symlink_to(checkout.root)
-    checkout.env["THALASSIC_ROOT"] = str(link)  # as deploy.sh names it
+    checkout.env["THALASSIC_ROOT"] = str(link)
     assert str(checkout.node) in checkout.stack("idle").stdout
 
 
 def test_reset_ends_this_checkouts_stack_and_nothing_else(checkout, tmp_path):
-    other = Checkout(tmp_path / "thalassic2")  # begins with the same path
+    other = Checkout(tmp_path / "thalassic2")
     try:
         stubborn = program(checkout.root / "install/lib/sub_vision/sub_vision", STUBBORN)
         launch = checkout.start(checkout.ros2, "launch", "sub_sim", "sim_launch.py")
@@ -289,15 +270,12 @@ def test_reset_ends_this_checkouts_stack_and_nothing_else(checkout, tmp_path):
             process.wait(timeout=5)
         assert all(alive(process) for process in others)
         assert len(other.processes()) == 4
-        # On the vehicle systemd would start it again.
-        checkout.env["TEGRA_RELEASE"] = str(checkout.root / "deploy")  # any file
-        assert checkout.stack("reset").returncode == 0  # with nothing to do
+        checkout.env["TEGRA_RELEASE"] = str(checkout.root / "deploy")
+        assert checkout.stack("reset").returncode == 0
         assert (checkout.root / "systemctl").read_text() == "stop thalassic\n"
     finally:
         other.close()
 
-
-# scripts/deploy.sh and bags.py fetch: an ssh that runs the command in another home
 
 SSH = """#!/bin/bash
 while [[ $1 == -* ]]; do
@@ -332,14 +310,14 @@ exec /usr/bin/rsync "$@"
 
 def git(folder: Path, *words) -> str:
     identity = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always")
-    done = run("git", *identity, *words, cwd=folder)
+    # Whoever runs this may sign their commits, or have hooks
+    env = os.environ | {"GIT_CONFIG_GLOBAL": os.devnull}
+    done = run("git", *identity, *words, cwd=folder, env=env)
     assert done.returncode == 0, done.stdout
     return done.stdout.strip()
 
 
 class Laptop:
-    """A checkout with a submodule and a model, and a vehicle that has an older one."""
-
     def __init__(self, tmp_path: Path):
         library = fill(tmp_path / "dvl", {"driver.cpp": "dvl\n", ".gitignore": "ignored\n"})
         git(library, "init", "-q")
@@ -347,7 +325,7 @@ class Laptop:
         git(library, "commit", "-qm", "dvl")
         self.root = tmp_path / "laptop"
         shutil.copytree(REPO / "scripts", self.root / "scripts")
-        sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"  # of "test"
+        sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
         fill(
             self.root,
             {
@@ -386,7 +364,6 @@ class Laptop:
             "THALASSIC_VEHICLE": "avbotz@vehicle",
             "TEGRA_RELEASE": str(tegra),
         }
-        # The next version: a change, a new file, one less, a change in the submodule, and rubbish
         fill(
             self.root,
             {"src/a.cpp": "two\n", "src/dvl/driver.cpp": "dvl two\n", "src/dvl/ignored": ""},
@@ -402,13 +379,11 @@ class Laptop:
         return path.read_text() if path.exists() else None
 
     def on_vehicle(self, *command) -> subprocess.CompletedProcess:
-        """As somebody logged in there."""
         env = self.env | {"HOME": str(self.home), "CHECKOUT": str(self.vehicle)}
         env["PATH"] = f"{self.home / 'bin'}:{env['PATH']}"
         return run(*command, env=env, cwd=self.vehicle)
 
     def saved_there(self, name: str) -> list[str]:
-        """What was replaced there and kept, oldest first."""
         kept = sorted((self.home / "thalassic.edited").glob(f"*/{name}"))
         return [path.read_text() for path in kept]
 
@@ -420,7 +395,7 @@ def laptop(tmp_path):
 
 @needs_rsync
 def test_deploy_copies_and_builds(laptop):
-    assert laptop.deploy("avbotz@vehicle", "--rollback").returncode == 2  # as it once was
+    assert laptop.deploy("avbotz@vehicle", "--rollback").returncode == 2
     assert laptop.there("src/a.cpp") == "one\n"
     deployed = laptop.deploy()
     assert deployed.returncode == 0, deployed.stdout
@@ -447,9 +422,8 @@ def test_the_bags_know_what_was_deployed(laptop):
 
     fill(laptop.root, {"src/a.cpp": "three\n", "maps/yesterday.yaml": "props: {}\n"})
     assert laptop.deploy().returncode == 0
-    assert version.describe(laptop.vehicle) != deployed  # though of the same commit
+    assert version.describe(laptop.vehicle) != deployed
     assert "yesterday" not in version.changes(laptop.vehicle)
-    # Somebody checks out something else there.
     git(laptop.vehicle, "commit", "-q", "--allow-empty", "-m", "at the pool")
     head = git(laptop.vehicle, "describe", "--always", "--dirty")
     assert version.describe(laptop.vehicle) == head
@@ -483,7 +457,6 @@ def test_the_tether_is_pulled_while_deploying(laptop):
 @needs_rsync
 @pytest.mark.parametrize("name", ["install/lib/sub_low/sub_low", ".pixi/envs/jetson/bin/ros2"])
 def test_deploy_refuses_under_a_running_stack(laptop, name):
-    """Also one that has not started a node yet."""
     running = subprocess.Popen([program(laptop.vehicle / name, NODE), "launch", "sub_bringup"])
     try:
         refused = laptop.deploy()
@@ -535,7 +508,6 @@ def test_another_lock_file_needs_its_packages(laptop):
     refused = laptop.deploy()
     assert refused.returncode == 1 and "--pack" in refused.stdout
     assert laptop.there("pixi.lock") == "onnxruntime-1" and laptop.there("src/a.cpp") == "one\n"
-    # At home, where there is internet
     offline = laptop.pixi.read_text()
     program(
         laptop.pixi,
@@ -551,7 +523,7 @@ def test_another_lock_file_needs_its_packages(laptop):
 
 @needs_rsync
 def test_sync_mission_loses_nothing(laptop):
-    program(Path(laptop.env["VEHICLE_HOME"]).parent / "bin/colcon", "#!/bin/bash\n")  # tests pass
+    program(Path(laptop.env["VEHICLE_HOME"]).parent / "bin/colcon", "#!/bin/bash\n")
     trees = "src/sub_mission/sub_mission/resources/trees"
     fill(laptop.root, {f"{trees}/gate.xml": "one", f"{trees}/old.xml": "old"})
     fill(
@@ -571,22 +543,17 @@ def test_sync_mission_loses_nothing(laptop):
     assert laptop.there(f"{trees}/gate.xml") == "two" and not laptop.there(f"{trees}/old.xml")
     assert laptop.saved_there(f"{trees}/gate.xml") == ["tuned at the pool"]
     assert laptop.saved_there(f"{trees}/old.xml") == ["old"]
-    # The bags say so.
     changes = laptop.there("install/deployed/changes.diff")
     assert "+one" in changes and "+two" in changes.partition("sync-mission brought")[2]
 
 
 def test_a_clean_build_at_the_pool(tmp_path):
-    """There is no internet to get the camera's SDK again."""
     made = ("build/spinnaker_camera_driver/sdk", "build/sub_low/a.o", "install/lib/x", "log/y")
     fill(tmp_path, dict.fromkeys((*made, "install/deployed/version"), ""))
     tasks = tomllib.loads((REPO / "pixi.toml").read_text())["feature"]["jetson"]["tasks"]
     assert run("bash", "-c", tasks["clean"]["cmd"], cwd=tmp_path).returncode == 0
     assert [name for name in made if (tmp_path / name).exists()] == [made[0]]
     assert (tmp_path / "install/deployed/version").exists()
-
-
-# scripts/bags.py
 
 
 def test_the_list_says_which_bags_are_not_finished(tmp_path, capsys):
@@ -616,7 +583,7 @@ def test_fetch_copies_the_last_finished_run(tmp_path, monkeypatch, capfd):
         fill(there / name, {"x_0.mcap": name * 100, "changes.diff": "+x", "metadata.yaml": name})
         os.utime(there / name / "metadata.yaml", (1e9 - age, 1e9 - age))
     fill(there, {"now/released": "", "last/released": "", "older/released": ""})
-    fill(here / "last", {"x_0.mcap": "last" * 50})  # what a broken copy left
+    fill(here / "last", {"x_0.mcap": "last" * 50})
     assert fetch() == 0
     assert [path.name for path in here.iterdir()] == ["last"]
     assert run("diff", "-r", there / "last", here / "last").stdout == ""
@@ -626,12 +593,12 @@ def test_fetch_copies_the_last_finished_run(tmp_path, monkeypatch, capfd):
 
 def test_prune_only_deletes_bags(tmp_path):
     fill(tmp_path, {"bag/x_0.mcap": "x", "bag/metadata.yaml": "", "photos/dive.png": "png"})
-    unreadable = tmp_path / "lost+found"  # root's, on a disk of its own
+    unreadable = tmp_path / "lost+found"
     unreadable.mkdir(mode=0)
     assert bags.main(["--dir", str(tmp_path), "prune", "photos", "--yes"]) == 2
     assert bags.main(["--dir", str(tmp_path), "prune", "--keep", "0", "--yes"]) == 0
     assert not (tmp_path / "bag").exists() and (tmp_path / "photos/dive.png").exists()
-    unreadable.chmod(0o700)  # or pytest cannot delete it
+    unreadable.chmod(0o700)
 
 
 def test_prune_never_deletes_unasked(tmp_path, monkeypatch, capsys):
@@ -646,13 +613,12 @@ def test_prune_never_deletes_unasked(tmp_path, monkeypatch, capsys):
         return bags.main(["--dir", str(tmp_path), "prune", *words])
 
     assert prune() == 2 and prune("bag9") == 2 and len(names()) == 4
-    assert prune("--keep", "2") == 1 and len(names()) == 4  # nobody there to answer
+    assert prune("--keep", "2") == 1 and len(names()) == 4
     monkeypatch.setattr("sys.stdin", type("Terminal", (), {"isatty": lambda _: True})())
     monkeypatch.setattr("builtins.input", lambda _: "y")
     assert prune("--keep", "2") == 1 and len(names()) == 4
     monkeypatch.setattr("builtins.input", lambda _: "yes")
     assert prune("--keep", "2") == 0 and names() == ["bag2", "bag3"]
-    # One that was just finished may go, one that is being written may not.
     for name in ("bag2", "bag3"):
         os.utime(tmp_path / name / "x_0.mcap")
     fill(tmp_path / "bag3", {"metadata.yaml": ""})
@@ -661,8 +627,6 @@ def test_prune_never_deletes_unasked(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit):
         prune("--keep", "-1")
 
-
-# deploy/jetson/setup.sh
 
 LOG = '#!/bin/bash\necho "$(basename "$0") $*" >>"$SETUP_ROOT/log"\n'
 FAKES = {
@@ -682,7 +646,6 @@ FAKES = {
 
 @pytest.fixture
 def jetson(tmp_path):
-    """A root file system as Ubuntu on a Jetson has it, and a checkout on it."""
     root, home = tmp_path / "root", tmp_path / "home/thalassic"
     shutil.copytree(REPO / "deploy", home / "deploy")
     shutil.copytree(REPO / "scripts", home / "scripts")
@@ -715,7 +678,7 @@ def test_setup_configures_the_vehicles_user_and_can_run_again(jetson):
     for _ in range(2):
         done = run(home / "deploy/jetson/setup.sh", env=env)
         assert done.returncode == 0, done.stdout
-        assert "not there: /dev/front_camera" in done.stdout  # and only that
+        assert "not there: /dev/front_camera" in done.stdout
         assert "makestep" not in (root / "etc/chrony/chrony.conf").read_text().splitlines()[2][:8]
     log = (root / "log").read_text()
     assert "usermod -aG dialout marlin" in log and "render" not in log.replace(
@@ -723,7 +686,7 @@ def test_setup_configures_the_vehicles_user_and_can_run_again(jetson):
     )
     assert log.count("apt-get install -y chrony v4l-utils lsb-release") == 1
     assert "enable thalassic.service" not in log
-    assert log.index("apt-get install") < log.index("udevadm trigger")  # whose rule runs v4l2-ctl
+    assert log.index("apt-get install") < log.index("udevadm trigger")
 
     unit = (root / "etc/systemd/system/thalassic.service").read_text()
     assert "\nUser=marlin\n" in unit and f"\nExecStart={home}/scripts/stack.sh run\n" in unit
@@ -738,7 +701,6 @@ def test_setup_configures_the_vehicles_user_and_can_run_again(jetson):
 
 
 def test_an_edited_udev_rule_takes_effect(jetson, tmp_path):
-    """The crew measures the front camera's focus in the water, and writes it where the file says."""
     root, home, env = jetson
     program(tmp_path / "bin/sudo", '#!/bin/bash\nexec "$@"\n')
     camera = "99-logitech-front-camera.rules"
@@ -803,11 +765,8 @@ esac
 @pytest.mark.parametrize(
     "ahead, route, server, said, steps",
     [
-        # At home, or at a pool with a router: the clock is right before the stack starts.
         (-60, "default via 192.168.5.1 dev end0\n", "192.168.5.1", "set to 192.168.5.1's", 1),
-        # The router is not on the internet: chrony must not step it later either.
         (-60, "default via 192.168.5.1 dev end0\n", "", "no time server answered", 0),
-        # The tether is out, and the clock went back at the power cut.
         (86400, "", "", "set to when it last ran", 0),
         (-60, "", "", "no router: it stays", 0),
     ],
@@ -824,5 +783,4 @@ def test_the_clock_is_set_once_at_boot(tmp_path, ahead, route, server, said, ste
     assert boot.returncode == 0 and said in boot.stdout, boot.stdout
     calls = (tmp_path / "said").read_text()
     assert calls.count("makestep") == steps
-    # Never back: only to a later time than it has.
     assert (f"date -s @{saved}" in calls) == (ahead > 0)

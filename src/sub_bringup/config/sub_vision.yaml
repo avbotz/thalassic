@@ -1,8 +1,6 @@
 /**:
   ros__parameters:
-    model_dir: "weights"  # like maps_dir, relative to the workspace root
-    maps_dir: "maps"  # where vision/save_map and the end of each run write what was seen
-    # Until the vehicle went through a gate, only one so near its release [m] is ours: others are the next course's. For the first
-    # ten seconds it has to be about where the crew said, and then anywhere. With a course map that has the gate, one near where
-    # that says, and then one as far from the release, 2 m more or less
-    gate_within: 7.0
+    # From the workspace's root
+    model_dir: "weights"
+    maps_dir: "maps"
+    gate_within: 7.0  # [m] from the release: farther gates are the next course's

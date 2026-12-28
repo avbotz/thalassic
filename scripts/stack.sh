@@ -19,13 +19,13 @@ EOF
 # pwd -P: command lines have the real path, also if ~/thalassic is a link to another disk.
 ROOT="$(cd "${THALASSIC_ROOT:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd -P)"
 LAUNCH_ARGUMENTS="$HOME/.config/thalassic/launch_arguments"
-UNFINISHED="$ROOT/install/deployed/unfinished" # there while deploy.sh copies and builds
+UNFINISHED="$ROOT/install/deployed/unfinished"
 
-# This checkout's processes, as a regular expression for the command lines that pgrep --full sees
+# For the command lines that pgrep --full sees
 INTERPRETER="([^ ]+ )?" # python, before the path of a script
 OUR_NODES="$ROOT/install/lib/"
-OTHER_NODES="$ROOT/[.]pixi/envs/[^ ]+ --ros-args" # of ROS's own packages
-LAUNCHES="$ROOT/[.]pixi/envs/[^ ]+/bin/ros2 (launch|bag record) "
+OTHER_NODES="$ROOT/[.]pixi/envs/[^ ]+ --ros-args"
+LAUNCHES="$ROOT/[.]pixi/envs/[^ ]+/bin/ros2 launch "
 PROCESSES="^$INTERPRETER($OUR_NODES|$OTHER_NODES|$LAUNCHES)"
 
 environment=default pixi_run="pixi run"
@@ -46,13 +46,12 @@ idle() {
     die "these still run on $(uname -n). To end them: Ctrl-C, pixi run -e jetson stop, or $pixi_run reset"
 }
 
-activate() { # the pixi environment
+activate() {
   if [ "${PIXI_PROJECT_ROOT:-}" = "$ROOT" ]; then
-    return # a pixi task or a pixi shell has done it
+    return
   fi
   local pixi hook
   pixi=$(PATH="$PATH:$HOME/.pixi/bin" command -v pixi) || die "no pixi: scripts/install.sh installs it"
-  # As it is: neither the lock file nor the network is looked at.
   hook=$(cd "$ROOT" && "$pixi" shell-hook --as-is --shell bash --environment "$environment")
   set +eu # ROS's own scripts are not written for it
   eval "$hook"
@@ -73,15 +72,12 @@ await_address() {
 }
 
 run() {
-  # Half of one version with half of another may do anything.
   [ ! -e "$UNFINISHED" ] || die "a deploy was cut off here ($UNFINISHED). Deploy again"
-  # On the vehicle without -e jetson: no GPU, and a ROS domain where nobody looks for it.
   [ "${PIXI_ENVIRONMENT_NAME:-$environment}" = "$environment" ] ||
     die "this is the laptops' environment. Say: $pixi_run start"
   [ "$environment" != jetson ] || await_address
   activate
   local arguments
-  # Without comments, blank lines and the blanks around the others
   mapfile -t arguments < <(sed -E '/^\s*(#|$)/d; s/^\s+|\s+$//g' "$LAUNCH_ARGUMENTS" 2>/dev/null)
   echo "stack: ${arguments[*]}"
   cd "$ROOT"
@@ -94,13 +90,13 @@ reset() {
   [ "$environment" != jetson ] || systemctl stop thalassic || true
   local signal
   for signal in INT TERM KILL; do
-    pkill --signal "$signal" --full "$PROCESSES" || break # none is left
+    pkill --signal "$signal" --full "$PROCESSES" || break
     sleep 4
   done
   activate
   ros2 daemon stop || true # it would go on listing the dead nodes
   fastdds shm clean || true
-  idle # exits if some are left
+  idle
   echo "nothing of this checkout's stacks runs"
 }
 

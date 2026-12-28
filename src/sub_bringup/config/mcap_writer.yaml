@@ -1,5 +1,4 @@
-# The zstd_fast preset, but at zstd level 1 instead of -5.
-# See https://sw.avbotz.com/thalassic/recording.
+# The zstd_fast preset, but at zstd level 1 instead of -5: https://sw.avbotz.com/thalassic/recording
 compression: Zstd
 compressionLevel: Default
 noChunkCRC: true

@@ -1,5 +1,3 @@
-"""preflight, against a pretend stack and a pretend Jetson."""
-
 import math
 import shutil
 import threading
@@ -18,15 +16,13 @@ OK, WARN, ERROR = DiagnosticStatus.OK, DiagnosticStatus.WARN, DiagnosticStatus.E
 STALE = DiagnosticStatus.STALE
 BOARD = "/Vehicle/Drivers/sub_low: board"
 WELL = {
-    "/Vehicle": (ERROR, "Error"),  # A group: what is wrong in it is said by its items
+    "/Vehicle": (ERROR, "Error"),
     BOARD: (OK, "killed"),
     "/Vehicle/Control/sub_control: arming": (OK, "killed"),
 }
 
 
 class Stack:
-    """Its diagnostics, its next run, and how many of each of its nodes there are."""
-
     def __init__(self):
         self.diagnostics = dict(WELL)
         self.run = MissionStatus(mission="competition", role="SEARCH", start_heading=math.pi)
@@ -67,7 +63,6 @@ def stack(own_domain) -> Stack:
 
 @pytest.fixture
 def jetson(tmp_path, monkeypatch) -> dict[str, str]:
-    """Its files by path, for a test to change before check() writes them."""
     files = {
         "var/lib/nvpmodel/status": "pmode:0000 fmode:quiet",
         "sys/class/thermal/thermal_zone0/type": "cpu-thermal\n",
@@ -81,7 +76,6 @@ def jetson(tmp_path, monkeypatch) -> dict[str, str]:
 
 @pytest.fixture
 def check(stack, jetson, tmp_path, monkeypatch, capsys):
-    """Its exit status, and what it prints."""
 
     def check() -> tuple[int, str]:
         for name, text in jetson.items():
@@ -125,7 +119,7 @@ def test_what_the_nodes_report_comes_with_what_to_do_and_the_worst_last(stack, c
 @pytest.mark.parametrize(
     "run, status, message",
     [
-        (None, 1, "FAIL next run: sub_mission_restart is silent\n     -> pixi run -e jetson logs"),
+        (None, 1, "FAIL next run: sub_mission is silent\n     -> pixi run -e jetson logs"),
         (MissionStatus(), 1, "FAIL next run: none: a release does nothing\n     -> ros2 param set"),
         (
             MissionStatus(mission="gate", role="SURVEY", start_heading=math.nan),

@@ -1,22 +1,15 @@
-# Water Linked DVL-A50: https://docs.waterlinked.com/dvl/dvl-json-protocol/
-# Its frame is in sub_description's vehicle.yaml.
+# https://docs.waterlinked.com/dvl/dvl-json-protocol/
 /**:
   ros__parameters:
-    # Set these two for each pool.
-    # Sets the speed of sound: every distance is off by 0.2% for each degree this is [°C].
-    water_temperature: 26.0
-    # Modes 0 and 1: bottom lock from 0.05 to 3 m of altitude, at 10 Hz or more, without searching for a deeper one.
-    # Anywhere deeper use "auto": this leaves the DVL blind above 3 m.
-    range_mode: "0<=1"
+    # For each pool
+    water_temperature: 26.0  # [°C]: distances are off by 0.2% for each degree
+    range_mode: "0<=1"  # up to 3 m of altitude at 10 Hz or more; "auto" for a deeper pool
 
     ip_address: "192.168.5.250"
     port: 16171
-    timeout: 5  # s, for the response to a command
-    # The Jetson, for the times in the DVL's own logs: the driver stamps by the Jetson's clock.
-    ntp_address: "192.168.5.245"
+    timeout: 5  # s
+    ntp_address: "192.168.5.245"  # the Jetson
     mounting_rotation_offset: 0  # degrees, about z
-    # While killed and out of the water the driver turns them off, but for a test every 12 s.
-    acoustic_enabled: true
-    dark_mode_enabled: false  # true turns the LED off
-    # Periodically search for a shorter bottom lock.
+    acoustic_enabled: true  # but while killed out of the water
+    dark_mode_enabled: false
     periodic_cycling_enabled: true

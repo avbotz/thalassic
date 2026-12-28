@@ -1,7 +1,4 @@
-"""What the vehicle and the simulator both run. vehicle_launch.py and sub_sim's sim_launch.py include
-it after they have pushed the vehicle's namespace. Where they declare one of its arguments first,
-their default counts. sim_launch.py also sets vision, vision_device, capabilities and bag_exclude,
-which here have the vehicle's as defaults."""
+"""An argument that the including file declares first keeps that file's default."""
 
 import signal
 
@@ -23,17 +20,15 @@ from sub_description.game import load_game
 from sub_description.urdf import urdf
 from sub_description.vehicle import load_vehicle
 
-# [s] Without the EKF or sub_control the hull floats up: from 1 m deep, out of the run in about 5 s.
-RESPAWN_DELAY = 0.5
-# [m] The least from base_link to the pool's floor. The hull reaches 0.21 m below base_link.
-FLOOR_CLEARANCE = 0.4
-# For what can wait when the processors are busy: the estimate and the controller cannot.
+RESPAWN_DELAY = 0.5  # [s]
+FLOOR_CLEARANCE = 0.4  # [m]
 LOW_PRIORITY = "nice -n 5"
 
 
 def disable_keyboard_interrupt(context: LaunchContext) -> None:
-    """launch hears of them by itself. Python's KeyboardInterrupt on top can cut its shutdown short, and
-    then it hangs: https://github.com/ros2/launch/issues/1078"""
+    """A KeyboardInterrupt can hang launch's own shutdown:
+    https://github.com/ros2/launch/issues/1078
+    """
     signal.signal(signal.SIGINT, lambda *_: None)
 
 
@@ -113,7 +108,6 @@ def generate_launch_description():
                 executable="ekf_node",
                 name="ekf_filter_node",
                 output="both",
-                # It comes back at the origin, which sub_control notices and announces (control/pose_reset).
                 respawn=True,
                 respawn_delay=RESPAWN_DELAY,
                 parameters=[
@@ -125,7 +119,6 @@ def generate_launch_description():
                         "base_link_frame": vehicle.frame("base_link"),
                     },
                 ],
-                # What it expects of x and y between DVL velocities
                 remappings=[("cmd_vel", "control/expected_velocity")],
                 # INFO logs every set_pose request in full
                 ros_arguments=["--log-level", "warn"],
@@ -135,11 +128,10 @@ def generate_launch_description():
                 executable="sub_control",
                 name="sub_control",
                 output="both",
-                # Takes the run up again if it is back within safety.resume_after_crash.
                 respawn=True,
                 respawn_delay=RESPAWN_DELAY,
                 parameters=[
-                    # The vehicle's own first: the simulator's profile has other values for some of it.
+                    # Before the gains: the simulator's profile has other values for some of it.
                     config / "control" / "vehicle.yaml",
                     config / "control" / LaunchConfiguration("gains"),
                     vehicle.thruster_layout(),
@@ -159,10 +151,8 @@ def generate_launch_description():
                 parameters=[
                     config / "sub_vision.yaml",
                     {
-                        # With gpu, a network that runs on the CPU is an error on /diagnostics.
                         "device": LaunchConfiguration("vision_device", default="gpu"),
                         "course_map": LaunchConfiguration("course_map"),
-                        # What a camera without a calibration is taken to see [deg]
                         **{
                             f"{name}.horizontal_fov": vehicle.devices[name].camera.horizontal_fov
                             for name in ("front_camera", "down_camera")
@@ -170,14 +160,13 @@ def generate_launch_description():
                     },
                 ],
             ),
-            # Starts the mission's own process at each release
             Node(
                 package="sub_mission",
-                executable="restart",
-                name="sub_mission_restart",
+                executable="mission",
+                name="sub_mission",
                 output="both",
                 respawn=True,
-                respawn_delay=1.0,
+                respawn_delay=RESPAWN_DELAY,
                 parameters=[
                     {
                         "mission": LaunchConfiguration("mission"),
@@ -189,12 +178,12 @@ def generate_launch_description():
                         "run_time": ParameterValue(
                             LaunchConfiguration("run_time"), value_type=float
                         ),
-                        # launch refuses an empty list.
+                        # A parameter file cannot have an empty list.
                         "capabilities": LaunchConfiguration(
                             "capabilities", default=str([*vehicle.capabilities] or [""])
                         ),
-                        "floor": FLOOR_CLEARANCE - game.pool_depth,  # [m] base_link's lowest z
-                        # "<prop> <left> <radius> [<top>]", as Game.obstacles has them
+                        "floor": FLOOR_CLEARANCE - game.pool_depth,  # [m]
+                        # "<prop> <left> <radius> [<top>]"
                         "obstacles": [
                             " ".join(map(str, (prop, *place)))
                             for prop, places in game.obstacles.items()
@@ -217,8 +206,8 @@ def generate_launch_description():
                 parameters=[
                     {
                         "record": LaunchConfiguration("record"),
-                        # Keeps the front camera as JPEG, and the down camera raw: JPEG would lose the
-                        # colour of its Bayer images.
+                        # Not the down camera's JPEG, which would lose the colour of its Bayer
+                        # images.
                         "exclude_regex": LaunchConfiguration(
                             "bag_exclude",
                             default="/(compressedDepth|theora|zstd|front_camera/image_raw|down_camera/image_raw/compressed)$",
@@ -246,11 +235,7 @@ def generate_launch_description():
                 respawn=True,
                 respawn_delay=1.0,
                 prefix=LOW_PRIORITY,
-                parameters=[
-                    # The default threads take 11% of a core while idle.
-                    {"port": LaunchConfiguration("foxglove_port"), "num_threads": 2}
-                ],
-                # Defaults to a thread per core.
+                parameters=[{"port": LaunchConfiguration("foxglove_port"), "num_threads": 2}],
                 additional_env={"TOKIO_WORKER_THREADS": "2"},
             ),
         ]

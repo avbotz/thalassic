@@ -29,12 +29,11 @@ OK, WARN = DiagnosticStatus.OK, DiagnosticStatus.WARN
 ERROR, STALE = DiagnosticStatus.ERROR, DiagnosticStatus.STALE
 LABELS = {OK: "ok", WARN: "WARN", ERROR: "FAIL", STALE: "FAIL"}
 
-DISCOVERY = 2.0  # [s] for DDS to find the nodes
-TIMEOUT = 3.0  # [s] for a message
-MIN_FREE_DISK = 20e9  # [bytes] what the bags of a time slot take
-MAX_TEMPERATURE = 85.0  # [C] the Jetson slows down at 99
+DISCOVERY = 2.0  # [s]
+TIMEOUT = 3.0  # [s]
+MIN_FREE_DISK = 20e9  # [bytes]
+MAX_TEMPERATURE = 85.0  # [C], the Jetson slows down at 99
 
-# What to do about an error, by a part of the item's name
 HINTS = {
     "sub_low": "is the thruster board on? ls -l /dev/maritime",
     "naviguider_imu_driver": "plug the NaviGuider in again: ls -l /dev/naviguider_imu",
@@ -42,7 +41,7 @@ HINTS = {
     "front_camera": "plug it in again: ls -l /dev/front_camera",
     "down_camera": "is its network cable in? ping 192.168.5.249",
     "nodes": "end every stack, then start one: pixi run -e jetson reset",
-    "next run": f"ros2 param set /{DEFAULT_VEHICLE}/sub_mission_restart mission competition",
+    "next run": f"ros2 param set /{DEFAULT_VEHICLE}/sub_mission mission competition",
     "disk": "pixi run -e jetson bags prune --keep 5",
     "temperature": "let it cool, or put it into the water",
 }
@@ -53,10 +52,9 @@ def reported_items(node: Node) -> list[DiagnosticStatus]:
     _, report = wait_for_message(DiagnosticArray, node, "/diagnostics_agg", time_to_wait=TIMEOUT)
     if report is None:
         return [DiagnosticStatus(level=ERROR, name="stack", message="nothing on /diagnostics_agg")]
-    # "<node>: <task>"; the others are the groups that these are in.
     items = [status for status in report.status if ": " in status.name]
     for item in items:
-        if item.level == STALE:  # whose message is its last one
+        if item.level == STALE:
             item.message = "silent: its node died, or has not started"
     return items
 
@@ -67,7 +65,7 @@ def next_run(node: Node) -> DiagnosticStatus:
         MissionStatus, node, "mission/status", qos_profile=latched, time_to_wait=TIMEOUT
     )
     if run is None:
-        level, message = STALE, "sub_mission_restart is silent"
+        level, message = STALE, "sub_mission is silent"
     elif not run.mission:
         level, message = ERROR, "none: a release does nothing"
     elif math.isnan(run.start_heading):
@@ -119,7 +117,6 @@ def hint(status: DiagnosticStatus) -> str:
 
 
 def print_report(report: list[DiagnosticStatus]) -> None:
-    """The worst last, nearest to the prompt."""
     for status in sorted(report, key=lambda status: status.level):
         print(f"{LABELS[status.level]:<5}{status.name.removeprefix('/Vehicle/')}: {status.message}")
         if to_do := hint(status):
