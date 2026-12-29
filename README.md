@@ -21,6 +21,7 @@ pixi shell                  # interactive shell with ROS 2 + workspace
 pixi run up -- mission:=competition course:=M1 coin_flip:=heads   # watch it
 pixi run up -- headless:=true mission:=competition                # without a GPU or a window
 pixi run up -- mission:=competition course:=random                # another layout every time; R7 is always the same one
+pixi run up -- rendering_quality:=ultra                           # traces the light: for pictures, too slow to fly
 ros2 run sub_sim score --courses D1,M1 --seeds 3                  # in a pixi shell: what to expect of a pool day, as a table
 ```
 

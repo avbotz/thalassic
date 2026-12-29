@@ -124,7 +124,10 @@ ARGUMENTS = [
         description="Add sim/segment, which labels the front camera's pixels with their objects",
     ),
     DeclareLaunchArgument(
-        "rendering_quality", default_value="medium", choices=["low", "medium", "high"]
+        "rendering_quality",
+        default_value="medium",
+        choices=["low", "medium", "high", "ultra"],
+        description="ultra traces the light: far slower, for pictures and not for driving",
     ),
     DeclareLaunchArgument("window_width", default_value="1280"),
     DeclareLaunchArgument("window_height", default_value="720"),
@@ -180,10 +183,10 @@ def sub_low() -> Node:
         parameters=[
             {
                 "robot": vehicle.name,
-                "depth_frame_id": vehicle.frame("odom"),
-                "depth_child_frame_id": vehicle.frame("base_link"),
                 "torpedoes_open": list(vehicle.servos["torpedoes"].open),
                 "droppers_open": list(vehicle.servos["droppers"].open),
+                "depth_frame_id": vehicle.frame("odom"),
+                "depth_child_frame_id": vehicle.frame("base_link"),
                 "depth_z_variance": vehicle.depth.z_variance,
                 "depth_sensor_position": list(vehicle.depth_position),
             }
