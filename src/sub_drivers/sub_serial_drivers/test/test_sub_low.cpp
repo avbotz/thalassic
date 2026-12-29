@@ -407,6 +407,30 @@ TEST_F(SubLowTest, DepthIsFromTheSurfaceWhereverTheBoardHasItsZero) {
     EXPECT_NEAR(height(RELEASED, {0.0}), 0.0, 1e-6);
 }
 
+// Whoever hears of a release goes by the depth.
+TEST_F(SubLowTest, TheDepthIsSaidBeforeTheReleaseThatCameWithIt) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    Inbox<std::int64_t> depths_sent;    // [ns]
+    Inbox<std::int64_t> releases_sent;  // [ns]
+    const auto depth = rig->peer->create_subscription<Odometry>(
+        "odometry/depth", rclcpp::SensorDataQoS(), [&](const Odometry&, const rclcpp::MessageInfo& info) {
+            depths_sent.add(info.get_rmw_message_info().source_timestamp);
+        });
+    const auto release = rig->peer->create_subscription<std_msgs::msg::Bool>(
+        "kill_switch", rclcpp::QoS(10).transient_local(),
+        [&](const std_msgs::msg::Bool& msg, const rclcpp::MessageInfo& info) {
+            if (!msg.data) {
+                releases_sent.add(info.get_rmw_message_info().source_timestamp);
+            }
+        });
+    ASSERT_TRUE(eventually([&]() { return depth->get_publisher_count() > 0 && release->get_publisher_count() > 0; }));
+    state(KILLED);
+    ASSERT_EQ(depths_sent.size() + releases_sent.size(), 0U);
+    height(RELEASED, {1.0});
+    ASSERT_TRUE(eventually([&]() { return depths_sent.size() == 1 && releases_sent.size() == 1; }));
+    EXPECT_LT(depths_sent.items().front(), releases_sent.items().front());
+}
+
 TEST_F(SubLowTest, EachServoIsMovedAsAskedAndSaysSoOnceItHas) {
     ASSERT_NO_FATAL_FAILURE(start());
     state(RELEASED);
