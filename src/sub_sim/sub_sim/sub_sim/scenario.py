@@ -35,8 +35,9 @@ class Scenario:
 def prepare(arguments: Mapping[str, str]) -> Scenario:
     vehicle = load_vehicle()
     seed = int(arguments["seed"] or random.randrange(2**31))
+    course = f"R{seed}" if arguments["course"] == "random" else arguments["course"]
     conditions = Conditions.load(arguments["conditions"], arguments)
-    errors = conditions.draw(f"{arguments['course']} {seed}")
+    errors = conditions.draw(f"{course} {seed}")
     robot_files = []
 
     def render_robot(x: float, y: float, z: float, yaw: float) -> str:
@@ -56,7 +57,7 @@ def prepare(arguments: Mapping[str, str]) -> Scenario:
     file = randomize_scenario_locations(
         seed=seed,
         render_robot=render_robot,
-        course=arguments["course"],
+        course=course,
         start_turn=_start_turn(arguments["coin_flip"], seed),
         coin_flip=arguments["coin_flip"],
         pinger=arguments["pinger"],
@@ -67,7 +68,7 @@ def prepare(arguments: Mapping[str, str]) -> Scenario:
     )
     truth = Truth.load(truth_file(file))
     map_file = file.with_suffix(".map.yaml")
-    map_file.write_text(yaml.safe_dump(course_map(arguments["course"])))
+    map_file.write_text(yaml.safe_dump(course_map(course)))
 
     start_heading, left_role = arguments["start_heading"], arguments["left_role"]
     if start_heading == "auto":

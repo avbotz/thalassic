@@ -10,7 +10,8 @@ from ament_index_python.packages import get_package_share_directory
 from jinja2 import StrictUndefined, Template
 
 from sub_description.game import DEFAULT_GAME
-from sub_sim.courses import Area, Course, Spot, load_course
+from sub_sim.courses import load_course
+from sub_sim.layout import Area, Course, Spot
 from sub_sim.truth import EXACT, PINGER_TASKS, Errors, Placed, Truth
 
 PINGERS = ("off", "random")

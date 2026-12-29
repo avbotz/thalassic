@@ -89,6 +89,31 @@ def test_any_seed_makes_a_course_that_can_be_flown(conditions):
     assert len(places) == len(PLACES)
 
 
+def test_every_random_course_can_be_flown():
+    gates, areas = set(), Counter()
+    for number in range(60):
+        course = f"R{number}"
+        truth = render(course, number)[1]
+        assert _in_the_way(truth) == [], course
+        assert _overlapping(truth) == [], course
+        assert set(truth.named(GAME)) == set(GAME.prop_names()), course
+        assert 0.0 < truth.start_frame.inverse().M[0, :3] @ truth.gate[0].M[:3, 0], course
+        areas[len({prop.area for prop in truth.props})] += 1
+        gates.add((round(truth.of("gate")[0].x), round(truth.of("bin")[0].y)))
+    assert set(areas) == {2, 3}
+    assert len(gates) > 50
+
+
+def test_a_random_course_is_the_same_in_every_run():
+    one, other = nominal_truth("R7"), nominal_truth("R7")
+    assert one.props == other.props != nominal_truth("R8").props
+
+
+def test_an_unknown_course_says_what_there_is():
+    with pytest.raises(ValueError, match=r"no course 'D9': there are A1, .* R0, R1"):
+        render("D9")
+
+
 def _tasks_in(scenario: Path) -> list[tuple]:
     return [(file, *_place(args)) for file, args in includes(scenario) if file.startswith("tasks/")]
 
@@ -235,7 +260,7 @@ def test_a_measured_course_is_where_it_was_measured(course, name, ahead, left, d
     assert math.degrees(pose.rpy[2]) == pytest.approx(degrees, abs=0.01)
 
 
-@pytest.mark.parametrize("course", ["A2", "M1", "practice_B1"])
+@pytest.mark.parametrize("course", ["A2", "M1", "practice_B1", "R3"])
 def test_a_course_map_puts_the_props_where_the_course_has_them(
     course, tmp_path, monkeypatch, capsys
 ):

@@ -101,3 +101,19 @@ measured:
     torpedo: [18.49, 4.06, 20.2]
     octagon: [19.13, -1.76, -90.2]
     table: -90.2
+
+# What may be drawn for the courses R0, R1, ..., about as varied as the measured ones and the handbook's. Each way of
+# the one before: [m] ahead and to the left, [deg].
+random:
+  areas: [2, 3]  # beside each other in the pool
+  gate: {ahead: [2.5, 5.0], left: [-2.0, 2.0], turn: [-30, 30]}
+  slalom: {ahead: [3.3, 5.5], left: [-2.6, 2.6], turn: [-35, 35]}
+  slalom_set: {ahead: [1.8, 2.6], left: [-1.5, 1.5]}
+  path: {after_gate: 2.2, after_slalom: 1.4}  # [m]
+  # [m] around a prop's middle, for itself, the vehicle at it and what the conditions move
+  room: {gate: 2.0, slalom: 2.0, bin: 1.8, torpedo: 2.0, octagon: 2.1}
+  way: 2.2  # [m] from the straight way between two tasks to the middle of another
+  aim_from: 1.6  # [m] in front of the torpedo board
+  # [deg] at most, between the way through the slalom and to the bin, and between the ways to the board and into it
+  bin_from_slalom: 110
+  board_from_bin: 90

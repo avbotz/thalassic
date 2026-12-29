@@ -19,7 +19,6 @@ from launch_ros.substitutions import FindPackageShare
 
 from sub_bringup.launch_arguments import refuse_unknown_arguments
 from sub_description.vehicle import load_vehicle
-from sub_sim.courses import course_names
 from sub_sim.scenario import SIMULATION_RATE, Scenario, prepare
 
 AFTER_THE_GATE = ("slalom", "bins", "torpedoes", "octagon", "home")
@@ -80,8 +79,8 @@ ARGUMENTS = [
     DeclareLaunchArgument(
         "course",
         default_value="D1",
-        choices=course_names(),
-        description="The dock that it starts from",
+        description="The dock that it starts from (config/courses.yaml), R and a number for a course "
+        "drawn at random, or random for the seed's",
     ),
     DeclareLaunchArgument(
         "coin_flip",
