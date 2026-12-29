@@ -1,5 +1,5 @@
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -101,6 +101,20 @@ class Actuators:
 
 
 @dataclass(frozen=True)
+class Servo:
+    """[rad] from closed, by load."""
+
+    open: tuple[float, ...]
+    free: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        if not all(
+            0.0 < free / opened < 1.0 for free, opened in zip(self.free, self.open, strict=True)
+        ):
+            raise ValueError(f"loads free at {self.free}, not on the way to {self.open}")
+
+
+@dataclass(frozen=True)
 class Vehicle:
     name: str
     directory: Path
@@ -109,6 +123,7 @@ class Vehicle:
     depth: DepthSensor
     thrusters: tuple[Thruster, ...] = ()
     actuators: Actuators = Actuators()
+    servos: dict[str, Servo] = field(default_factory=dict)
 
     @property
     def cameras(self) -> dict[str, Camera]:
@@ -219,7 +234,11 @@ class Vehicle:
         depth = DepthSensor(**{**depth, "frame": frame(depth["frame"])})
 
         actuators = Actuators(**description.get("actuators", {}))
-        vehicle = cls(name, directory, mounts, devices, depth, tuple(thrusters), actuators)
+        servos = {
+            load: Servo(tuple(angles["open"]), tuple(angles["free"]))
+            for load, angles in description.get("servos", {}).items()
+        }
+        vehicle = cls(name, directory, mounts, devices, depth, tuple(thrusters), actuators, servos)
         if detached := sorted(m.child for m in mounts if vehicle._top(m.child)[0] != "base_link"):
             raise ValueError(f"frames not below base_link: {detached}")
         return vehicle

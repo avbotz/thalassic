@@ -406,7 +406,7 @@
   <glue name="{{ name }}_glue" activated="true">
     <first_body name="{{ vehicle.name }}/base_link_ned" />
     <second_body name="{{ name }}/base_link" />
-    <release joint="{{ vehicle.name }}/shooter_joint" angle="{{ [0.5, 1.4][loop.index0] }}" />
+    <release joint="{{ vehicle.name }}/shooter_joint" angle="{{ vehicle.servos.torpedoes.free[loop.index0] }}" />
     <!-- TODO: Measure the spring [N/m] and how far a loaded torpedo compresses it [m]. -->
     <spring axis="1.0 0.0 0.0" stiffness="100.0" compression="0.05" />
   </glue>
@@ -433,7 +433,7 @@
   <glue name="{{ name }}_glue" activated="true">
     <first_body name="{{ vehicle.name }}/base_link_ned" />
     <second_body name="{{ name }}/base_link" />
-    <release joint="{{ vehicle.name }}/dropper_joint" angle="{{ [-0.41, 0.41][loop.index0] }}" />
+    <release joint="{{ vehicle.name }}/dropper_joint" angle="{{ vehicle.servos.droppers.free[loop.index0] }}" />
   </glue>
   {% endfor %}
 </scenario>

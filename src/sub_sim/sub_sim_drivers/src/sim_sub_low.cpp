@@ -1,7 +1,6 @@
 #include "sub_sim_drivers/sim_sub_low.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <format>
 #include <memory>
@@ -23,9 +22,6 @@ constexpr double MAX_COMMAND = 1.0;
 constexpr double COMMAND_TIMEOUT = 0.5;  // [s]
 
 constexpr auto SERVO_TIME = 1s;
-// [rad] from closed: the firmware's pulses (tubes 350 and 900 us, droppers 450 us) at a hobby servo's 10 us per degree.
-constexpr std::array TUBE_OPEN{0.61, 1.57};
-constexpr std::array DROPPER_OPEN{-0.785, 0.785};
 constexpr double GRABBER_CLOSED = 1.45;  // [rad] of the left jaw, where the claws meet
 
 constexpr double PASCALS_PER_METRE = 1000.0 * 9.81;
@@ -36,6 +32,8 @@ SimSubLow::SimSubLow(const rclcpp::NodeOptions& options)
     : Node("sim_sub_low", options),
       param_listener_(get_node_parameters_interface(), get_logger()),
       robot_(param_listener_.get_params().robot),
+      torpedoes_open_(param_listener_.get_params().torpedoes_open),
+      droppers_open_(param_listener_.get_params().droppers_open),
       depth_(*this) {
     kill_pub_ = create_publisher<std_msgs::msg::Bool>("kill_switch", rclcpp::QoS(1).transient_local());
     kill_request_sub_ = create_subscription<std_msgs::msg::Bool>(
@@ -120,7 +118,7 @@ void SimSubLow::stop_forgotten_thrusters() {
 
 void SimSubLow::launch_torpedo(const LaunchTorpedo::Request& request, const Answer& answer) {
     const size_t id = request.torpedo_id;
-    if (id >= TUBE_OPEN.size()) {
+    if (id >= torpedoes_open_.size()) {
         answer(false, std::format("no torpedo {}", id));
         return;
     }
@@ -129,17 +127,17 @@ void SimSubLow::launch_torpedo(const LaunchTorpedo::Request& request, const Answ
         return;
     }
     torpedo_0_loaded_ = torpedo_0_loaded_ && !request.open;
-    turn_servos({{"shooter_joint", request.open ? TUBE_OPEN[id] : 0.0}},
+    turn_servos({{"shooter_joint", request.open ? torpedoes_open_[id] : 0.0}},
                 std::format("torpedo {} {}", id, request.open ? "opened" : "closed"), answer);
 }
 
 void SimSubLow::set_dropper(const SetDropper::Request& request, const Answer& answer) {
     const size_t id = request.dropper_id;
-    if (id >= DROPPER_OPEN.size()) {
+    if (id >= droppers_open_.size()) {
         answer(false, std::format("no dropper {}", id));
         return;
     }
-    turn_servos({{"dropper_joint", request.open ? DROPPER_OPEN[id] : 0.0}},
+    turn_servos({{"dropper_joint", request.open ? droppers_open_[id] : 0.0}},
                 std::format("dropper {} {}", id, request.open ? "opened" : "closed"), answer);
 }
 

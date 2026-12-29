@@ -96,6 +96,8 @@ def test_capabilities_are_what_is_fitted():
         ("devices: {cam: {mount: {parent: base_link, child: c}, camera: {width: 1}}}", "rate"),
         ("transforms: [{parent: base_link, child: pressure_link}]", "more than one parent"),
         ("transforms: [{parent: map, child: odom}]", "not below base_link"),
+        ("servos: {droppers: {open: [-0.4, 0.4], free: [-0.2, 0.5]}}", "not on the way"),
+        ("servos: {droppers: {open: [-0.4, 0.4], free: [0.2, 0.2]}}", "not on the way"),
     ],
 )
 def test_mistakes_are_refused(extra, message):

@@ -48,6 +48,8 @@ class SimSubLow : public rclcpp::Node {
 
     sim_sub_low::ParamListener param_listener_;
     const std::string robot_;
+    const std::vector<double> torpedoes_open_;  // [rad]
+    const std::vector<double> droppers_open_;   // [rad]
 
     rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr kill_request_sub_;
     rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr kill_pub_;

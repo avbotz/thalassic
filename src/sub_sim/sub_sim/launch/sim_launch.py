@@ -183,6 +183,8 @@ def sub_low() -> Node:
                 "robot": vehicle.name,
                 "depth_frame_id": vehicle.frame("odom"),
                 "depth_child_frame_id": vehicle.frame("base_link"),
+                "torpedoes_open": list(vehicle.servos["torpedoes"].open),
+                "droppers_open": list(vehicle.servos["droppers"].open),
                 "depth_z_variance": vehicle.depth.z_variance,
                 "depth_sensor_position": list(vehicle.depth_position),
             }

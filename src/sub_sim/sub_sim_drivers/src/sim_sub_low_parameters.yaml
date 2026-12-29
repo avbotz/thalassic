@@ -4,6 +4,16 @@ sim_sub_low:
     default_value: "marlin_v3"
     description: "The vehicle's name in the scenario, which its joints' begin with"
     read_only: true
+  torpedoes_open:
+    type: double_array
+    description: "[rad] from closed, to which the shooter turns for each torpedo"
+    read_only: true
+    validation: {fixed_size<>: 2}
+  droppers_open:
+    type: double_array
+    description: "[rad] from closed, to which the gate turns for each marker"
+    read_only: true
+    validation: {fixed_size<>: 2}
   effectiveness:
     type: double_array
     default_value: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]

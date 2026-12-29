@@ -42,14 +42,21 @@ class Stonefish : public ::testing::Test {
         }
         parameters.emplace_back("use_sim_time", true);
         sub_low = std::make_shared<sub_sim_drivers::SimSubLow>(
-            rclcpp::NodeOptions().parameter_overrides(parameters).use_clock_thread(false));
+            rclcpp::NodeOptions().parameter_overrides(described(parameters)).use_clock_thread(false));
         executor.add_node(sub_low);
         run(0.01);
     }
 
+    static Parameters described(Parameters parameters) {
+        parameters.emplace_back("torpedoes_open", std::vector{0.61, 1.57});
+        parameters.emplace_back("droppers_open", std::vector{-0.785, 0.785});
+        return parameters;
+    }
+
     static void refuse(const Parameters& parameters) {
-        const auto options =
-            rclcpp::NodeOptions().parameter_overrides(parameters).arguments({"--ros-args", "-r", "__node:=refused"});
+        const auto options = rclcpp::NodeOptions()
+                                 .parameter_overrides(described(parameters))
+                                 .arguments({"--ros-args", "-r", "__node:=refused"});
         EXPECT_THROW(sub_sim_drivers::SimSubLow{options}, std::exception);
     }
 

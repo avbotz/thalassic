@@ -30,6 +30,12 @@ thrusters:
 
 actuators: {torpedoes: 2, droppers: 2, grabber: false}
 
+# [rad] from closed, by load: where the servo turns to (the firmware's pulses, at a hobby servo's 10 us per degree), and
+# where on its way there the load is free.
+servos:
+  torpedoes: {open: [0.61, 1.57], free: [0.5, 1.4]}
+  droppers: {open: [-0.785, 0.785], free: [-0.41, 0.41]}
+
 depth:
   frame: pressure_link
   afloat: 0.12  # [m] TODO: Measure it: this is the simulator's.
