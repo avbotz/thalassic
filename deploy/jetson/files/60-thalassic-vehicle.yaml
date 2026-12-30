@@ -6,13 +6,13 @@ network:
       dhcp6: false
       addresses:
         - 192.168.5.245/24
-      # The router; absent on autonomous runs.
+      # Router configuration, absent on autonomous runs.
       routes:
         - to: default
           via: 192.168.5.1
       nameservers:
         addresses: [192.168.5.1, 1.1.1.1]
-      # Not 9000: laptops at the usual 1500 drop jumbo frames, and would never get a ROS message over 1.5 KB.
+      # TODO: Test 9000
       mtu: 1500
-      # Boot without waiting for the link.
+      # Boot without waiting for the link
       optional: true

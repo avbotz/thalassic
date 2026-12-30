@@ -6,17 +6,15 @@ usage() {
   cat <<'USAGE'
 usage: sudo deploy/jetson/setup.sh      as the vehicle's user, from a checkout of theirs
 
-Installs what is in deploy/jetson/files and deploy/udev, and the few packages those need, then checks the
-result and names what is missing. Safe to run again, and needed after a change to either folder. Only the
-packages need the internet, the first time. It ends the network connections of end0, so not over SSH if
-the address changes. Reboot afterwards.
+Sets up Jetson with files in deploy/. Should be re-run after changes to deploy/. 
 
-It installs thalassic.service, which starts the stack, and does not enable it. To start the stack at boot:
-sudo systemctl enable thalassic
+Needs internet if installing packages. Run in tmux as it may temporarily end the network connection of end0.
+
+It installs thalassic.service, which starts the stack, and does not enable it.
 USAGE
 }
 
-case ${1:-} in
+case "$*" in
 "") ;;
 -h | --help)
   usage
@@ -30,8 +28,6 @@ esac
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 FILES="$REPO_ROOT/deploy/jetson/files"
-ETC="${SETUP_ROOT:-}/etc"
-SBIN="${SETUP_ROOT:-}/usr/local/sbin"
 
 step() { echo "==> $*"; }
 die() {
@@ -43,7 +39,7 @@ put() { # MODE FILE FOLDER [NAME]
 }
 
 [ "$(id -u)" -eq 0 ] || die "run with sudo"
-[ -e "$ETC/nv_tegra_release" ] || die "not a Jetson (no /etc/nv_tegra_release)"
+[ -e "/etc/nv_tegra_release" ] || die "not a Jetson (no /etc/nv_tegra_release)"
 user=${SUDO_USER:-}
 if [ -z "$user" ] || [ "$user" = root ]; then
   die "run it with sudo from the vehicle's user, not as root: that user runs the stack"
@@ -79,55 +75,53 @@ for unit in ModemManager.service brltty.service brltty-udev.service \
 done
 
 step "udev rules"
-install -D -m 0644 -t "$ETC/udev/rules.d" "$REPO_ROOT"/deploy/udev/*.rules
+install -D -m 0644 -t "/etc/udev/rules.d" "$REPO_ROOT"/deploy/udev/*.rules
 udevadm control --reload-rules
 udevadm trigger
 
 step "Socket buffers (GigE down camera)"
-put 0644 60-thalassic-gige.conf "$ETC/sysctl.d"
+put 0644 60-thalassic-gige.conf "/etc/sysctl.d"
 sysctl --system >/dev/null
 
 step "pixi installs pixi.lock as it is"
-grep -qx PIXI_FROZEN=true "$ETC/environment" 2>/dev/null || echo PIXI_FROZEN=true >>"$ETC/environment"
+grep -qx PIXI_FROZEN=true "/etc/environment" 2>/dev/null || echo PIXI_FROZEN=true >>"/etc/environment"
 
 step "Time: NTP server, and no steps once the stack may run"
-put 0644 thalassic-ntp.conf "$ETC/chrony/conf.d" thalassic.conf
+put 0644 thalassic-ntp.conf "/etc/chrony/conf.d" thalassic.conf
 # Ubuntu's own file comes after conf.d.
-sed -i 's/^makestep/# thalassic.conf has it: &/' "$ETC/chrony/chrony.conf"
-put 0755 thalassic-clock "$SBIN"
+sed -i 's/^makestep/# thalassic.conf has it: &/' "/etc/chrony/chrony.conf"
 systemctl enable chrony
 systemctl restart chrony
 
 step "Shared memory and log"
-put 0644 thalassic-logind.conf "$ETC/systemd/logind.conf.d" thalassic.conf
-put 0644 thalassic-journald.conf "$ETC/systemd/journald.conf.d" thalassic.conf
+put 0644 thalassic-logind.conf "/etc/systemd/logind.conf.d" thalassic.conf
+put 0644 thalassic-journald.conf "/etc/systemd/journald.conf.d" thalassic.conf
 systemctl reload systemd-logind
 systemctl restart systemd-journald
 
 step "Power mode, fan and GPU"
 systemctl disable --now nvfancontrol.service
-put 0755 thalassic-fan-max "$SBIN"
+put 0755 thalassic-fan-max "/usr/local/sbin"
 
 step "The stack as a service, for $user in $REPO_ROOT"
-unit="$ETC/systemd/system/thalassic.service"
-install -D -m 0644 -t "$ETC/systemd/system" "$FILES"/*.{service,timer}
+unit="/etc/systemd/system/thalassic.service"
+install -D -m 0644 -t "/etc/systemd/system" "$FILES"/*.service
 sed -i "s|^User=avbotz$|User=$user|; s|/home/avbotz/thalassic|$REPO_ROOT|g" "$unit"
-put 0644 thalassic-polkit.rules "$ETC/polkit-1/rules.d" 50-thalassic.rules
-sed -i "s|\"avbotz\"|\"$user\"|" "$ETC/polkit-1/rules.d/50-thalassic.rules"
+put 0644 thalassic-polkit.rules "/etc/polkit-1/rules.d" 50-thalassic.rules
+sed -i "s|\"avbotz\"|\"$user\"|" "/etc/polkit-1/rules.d/50-thalassic.rules"
 
 systemctl daemon-reload
-systemctl enable thalassic-power-mode.service thalassic-fan.service thalassic-gpu-firmware.service \
-  thalassic-clock.service thalassic-clock-save.timer
-systemctl restart thalassic-power-mode.service thalassic-fan.service thalassic-clock-save.timer
+systemctl enable thalassic-power-mode.service thalassic-fan.service thalassic-gpu-firmware.service
+systemctl restart thalassic-power-mode.service thalassic-fan.service
 
 step "Static address and name servers"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/etc"
-cp -a "$ETC/netplan" "$stage/etc/"
+cp -a "/etc/netplan" "$stage/etc/"
 put 0600 60-thalassic-vehicle.yaml "$stage/etc/netplan"
 netplan generate --root-dir "$stage" || die "netplan rejected 60-thalassic-vehicle.yaml (error above); the network is as it was"
-put 0600 60-thalassic-vehicle.yaml "$ETC/netplan" # 0600 or netplan warns
+put 0600 60-thalassic-vehicle.yaml "/etc/netplan" # 0600 or netplan warns
 netplan apply
 
 step "Checking"
@@ -142,15 +136,14 @@ check() {
   fi
 }
 contains() { grep -qF -- "$1" <<<"$("${@:2}" 2>/dev/null)"; } # TEXT COMMAND ...
-steps() { cat "$ETC/chrony/chrony.conf" "$ETC"/chrony/conf.d/*.conf | grep '^makestep' | sort -u; }
+steps() { cat "/etc/chrony/chrony.conf" "/etc"/chrony/conf.d/*.conf | grep '^makestep' | sort -u; }
 
 for group in dialout video; do
   check "$user is not in the group $group: the drivers cannot open their devices" contains " $group " echo " $(id -nG "$user") "
 done
-check "no v4l2-ctl: the front camera's rule cannot set it" command -v v4l2-ctl
+check "no v4l2-ctl: usb_cam cannot set the front camera's controls" command -v v4l2-ctl
 check "chrony does not run: the DVL and the down camera get no time" systemctl is-active chrony
 check "something allows chrony to step the clock: $(steps | tr '\n' ' ')" [ "$(steps)" = "makestep 1 0" ]
-check "the clock is not set at boot" systemctl is-enabled thalassic-clock.service
 check "the GPU's firmware path is not set at boot" systemctl is-enabled thalassic-gpu-firmware.service
 check "the fan service failed: systemctl status thalassic-fan" systemctl is-active thalassic-fan.service
 check "the power mode is not MAXN: a reboot may be needed for it (nvpmodel -q)" contains MAXN nvpmodel -q

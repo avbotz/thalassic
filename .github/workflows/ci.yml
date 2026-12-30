@@ -34,7 +34,7 @@ jobs:
       - name: Shell scripts
         run: |
           mapfile -t scripts < <(git ls-files 'scripts/*.sh' 'deploy/**/*.sh' ':!scripts/setup.sh')
-          scripts+=(deploy/jetson/files/thalassic-clock deploy/jetson/files/thalassic-fan-max)
+          scripts+=(deploy/jetson/files/thalassic-fan-max)
           for script in "${scripts[@]}"; do bash -n "$script"; done
           shellcheck --external-sources "${scripts[@]}"
 

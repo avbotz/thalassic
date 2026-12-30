@@ -1,5 +1,4 @@
-# The NaviGuider's USB cable as /dev/naviguider_imu. PNI's is an FTDI TTL-232R-3V3, but any FT232 adapter has these IDs:
-# with several plugged in the highest priority gets the name.
+# NaviGuider's USB cable as /dev/naviguider_imu.
 SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001", SYMLINK+="naviguider_imu"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001", ATTRS{product}=="TTL232R-3V3", OPTIONS+="link_priority=10"
 # TODO: a line with link_priority=20 for this cable's own ATTRS{serial}. It is in the output of:

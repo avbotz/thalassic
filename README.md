@@ -1,8 +1,8 @@
 # Thalassic
 
-High-level ROS 2 software stack for AVBotz's Marlin V3 AUV: it finds the props of a RoboSub course with two cameras, flies a whole run by itself, and does the same in a simulator that scores it by the handbook.
+High-level ROS 2 software stack for AVBotz's Marlin V3 AUV.
 
-The documentation is located at https://sw.avbotz.com ([source](https://github.com/avbotz/software-docs)).
+The documentation is hosted at https://sw.avbotz.com ([source](https://github.com/avbotz/software-docs)).
 
 ## Quick start
 
@@ -18,7 +18,7 @@ pixi shell                  # interactive shell with ROS 2 + workspace
 ## A whole run
 
 ```bash
-pixi run up -- mission:=competition course:=M1 coin_flip:=heads   # watch it
+pixi run up -- mission:=competition course:=M1 coin_flip:=heads
 pixi run up -- headless:=true mission:=competition                # without a GPU or a window
 pixi run up -- mission:=competition course:=random                # another layout every time; R7 is always the same one
 pixi run up -- rendering_quality:=ultra                           # traces the light: for pictures, too slow to fly

@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
-# Puts the udev rules of this folder into effect, as after measuring the front camera's focus.
+# Puts the udev rules of this folder into effect.
 
 set -euo pipefail
 
-if [ $# -gt 0 ]; then
+usage() {
   echo "usage: reload.sh     installs deploy/udev/*.rules and applies them to what is plugged in; asks for sudo"
-  [[ $1 == -h || $1 == --help ]]
+}
+
+case "$*" in
+"") ;;
+-h | --help)
+  usage
   exit
-fi
+  ;;
+*)
+  usage >&2
+  exit 2
+  ;;
+esac
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 to="${SETUP_ROOT:-}/etc/udev/rules.d" # the tests install to another root

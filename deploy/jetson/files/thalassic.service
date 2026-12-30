@@ -3,7 +3,7 @@
 Description=Thalassic: the vehicle's ROS stack
 Documentation=https://sw.avbotz.com/thalassic/deployment/
 # Not network-online.target: an autonomous run has no router. stack.sh waits for the vehicle's address.
-After=network.target thalassic-clock.service thalassic-power-mode.service thalassic-fan.service
+After=network.target thalassic-power-mode.service thalassic-fan.service
 # Never gives up: when it matters nobody may be able to log in.
 StartLimitIntervalSec=0
 
