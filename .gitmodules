@@ -12,3 +12,6 @@
 [submodule "src/sub_drivers/flir_camera_driver"]
 	path = src/sub_drivers/flir_camera_driver
 	url = https://github.com/ros-drivers/flir_camera_driver
+[submodule "src/sub_drivers/usb_cam"]
+	path = src/sub_drivers/usb_cam
+	url = https://github.com/avbotz/usb_cam

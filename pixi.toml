@@ -52,7 +52,6 @@ ros2-diagnostic-aggregator = ">=4,<5"
 ros2-image-transport = ">=6,<7"
 ros2-compressed-image-transport = ">=6,<7"
 ros2-camera-info-manager = ">=6,<7"
-ros2-usb-cam = ">=0.8,<0.9"
 ros2-rclcpp-components = ">=32,<33"
 ros2-tf2-eigen = ">=0.45,<0.46"
 ros2-domain-coordinator = ">=0.15,<0.16"
@@ -75,6 +74,7 @@ setuptools = "<80"  # colcon: colcon/colcon-core#696, RoboStack/ros-jazzy#103
 onnx = ">=1.19,<2"
 pytest = ">=9,<10"
 ros2-tf-transformations = ">=1.1.1,<2"
+tabulate = ">=0.10.0,<0.11"
 
 [feature.dev.dependencies]
 ros2-tf2-tools = ">=0.45,<0.46"
